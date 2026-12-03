@@ -6,9 +6,11 @@ local function define_tests()
     test.describe("Placement demand eligibility", function()
         test.it("keeps Docker uncertainty and cleanup pending, and native preparer cleanup, active", function()
             local db = assert(sql.get("bee.tests.placement.native.persist:eligibility_db"))
-            assert(db:execute("CREATE TABLE bee_placement_attempts (attempt_id TEXT, placement_kind TEXT, execution_state TEXT, cleanup_state TEXT, updated_at TEXT)"))
+            assert(db:execute([[CREATE TABLE bee_placement_attempts (attempt_id TEXT, placement_kind TEXT, execution_state TEXT,
+                cleanup_state TEXT, updated_at TEXT, exit_source TEXT, session_ref TEXT)]]))
             assert(db:execute("CREATE TABLE bee_placement_evidence (attempt_id TEXT, kind TEXT)"))
-            assert(db:execute("INSERT INTO bee_placement_attempts VALUES ('a', 'native', 'intended', 'pending', 'now')"))
+            assert(db:execute([[INSERT INTO bee_placement_attempts (attempt_id, placement_kind, execution_state, cleanup_state, updated_at)
+                VALUES ('a', 'native', 'intended', 'pending', 'now')]]))
             test.eq(supervision.pending(db, "native"), false)
             for _, state in ipairs({"starting", "running", "stopping"}) do
                 assert(db:execute("UPDATE bee_placement_attempts SET execution_state = ?", {state}))

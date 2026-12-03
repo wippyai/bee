@@ -7,7 +7,7 @@ local M = {}
 
 type Object = {[string]: unknown}
 type Evidence = {summary: string, artifacts: {string}}
-type Result = {state: "stopped" | "pending" | "uncertain", evidence: Evidence}
+type Result = {state: "stopped" | "pending" | "uncertain", evidence: Evidence, already_exited: boolean?}
 
 local function object(value: unknown): Object?
     return bounds.object(value)
@@ -86,8 +86,8 @@ function M.stop(methods: unknown, attempt_id: string, stored_route: unknown, all
     local before_state = before_attempt and bounds.text(before_attempt.execution_state, 32) or nil
     if before_state == "exited" then
         local source = before_attempt and bounds.text(before_attempt.exit_source, 128)
-        if allow_exited and source then
-            return {state = "stopped", evidence = evidence("placement proved the process exited", attempt_id, before_state, source)}
+        if allow_exited and source and before_attempt and before_attempt.attempt_id == attempt_id then
+            return {state = "stopped", already_exited = true, evidence = evidence("placement proved the process exited", attempt_id, before_state, source)}
         end
         return {state = "uncertain", evidence = evidence("placement had already exited before cancellation", attempt_id, before_state,
             before_attempt and bounds.text(before_attempt.exit_source, 128) or nil)}

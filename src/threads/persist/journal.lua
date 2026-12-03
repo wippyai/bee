@@ -201,7 +201,7 @@ end
 function M.attempt_turn_ended(tx: sql.Transaction, session_ref: string, attempt_id: string): (boolean?, string?)
     local rows, err = tx:query("SELECT 1 AS found FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref " ..
         "WHERE t.session_ref = ? AND t.phase = 'settled' AND json_extract(t.checkpoint_json, '$.attempt_id') = ? " ..
-        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') <> 'UNDELIVERED' LIMIT 1", {session_ref, attempt_id})
+        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') LIMIT 1", {session_ref, attempt_id})
     if err or not rows then return nil, "read attempt turns" end
     return #rows > 0, nil
 end

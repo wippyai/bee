@@ -123,7 +123,8 @@ local function observed(subject: string, value: unknown): (Object?, string?)
     if not state then return nil, "Threads returned a malformed work state" end
     local result = object((state).result)
     local cursor = tostring((state).revision)
-    if result then
+    local fault = result and object(result.error)
+    if result and (not fault or fault.code ~= "AGENT_EXITED") then
         return {subject_kind = "work", subject = subject, cursor = cursor, tag = "ready", result = result}, nil
     end
     local uncertainty = object((state).uncertainty)

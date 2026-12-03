@@ -13,6 +13,10 @@ local store = require("store")
 local protocol = require("protocol")
 local quote = require("quote")
 local native_fixture = require("native_fixture")
+local harness = require("harness")
+local funcs = require("funcs")
+local security = require("security")
+local tty = require("tty")
 
 local function cleanup_tests()
     test.describe("Native placement cleanup", function()
@@ -207,6 +211,49 @@ local function cleanup_tests()
                 test.eq(settled.exit_source, "reconcile")
                 test.is_true(native_fixture.has(native_fixture.kinds(prepared.attempt_id), "group.ended"))
             end)
+            test.it("suspends a window from a previous Bee runtime and wakes session await on the sweep", function()
+                local workspace = string.rep("a", 32)
+                local window_owner = "bee.application:" .. workspace .. ":sweep-window"
+                local journal = harness.principal(window_owner, {"bee.threads.security:sessions_owner"}, workspace)
+                local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {
+                    delivery = "hook", provider = "claude", definition = "sweep-window",
+                    placement_methods = {reconcile = "bee.placement.native.binding:reconcile"}}}))
+                local request = native_fixture.retained_launch(window_owner, tostring(opened.session), "interrupted")
+                request.required_cleanup = "process_group"
+                local attempt = native_fixture.attempt_of(native_fixture.call(window_owner, "prepare", request))
+                harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt.attempt_id, operation_key = harness.key()}))
+                local work = harness.value(journal:call("work_send", {session = opened.session, input = "interrupted at restart", operation_key = harness.key()}))
+                local turn = harness.value(journal:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
+                harness.value(journal:call("turn_accept", {turn = turn.turn, claim = turn.claim, input_digest = turn.input_digest,
+                    checkpoint = {attempt_id = attempt.attempt_id}, operation_key = harness.key()}))
+                local caller = funcs.new():with_actor(principals.actor(window_owner, workspace))
+                    :with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:await_test_caller"))}))
+                local waiting = assert(caller:async("bee.threads.sessions.binding:await", {subject = work.work, timeout_ms = 5000}))
+
+                -- These are the rows the startup sweep reads after the owning
+                -- runtime and its grouped child have both disappeared.
+                local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
+                local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
+                local db = assert(store.open())
+                test.is_true(store.transition(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner},
+                    evidence = {kind = "window.started", detail = "previous runtime window"}}).ok)
+                test.is_true(store.transition(db, attempt.attempt_id, {execution = "running", fields = service.child_identity(leader, true),
+                    evidence = {kind = "child.attached", detail = "previous runtime terminal"}}).ok)
+                db:release()
+
+                local swept = native_fixture.value(service.sweep())
+                for _, entry in ipairs(principals.objects(swept.outcomes)) do
+                    if entry.attempt_id == attempt.attempt_id then test.is_true(entry.ok, tostring(entry.code)) end
+                end
+                local status = native_fixture.value(native_fixture.call(window_owner, "status", {attempt_id = attempt.attempt_id}))
+                test.eq(assert(bounds.object(status.attempt)).execution_state, "exited")
+                test.eq(harness.value(journal:call("session_describe", {session = opened.session})).state, "suspended")
+                local payload = native_fixture.await(waiting)
+                test.eq(assert(bounds.object(principals.reply(payload).value)).tag, "uncertain")
+                local settled = harness.value(journal:call("work_describe", {work = work.work}))
+                test.eq(settled.phase, "settled")
+                test.not_nil(settled.uncertainty)
+            end)
             test.it("removes the grandchild with the group on stop", function()
                 local holders = native_fixture.holder_watch()
                 local request = native_fixture.launch({"sh", "-c", "exec 9>" .. quote.posix(holders.path) .. "; sleep 8 & echo child:$!; wait"}, "process_group")
@@ -249,6 +296,33 @@ local function cleanup_tests()
                 process.unlisten(outputs)
             end)
         end
+        test.it("stores the terminal child's exit code and signal", function()
+            for _, scenario in ipairs({{command = "exit 23", code = 23}, {command = "kill -KILL $$", code = 137, signal = 9}}) do
+                local request = native_fixture.launch({"sh", "-c", "read -r input; " .. scenario.command}, "direct_process")
+                local attempt = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
+                local view = assert(tty.viewport({width = 80, height = 24}))
+                local lifecycle = assert(process.events())
+                local runner = tostring(assert(process.with_options({terminal = assert(view:grant())})
+                    :with_actor(principals.actor(native_fixture.OWNER, nil)):spawn_monitored(
+                        "bee.tests.placement.native:window_exit_probe", "bee:workers", attempt.attempt_id)))
+                local deadline = time.after("10s")
+                while true do
+                    local ended = channel.select({lifecycle:case_receive(), deadline:case_receive()})
+                    assert(ended.channel == lifecycle and ended.ok, "terminal did not complete")
+                    if ended.value.kind == process.event.EXIT and tostring(ended.value.from) == runner then
+                        assert(not (ended.value.result and ended.value.result.error), tostring(ended.value.result and ended.value.result.error))
+                        break
+                    end
+                end
+                view:close()
+                local db = assert(store.open())
+                local row = assert(store.row(db, attempt.attempt_id))
+                db:release()
+                test.eq(row.execution_state, "exited")
+                test.eq(row.exit_code, scenario.code)
+                test.eq(row.exit_signal, scenario.signal)
+            end
+        end)
     end)
 end
 

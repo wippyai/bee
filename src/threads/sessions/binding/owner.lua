@@ -146,6 +146,36 @@ function M.open(raw_request: unknown): Reply
     return succeed({session = session, operation = receipt.operation, snapshot = current})
 end
 
+local function verify_window_exit(route: Object, attempt: string, operation_key: string): Reply?
+    local methods = object(route.placement_methods)
+    local target = methods and ref(methods.reconcile)
+    if not target then return unavailable("interactive route omits placement reconciliation", operation_key) end
+    local placement_raw, call_error = funcs.call(target, {attempt_id = attempt})
+    local placement = object(placement_raw)
+    local value = placement and object(placement.value)
+    local evidence = value and (object(value.attempt) or value)
+    if call_error or not placement or placement.ok ~= true or not evidence or evidence.attempt_id ~= attempt then
+        return unavailable("interactive exit cannot be reconciled", operation_key)
+    end
+    if evidence.execution_state ~= "exited" or evidence.exit_source == nil then
+        return fail("CONFLICT", "interactive attachment has no proven process exit", operation_key)
+    end
+    return nil
+end
+
+local function end_window_attempt(session: string, attempt: string, operation_key: string): Reply
+    local exit_key = assert(internal_key("window-exit", session .. "\n" .. attempt))
+    local value, transition_error = journal.invoke("session_transition", {session = session, state = "suspended",
+        exited_attempt = attempt, operation_key = exit_key})
+    local transitioned = object(value)
+    if transition_error or not transitioned then return unavailable(transition_error or "interactive suspension unavailable", operation_key) end
+    if transitioned.state == "closing" then
+        local close_error = finish_closing(session, exit_key)
+        if close_error then return unavailable(close_error, operation_key) end
+    end
+    return succeed({session = session, attempt_id = attempt})
+end
+
 function M.attach(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
@@ -194,20 +224,29 @@ function M.attach(raw_request: unknown): Reply
     local previous = current and object(current.route)
     local active = current and object(current.active_turn)
     if existing_error then return unavailable(existing_error, operation_key) end
-    -- A turn the replaced terminal accepted ends without a proven result. A
-    -- reserved turn reached no agent; it waits for the new terminal to start.
-    if active and active.phase == "accepted" and previous and previous.native_attempt_id ~= request.attempt_id then
-        local recovered, recovery_error = journal.invoke("turn_recover", {turn = active.turn,
-            operation_key = "attach-recover:" .. tostring(request.attempt_id)})
-        local claim = object(recovered)
-        if recovery_error or not claim then return unavailable(recovery_error or "interactive recovery unavailable", operation_key) end
-        local _, mark_error = journal.invoke("work_uncertain", {turn = active.turn, claim = claim.claim,
-            operation_key = "attach-uncertain:" .. tostring(request.attempt_id),
-            evidence = {summary = "interactive attachment ended without a proven turn result", artifacts = {}}})
-        if mark_error then return unavailable(mark_error, operation_key) end
+    local attach_key = "attach:" .. tostring(request.attempt_id)
+    -- Earlier versions could leave accepted work even after reattachment.
+    -- Its checkpoint identifies the attempt that must be proved exited.
+    if active and active.phase == "accepted" and previous and receipt then
+        local lookup, attach_lookup_error = journal.invoke("operation_lookup", {operation_key = attach_key})
+        local prior_attach = object(lookup)
+        if attach_lookup_error or not prior_attach then return unavailable(attach_lookup_error or "attachment lookup unavailable", operation_key) end
+        if prior_attach.found ~= true then
+            local raw_work, work_error = journal.invoke("work_describe", {work = active.work})
+            local work = object(raw_work)
+            if work_error or not work then return unavailable(work_error or "interactive work unavailable", operation_key) end
+            local checkpoint = object(work.checkpoint)
+            local exited = checkpoint and bounds.id(checkpoint.attempt_id)
+            if work.phase == "accepted" and exited and exited ~= request.attempt_id then
+                local refusal = verify_window_exit(previous, exited, operation_key)
+                if refusal then return refusal end
+                local ended = end_window_attempt(tostring(receipt.session), exited, operation_key)
+                if not ended.ok then return ended end
+            end
+        end
     end
     local attached, attach_error = journal.invoke("session_attach", {session = receipt and receipt.session, attempt_id = request.attempt_id,
-        admission = admitted, operation_key = "attach:" .. tostring(request.attempt_id)})
+        admission = admitted, operation_key = attach_key})
     if attach_error or not attached then return unavailable(attach_error or "native attachment failed", operation_key) end
     return succeed(created)
 end
@@ -252,46 +291,20 @@ function M.detach(raw_request: unknown): Reply
     if not session or not attempt or not operation_key or bounds.fields(request, {"session", "attempt_id", "operation_key"}) then
         return fail("INVALID", "interactive detach identities are incomplete", operation_key)
     end
-    local raw, read_error = journal.invoke("session_describe", {session = session})
+    local raw, read_fault = journal.call("session_describe", {session = session})
     local stored = object(raw)
     local route = stored and object(stored.route)
-    if read_error or not stored or not route then return unavailable(read_error or "interactive session unavailable", operation_key) end
-    if not security.can("bee.sessions.attach", tostring(route.definition)) then return fail("DENIED", "interactive detach requires a host grant", operation_key) end
+    if read_fault or not stored or not route then
+        if read_fault and read_fault.code == "NOT_FOUND" then return fail("NOT_FOUND", read_fault.message, operation_key) end
+        return unavailable(read_fault and read_fault.message or "interactive session unavailable", operation_key)
+    end
+    if not security.can("bee.sessions.attach", tostring(route.definition)) and not security.can("bee.sessions.window_exit", session) then
+        return fail("DENIED", "interactive detach requires a host grant", operation_key)
+    end
     if route.delivery ~= "hook" or route.native_attempt_id ~= attempt then return fail("STALE", "detach belongs to another attachment", operation_key) end
-    local methods = object(route.placement_methods)
-    local target = methods and ref(methods.reconcile)
-    if not target then return unavailable("interactive route omits placement reconciliation", operation_key) end
-    local placement_raw, call_error = funcs.call(target, {attempt_id = attempt})
-    local placement = object(placement_raw)
-    local value = placement and object(placement.value)
-    local evidence = value and (object(value.attempt) or value)
-    if call_error or not placement or placement.ok ~= true or not evidence or evidence.attempt_id ~= attempt then
-        return unavailable("interactive exit cannot be reconciled", operation_key)
-    end
-    if evidence.execution_state ~= "exited" or evidence.exit_source == nil then
-        return fail("CONFLICT", "interactive attachment has no proven process exit", operation_key)
-    end
-    -- A turn the exited terminal accepted ends without a proven result. A
-    -- reserved turn reached no agent: the next terminal takes it, or closing
-    -- cancels it.
-    local active = object(stored.active_turn)
-    if active and active.phase == "accepted" then
-        local recovered, recovery_error = journal.invoke("turn_recover", {turn = active.turn, operation_key = "detach-recover:" .. operation_key})
-        local claim = object(recovered)
-        if recovery_error or not claim then return unavailable(recovery_error or "interactive claim unavailable", operation_key) end
-        local _, mark_error = journal.invoke("work_uncertain", {turn = active.turn, claim = claim.claim,
-            operation_key = "detach-uncertain:" .. operation_key,
-            evidence = {summary = "interactive process exited without a proven Work result", artifacts = {"placement attempt " .. attempt}}})
-        if mark_error then return unavailable(mark_error, operation_key) end
-    end
-    if stored.state == "active" then
-        local transitioned, transition_error = journal.invoke("session_transition", {session = session, state = "suspended", operation_key = operation_key})
-        if transition_error or not transitioned then return unavailable(transition_error or "interactive suspension unavailable", operation_key) end
-    elseif stored.state == "closing" then
-        local close_error = finish_closing(session, operation_key)
-        if close_error then return unavailable(close_error, operation_key) end
-    end
-    return succeed({session = session, attempt_id = attempt})
+    local refusal = verify_window_exit(route, attempt, operation_key)
+    if refusal then return refusal end
+    return end_window_attempt(session, attempt, operation_key)
 end
 
 -- send queues a message for the session and types it into the agent when it
@@ -480,13 +493,16 @@ function M.cancel(raw_request: unknown): Reply
         if marker_error and marker == nil then return unavailable(marker_error, operation_key) end
         return succeed(raw)
     end
-    local result = cancellation.stop(placement_methods, attempt_id, route)
+    local result = cancellation.stop(placement_methods, attempt_id, route, route and route.delivery == "hook")
     if result.state == "uncertain" then
         local uncertain_key, uncertain_key_error = internal_key("cancel-uncertain", cancel_operation_key)
         if not uncertain_key then return unavailable(uncertain_key_error or "cannot derive cancellation evidence key", operation_key) end
         local marker, marker_error = journal.invoke("work_uncertain", {turn = state.turn, claim = state.claim,
             evidence = result.evidence, operation_key = uncertain_key})
         if marker_error and marker == nil then return unavailable(marker_error, operation_key) end
+    elseif result.already_exited then
+        local ended = end_window_attempt(tostring(state.session), attempt_id, operation_key)
+        if not ended.ok then return ended end
     elseif result.state == "stopped" then
         local settled, settle_error = journal.invoke("work_settle", {turn = state.turn, claim = state.claim,
             result = {state = "cancelled", error = {code = "CANCELLED", message = reason or "work cancelled"},

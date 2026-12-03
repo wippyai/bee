@@ -210,7 +210,8 @@ type Window = {
     done: (Window) -> exec.TerminalResultChannel,
     status: (Window) -> ("running" | "done", string?),
     close: (Window) -> (boolean, string?),
-    finish: (Window) -> (boolean, string?),
+    finish: (Window, exec.TerminalResult?) -> (boolean, string?),
+    acknowledge_exit: ((Window) -> (boolean, string?))?,
 }
 type Open = (string, unknown) -> (Window?, string?)
 
@@ -923,10 +924,10 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             owner_epoch = transport.now_ms()}})
     if not started then
         terminal:close()
-        terminal:done():receive()
+        local result = terminal:done():receive()
         delivery.shutdown(driver, now_ms(), false)
         drain_hooks(driver)
-        terminal:finish()
+        terminal:finish(result)
         local reason = "native window started but thread start was refused: " .. tostring(started_error)
         show_failure(reason, function(): string
             return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
@@ -943,8 +944,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if not revision or revision.checkpoint_revision ~= state.revision + 1 then
         local reason = "Launch phase records did not persist: " .. tostring(record_error or "unexpected checkpoint revision")
         terminal:close()
-        terminal:done():receive()
-        terminal:finish()
+        local result = terminal:done():receive()
+        terminal:finish(result)
         show_failure(reason, function(): string
             return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
         end)
@@ -985,6 +986,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     end
     publish_review()
     local done = terminal:done()
+    local terminal_result: exec.TerminalResult? = nil
     local closing = false
     -- Hooks queued before the subscription are taken by the first claim; each
     -- later one wakes the carrier as the gateway queues it.
@@ -1045,7 +1047,10 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     publish_title()
                 end
             end
-        elseif not selected.ok or selected.channel == done then
+        elseif selected.channel == done then
+            if selected.ok then terminal_result = selected.value end
+            break
+        elseif not selected.ok then
             break
         elseif selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then
@@ -1080,10 +1085,10 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if review_ticks then review_ticks:stop(); client.review(launch, nil) end
     if signals then signals:close() end
     terminal:close()
-    terminal:done():receive()
+    if not terminal_result then terminal_result = done:receive() end
     delivery.shutdown(driver, now_ms(), closing)
     drain_hooks(driver)
-    local finished, finish_error = terminal:finish()
+    local finished, finish_error = terminal:finish(terminal_result)
     if not finished then error("Managed window finish: " .. tostring(finish_error)) end
     local outcome: "cancelled" | "uncertain" = hooks.outcome(state)
     local reason = outcome == "cancelled" and "the managed native window was closed" or "the managed native window completed without a logical turn result"
@@ -1095,6 +1100,11 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         local detached, detach_error = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
             attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
         if not detached then error("Managed Session detach: " .. tostring(detach_error)) end
+        local acknowledge_exit = terminal.acknowledge_exit
+        if acknowledge_exit then
+            local acknowledged, acknowledgement_error = acknowledge_exit(terminal)
+            if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
+        end
     end
     process.unlisten(closes)
     process.unlisten(checkpoint_results)

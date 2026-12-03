@@ -206,7 +206,7 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
             if not phase or not count then return failure("INTERNAL", "session work count is corrupt") end
             local uncertain_count = integer(row.uncertain)
             if not uncertain_count then return failure("INTERNAL", "session uncertainty count is corrupt") end
-            uncertain = uncertain + uncertain_count
+            if phase ~= "settled" then uncertain = uncertain + uncertain_count end
             if phase == "queued" then queued = count
             elseif phase == "reserved" then reserved = count
             elseif phase == "accepted" then accepted = count
@@ -350,23 +350,57 @@ function M.session_scan(db: sql.DB, actor: string, request: unknown): Result
     end)
 end
 
+-- The admitted attempt can end while a different attachment is already active.
+-- Settle only the turn whose checkpoint names the exited attempt.
+local function settle_exited_turn(tx: sql.Transaction, session: Session, caller: string, operation: string, attempt: string): Result?
+    local active, turn_error = journal.active_turn(tx, session.session_ref)
+    if turn_error then return transaction.storage_failure(turn_error) end
+    if not active or active.phase ~= "accepted" then return nil end
+    local value, decode_error = decode_json(tostring(active.checkpoint_json))
+    if decode_error then return failure("INTERNAL", "decode accepted turn checkpoint") end
+    local checkpoint = object(value)
+    if not checkpoint or checkpoint.attempt_id ~= attempt then return nil end
+    local work_ref, turn_ref, epoch = ref(active.work_ref), ref(active.turn_ref), integer(active.owner_epoch)
+    if not work_ref or not turn_ref or not epoch then return failure("INTERNAL", "accepted turn identity is corrupt") end
+    local work, work_error = journal.work(tx, work_ref, session.workspace_id)
+    if work_error then return transaction.storage_failure(work_error) end
+    if not work or work.phase ~= "accepted" then return failure("INTERNAL", "accepted turn has no accepted work") end
+    local summary = "interactive process exited without a proven Work result"
+    local artifacts = {"placement attempt " .. attempt}
+    local evidence = {summary = summary, artifacts = artifacts}
+    local evidence_json = encode(evidence)
+    local result_json = encode({state = "failed", error = {code = "AGENT_EXITED", message = summary}, artifacts = artifacts})
+    if not evidence_json or not result_json then return failure("INTERNAL", "encode exited turn evidence") end
+    local record_id, _, event_error = append_event(tx, session, caller, operation, "work.uncertain", work_ref, work.revision + 1, evidence)
+    if not record_id then return failure("INTERNAL", event_error or "append exited turn evidence") end
+    local update_error = journal.settle_turn(tx, record_id, turn_ref, epoch)
+        or journal.mark_uncertain(tx, evidence_json, work_ref)
+        or journal.settle_work(tx, work.revision + 1, result_json, work_ref)
+    if update_error then return failure("CONFLICT", update_error) end
+    return nil
+end
+
 function M.session_transition(db: sql.DB, actor: string, request: unknown): Result
     local caller, home, denied = authenticated(actor, true)
     if denied then return denied end
     local caller = assert(caller)
     local input = object(request)
-    if not input or not has_only(input, {session = true, state = true, operation_key = true, expected_revision = true}) then return missing_request() end
+    if not input or not has_only(input, {session = true, state = true, operation_key = true, expected_revision = true, exited_attempt = true}) then return missing_request() end
     local session_ref, operation_key = ref(input.session), key(input.operation_key)
     local target = text(input.state, 32)
+    local exited_attempt = text(input.exited_attempt, 160)
     local expected_revision = input.expected_revision == nil and nil or integer(input.expected_revision)
     if input.expected_revision ~= nil and (not expected_revision or expected_revision < 1) then return failure("INVALID_ARGUMENT", "expected_revision must be a positive integer") end
     if not session_ref or not operation_key or (target ~= "active" and target ~= "suspended" and target ~= "closing" and target ~= "closed") then
         return failure("INVALID_ARGUMENT", "session, operation_key or lifecycle state is invalid")
     end
-    local arguments = {session = session_ref, state = target}
+    if input.exited_attempt ~= nil and (not exited_attempt or target ~= "suspended") then return missing_request() end
+    local arguments = {session = session_ref, state = target, exited_attempt = exited_attempt}
     if expected_revision then arguments.expected_revision = expected_revision end
     local workspace: string? = nil
-    if home then workspace = mutation_workspace(session_ref, home, "close")
+    if home then
+        workspace = mutation_workspace(session_ref, home, "close")
+        if not workspace and exited_attempt then workspace = mutation_workspace(session_ref, home, "cancel") end
     else workspace = session_ref:match("^[a-z]+:[^:]+:([^:]+):[^:]+$") end
     if not workspace then return failure("DENIED", "session control requires a host workspace grant") end
     return transaction.write(db, function(tx: sql.Transaction): Result
@@ -377,12 +411,21 @@ function M.session_transition(db: sql.DB, actor: string, request: unknown): Resu
         if query_error then return transaction.storage_failure(query_error) end
         if not session then return failure("NOT_FOUND", "session does not exist") end
         if expected_revision and expected_revision ~= session.revision then return failure("CONFLICT", "session revision changed") end
+        local target: string = assert(target)
+        if exited_attempt then
+            local raw_route, route_error = decode_json(session.route_json)
+            local route = object(raw_route)
+            if route_error or not route or route.delivery ~= "hook" then return failure("CONFLICT", "exit requires a window session") end
+            if route.native_attempt_id ~= exited_attempt or session.state == "closing" or session.state == "closed" then
+                target = session.state
+            end
+        end
         local allowed = (session.state == "active" and (target == "suspended" or target == "closing"))
             or (session.state == "suspended" and (target == "active" or target == "closing"))
             or (session.state == "closing" and target == "closed")
-        if session.state == "closed" then return failure("CONFLICT", "closed sessions cannot change lifecycle") end
+        if session.state == "closed" and not exited_attempt then return failure("CONFLICT", "closed sessions cannot change lifecycle") end
         if target == session.state then allowed = true end
-        if target == "closed" then
+        if target == "closed" and not exited_attempt then
             local unsettled, count_error = journal.unsettled_work(tx, session_ref)
             if count_error then return transaction.storage_failure(count_error) end
             if not unsettled or integer(unsettled.count) ~= 0 then return failure("BLOCKED", "session has unsettled work") end
@@ -391,6 +434,10 @@ function M.session_transition(db: sql.DB, actor: string, request: unknown): Resu
         if not allowed then return failure("CONFLICT", "session lifecycle transition is not allowed") end
         local node, op_ref, reference_error = node_and_operation(nil, workspace)
         if not node or not op_ref then return failure("UNAVAILABLE", reference_error or "cannot allocate operation reference") end
+        if exited_attempt then
+            local settlement_error = settle_exited_turn(tx, session, caller, op_ref, exited_attempt)
+            if settlement_error then return settlement_error end
+        end
         local now = transaction.now()
         local revision = session.revision
         if target ~= session.state then revision = revision + 1 end

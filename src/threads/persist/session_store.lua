@@ -409,7 +409,7 @@ function M.session_transition(db: sql.DB, actor: string, request: unknown): Resu
         if query_error then return transaction.storage_failure(query_error) end
         if not session then return failure("NOT_FOUND", "session does not exist") end
         if expected_revision and expected_revision ~= session.revision then return failure("CONFLICT", "session revision changed") end
-        local target = target
+        local target: string = assert(target)
         if exited_attempt then
             local raw_route, route_error = decode_json(session.route_json)
             local route = object(raw_route)

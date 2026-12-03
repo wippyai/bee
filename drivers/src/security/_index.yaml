@@ -10,6 +10,7 @@ entries:
     actions: [registry.get, registry.snapshot, contract.get, contract.open, contract.call, funcs.call]
     resources:
     - bee.drivers:host
+    - bee.drivers:inactive
     - bee.drivers:driver
     - bee.drivers.binding:configure
     - prepare

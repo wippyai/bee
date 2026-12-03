@@ -38,10 +38,10 @@ host can say so where a person enters one.
 
 | Requirement | Value |
 |---|---|
-| `activation` | the host's `bee.harness_activation` entry naming the driver bindings it activates |
-| `host_environment` | `env.storage` with the host variables drivers read (CLI executable paths, configuration homes) |
-| `entered_values` | `env.storage` with credential values a person entered for the drivers' credential sources |
-| `access_scope` | the security group whose members use the library; it receives `bee.drivers.security:host_access` |
+| `activation` | the consumer's `bee.harness_activation` entry naming its driver bindings, defaults to an empty activation |
+| `host_environment` | `env.storage` with the host variables drivers read (CLI executable paths, configuration homes), defaults to an empty static store |
+| `entered_values` | `env.storage` with credential values a person entered for the drivers' credential sources, defaults to the empty, process-local `bee.drivers:entered_values_storage` |
+| `access_scope` | the security group that receives `bee.drivers.security:host_access`, defaults to the package-owned group name `bee.drivers:users` |
 
 ## Library
 
@@ -82,7 +82,8 @@ gateway adapter.
 
 **Access.** The library runs under its caller's scope. The `access_scope`
 requirement names the host group whose members use it; that group receives
-`bee.drivers.security:host_access` for the shipped drivers. The host also
+`bee.drivers.security:host_access` for the shipped drivers. Hosts that compose their own access policies can keep the default and include
+`bee.drivers.security:host_access` in their member policy. The host also
 grants `registry.get` on its own activation entry. `test/src/drivers` lists,
 launches and reads as a member of the bound group.
 

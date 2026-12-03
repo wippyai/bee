@@ -10,8 +10,30 @@ entries:
   kind: registry.entry
   meta:
     comment: Host declarations the drivers read; each requirement below writes one field
+- name: inactive
+  kind: registry.entry
+  meta:
+    type: bee.harness_activation
+    comment: Drivers are inactive until a consumer selects its bindings.
+  data:
+    schema_revision: bee.harness-activation@1
+    bindings: []
+- name: environment_defaults
+  kind: env.storage.static
+  meta:
+    comment: No CLI overrides until a consumer selects an environment.
+  values: {}
+  lifecycle:
+    auto_start: true
+- name: entered_values_storage
+  kind: env.storage.memory
+  meta:
+    comment: Empty, process-local storage for entered driver credentials unless the host selects another store.
+  lifecycle:
+    auto_start: true
 - name: activation
   kind: ns.requirement
+  default: bee.drivers:inactive
   meta:
     comment: The host's harness activation declaration (meta.type bee.harness_activation) naming the driver bindings it activates
   targets:
@@ -19,6 +41,7 @@ entries:
     path: .meta.activation
 - name: host_environment
   kind: ns.requirement
+  default: bee.drivers:environment_defaults
   meta:
     value_kind: env.storage
     comment: Environment storage holding the host variables drivers read, such as CLI executable paths and configuration homes
@@ -54,6 +77,7 @@ entries:
     path: .groups +=
 - name: entered_values
   kind: ns.requirement
+  default: bee.drivers:entered_values_storage
   meta:
     value_kind: env.storage
     comment: Environment storage holding credential values a person entered for the drivers' credential sources

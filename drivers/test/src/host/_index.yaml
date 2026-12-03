@@ -8,22 +8,6 @@ entries:
     workers: 4
   lifecycle:
     auto_start: true
-- name: environment
-  kind: env.storage.file
-  meta:
-    comment: Host-selected variables for the drivers; the starting shell's environment stays out
-  file_path: .wippy/host-environment.env
-  auto_create: true
-  file_mode: 384
-  lifecycle:
-    auto_start: true
-- name: entered_values
-  kind: env.storage.file
-  file_path: .wippy/entered-values.env
-  auto_create: true
-  file_mode: 384
-  lifecycle:
-    auto_start: true
 - name: activation
   kind: registry.entry
   meta:
@@ -46,10 +30,6 @@ entries:
   parameters:
   - name: activation
     value: bee.drivers.tests.host:activation
-  - name: host_environment
-    value: bee.drivers.tests.host:environment
-  - name: entered_values
-    value: bee.drivers.tests.host:entered_values
   - name: access_scope
     value: bee.drivers.tests.host:drivers_users
 - name: dependency.test

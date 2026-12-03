@@ -1100,8 +1100,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         local detached, detach_error = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
             attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
         if not detached then error("Managed Session detach: " .. tostring(detach_error)) end
-        if terminal.acknowledge_exit then
-            local acknowledged, acknowledgement_error = terminal:acknowledge_exit()
+        local acknowledge_exit = terminal.acknowledge_exit
+        if acknowledge_exit then
+            local acknowledged, acknowledgement_error = acknowledge_exit(terminal)
             if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
         end
     end

@@ -95,6 +95,7 @@ entries:
 - name: types
   kind: library.lua
   source: file://types.lua
+  modules: [json]
   imports:
     bounds: bee.drivers.values:bounds
     login_evidence: bee.drivers:login_types

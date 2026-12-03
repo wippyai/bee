@@ -55,6 +55,8 @@ entries:
       - session_id
       result_text:
       - result
+      structured_output:
+      - structured_output
       errors:
       - terminal_reason
       usage:
@@ -1422,7 +1424,7 @@ entries:
             maxProperties: 64
             additionalProperties: true
           label: Json schema
-          description: Claude json schema (inherits the CLI default when unset)
+          description: JSON Schema for the structured final output of a Claude turn
           group: advanced
           security_class: free
           section: advanced

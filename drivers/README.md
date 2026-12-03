@@ -201,8 +201,16 @@ turn or a rejected overage facility alone does not imply a failed turn.
 Other codecs omit rate limits because their admitted streams do not report
 provider windows. The same builders and strict decoders serve every codec.
 
-The complete terminal shape is `{outcome, answer?, resume_ref?, usage?,
-rate_limits?, error?}`. Existing outcome and fault shapes are unchanged.
+The complete terminal shape is `{outcome, answer?, structured_output?,
+resume_ref?, usage?, rate_limits?, error?}`. `structured_output` is the
+harness-provided JSON value as decoded by the runtime. The field is absent
+when the harness supplies no value.
+
+For Claude Code, set `options.json_schema` to a JSON Schema on
+`drivers.launch` for a first or resumed turn. The driver passes it to
+`--json-schema` and the reader exposes the result envelope's
+`structured_output` when present. Codex `exec --json` emits its final message
+as text in `answer`, including when `options.output_schema` points to a schema.
 `drivers.Usage` and `drivers.RateLimits` export the typed contracts. Both
 usage and limit observations also survive the canonical record encoder.
 Replay coverage and protocol provenance are in

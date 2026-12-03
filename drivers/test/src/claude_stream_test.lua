@@ -50,6 +50,26 @@ local function replay(name: string, chunk_size: integer, drop_result: boolean?):
 end
 local function define_tests()
     test.describe("Claude captured stream regressions", function()
+        test.it("retains structured output in the decoded terminal and codec state", function()
+            local result = {type = "result", subtype = "success", result = "Done.",
+                structured_output = {verdict = "passed", evidence = {"one", "two"}, retry = false}}
+            local reply = step(nil, 1, result)
+            local terminal = assert(driver_types.decode_terminal(reply.terminal))
+            test.eq(terminal.answer, "Done.")
+            local output = assert(bounds.object(assert(bounds.object(terminal)).structured_output))
+            test.eq(output.verdict, "passed")
+            test.eq(output.evidence[2], "two")
+            test.eq(output.retry, false)
+            local final = step(reply.state, 2, nil, true)
+            local saved = assert(driver_types.decode_terminal(final.state.terminal))
+            test.eq(assert(bounds.object(assert(bounds.object(saved)).structured_output)).verdict, "passed")
+            test.is_nil(assert(bounds.object(replay("plain", 37).terminal)).structured_output)
+        end)
+        test.it("retains a scalar false structured output", function()
+            local reply = step(nil, 1, {type = "result", subtype = "success", structured_output = false})
+            local terminal = assert(driver_types.decode_terminal(reply.terminal))
+            test.eq(assert(bounds.object(terminal)).structured_output, false)
+        end)
         test.it("completes the streamed answer under the same segment id", function()
             for _, size in ipairs({7, 64, 4096}) do
                 local run = replay("plain", size)

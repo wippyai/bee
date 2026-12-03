@@ -265,7 +265,9 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
         local answer: string? = nil
         local result = path_reader.read(envelope, paths, "result_text")
         if outcome == "succeeded" and type(result) == "string" and #result <= M.MAX_ANSWER_BYTES then answer = result end
-        state.terminal = {outcome = outcome, answer = answer, resume_ref = state.session_id, usage = usage, error = fault, rate_limits = state.rate_limits}
+        state.terminal = {outcome = outcome, answer = answer,
+            structured_output = path_reader.read(envelope, paths, "structured_output"),
+            resume_ref = state.session_id, usage = usage, error = fault, rate_limits = state.rate_limits}
         return {observations = out, terminal = state.terminal}
     else
         local encoded, err = json.encode(envelope)

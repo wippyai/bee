@@ -398,7 +398,9 @@ function M.session_transition(db: sql.DB, actor: string, request: unknown): Resu
     local arguments = {session = session_ref, state = target, exited_attempt = exited_attempt}
     if expected_revision then arguments.expected_revision = expected_revision end
     local workspace: string? = nil
-    if home then workspace = mutation_workspace(session_ref, home, "close")
+    if home then
+        workspace = mutation_workspace(session_ref, home, "close")
+        if not workspace and exited_attempt then workspace = mutation_workspace(session_ref, home, "cancel") end
     else workspace = session_ref:match("^[a-z]+:[^:]+:([^:]+):[^:]+$") end
     if not workspace then return failure("DENIED", "session control requires a host workspace grant") end
     return transaction.write(db, function(tx: sql.Transaction): Result

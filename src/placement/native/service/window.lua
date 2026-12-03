@@ -29,6 +29,7 @@ type Window = {
     status: (Window) -> ("running" | "done", string?),
     close: (Window) -> (boolean, string?),
     finish: (Window, exec.TerminalResult?) -> (boolean, string?),
+    acknowledge_exit: ((Window) -> (boolean, string?))?,
 }
 
 local M = {}
@@ -454,6 +455,11 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
             return ok, error_text(close_error)
         end,
         finish = finish,
+        acknowledge_exit = function(_): (boolean, string?)
+            if backend then return true, nil end
+            local acknowledged = service.acknowledge_window_exit(attempt_id)
+            return acknowledged.ok, acknowledged.error and acknowledged.error.message or nil
+        end,
     }
     return facade, nil
 end

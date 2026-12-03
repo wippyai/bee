@@ -211,6 +211,7 @@ type Window = {
     status: (Window) -> ("running" | "done", string?),
     close: (Window) -> (boolean, string?),
     finish: (Window, exec.TerminalResult?) -> (boolean, string?),
+    acknowledge_exit: ((Window) -> (boolean, string?))?,
 }
 type Open = (string, unknown) -> (Window?, string?)
 
@@ -1099,6 +1100,10 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         local detached, detach_error = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
             attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
         if not detached then error("Managed Session detach: " .. tostring(detach_error)) end
+        if terminal.acknowledge_exit then
+            local acknowledged, acknowledgement_error = terminal:acknowledge_exit()
+            if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
+        end
     end
     process.unlisten(closes)
     process.unlisten(checkpoint_results)

@@ -418,6 +418,10 @@ function M.pending(): boolean
     return pending == true
 end
 
+function M.acknowledge_window_exit(attempt_id: string): Reply
+    return transition(attempt_id, {evidence = {kind = "session.exit_reported", detail = "reported managed window exit to Sessions"}})
+end
+
 -- A sweep can outlive the terminal owner or find its exit already recorded.
 -- Acknowledge delivery in the placement ledger after Sessions commits it.
 local function report_window_exit(attempt: types.Attempt, session: string): Reply
@@ -432,7 +436,7 @@ local function report_window_exit(attempt: types.Attempt, session: string): Repl
     if not reply.ok and reply.error.code ~= "STALE" and reply.error.code ~= "NOT_FOUND" then
         return fail(reply.error.code, reply.error.message)
     end
-    return transition(attempt.attempt_id, {evidence = {kind = "session.exit_reported", detail = "reported managed window exit to Sessions"}})
+    return M.acknowledge_window_exit(attempt.attempt_id)
 end
 
 function M.sweep(): Reply

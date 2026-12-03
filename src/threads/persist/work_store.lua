@@ -484,6 +484,7 @@ function M.turn_accept(db: sql.DB, actor: string, request: unknown): Result
     if not input or not has_only(input, {turn = true, claim = true, input_digest = true, checkpoint = true, operation_key = true}) then return missing_request() end
     local turn_ref, claim_token, input_digest = ref(input.turn), text(input.claim, 128), text(input.input_digest, 128)
     local operation_key = key(input.operation_key)
+    local checkpoint = object(input.checkpoint)
     local checkpoint_json, checkpoint_error = encode(input.checkpoint)
     if not turn_ref or not claim_token or not input_digest or not operation_key or not checkpoint_json then
         return failure("INVALID_ARGUMENT", checkpoint_error or "turn acceptance fields are invalid")
@@ -504,6 +505,14 @@ function M.turn_accept(db: sql.DB, actor: string, request: unknown): Result
         if claim_error then return claim_error end
         if not turn or not work or not session then return failure("INTERNAL", "turn acceptance context is incomplete") end
         if turn.phase ~= "reserved" or work.phase ~= "reserved" then return failure("CONFLICT", "only a reserved turn can be accepted") end
+        if checkpoint and checkpoint.hook_event ~= nil then
+            local raw_route, route_error = decode_json(session.route_json)
+            local route = object(raw_route)
+            if route_error or not route then return failure("INTERNAL", "decode interactive route") end
+            if session.state ~= "active" or route.native_attempt_id ~= checkpoint.attempt_id then
+                return failure("STALE", "prompt belongs to an inactive native attachment")
+            end
+        end
         if input_digest ~= turn.input_digest or input_digest ~= work.input_digest then return failure("CONFLICT", "accepted input digest does not match the frozen work") end
         local node, op_ref, reference_error = node_and_operation(nil, scope_workspace)
         if not node or not op_ref then return failure("UNAVAILABLE", reference_error or "cannot allocate operation reference") end

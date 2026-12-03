@@ -28,12 +28,21 @@ type Window = {
     done: (Window) -> exec.TerminalResultChannel,
     status: (Window) -> ("running" | "done", string?),
     close: (Window) -> (boolean, string?),
-    finish: (Window) -> (boolean, string?),
+    finish: (Window, exec.TerminalResult?) -> (boolean, string?),
 }
 
 local M = {}
 local MAX_WIDTH = 1000
 local MAX_HEIGHT = 500
+
+local function record_exit(fields: {[string]: unknown}, result: exec.TerminalResult?)
+    fields.exit_source = "terminal"
+    local exit = result and result.exit
+    if exit then
+        fields.exit_code = exit.code
+        fields.exit_signal = exit.signal
+    end
+end
 
 local function actor_id(): string?
     local actor = security.actor()
@@ -326,7 +335,8 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     local function fields_with_exit(): {[string]: unknown}
         local exited: {[string]: unknown} = {}
         for name, value in pairs(fields) do exited[name] = value end
-        exited.exit_source = "terminal"
+        local result = started:done():receive()
+        record_exit(exited, result)
         return exited
     end
 
@@ -385,14 +395,19 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
             store.transition(db, attempt_id, {evidence = {kind = "gateway.revoked", detail = why .. ": binding " .. binding}})
         end
     end
-    local function finish(self: Window): (boolean, string?)
+    local function finish(self: Window, result: exec.TerminalResult?): (boolean, string?)
         if finished then return true, nil end
         local state, status_error = started:status()
         if state ~= "done" then return false, "terminal is still running" end
         finished = true
-        local detail = "terminal process completed; exit status unavailable"
+        local exit = result and result.exit
+        local detail = exit and ("terminal process completed; exit code " .. tostring(exit.code))
+            or "terminal process completed; exit status unavailable"
+        if exit and exit.signal then detail = detail .. "; exit signal " .. tostring(exit.signal) end
         if status_error then detail = detail .. ": " .. tostring(status_error) end
-        local ended = store.transition(db, attempt_id, {execution = "exited", fields = {exit_source = "terminal"}, evidence = {kind = "child.exited", detail = detail}})
+        local exit_fields: {[string]: unknown} = {}
+        record_exit(exit_fields, result)
+        local ended = store.transition(db, attempt_id, {execution = "exited", fields = exit_fields, evidence = {kind = "child.exited", detail = detail}})
         if not ended.ok then
             finished = false
             return false, ended.message or "record terminal exit"

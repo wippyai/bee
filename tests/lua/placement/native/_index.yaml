@@ -739,6 +739,9 @@ entries:
   - registry
   - hostprocess
   - events
+  - funcs
+  - security
+  - tty
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -746,6 +749,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
+    - bee.placement.native.security:placement_sweeper_policy
     - bee.resources.security:resource_store_policy
     - bee.credentials.security:credential_store_policy
     - bee.resources.security:resource_resolve_policy
@@ -759,6 +763,23 @@ entries:
     protocol: bee.placement.native:protocol
     quote: bee.drivers.binding:quote
     native_fixture: bee.tests.placement.native:native_fixture
+    harness: bee.tests.threads:harness
+- name: window_exit_probe
+  kind: process.lua
+  source: file://window_exit_probe.lua
+  method: main
+  meta: {type: test_support}
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.process:client_policy
+  imports:
+    window: bee.placement.native.service:window
 - name: native_forget_session_test
   kind: function.lua
   source: file://native_forget_session_test.lua

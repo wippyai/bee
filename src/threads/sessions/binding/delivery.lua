@@ -260,7 +260,7 @@ function M.hook_boundary(raw_request: unknown): Reply
                 local input = bounds.object(pulled)
                 if pull_error or not input then return unavailable(pull_error or "denied turn input unavailable", event_key) end
                 local _, accept_error = journal.invoke("turn_accept", {turn = active_turn.turn, claim = current, input_digest = input.input_digest,
-                    checkpoint = {attempt_id = attempt}, operation_key = "hook-deny-accept:" .. event_key})
+                    checkpoint = {attempt_id = attempt, hook_event = event_key}, operation_key = "hook-deny-accept:" .. event_key})
                 if accept_error then return unavailable(accept_error, event_key) end
                 local _, settle_error = journal.invoke("work_settle", {turn = active_turn.turn, claim = current, operation_key = "hook-deny-settle:" .. event_key,
                     result = {state = "rejected", error = {code = "HOOK_DENIED", message = extension_response.reason}}})

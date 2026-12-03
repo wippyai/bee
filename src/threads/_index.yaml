@@ -163,7 +163,7 @@ entries:
   - name: session_transition
     description: Change session lifecycle at a durable revision
     input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","properties":{"session":{"type":"string"},"operation_key":{"type":"string"},"state":{"type":"string"},"expected_revision":{"type":"integer"}},"additionalProperties":true,"description":"Change session lifecycle at a durable revision"}}
+    - {format: application/schema+json, definition: {"type":"object","properties":{"session":{"type":"string"},"operation_key":{"type":"string"},"state":{"type":"string"},"expected_revision":{"type":"integer"},"exited_attempt":{"type":"string","description":"A window attempt whose exit Sessions has proved"}},"additionalProperties":true,"description":"Change session lifecycle at a durable revision"}}
     output_schemas:
     - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
   - name: session_remove

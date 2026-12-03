@@ -68,6 +68,17 @@ local function owner_call(method: string, input: {[string]: unknown}): {[string]
     if reply.ok ~= true then error(method .. ": " .. tostring((assert(bounds.object(reply.error))).message)) end
     return assert(bounds.object(reply.value))
 end
+local function unfinished_window(journal: harness.Client, attempt: string): ({[string]: unknown}, {[string]: unknown}, {[string]: unknown})
+    local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude",
+        definition = "interactive-fixture", placement_methods = {reconcile = "bee.tests.threads.sessions:interactive_exited"}}}))
+    harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt, operation_key = harness.key()}))
+    local work = harness.value(journal:call("work_send", {session = opened.session, input = "unfinished", operation_key = harness.key()}))
+    local turn = harness.value(journal:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
+    harness.value(journal:call("turn_accept", {turn = turn.turn, claim = turn.claim, input_digest = turn.input_digest,
+        checkpoint = {attempt_id = attempt}, operation_key = harness.key()}))
+    return opened, work, turn
+end
+
 local function define_tests()
     test.describe("Sessions owner control boundary", function()
         test.it("restores the admitted placement owner only after journal cancellation authorization", function()
@@ -505,6 +516,37 @@ local function define_tests()
                 local pending = harness.value(journal:call("work_describe", {work = work.work}))
                 if state == "exited" then test.not_nil(pending.uncertainty) else test.is_nil(pending.uncertainty) end
             end
+        end)
+        test.it("delivers the message after an uncertain turn as the resumed agent's launch prompt", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened, interrupted = unfinished_window(journal, "interrupted-window")
+            owner_call("detach", {session = opened.session, attempt_id = "interrupted-window", operation_key = harness.key()})
+            test.eq(owner_call("await", {subject = interrupted.work, timeout_ms = 0}).tag, "uncertain")
+            with_window_probes(function(resumed: process.Listener, _: process.Listener, _: process.Listener)
+                local sent = owner_call("send", {session = opened.session, input = "continue with this", operation_key = harness.key()})
+                harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "resumed-window", operation_key = harness.key()}))
+                local launch = owner_call("launch_prompt", {session = opened.session})
+                test.contains(launch.prompt, "continue with this")
+                test.eq(assert(received(resumed)).session, opened.session)
+                test.eq(launch.prompt, owner_text(reserved_turn(journal, opened.session), "continue with this", "sessions-owner"))
+                test.eq(harness.value(journal:call("work_describe", {work = sent.work})).phase, "reserved")
+                test.eq(harness.value(journal:call("work_describe", {work = interrupted.work})).phase, "settled")
+                test.eq(harness.value(journal:call("session_describe", {session = opened.session})).activity, "working")
+            end)
+        end)
+        test.it("settles an already uncertain turn on cancel once its owning attempt is proved exited", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened, work, turn = unfinished_window(journal, "exited-before-cancel")
+            harness.value(journal:call("work_uncertain", {turn = turn.turn, claim = turn.claim, operation_key = harness.key(),
+                evidence = {summary = "the old runtime did not prove a turn result", artifacts = {}}}))
+            harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "new-window", operation_key = harness.key()}))
+            owner_call("cancel", {work = work.work, operation_key = harness.key()})
+            local current = harness.value(journal:call("session_describe", {session = opened.session}))
+            test.is_nil(current.active_turn)
+            test.eq(current.state, "active")
+            local settled = harness.value(journal:call("work_describe", {work = work.work}))
+            test.eq(settled.phase, "settled")
+            test.not_nil(settled.uncertainty)
         end)
         test.it("reports a suspended window's restore facts only to a host-granted caller", function()
             local journal = harness.session_owner(WORKSPACE)

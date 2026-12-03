@@ -24,6 +24,7 @@ local workdir_preparers = require("workdir_preparers")
 local supervision = require("supervision")
 local demand = require("demand")
 local hostprocess = require("hostprocess")
+local security = require("security")
 local part_preparation = require("part_preparation")
 local M = {}
 local attempt_access = require("attempt_access")
@@ -416,6 +417,24 @@ function M.pending(): boolean
     if not called then error(tostring(pending)) end
     return pending == true
 end
+
+-- A sweep can outlive the terminal owner or find its exit already recorded.
+-- Acknowledge delivery in the placement ledger after Sessions commits it.
+local function report_window_exit(attempt: types.Attempt, session: string): Reply
+    local workspace = session:match("^bs:[^:]+:([^:]+):[^:]+$")
+    if not workspace then return fail("STORAGE", "managed window session identity is invalid") end
+    local actor, actor_error = security.new_actor(attempt.owner_id, {workspace_id = workspace})
+    if not actor then return fail("UNAVAILABLE", tostring(actor_error)) end
+    local raw, call_error = funcs.new():with_actor(actor):call("bee.threads.sessions.binding:detach", {
+        session = session, attempt_id = attempt.attempt_id, operation_key = "placement-window-exit"})
+    local reply = not call_error and decode_reply(raw) or nil
+    if not reply then return fail("UNAVAILABLE", tostring(call_error or "Sessions returned no exit receipt")) end
+    if not reply.ok and reply.error.code ~= "STALE" and reply.error.code ~= "NOT_FOUND" then
+        return fail(reply.error.code, reply.error.message)
+    end
+    return transition(attempt.attempt_id, {evidence = {kind = "session.exit_reported", detail = "reported managed window exit to Sessions"}})
+end
+
 function M.sweep(): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
@@ -429,6 +448,7 @@ function M.sweep(): Reply
     -- that owner, so supervision proves the child's outcome once the owner
     -- is gone and reports the live owners it watches.
     local window_owners: {[string]: string} = {}
+    local window_sessions: {[string]: string} = {}
     for _, row in ipairs(rows) do
         local attempt_id = bounds.id(row.attempt_id)
         if not attempt_id then
@@ -441,13 +461,20 @@ function M.sweep(): Reply
             return fail("STORAGE", attempt_error or "live attempt row is corrupt")
         end
         live[#live + 1] = attempt
-        local started, started_error = db:query("SELECT a.runner_pid FROM bee_placement_attempts a JOIN bee_placement_evidence e ON e.attempt_id = a.attempt_id AND e.kind = 'window.started' WHERE a.attempt_id = ? LIMIT 1", {attempt_id})
+        local started, started_error = db:query([[SELECT a.runner_pid, NOT EXISTS (
+            SELECT 1 FROM bee_placement_evidence report WHERE report.attempt_id = a.attempt_id AND report.kind = 'session.exit_reported'
+        ) AS report_pending FROM bee_placement_attempts a JOIN bee_placement_evidence e
+        ON e.attempt_id = a.attempt_id AND e.kind = 'window.started' WHERE a.attempt_id = ? LIMIT 1]], {attempt_id})
         if started_error or not started then
             db:release()
             return fail("STORAGE", "read window ownership")
         end
         local owner = started[1] and bounds.id(started[1].runner_pid)
         if owner then window_owners[attempt_id] = owner end
+        local session = attempt.session_ref
+        if started[1] and bounds.integer(started[1].report_pending) == 1 and session and session:match("^bs:") then
+            window_sessions[attempt_id] = session
+        end
     end
     db:release()
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
@@ -455,12 +482,17 @@ function M.sweep(): Reply
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = window_owners[attempt.attempt_id]
-        local present: boolean? = true
-        if owner and attempt.execution_state ~= "exited" then
+        local session = window_sessions[attempt.attempt_id]
+        local present: boolean? = owner ~= nil
+        if owner and (attempt.execution_state ~= "exited" or session) then
             local row = recorded_row(attempt.attempt_id)
             if row then present = M.runner_present(row) else present = false end
         end
-        if attempt.execution_state == "exited" then result = M.cleanup_attempt(attempt, true)
+        if attempt.execution_state == "exited" then
+            if owner and present then watched[#watched + 1] = owner end
+            result = session and attempt.exit_source and present == false and report_window_exit(attempt, session) or succeed(attempt)
+            local cleanup = M.cleanup_attempt(attempt, true)
+            if result.ok then result = cleanup end
         elseif present == false then
             result = M.reconcile_attempt(attempt)
             local reconciled = result.ok and bounds.object(result.value) or nil
@@ -468,7 +500,11 @@ function M.sweep(): Reply
                 local db_after = store.open()
                 local settled = db_after and store.attempt(db_after, attempt.attempt_id) or nil
                 if db_after then db_after:release() end
-                if settled then result = M.cleanup_attempt(settled, true) end
+                if settled then
+                    if session then result = report_window_exit(settled, session) end
+                    local cleanup = M.cleanup_attempt(settled, true)
+                    if result.ok then result = cleanup end
+                end
             end
         else
             result = M.supervise_grants(attempt) or transition(attempt.attempt_id, {

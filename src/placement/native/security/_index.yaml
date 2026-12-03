@@ -86,12 +86,17 @@ entries:
     - '*'
     effect: allow
 - name: placement_sweeper_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
     actions:
     - process.registry.register
     - funcs.call
+    - security.actor.create
+    - bee.sessions.window_exit
     resources: '*'
+    expression: action in ["process.registry.register", "funcs.call"] ||
+      (action == "security.actor.create" && resource matches "^bee[.]application:[0-9a-f]{32}:[A-Za-z0-9_.:-]+$") ||
+      (action == "bee.sessions.window_exit" && resource startsWith "bs:")
     effect: allow
 - name: placement_runner_policy
   kind: security.policy

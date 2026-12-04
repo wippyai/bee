@@ -2,8 +2,19 @@
 package hive
 
 import (
+	"context"
 	"errors"
+	"os"
 	"strings"
+
+	app "github.com/wippyai/runtime/cmd/app"
+
+	"github.com/wippyai/bee/native/mcpserve"
+)
+
+const (
+	connectUsage = "usage: bee mcp connect [--name NAME]"
+	serveUsage   = "usage: bee mcp serve --action ACTION; the token is read from " + mcpserve.TokenVariable
 )
 
 func mcpName(args []string) (string, error) {
@@ -11,10 +22,10 @@ func mcpName(args []string) (string, error) {
 	if len(args) == 4 && args[2] == "--name" {
 		name = args[3]
 	} else if len(args) != 2 {
-		return "", errors.New("usage: bee mcp connect [--name NAME]")
+		return "", errors.New(connectUsage)
 	}
 	if args[0] != "mcp" || args[1] != "connect" || len(name) == 0 || len(name) > 80 || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\r\n\t") {
-		return "", errors.New("usage: bee mcp connect [--name NAME]; NAME is one line of at most 80 bytes")
+		return "", errors.New(connectUsage + "; NAME is one line of at most 80 bytes")
 	}
 	for _, char := range name {
 		if char < 32 || char == 127 {
@@ -22,4 +33,36 @@ func mcpName(args []string) (string, error) {
 		}
 	}
 	return name, nil
+}
+
+// serveAction returns the gateway action a bridge serves.
+func serveAction(args []string) (string, error) {
+	if len(args) != 4 || args[0] != "mcp" || args[1] != "serve" || args[2] != "--action" {
+		return "", errors.New("bee mcp serve: " + serveUsage)
+	}
+	action := args[3]
+	if action == "" || len(action) > 128 || strings.ContainsFunc(action, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_:-.", r))
+	}) {
+		return "", errors.New("bee mcp serve: ACTION is the id `bee mcp connect` printed")
+	}
+	return action, nil
+}
+
+// servePlan bridges this process's stdio to the gateway of the node that owns
+// state. It boots no node: it reads the endpoint the node published.
+func servePlan(state string, args []string) (app.Plan, error) {
+	action, err := serveAction(args)
+	if err != nil {
+		return app.Plan{}, err
+	}
+	options := mcpserve.Options{
+		State:   state,
+		Action:  action,
+		Token:   os.Getenv(mcpserve.TokenVariable),
+		Running: func() (bool, error) { return app.Owned(state) },
+	}
+	return app.Plan{Run: func(ctx context.Context) error {
+		return mcpserve.Serve(ctx, os.Stdin, os.Stdout, os.Stderr, options)
+	}}, nil
 }

@@ -231,7 +231,6 @@ entries:
   modules: [json]
   imports:
     bounds: bee.drivers.values:bounds
-    address: bee.gateway.api:address_value
 - name: arguments
   kind: library.lua
   source: file://arguments.lua

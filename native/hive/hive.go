@@ -24,9 +24,11 @@ import (
 	"github.com/wippyai/runtime/api/boot"
 	clusterapi "github.com/wippyai/runtime/api/cluster"
 	"github.com/wippyai/runtime/api/event"
+	"github.com/wippyai/runtime/api/supervisor"
 	app "github.com/wippyai/runtime/cmd/app"
 
 	"github.com/wippyai/bee/native/hookpost"
+	"github.com/wippyai/bee/native/mcpserve"
 )
 
 const (
@@ -89,6 +91,10 @@ type Host struct {
 	cache *remoteCache
 	// relaunch replaces the process once it stopped for a restart.
 	relaunch func() error
+	// publishState is the state directory of the node this host runs; its
+	// gateway endpoint is published there.
+	publishState string
+	gateway      *gatewayPublisher
 }
 
 // Component returns the Bee native host.
@@ -114,6 +120,15 @@ func (h *Host) Start(ctx context.Context) error {
 	if h.watch != nil {
 		h.watch.start()
 	}
+	if h.publishState != "" && h.gateway == nil {
+		if bus := event.GetBus(ctx); bus != nil {
+			publisher, err := startGatewayPublisher(ctx, bus, supervisor.GetServiceInfo(ctx), h.publishState)
+			if err != nil {
+				return err
+			}
+			h.gateway = publisher
+		}
+	}
 	if h.node == "" {
 		return nil
 	}
@@ -137,6 +152,10 @@ func (h *Host) Start(ctx context.Context) error {
 
 // Stop withdraws this node's address, and a client node's key.
 func (h *Host) Stop(context.Context) error {
+	if h.gateway != nil {
+		h.gateway.close()
+		h.gateway = nil
+	}
 	if h.watch != nil {
 		h.watch.close()
 	}
@@ -175,6 +194,9 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		return app.Plan{Run: func(ctx context.Context) error {
 			return hookpost.RunTo(ctx, os.Stdin, os.Stdout, args[1], args[2], args[3], args[4])
 		}}, nil
+	}
+	if launch.Op == app.OpRun && len(launch.Args) > 1 && launch.Args[0] == "mcp" && launch.Args[1] == "serve" {
+		return servePlan(launch.State, launch.Args)
 	}
 	if launch.Op == app.OpRun && isHelp(launch.Args) {
 		return app.Plan{Run: func(context.Context) error { Help(os.Stdout); return nil }}, nil
@@ -226,7 +248,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 			return app.Plan{}, err
 		}
 		plan.Command = "mcp"
-		plan.Args = append(plan.Args, name)
+		plan.Args = append(plan.Args, name, launch.State)
 		return plan, nil
 	}
 	if headless {
@@ -259,6 +281,10 @@ func (h *Host) nodePlan(dir, state string, hive *Hive) app.Plan {
 		if err := ensureStateIgnore(state); err != nil {
 			return nil, nil, fmt.Errorf("bee state: initialize ignore file: %w", err)
 		}
+		if err := mcpserve.Withdraw(state); err != nil {
+			return nil, nil, fmt.Errorf("bee state: clear the gateway endpoint: %w", err)
+		}
+		h.publishState = state
 		h.watchHive(dir, hive)
 		config, node, err := Prepare(dir, state, hive, &h.members)
 		if err != nil {

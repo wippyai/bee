@@ -12,7 +12,7 @@ local function value(raw: unknown): {[string]: unknown}
     end
     return assert(bounds.object(reply.value))
 end
-local function main(node: string, name: string)
+local function main(node: string, name: string, folder: string)
     local state, state_error = node_client.call(node, "workspaces", {})
     if not state then error(state_error) end
     local workspace = bounds.id(state.home)
@@ -25,9 +25,9 @@ local function main(node: string, name: string)
     if not replied or not replied.ok then error(wait_error or replied and replied.error or "MCP pairing outcome is unavailable") end
     local connected = value(replied.value)
     if connected.status ~= "connected" then error("MCP pairing " .. tostring(connected.status)) end
-    local token, endpoint, action = bounds.text(connected.token, 128), bounds.text(connected.endpoint, 256), bounds.id(connected.action_id)
-    if not token or not endpoint or not action then error("The token is already shown; pair again for a new configuration") end
-    local rendered, render_error = configuration.render(name, endpoint, action, token)
+    local token, action = bounds.text(connected.token, 128), bounds.id(connected.action_id)
+    if not token or not action then error("The token is already shown; pair again for a new configuration") end
+    local rendered, render_error = configuration.render(name, folder, action, token)
     if not rendered then error(render_error) end
     assert(io.print(rendered))
 end

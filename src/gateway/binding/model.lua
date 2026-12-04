@@ -4,6 +4,7 @@ local hooks = require("hooks")
 local surface = require("surface")
 local M = {}
 M.ADMIT = "bee.gateway.admit"
+M.ADMIT_UNFENCED = "bee.gateway.admit.unfenced"
 M.MANAGE = "bee.gateway.manage"
 M.MATERIALIZE = "bee.gateway.materialize"
 M.INSTALLATION_WORK = "bee.gateway.installation_work"

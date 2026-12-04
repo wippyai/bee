@@ -48,7 +48,7 @@ local function binding_of(row: Row): (Binding?, string?)
     if not thread_id then return nil, "binding identity is corrupt" end
     if owner_incarnation == nil or owner_incarnation == 0 then return nil, "binding incarnation is corrupt" end
     if carrier_epoch == nil or carrier_epoch == 0 then return nil, "binding carrier epoch is corrupt" end
-    if epoch == nil or epoch == 0 then return nil, "binding listener epoch is corrupt" end
+    if epoch == nil then return nil, "binding listener epoch is corrupt" end
     if credential_generation == nil then return nil, "binding credential generation is corrupt" end
     if not tools_json then return nil, "binding tools are corrupt" end
     if not hooks_json then return nil, "binding hooks are corrupt" end

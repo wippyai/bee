@@ -118,7 +118,7 @@ end
 function M.admit(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
-    local unknown_field = bounds.fields(object, {"subject", "action_id", "attempt_id", "thread_id", "owner_incarnation", "carrier_epoch", "tools", "hooks", "ttl_ms", "idempotency_key", "surface", "policy_ref", "workspace_id", "workspace_name", "origin_view"})
+    local unknown_field = bounds.fields(object, {"subject", "action_id", "attempt_id", "thread_id", "owner_incarnation", "carrier_epoch", "tools", "hooks", "ttl_ms", "idempotency_key", "surface", "policy_ref", "workspace_id", "workspace_name", "origin_view", "listener_fenced"})
     if unknown_field then return fail("INVALID", unknown_field) end
     local subject, action_id, attempt_id, thread_id = bounds.id(object.subject), bounds.id(object.action_id), bounds.id(object.attempt_id), bounds.id(object.thread_id)
     -- The launch policy the attempt ran under, recorded as attribution in the
@@ -195,7 +195,14 @@ function M.admit(value: unknown): Reply
     local caller = actor()
     if not caller then return fail("UNAUTHENTICATED", "no actor") end
     if not security.can(part_model.ADMIT, action_id) then return fail("DENIED", "caller may not admit gateway bindings for action " .. action_id) end
-    local request_digest, digest_error = digest_of({subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation, carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, surface = selected_surface, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view})
+    -- Agent-session bindings die with their listener epoch; a binding with no carrier is bounded by expiry and revocation alone.
+    local fenced = true
+    if object.listener_fenced ~= nil then
+        if object.listener_fenced ~= false then return fail("INVALID", "listener_fenced may only be false") end
+        if not security.can(part_model.ADMIT_UNFENCED, action_id) then return fail("DENIED", "caller may not admit bindings outside the listener epoch for action " .. action_id) end
+        fenced = false
+    end
+    local request_digest, digest_error = digest_of({subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation, carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, surface = selected_surface, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view, unfenced = (not fenced) or nil})
     if not request_digest then return fail("INVALID", digest_error or "request is not measurable") end
     local db, open_failure = open()
     if not db then return open_failure end
@@ -209,6 +216,7 @@ function M.admit(value: unknown): Reply
     if drained == 1 then db:release(); return fail("UNAVAILABLE", "the gateway is draining; no new admissions") end
     local epoch = bounds.count(listener.epoch)
     if not epoch or epoch == 0 then db:release(); return fail("STORAGE", "listener epoch is corrupt") end
+    local binding_epoch = fenced and epoch or 0
     if idempotency_key then
         local replay, replay_error = binding_store.by_idempotency_key(db, caller, idempotency_key)
         if replay_error or not replay then db:release(); return fail("STORAGE", "read bindings") end
@@ -270,7 +278,7 @@ function M.admit(value: unknown): Reply
     local origin_json = origin_view and json.encode(origin_view) or ""
     if origin_view and not origin_json then tx:rollback(); db:release(); return fail("INVALID", "origin_view is not JSON") end
     local _, insert_error = binding_store.insert(tx, binding_id, subject, action_id, attempt_id, thread_id, incarnation, carrier_epoch,
-        json.encode(tools), json.encode(admitted_hooks), epoch, stamp(created + ttl), ttl, idempotency_key, request_digest, stamp(created),
+        json.encode(tools), json.encode(admitted_hooks), binding_epoch, stamp(created + ttl), ttl, idempotency_key, request_digest, stamp(created),
         policy_ref or "", workspace_id or "", workspace_name, origin_json)
     if insert_error then tx:rollback(); db:release(); return fail("STORAGE", "record binding") end
     local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,assert(bounds.object(selected_surface)),policy_ref)

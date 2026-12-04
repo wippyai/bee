@@ -55,7 +55,7 @@ function M.request(value: unknown): Reply
                 placement_attempt_id = identity, plan_digest = configured.digest}})
     if not prepared.ok then return prepared end
     local admitted = gateway.admit({subject = subject, action_id = identity, attempt_id = identity, thread_id = identity,
-        owner_incarnation = 1, carrier_epoch = 1, workspace_id = workspace, workspace_name = identity,
+        owner_incarnation = 1, carrier_epoch = 1, listener_fenced = false, workspace_id = workspace, workspace_name = identity,
         tools = configured.tools, surface = configured.surface, ttl_ms = gateway.MAX_TTL_MS, idempotency_key = identity})
     if not admitted.ok then return admitted end
     local admission = bounds.object(admitted.value)

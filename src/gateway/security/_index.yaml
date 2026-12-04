@@ -558,6 +558,7 @@ entries:
   policy:
     actions:
     - bee.gateway.admit
+    - bee.gateway.admit.unfenced
     - bee.gateway.manage
     - bee.gateway.materialize
     - bee.gateway.external.manage
@@ -574,7 +575,7 @@ entries:
     - system.read
     - env.get
     resources: '*'
-    expression: (action == "bee.gateway.admit" && resource matches "^mcp[.]") || (action
+    expression: (action == "bee.gateway.admit" && resource matches "^mcp[.]") || (action == "bee.gateway.admit.unfenced" && resource matches "^mcp[.]") || (action
       == "bee.gateway.materialize" && resource matches "^mcp[.]") || (action == "bee.gateway.manage"
       && resource == "bindings") || (action == "bee.gateway.external.manage" && resource
       != "") || (action == "registry.find" && resource == "*") || (action == "registry.get"

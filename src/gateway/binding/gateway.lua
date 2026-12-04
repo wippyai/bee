@@ -25,6 +25,7 @@ type RuntimeGrant = part_model.RuntimeGrant
 
 M.accepts_host = part_listener.accepts_host
 M.ADMIT = part_model.ADMIT
+M.ADMIT_UNFENCED = part_model.ADMIT_UNFENCED
 M.MANAGE = part_model.MANAGE
 M.MATERIALIZE = part_model.MATERIALIZE
 M.INSTALLATION_WORK = part_model.INSTALLATION_WORK

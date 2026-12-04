@@ -122,10 +122,10 @@ function M.generation(db: sql.DB): (Generation?, Reply?)
     if epoch == nil then return nil, fail("STORAGE", "listener epoch is corrupt") end
     return {epoch = epoch, restarts = count}, nil
 end
--- Binding validity requires the current epoch and a live, unrevoked binding.
+-- Binding validity requires a live, unrevoked binding issued under the current epoch; epoch 0 marks a binding no listener epoch fences.
 function M.valid(binding: Binding, generation: Generation): (boolean, string)
     if binding.revoked then return false, "binding is revoked" end
-    if binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
+    if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
     local expires = time.parse(FORMAT, binding.expires_at)
     if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return false, "binding has expired" end
     return true, ""

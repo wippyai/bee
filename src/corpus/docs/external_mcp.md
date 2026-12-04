@@ -1,8 +1,8 @@
 # External MCP clients
 
 An external client is a distinct gateway subject with its own thread and
-prepared attempt. Credentials use the gateway's existing hash store, listener
-epoch, generation, expiry and revocation checks. The host's
+prepared attempt. Credentials use the gateway's existing hash store,
+generation, expiry and revocation checks; no listener epoch fences them. The host's
 `bee.gateway.external_profile` metadata defines its offered tools,
 `gateway_surface.access` (`gateway_access` semantics) and `pairing_traits`.
 The token grants access only to the traits the person approves.
@@ -47,8 +47,8 @@ of duplicating the token.
 By default, the client can read Bee's documentation, capabilities and its own
 thread. Additional access requires approval in Needs you.
 
-Connections last at most 24 hours. A listener restart also ends access.
-Run the connect command again for a new connection.
+Connections last at most 24 hours. A Bee restart keeps the token valid, but the
+listener address can change; rerun the connect command to print the current endpoint, and after expiry for a new connection.
 
 To revoke access, open Agents > MCP clients (also in Start), select the client
 and choose X Revoke, then confirm. Revoke closes access immediately; its token

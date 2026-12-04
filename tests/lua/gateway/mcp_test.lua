@@ -675,6 +675,18 @@ local function define_tests()
             local _, revoked = gateway.valid(binding, {epoch = 2, restarts = 0})
             test.eq(revoked, "binding is revoked")
         end)
+        test.it("does not fence a binding that carries no listener epoch, yet honors expiry and revocation", function()
+            local binding: gateway.Binding = {binding_id = "b", subject = "s", action_id = "a", attempt_id = "t", thread_id = "th", owner_incarnation = 1, carrier_epoch = 1, credential_generation = 1,
+                tools = {"thread_read"}, hooks = {}, epoch = 0, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, workspace_name = "a"}
+            test.is_true((gateway.valid(binding, {epoch = 9, restarts = 3})))
+            binding.expires_at = "2000-01-01T00:00:00.000Z"
+            local _, expired = gateway.valid(binding, {epoch = 9, restarts = 0})
+            test.eq(expired, "binding has expired")
+            binding.expires_at = "2999-01-01T00:00:00.000Z"
+            binding.revoked = true
+            local _, revoked = gateway.valid(binding, {epoch = 9, restarts = 0})
+            test.eq(revoked, "binding is revoked")
+        end)
     end)
 end
 return require("test").run_cases(define_tests)

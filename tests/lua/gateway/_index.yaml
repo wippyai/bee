@@ -223,7 +223,7 @@ entries:
   kind: security.policy
   meta: {type: test_support}
   policy:
-    actions: [funcs.call, funcs.security, funcs.context, security.actor.create, security.scope.create, security.policy.get, bee.gateway.admit, bee.gateway.manage, bee.gateway.materialize, bee.gateway.external.manage, registry.find, registry.get, system.read, db.get, bee.approvals.manage, bee.approvals.decide, bee.threads.create, http_client.request, http_client.private_ip, events.subscribe]
+    actions: [funcs.call, funcs.security, funcs.context, security.actor.create, security.scope.create, security.policy.get, bee.gateway.admit, bee.gateway.admit.unfenced, bee.gateway.manage, bee.gateway.materialize, bee.gateway.external.manage, registry.find, registry.get, system.read, db.get, bee.approvals.manage, bee.approvals.decide, bee.threads.create, http_client.request, http_client.private_ip, events.subscribe]
     resources: '*'
     effect: allow
 - name: external_test

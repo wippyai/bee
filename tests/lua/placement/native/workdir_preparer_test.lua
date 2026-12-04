@@ -1,6 +1,7 @@
 -- MIT. Tests for workdir preparers extension point, discovery, setup, and cleanup.
 local test = require("test")
 local registry = require("registry")
+local security = require("security")
 local service = require("service")
 local time = require("time")
 local exec = require("exec")
@@ -660,6 +661,30 @@ local function define_tests()
             process.unlisten(waiting)
             process.unlisten(observed)
             cleanup_dir(root)
+        end)
+        test.it("releases the preparer lock before a long-lived cleanup caller exits", function()
+            local db = assert(store.open())
+            local req = make_request(fresh("cleanup-release"))
+            claim_attempt(db, req)
+            test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+                evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
+            local attempt = assert(store.attempt(db, req.attempt_id))
+            db:release()
+
+            local policies: {security.Policy} = {}
+            for _, name in ipairs({"placement_store_policy", "placement_preparer_lock_policy", "placement_runner_policy"}) do
+                policies[#policies + 1] = assert(security.policy("bee.placement.native.security:" .. name))
+            end
+            local results = assert(process.listen("bee.test.cleanup.result", {message = true}))
+            local caller = tostring(assert(process.with_options({}):with_scope(security.new_scope(policies)):
+                spawn("bee.tests.placement.native:cleanup_caller", "bee:workers", attempt, process.pid(), true)))
+            owners[#owners + 1] = caller
+            local result = assert((results:receive()))
+            process.unlisten(results)
+            test.eq(tostring(result:from()), caller)
+            local reply = result:payload():data()
+            test.is_true(reply.ok, reply.err)
+            test.is_nil((process.registry.lookup(workdir_preparers.LOCK .. req.attempt_id, process.registry.LOCAL)))
         end)
         test.it("a cleanup caller settles the preparers itself while the sweeper cannot run", function()
             local root = temp_dir()

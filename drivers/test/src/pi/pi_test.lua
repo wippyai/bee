@@ -57,7 +57,9 @@ local function define_tests()
             local selected = assert(profile.decode(object(assert(registry.get("bee.drivers.pi.profiles:profiles")).data).driver))
             test.eq(selected.default_profile, "batch")
             test.eq(#selected.profiles, 1)
-            test.eq(selected.profiles[1].resume.strategy, "none")
+            test.eq(selected.implementation_version, "1.8.0")
+            test.eq(selected.profiles[1].resume.strategy, "per-process")
+            test.eq(selected.profiles[1].inbound[1], "next_turn")
             test.eq(selected.profiles[1].permission_exchange.mode, "none")
             test.is_false(selected.profiles[1].exit_codes_trustworthy)
         end)
@@ -68,7 +70,7 @@ local function define_tests()
             test.eq(launch.executable, "pi")
             test.eq(launch.stdin, prompt)
             test.is_true(launch.stdin_eof)
-            test.eq(table.concat(launch.argv, " "), "-p --mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files --offline --provider anthropic --model anthropic/claude-sonnet-4-6:high --thinking high --tools read,bash,edit,write")
+            test.eq(table.concat(launch.argv, " "), "-p --mode json --no-extensions --no-skills --no-prompt-templates --no-context-files --offline --provider anthropic --model anthropic/claude-sonnet-4-6:high --thinking high --tools read,bash,edit,write")
             test.eq(launch.environment.PI_CODING_AGENT_DIR, "/home/.pi/agent")
             test.eq(#launch.files, 0)
         end)
@@ -83,13 +85,12 @@ local function define_tests()
         end)
         test.it("validates provider, model, thinking, tools, profiles and unsupported protocols", function()
             for _, options in ipairs({{provider = "cerebras"}, {model = "--unsafe"}, {thinking = "max"}, {tools = "Bad Tool!"},
-                {resume_ref = "session-id"}, {gateway_tools = {"read"}}, {gateway_hooks = {"Stop"}}, {permission_mode = "bypass"}}) do
+                {resume_ref = "--session"}, {gateway_tools = {"Bad-Tool"}}, {gateway_hooks = {"Stop"}}, {permission_mode = "bypass"}}) do
                 local input: Object = {profile_id = "batch", brief = "x"}
                 for name, value in pairs(options) do input[name] = value end
                 test.is_false(prepare.handle(input).ok)
             end
             test.is_false(prepare.handle({profile_id = "window", brief = "x"}).ok)
-            test.is_false(dispatch.handle({profile_id = "batch", brief = "x", resume_ref = "id"}).ok)
         end)
         test.it("bounds unconfined tool capabilities through the placement", function()
             local launch, err = drivers.launch("pi", {brief = "x", home = "/home", placement = {
@@ -124,9 +125,120 @@ local function define_tests()
             for _, request in ipairs({{provider_ref = "test:endpoint", provider = {meta = {type = "wrong"}, data = {}}},
                 {provider_ref = "test:endpoint", provider = {meta = {type = "bee.pi_provider"}, data = {base_url = "https://models.example.com", command = "bad"}}},
                 {provider_ref = "test:endpoint", provider = {meta = {type = "bee.pi_provider"}, data = {base_url = "file:///secret"}}},
-                {gateway = {endpoint = "gateway:8000", action_id = "action", tools = {"read"}, hooks = {}, token_environment = "BEE_TOKEN"}}}) do
+                {gateway = {endpoint = "gateway:8000", action_id = "action", tools = {"read"}, hooks = {"Stop"}, token_environment = "BEE_TOKEN", hook_token_environment = "BEE_HOOK"}},
+                {provider_ref = "test:endpoint", provider = {meta = {type = "bee.pi_provider"}, data = {api = "openai-completions", base_url = "https://models.example.com", model = "m"}}},
+                {provider_ref = "test:endpoint", provider = {meta = {type = "bee.pi_provider"}, data = {api = "openai-completions", base_url = "https://models.example.com", model = "m", key_environment = "lower"}}},
+                {provider_ref = "test:endpoint", provider = {meta = {type = "bee.pi_provider"}, data = {api = "gemini", base_url = "https://models.example.com"}}}}) do
                 test.is_false(configure.handle(request).ok)
             end
+        end)
+        test.it("resumes a session by id and keeps the batch stdin closed after the brief", function()
+            local first = assert(drivers.launch("pi", {brief = "first", home = "/home", placement = placements.DOCKER}))
+            test.is_true(first.stdin_eof)
+            test.is_true(table.concat(first.argv, " "):find("--no-session", 1, true) == nil)
+            local resumed = assert(drivers.launch("pi", {brief = "-next @turn", home = "/home", placement = placements.DOCKER, resume_ref = "01a24303-22e1-711d-a9ac-b2b895688f4e"}))
+            test.eq(resumed.stdin, "-next @turn")
+            test.is_true(resumed.stdin_eof)
+            local line = table.concat(resumed.argv, " ")
+            test.is_true(line:find("--session 01a24303-22e1-711d-a9ac-b2b895688f4e", 1, true) ~= nil, line)
+            test.is_true(line:find("--no-session", 1, true) == nil, line)
+            test.is_false(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, resume_ref = "--session"}) ~= nil)
+        end)
+        test.it("delivers the Bee gateway as an MCP file and exposes its tools directly", function()
+            local gateway = {endpoint = "127.0.0.1:7001", action_id = "action-1", tools = {"docs", "overlay"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}
+            local launch = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, gateway = gateway, unattended = true}))
+            local line = table.concat(launch.argv, " ")
+            test.is_true(line:find("--no-extensions -e builtin:mcp", 1, true) ~= nil, line)
+            test.is_true(line:find("--tools read,bash,edit,write,mcp__bee__*", 1, true) ~= nil, line)
+            test.eq(#launch.files, 1)
+            test.eq(launch.files[1].path, ".pi/agent/mcp.json")
+            test.not_nil(configuration.decode_file(launch.files[1]))
+            local server = object(object(object(json.decode(launch.files[1].content)).mcpServers).bee)
+            test.eq(server.url, "http://127.0.0.1:7001/mcp/action-1")
+            test.eq(server.exposure, "direct")
+            test.eq(object(server.headers).Authorization, "Bearer ${BEE_GATEWAY_TOKEN}")
+            test.is_nil(launch.environment.BEE_GATEWAY_TOKEN)
+            local mcp_only = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, gateway = gateway, options = {tools = ""}}))
+            local only = table.concat(mcp_only.argv, " ")
+            test.is_true(only:find("--tools mcp__bee__*", 1, true) ~= nil, only)
+            test.is_true(only:find("--no-tools", 1, true) == nil, only)
+            local plain = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER}))
+            test.is_true(table.concat(plain.argv, " "):find("builtin:mcp", 1, true) == nil)
+            test.eq(#plain.files, 0)
+        end)
+        test.it("projects an OpenAI-compatible endpoint as a custom provider whose key stays in the environment", function()
+            local launch = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER,
+                endpoint = {protocol = "openai-completions", base_url = "http://models.example.com:8000/v1", model = "local-model-1"},
+                gateway = {endpoint = "127.0.0.1:7001", action_id = "a", tools = {"docs"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}}))
+            local models
+            for _, file in ipairs(launch.files) do
+                test.not_nil(configuration.decode_file(file))
+                if file.path == ".pi/agent/models.json" then models = file end
+            end
+            local file = assert(models)
+            test.is_true(file.content:find("sk-", 1, true) == nil)
+            local provider = object(object(object(json.decode(file.content)).providers).endpoint)
+            test.eq(provider.baseUrl, "http://models.example.com:8000/v1")
+            test.eq(provider.api, "openai-completions")
+            test.eq(provider.apiKey, "$OPENAI_API_KEY")
+            test.is_true(provider.authHeader)
+            test.eq(object(assert(bounds.array(provider.models, 8))[1]).id, "local-model-1")
+            local line = table.concat(launch.argv, " ")
+            test.is_true(line:find("--provider endpoint --model local-model-1", 1, true) ~= nil, line)
+            local explicit = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, options = {model = "local-model-1"},
+                endpoint = {protocol = "openai-completions", base_url = "https://models.example.com/v1", model = "local-model-1"}}))
+            local count = 0
+            for _, token in ipairs(explicit.argv) do if token == "--model" then count = count + 1 end end
+            test.eq(count, 1)
+            for _, options in ipairs({{provider = "openai"}, {model = "other-model"}}) do
+                local rejected = drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, options = options,
+                    endpoint = {protocol = "openai-completions", base_url = "https://models.example.com/v1", model = "local-model-1"}})
+                test.is_nil(rejected)
+            end
+            local modelless = drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER,
+                endpoint = {protocol = "openai-completions", base_url = "https://models.example.com/v1"}})
+            test.is_nil(modelless)
+        end)
+        test.it("reads the Pi 1.8 captures: system messages, settle markers and a 401", function()
+            for _, name in ipairs({"v18-tool", "v18-error"}) do
+                local reader = assert(drivers.reader("pi"))
+                local content = fixture(name)
+                local calls = 0
+                for offset = 1, #content, 4096 do
+                    local step = assert(reader:feed(content:sub(offset, offset + 4095)))
+                    test.eq(#step.problems, 0)
+                    for _, item in ipairs(step.observations) do
+                        assert(observation.decode(item))
+                        if item.type == "tool.call" then calls = calls + 1 end
+                    end
+                end
+                local terminal = assert(assert(reader:finish()).terminal)
+                test.eq(terminal.outcome, name == "v18-error" and "failed" or "succeeded")
+                test.eq(calls, name == "v18-tool" and 1 or 0)
+                if name == "v18-tool" then
+                    test.eq(terminal.answer, "done")
+                    test.eq(assert(terminal.usage).input_tokens > 0, true)
+                else test.is_true(assert(terminal.error).message:find("401", 1, true) ~= nil) end
+            end
+        end)
+        test.it("treats an agent_end that will retry as unfinished", function()
+            local state = codec.new(false)
+            feed(state, {type = "agent_start"}, 0)
+            local failed = message("error", "", "529 overloaded")
+            feed(state, {type = "message_end", message = failed}, 1)
+            feed(state, {type = "agent_end", messages = {failed}, willRetry = true}, 2)
+            test.eq(assert(codec.finish(assert(codec.decode_state(state)), 3).terminal).outcome, "uncertain")
+            local fresh = codec.new(false)
+            feed(fresh, {type = "agent_start"}, 0)
+            feed(fresh, {type = "message_end", message = failed}, 1)
+            feed(fresh, {type = "agent_end", messages = {failed}, willRetry = true}, 2)
+            local good = message("stop", "recovered", nil)
+            feed(fresh, {type = "agent_start"}, 3)
+            feed(fresh, {type = "message_end", message = good}, 4)
+            feed(fresh, {type = "agent_end", messages = {good}, willRetry = false}, 5)
+            local settled = feed(fresh, {type = "agent_settled", aborted = false}, 6)
+            test.eq(#settled.observations, 0)
+            test.eq(assert(codec.finish(fresh, 7).terminal).answer, "recovered")
         end)
         for _, name in ipairs({"plain", "tool", "error", "stdin"}) do
             test.it("reads the real " .. name .. " capture through the activated library in tiny chunks", function()

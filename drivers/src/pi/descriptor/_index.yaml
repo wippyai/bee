@@ -5,7 +5,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.driver.cli_descriptor
-    comment: Pi print-mode JSON events, provider keys and version probe
+    comment: Pi print-mode JSON events, sessions, MCP gateway, provider keys and version probe
   data:
     schema_revision: bee.driver.cli-descriptor@4
     provider: pi
@@ -32,8 +32,14 @@ entries:
     - protocol: anthropic-messages
       provider:
         type: bee.pi_provider
-        data: {}
+        data: {api: anthropic-messages}
         fields: {base_url: base_url, plain_http: plain_http}
+    - protocol: openai-completions
+      requires: [model]
+      provider:
+        type: bee.pi_provider
+        data: {api: openai-completions, key_environment: OPENAI_API_KEY}
+        fields: {base_url: base_url, model: model, plain_http: plain_http}
     capabilities:
       permission_answers:
         window:
@@ -63,12 +69,12 @@ entries:
           order: 0
           group: model/provider
           security_class: free
-          contexts: [first_turn]
+          contexts: [first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --provider}
           render:
           - kind: argv
-            contexts: [first_turn]
+            contexts: [first_turn, resume]
             tokens:
             - if: provider
               then: [--provider, {field: provider}]
@@ -82,12 +88,12 @@ entries:
           order: 1
           group: model/provider
           security_class: free
-          contexts: [first_turn]
+          contexts: [first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --model}
           render:
           - kind: argv
-            contexts: [first_turn]
+            contexts: [first_turn, resume]
             tokens:
             - if: model
               then: [--model, {field: model}]
@@ -103,12 +109,12 @@ entries:
           order: 2
           group: model/provider
           security_class: free
-          contexts: [first_turn]
+          contexts: [first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --thinking}
           render:
           - kind: argv
-            contexts: [first_turn]
+            contexts: [first_turn, resume]
             tokens:
             - if: thinking
               then: [--thinking, {field: thinking}]
@@ -121,46 +127,55 @@ entries:
             maxLength: 128
           pattern: '^[a-z,]*$'
           label: Tools
-          description: Comma-separated built-in tool names; empty disables all tools. Pi validates names and runs tools without permission checks or a sandbox.
+          description: Comma-separated built-in tool names; empty disables all built-in tools. Bee's gateway tools stay available. Pi validates names and runs tools without permission checks or a sandbox.
           section: advanced
           order: 3
           group: access/trust
           security_class: host-ceiling
           capabilities: [no-approvals, write-anywhere, network]
           ceiling: [no-approvals, write-anywhere, network]
-          contexts: [first_turn]
+          contexts: [first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --tools}
           render:
           - kind: argv
-            contexts: [first_turn]
+            contexts: [first_turn, resume]
             tokens:
-            - if: tools
+            - if: gateway_tools
               then:
               - --tools
-              - field: tools
-              else: [--no-tools]
+              - if: tools
+                then:
+                - format: '{tools},mcp__bee__*'
+                else: [mcp__bee__*]
+              else:
+              - if: tools
+                then:
+                - --tools
+                - field: tools
+                else: [--no-tools]
         resume_ref:
           type: id
-          unsupported: Pi batch runs use no-session and cannot resume
+          forbid_option: true
+          invalid: resume_ref must not be a command-line option
         gateway_tools:
           type: ids
           max: 128
+          pattern: ^[a-z_]+$
           default: []
+          transform: sorted
+          invalid: gateway_tools names a tool that is not a plain identifier
         gateway_hooks:
           type: ids
           default: []
       rules:
       - kind: profile_fields
         profile: batch
-        fields: [resume_ref, gateway_tools, gateway_hooks]
-        message: Pi batch supports neither resume nor gateway adapters
+        fields: [gateway_hooks]
+        message: Pi has no hooks
     flags: {}
     argv_templates:
       window:
-        argv: []
-        readiness: none
-      resume:
         argv: []
         readiness: none
       first_turn:
@@ -168,8 +183,9 @@ entries:
         - -p
         - --mode
         - json
-        - --no-session
         - --no-extensions
+        - if: gateway_tools
+          then: [-e, 'builtin:mcp']
         - --no-skills
         - --no-prompt-templates
         - --no-context-files
@@ -182,6 +198,32 @@ entries:
           context: first_turn
         - render: tools
           context: first_turn
+        stdin: {field: brief}
+        stdin_eof: true
+        readiness: none
+        provider_home_private: true
+      resume:
+        argv:
+        - -p
+        - --mode
+        - json
+        - --no-extensions
+        - if: gateway_tools
+          then: [-e, 'builtin:mcp']
+        - --no-skills
+        - --no-prompt-templates
+        - --no-context-files
+        - --offline
+        - --session
+        - field: resume_ref
+        - render: provider
+          context: resume
+        - render: model
+          context: resume
+        - render: thinking
+          context: resume
+        - render: tools
+          context: resume
         stdin: {field: brief}
         stdin_eof: true
         readiness: none

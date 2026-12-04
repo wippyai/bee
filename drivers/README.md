@@ -237,6 +237,7 @@ local launch = drivers.launch("codex", {
 |---|---|---|
 | codex | `openai-responses` (needs `model`) | a generated `model_providers` entry with `env_key = "OPENAI_API_KEY"` |
 | pi | `anthropic-messages` | a generated `models.json` provider override; key in `ANTHROPIC_API_KEY` |
+| pi | `openai-completions` (needs `model`) | a generated `models.json` custom provider with `apiKey = "$OPENAI_API_KEY"`; key in `OPENAI_API_KEY` |
 
 Each driver declares its mappings in its CLI descriptor (`endpoints`), so a new
 protocol or driver is data. Plain `http` base URLs are accepted because the
@@ -244,14 +245,24 @@ host chose them; prefer `https` outside a private network.
 
 ## Pi
 
-Pi 0.73.1 runs the `batch` profile with `-p --mode json --no-session`.
-The prompt travels on stdin with EOF. Extension, skill, prompt-template and
+Pi 1.8 runs the `batch` profile with `-p --mode json`. The prompt travels on
+stdin with EOF, which Pi requires: `pi -p` waits on a stdin that is not a
+terminal until it closes. Extension, skill, prompt-template and
 context-file discovery are disabled; `--offline` disables startup network
 operations and still permits model requests. Pi has no permission prompts or
 sandbox. The placement admits `no-approvals`, `write-anywhere` and `network`;
 the tools option conservatively requires these rights for every allowlist.
-The tools option is a comma-separated string; an empty string renders `--no-tools`. Batch sessions are ephemeral and do
-not support resume, MCP or hooks.
+The tools option is a comma-separated string; an empty string renders `--no-tools`.
+
+Sessions persist in the private agent directory, so a resumed turn runs
+`--session <id>` with the id from the stream's session header. Pi has no hooks.
+
+With a gateway, `--no-extensions` is followed by `-e builtin:mcp`, which keeps
+Pi's built-in MCP client, and the configure method writes
+`.pi/agent/mcp.json` with one `bee` server at `http://{endpoint}/mcp/{action_id}`,
+`exposure: direct` and `Authorization: Bearer ${token_environment}`. The token
+stays in the environment. `--tools` gains `mcp__bee__*`; Pi hides MCP tools no
+`--tools` entry names.
 
 The provider option supports exactly these API key providers:
 
@@ -266,19 +277,19 @@ The provider option supports exactly these API key providers:
 | mistral | `MISTRAL_API_KEY` |
 | deepseek | `DEEPSEEK_API_KEY` |
 
-These names come from `@mariozechner/pi-ai/dist/env-api-keys.js` in the
-0.73.1 package. Pi supports more providers and OAuth, but the frozen
-`bee.credential-format@2` admits at most eight variables; this driver projects
-only the eight keys above and no login files.
+These names come from Pi's `env-api-keys` map. Pi supports more providers and
+OAuth, but the frozen `bee.credential-format@2` admits at most eight variables;
+this driver projects only the eight keys above and no login files.
 
-Pi's `docs/models.md` and `dist/core/model-registry.js` support custom
-`baseUrl` values in `models.json`. The existing endpoint provider template
-renders an `anthropic-messages` endpoint as
-`.pi/agent/models.json` with `providers.anthropic.baseUrl` and selects
-`--provider anthropic`. The key stays in `ANTHROPIC_API_KEY`; choose a built-in
-Anthropic model through the model option. Other endpoint protocols and custom
-model definitions are not declared. Both frozen descriptor revisions remain
-unchanged. Capture evidence lives in `test/fixtures/drivers/pi/json-1/manifest.json`.
+The endpoint provider template (`bee.pi_provider`, field `api`) renders
+`.pi/agent/models.json`. An `anthropic-messages` endpoint sets
+`providers.anthropic.baseUrl` and selects `--provider anthropic`; the key stays
+in `ANTHROPIC_API_KEY` and the model option picks a built-in Anthropic model. An
+`openai-completions` endpoint adds the custom provider `endpoint` with the
+endpoint's `baseUrl`, `api: openai-completions`, `apiKey: "$OPENAI_API_KEY"`,
+`authHeader: true` and the endpoint's model, and selects `--provider endpoint`
+with that model; the provider and model options must be unset or equal it.
+Capture evidence lives in `test/fixtures/drivers/pi/json-1/manifest.json`.
 
 ## Contract
 

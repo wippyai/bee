@@ -9,7 +9,9 @@
     "plain": "Text answer, stop, agent_end",
     "tool": "Real bash execution: printf fixture-tool; tool_execution_start/end, toolResult, next model turn and agent_end",
     "error": "Fake returns HTTP 401 authentication_error for fixture-invalid; assistant stopReason error and agent_end; process exits 0",
-    "stdin": "Prompt -literal @prompt delivered through stdin with EOF"
+    "stdin": "Prompt -literal @prompt delivered through stdin with EOF",
+    "v18-tool": "Pi 1.8.0 against an OpenAI-compatible model server: real bash execution, system message events, tool_execution_update, agent_end willRetry false and agent_settled",
+    "v18-error": "Pi 1.8.0: HTTP 401 from the model server, stopReason error, agent_end and agent_settled; process exits 0"
   },
   "evidence": {
     "credentials": "@mariozechner/pi-ai/dist/env-api-keys.js getApiKeyEnvVars maps anthropic/openai/google/openrouter/groq/xai/mistral/deepseek to the eight declared variables",
@@ -137,5 +139,12 @@
       ]
     }
   },
-  "fake_endpoint": "../mock_anthropic.py"
+  "fake_endpoint": "../mock_anthropic.py",
+  "captures": {
+    "v18": {
+      "executable_version": "1.8.0",
+      "captured_at": "2026-12-04",
+      "capture": "pi -p --mode json --no-session --no-extensions --no-skills --no-prompt-templates --no-context-files --offline with a models.json openai-completions custom provider and stdin closed; session id, cwd, install paths and provider name normalized"
+    }
+  }
 }

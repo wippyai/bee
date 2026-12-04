@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: MIT
--- Pi 0.73.1 print JSON. agent_end closes an agent loop, including loops Pi
--- retries internally. Settle only at EOF after the last agent_end; a
--- turn_end may precede tool execution and is never a terminal.
+-- Pi 1.8 print JSON. agent_end closes an agent loop; willRetry marks a loop
+-- Pi runs again internally. Settle only at EOF after the last agent_end that
+-- will not retry; a turn_end may precede tool execution and is never a
+-- terminal.
 local json = require("json")
 local events = require("events")
 local types = require("types")
@@ -176,11 +177,11 @@ function M.normalize(state: State, index: integer, envelope: {[string]: unknown}
     elseif kind == "agent_end" then
         local messages = bounds.array(envelope.messages, 65536)
         local last = messages and bounds.object(messages[#messages])
-        state.completed = state.started and last ~= nil and last.role == "assistant" and last.stopReason == state.stop
+        state.completed = state.started and envelope.willRetry ~= true and last ~= nil and last.role == "assistant" and last.stopReason == state.stop
     elseif kind == "auto_retry_start" then
         state.completed = false
         out[#out + 1] = extension(index, kind, envelope)
-    elseif kind ~= "message_start" and kind ~= "turn_start" and kind ~= "turn_end" then
+    elseif kind ~= "message_start" and kind ~= "turn_start" and kind ~= "turn_end" and kind ~= "agent_settled" then
         out[#out + 1] = extension(index, kind, envelope)
     end
     return {observations = out}

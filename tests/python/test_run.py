@@ -1,6 +1,7 @@
 """Contracts for native output accounting and suite partitioning."""
 import unittest
 from unittest import mock
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -9,6 +10,22 @@ from tests.runner import run
 
 
 class RunnerTests(unittest.TestCase):
+    def test_shard_passes_only_its_selected_entries_as_wippy_test_filters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shard = root / 'shard-01'
+            shard.mkdir()
+            entries = {'fixture:selected_test': ('bee', None, 0)}
+            reservation = mock.MagicMock()
+            reservation.getsockname.return_value = ('127.0.0.1', 12345)
+            with mock.patch.object(run, 'REPO', root), mock.patch.object(run, 'workspace', return_value=shard), \
+                    mock.patch.object(run.subprocess, 'Popen') as launch:
+                launch.return_value.stdout = io.BytesIO(b'  1 passed  1ms\n')
+                launch.return_value.wait.return_value = 0
+                run.run_shard(1, list(entries), root, Path('wippy'), 2, 1, entries, reservation, root)
+            argv = launch.call_args.args[0]
+            self.assertEqual(argv[argv.index('lua.cache.mode=readwrite') + 1:], list(entries))
+
     def test_fixture_preparation_finishes_before_any_timed_runner_starts(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

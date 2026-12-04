@@ -52,7 +52,8 @@ type WorkReceipt = {work: string, session: string, operation: string, committed_
 type WorkPhase = "queued" | "reserved" | "accepted"
 type WorkState = {work: string, session: string, sender: Sender, revision: integer, cancelling: boolean,
     blocker: Blocker?, uncertainty: Evidence?, phase: WorkPhase, result: nil}
-    | {work: string, session: string, sender: Sender, revision: integer, cancelling: false, phase: "settled", result: Result}
+    | {work: string, session: string, sender: Sender, revision: integer, cancelling: false, phase: "settled", result: Result,
+        uncertainty: Evidence?}
 type ControlReceipt = {operation: string, subject: string, state: "requested",
     effect: "cancel" | "close"}
 type Cleanup = "complete" | "pending" | "uncertain"
@@ -362,13 +363,20 @@ function M.decode_work_state(value: unknown): (WorkState?, string?)
         return nil, sender_error or "work state is malformed"
     end
     if phase == "settled" then
-        if object.cancelling ~= false or object.blocker ~= nil or object.uncertainty ~= nil or object.result == nil then
+        if object.cancelling ~= false or object.blocker ~= nil or object.result == nil then
             return nil, "settled work state is malformed"
         end
         local result, result_error = M.decode_result(object.result)
         if not result then return nil, result_error end
+        -- Work settled by an agent exit keeps the evidence that its outcome is unproven.
+        local settled_uncertainty: Evidence? = nil
+        if object.uncertainty ~= nil then
+            local decoded, evidence_error = M.decode_evidence(object.uncertainty)
+            if not decoded then return nil, evidence_error end
+            settled_uncertainty = decoded
+        end
         return {work = work, session = session, sender = sender, revision = revision, cancelling = false, phase = "settled",
-            result = result}, nil
+            result = result, uncertainty = settled_uncertainty}, nil
     end
     if object.result ~= nil then return nil, "unsettled work state carries a result" end
     local blocker: Blocker? = nil

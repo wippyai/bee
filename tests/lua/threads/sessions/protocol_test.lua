@@ -122,6 +122,18 @@ local function define_tests()
             test.is_nil(protocol.decode_work_state(settled))
         end)
 
+        test.it("keeps the uncertainty of Work settled by an agent exit", function()
+            local sender = {kind = "session", id = "bs:n:w:lead"}
+            local exited: {[string]: unknown} = {work = "bw:n:w:w1", session = "bs:n:w:s1", sender = sender, revision = 3, cancelling = false,
+                phase = "settled",
+                result = {outcome = "failed", artifacts = {}, error = {code = "AGENT_EXITED", message = "interactive process exited", retry = "never"}},
+                uncertainty = {summary = "interactive process exited without a proven Work result", artifacts = {}}}
+            local state = assert(protocol.decode_work_state(exited))
+            test.eq(state.phase, "settled")
+            test.eq(state.result.outcome, "failed")
+            test.eq(state.uncertainty.summary, "interactive process exited without a proven Work result")
+        end)
+
         test.it("decodes unsuccessful results with their fault", function()
             local result = assert(protocol.decode_result({outcome = "rejected", artifacts = {},
                 error = {code = "OUTPUT_INVALID", message = "invalid", retry = "never", operation = "bo:n:w:o1"}}))

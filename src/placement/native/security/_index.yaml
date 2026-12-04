@@ -43,12 +43,12 @@ entries:
 - name: placement_preparer_lock_policy
   kind: security.policy.expr
   meta:
-    comment: An attempt's preparer cleanup runs under a process name the runtime
-      releases with its holder
+    comment: Cleanup callers acquire and release the attempt's local process name
   policy:
     expression: resource startsWith "bee.placement.preparers/"
     actions:
     - process.registry.register
+    - process.registry.unregister
     resources: '*'
     effect: allow
 - name: placement_exec_policy

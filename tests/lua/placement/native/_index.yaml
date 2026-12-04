@@ -253,6 +253,7 @@ entries:
   - json
   - funcs
   - registry
+  - security
   - env
   - process
   - channel

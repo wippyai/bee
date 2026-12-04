@@ -1,0 +1,15 @@
+version: '1.0'
+namespace: bee.tests.driver.pi
+entries:
+- name: wiring_test
+  kind: function.lua
+  source: file://wiring_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [registry]
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    principals: bee.tests.support.principals:bound
+    policy: bee.harness.carrier:policy
+    definitions: bee.harness.launch:definitions

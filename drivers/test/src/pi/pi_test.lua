@@ -56,12 +56,37 @@ local function define_tests()
             test.is_nil(keys.file)
             local selected = assert(profile.decode(object(assert(registry.get("bee.drivers.pi.profiles:profiles")).data).driver))
             test.eq(selected.default_profile, "batch")
-            test.eq(#selected.profiles, 1)
+            test.eq(#selected.profiles, 2)
             test.eq(selected.implementation_version, "1.8.0")
             test.eq(selected.profiles[1].resume.strategy, "per-process")
             test.eq(selected.profiles[1].inbound[1], "next_turn")
             test.eq(selected.profiles[1].permission_exchange.mode, "none")
             test.is_false(selected.profiles[1].exit_codes_trustworthy)
+            test.eq(selected.profiles[2].id, "window")
+            test.eq(selected.profiles[2].mode, "window")
+            test.eq(selected.profiles[2].protocol, "pty")
+            test.eq(#selected.profiles[2].hooks.events, 0)
+        end)
+        test.it("opens the interactive terminal with the same provider, MCP and tool selection", function()
+            local gateway = {endpoint = "127.0.0.1:7001", action_id = "action-1", tools = {"docs"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}
+            local launch = assert(drivers.launch("pi", {profile_id = "window", brief = "", home = "/home", placement = placements.DOCKER,
+                gateway = gateway, options = {provider = "anthropic", model = "claude-sonnet-4-6"}}))
+            local line = table.concat(launch.argv, " ")
+            test.eq(line, "--no-extensions -e builtin:mcp --no-skills --no-prompt-templates --no-context-files --offline --provider anthropic --model claude-sonnet-4-6 --tools read,bash,edit,write,mcp__bee__*")
+            test.is_nil(launch.stdin)
+            test.eq(launch.readiness, "terminal:attached")
+            test.eq(#launch.files, 1)
+            test.eq(launch.files[1].path, ".pi/agent/mcp.json")
+            test.eq(launch.environment.PI_CODING_AGENT_DIR, "/home/.pi/agent")
+            local prompted = assert(drivers.launch("pi", {profile_id = "window", brief = "-start here", home = "/home", placement = placements.DOCKER}))
+            local tail = prompted.argv[#prompted.argv]
+            test.eq(tail, "-start here")
+            test.eq(prompted.argv[#prompted.argv - 1], "--")
+            for _, options in ipairs({{resume_ref = "id"}, {gateway_hooks = {"Stop"}}}) do
+                local input: Object = {profile_id = "window", brief = "x"}
+                for name, value in pairs(options) do input[name] = value end
+                test.is_false(prepare.handle(input).ok)
+            end
         end)
         test.it("renders unattended batch argv and preserves a literal stdin prompt", function()
             local prompt = "-literal @prompt\nwith 'quotes' and $symbols"
@@ -90,7 +115,7 @@ local function define_tests()
                 for name, value in pairs(options) do input[name] = value end
                 test.is_false(prepare.handle(input).ok)
             end
-            test.is_false(prepare.handle({profile_id = "window", brief = "x"}).ok)
+            test.is_false(prepare.handle({profile_id = "session", brief = "x"}).ok)
         end)
         test.it("bounds unconfined tool capabilities through the placement", function()
             local launch, err = drivers.launch("pi", {brief = "x", home = "/home", placement = {
@@ -198,6 +223,30 @@ local function define_tests()
             local modelless = drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER,
                 endpoint = {protocol = "openai-completions", base_url = "https://models.example.com/v1"}})
             test.is_nil(modelless)
+        end)
+        test.it("renders custom providers from the profile into models.json and counts a configured models file as login evidence", function()
+            local providers = {endpoint = {baseUrl = "http://models.example.com:8000/v1", api = "openai-completions", apiKey = "$OPENAI_API_KEY",
+                authHeader = true, models = {{id = "local-model-1", name = "Local", contextWindow = 200000, maxTokens = 16384}}}}
+            local launch = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER,
+                options = {providers = providers, model = "endpoint/local-model-1"}}))
+            test.eq(#launch.files, 1)
+            test.eq(launch.files[1].path, ".pi/agent/models.json")
+            local provider = object(object(object(json.decode(launch.files[1].content)).providers).endpoint)
+            test.eq(provider.apiKey, "$OPENAI_API_KEY")
+            test.eq(provider.baseUrl, "http://models.example.com:8000/v1")
+            test.is_true(table.concat(launch.argv, " "):find("--model endpoint/local-model-1", 1, true) ~= nil, table.concat(launch.argv, " "))
+            local literal = {endpoint = {baseUrl = "http://models.example.com:8000/v1", api = "openai-completions", apiKey = "sk-literal", models = {{id = "m"}}}}
+            local refused = drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, options = {providers = literal}})
+            test.is_nil(refused)
+            local cli = assert(descriptor.load("bee.drivers.pi.descriptor:cli"))
+            local login = assert(cli.login_evidence)
+            local found = false
+            for _, evidence in ipairs(login.any_of) do
+                if evidence.kind == "file_exists" then
+                    for _, path in ipairs(evidence.paths) do if path == ".pi/agent/models.json" then found = true end end
+                end
+            end
+            test.is_true(found)
         end)
         test.it("reads the Pi 1.8 captures: system messages, settle markers and a 401", function()
             for _, name in ipairs({"v18-tool", "v18-error"}) do

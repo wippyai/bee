@@ -16,6 +16,12 @@ entries:
     login_evidence:
       command: pi
       any_of:
+      - kind: file_exists
+        paths:
+        - .pi/agent/auth.json
+        - .pi/agent/models.json
+        variable: PI_CODING_AGENT_DIR
+        directory: .pi/agent
       - kind: env_present
         names: [ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY]
     platform:
@@ -54,7 +60,7 @@ entries:
     options:
       unattended:
         tools: read,bash,edit,write
-      profiles: [batch]
+      profiles: [window, batch]
       unknown_prefix: 'launch request: '
       fields:
         provider:
@@ -69,12 +75,12 @@ entries:
           order: 0
           group: model/provider
           security_class: free
-          contexts: [first_turn, resume]
+          contexts: [window, first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --provider}
           render:
           - kind: argv
-            contexts: [first_turn, resume]
+            contexts: [window, first_turn, resume]
             tokens:
             - if: provider
               then: [--provider, {field: provider}]
@@ -88,12 +94,12 @@ entries:
           order: 1
           group: model/provider
           security_class: free
-          contexts: [first_turn, resume]
+          contexts: [window, first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --model}
           render:
           - kind: argv
-            contexts: [first_turn, resume]
+            contexts: [window, first_turn, resume]
             tokens:
             - if: model
               then: [--model, {field: model}]
@@ -109,15 +115,79 @@ entries:
           order: 2
           group: model/provider
           security_class: free
-          contexts: [first_turn, resume]
+          contexts: [window, first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --thinking}
           render:
           - kind: argv
-            contexts: [first_turn, resume]
+            contexts: [window, first_turn, resume]
             tokens:
             - if: thinking
               then: [--thinking, {field: thinking}]
+        providers:
+          id: providers
+          path: provider.options.providers
+          value_schema:
+            type: object
+            maxProperties: 16
+            additionalProperties:
+              type: object
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  maxLength: 128
+                baseUrl:
+                  type: string
+                  maxLength: 512
+                api:
+                  type: string
+                  enum: [openai-completions, openai-responses, anthropic-messages]
+                apiKey:
+                  type: string
+                  enum: ['$OPENAI_API_KEY']
+                authHeader:
+                  type: boolean
+                models:
+                  type: array
+                  maxItems: 16
+                  items:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      id:
+                        type: string
+                        maxLength: 128
+                      name:
+                        type: string
+                        maxLength: 128
+                      reasoning:
+                        type: boolean
+                      contextWindow:
+                        type: integer
+                        minimum: 1
+                      maxTokens:
+                        type: integer
+                        minimum: 1
+                    required: [id]
+              required: [baseUrl, api, apiKey, models]
+          label: Custom providers
+          description: Model servers Pi reaches in addition to its built-in providers; select one with the model option as provider/id. The key is read from OPENAI_API_KEY in the environment.
+          section: advanced
+          order: 10
+          group: model/provider
+          security_class: host-ceiling
+          contexts: [window, first_turn, resume]
+          support:
+            config_schema_ref: bee.drivers.pi.descriptor:cli
+          render:
+          - kind: config
+            contexts: [window, first_turn, resume]
+            file: .pi/agent/models.json
+            format: json
+            path: [providers]
+            merge: set
+            value: {field: provider.options.providers}
         tools:
           id: tools
           path: provider.tools
@@ -134,12 +204,12 @@ entries:
           security_class: host-ceiling
           capabilities: [no-approvals, write-anywhere, network]
           ceiling: [no-approvals, write-anywhere, network]
-          contexts: [first_turn, resume]
+          contexts: [window, first_turn, resume]
           support:
             help_probe: {argv: [--help], flag: --tools}
           render:
           - kind: argv
-            contexts: [first_turn, resume]
+            contexts: [window, first_turn, resume]
             tokens:
             - if: gateway_tools
               then:
@@ -173,11 +243,35 @@ entries:
         profile: batch
         fields: [gateway_hooks]
         message: Pi has no hooks
+      - kind: profile_fields
+        profile: window
+        fields: [gateway_hooks, resume_ref]
+        message: Pi windows have neither hooks nor resume
     flags: {}
     argv_templates:
       window:
-        argv: []
-        readiness: none
+        argv:
+        - --no-extensions
+        - if: gateway_tools
+          then: [-e, 'builtin:mcp']
+        - --no-skills
+        - --no-prompt-templates
+        - --no-context-files
+        - --offline
+        - render: provider
+          context: window
+        - render: model
+          context: window
+        - render: thinking
+          context: window
+        - render: tools
+          context: window
+        - if: brief
+          then:
+          - --
+          - field: brief
+        readiness: terminal:attached
+        provider_home_private: true
       first_turn:
         argv:
         - -p

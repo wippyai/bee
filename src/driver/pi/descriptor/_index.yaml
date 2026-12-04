@@ -1,0 +1,21 @@
+version: '1.0'
+namespace: bee.driver.pi.descriptor
+entries:
+- name: command
+  kind: registry.entry
+  meta:
+    type: bee.app_command
+    comment: CLI command to launch Pi in the agent window
+  data:
+    name: pi
+    definition_id: bee.harness.app:app
+    arguments:
+    - bee.driver.pi.profiles:default_window
+    fullscreen: true
+- name: hooks
+  kind: registry.entry
+  meta:
+    type: bee.driver_hooks
+    driver_id: pi
+  data:
+    unsupported: Pi has no hook protocol; its print mode streams events without synchronous decision points.

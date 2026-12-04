@@ -43,3 +43,27 @@ entries:
           methods: [signal_group]
         permission_exchange:
           mode: none
+      - id: window
+        mode: window
+        protocol: pty
+        protocol_revision: native-window-1
+        hooks:
+          transports: []
+          events: []
+        answer_path:
+          strategy: none
+        resume:
+          strategy: none
+          portable: false
+        isolation_env:
+          variables: [HOME, PI_CODING_AGENT_DIR]
+          private_home: true
+        mcp:
+          client_transports:
+          - streamable_http
+          initialize_timeout_ms: 30000
+        exit_codes_trustworthy: false
+        input_ready:
+          strategy: none
+        permission_exchange:
+          mode: none

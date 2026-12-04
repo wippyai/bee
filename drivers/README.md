@@ -254,6 +254,10 @@ sandbox. The placement admits `no-approvals`, `write-anywhere` and `network`;
 the tools option conservatively requires these rights for every allowlist.
 The tools option is a comma-separated string; an empty string renders `--no-tools`.
 
+The `window` profile runs Pi's terminal UI with the same flags, provider and
+MCP selection, without `-p` and without stdin. A launch brief follows `--`; Pi
+reads a leading `@` in it as a file to include. A window has no hooks and no resume.
+
 Sessions persist in the private agent directory, so a resumed turn runs
 `--session <id>` with the id from the stream's session header. Pi has no hooks.
 
@@ -289,6 +293,11 @@ in `ANTHROPIC_API_KEY` and the model option picks a built-in Anthropic model. An
 endpoint's `baseUrl`, `api: openai-completions`, `apiKey: "$OPENAI_API_KEY"`,
 `authHeader: true` and the endpoint's model, and selects `--provider endpoint`
 with that model; the provider and model options must be unset or equal it.
+A profile reaches its own model server through the `providers` option, which
+renders the same `models.json` provider shape (`baseUrl`, `api`, `apiKey` fixed
+to `$OPENAI_API_KEY`, `authHeader`, `models`); the model option then names
+`provider/id`. A configured `models.json` or `auth.json` in the Pi home counts
+as login evidence.
 Capture evidence lives in `test/fixtures/drivers/pi/json-1/manifest.json`.
 
 ## Contract

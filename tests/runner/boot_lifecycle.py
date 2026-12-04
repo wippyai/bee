@@ -55,7 +55,7 @@ def run(toolchain, failing):
                    "BEE_ENV": str(root / "bee.env"), "GOMAXPROCS": "2"}
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true", "-o", "bee:terminal:hide_logs=false",
-                             "test", "bee.tests.process:boot_lifecycle_test"],
+                             "bee.tests.process:boot_lifecycle_test"],
                             cwd=workspace, env=environment, text=True, capture_output=True, timeout=30)
     output = result.stdout + result.stderr
     log = root / "output.log"

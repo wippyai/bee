@@ -33,7 +33,7 @@ def check_restarted_attachment(toolchain, root, workspace, application, environm
                                  "--set", "security.strict_mode=true",
                                  "-o", "bee:terminal:hide_logs=false",
                                  "-o", "bee:gateway_listener:addr=127.0.0.1:0",
-                                 "test", "bee.tests.node:attach_restart_test"],
+                                 "bee.tests.node:attach_restart_test"],
                                 cwd=workspace, env=environment, capture_output=True, text=True, timeout=60)
     finally:
         index_path.write_text(unbound)
@@ -70,7 +70,7 @@ def check_app_namespaces(toolchain, root, workspace, application, environment):
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true",
                              "-o", "bee:gateway_listener:addr=127.0.0.1:0",
-                             "test", "bee.tests.node:app_namespace_restart_test"],
+                             "bee.tests.node:app_namespace_restart_test"],
                             cwd=workspace, env=environment, capture_output=True, text=True, timeout=60)
     output = result.stdout + result.stderr
     (root / "app-namespace-restart.log").write_text(output)
@@ -208,7 +208,7 @@ def run(toolchain, fault):
                              "--set", "security.strict_mode=true",
                              "-o", "bee:terminal:hide_logs=false",
                              "-o", "bee:gateway_listener:addr=127.0.0.1:0",
-                             "test", "bee.tests.node:boot_residency_test", "bee.tests.node:idle_services_test",
+                             "bee.tests.node:boot_residency_test", "bee.tests.node:idle_services_test",
                              "bee.tests.gateway:effects_scope_test"],
                             cwd=workspace, env=environment, capture_output=True, text=True, timeout=60)
     log = result.stdout + result.stderr

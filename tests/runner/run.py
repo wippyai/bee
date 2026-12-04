@@ -296,7 +296,7 @@ def run_shard(number, identities, run_root, toolchain, cores, count, discovered,
     command = [str(toolchain), "test", "--memory-limit", "1G", "--host", "bee:terminal",
                "--set", "lua.cache.dir=" + str(lua_cache.resolve()),
                "--set", "lua.cache.mode=" + lua_cache_mode,
-               "test", *sorted(identities)]
+               *sorted(identities)]
     command = [sys.executable, str(TESTS / "lua/support/hygiene/process_guard.py"), "run", *command]
     log = root / "output.log"
     timeline = Timeline({name: discovered[name] for name in identities})

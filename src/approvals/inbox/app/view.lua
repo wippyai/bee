@@ -104,7 +104,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local index = window.offset + slot
         local grant = state.grants[index]
         if not grant then break end
-        local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", gov_lease = "App updates", runtime_lease = "App access", follow = "Shared app updates", docker = "Container access"}
+        local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", governance_lease = "App updates", runtime_lease = "App access", follow = "Shared app updates", docker = "Container access"}
         local request = state.rows[grant.approval_id or ""]
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
         local duration = grant.until_ms and ("until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")

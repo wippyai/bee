@@ -271,6 +271,18 @@ local function define_tests()
             test.is_true(longer)
         end)
 
+        test.it("names a governance lease grant App updates in Your access", function()
+            local state, slice = new_state({"ws-1"}), leases.new()
+            state.grants_view = true
+            state.grants = {{grant_id = "lease-1", domain = "governance_lease", owner_node = "node-1", workspace_id = "ws-1",
+                requester_id = "node-1", granted_by = "person", subject = {principal_id = "node-1"},
+                scope = {type = "exact", parameters = {target = "app"}}, terms = {kind = "until_revoked", time_basis = "absolute"},
+                provenance = {kind = "legacy"}, metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
+                created_at = "2026-09-09T09:00:00.000Z"}}
+            local drawn = view.draw(120, 36, appearance.defaults(), state, {}, 0, "", slice)
+            test.contains(table.concat(drawn.rows), "App updates for")
+        end)
+
         test.it("keeps Grants discoverable and selectable through shared More at both sizes", function()
             for _, size in ipairs({{80, 24}, {120, 36}}) do
                 local state, slice = new_state({"ws-1"}), leases.new()

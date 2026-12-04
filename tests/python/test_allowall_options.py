@@ -34,5 +34,5 @@ class AllAllowedOptions(unittest.TestCase):
     def test_every_shipped_driver_with_a_full_permission_option_has_a_case(self):
         shipped = {p.parent.parent.name for p in (ROOT / "src/driver").glob("*/descriptor/_index.yaml")}
         ceiling = {driver for driver in shipped if (ROOT / f"drivers/src/{driver}/descriptor/_index.yaml").exists()
-                   and "host-ceiling" in (ROOT / f"drivers/src/{driver}/descriptor/_index.yaml").read_text()}
+                   and "person_values" in (ROOT / f"drivers/src/{driver}/descriptor/_index.yaml").read_text()}
         self.assertEqual({case[0] for case in CASES}, ceiling)

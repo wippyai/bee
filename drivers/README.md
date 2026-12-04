@@ -77,8 +77,8 @@ the CLI, so its configuration size is independent of the number of tools.
 Gateway tool protocol fields and saved `mcp_tools` selections use the same
 128-tool bound. Hooks remain limited to 32. Generated configuration remains
 limited to 8,192 bytes per file and 24,576 bytes across at most eight files;
-delivery arguments remain limited to 32 and 16,384 bytes in total. Pi has no
-gateway adapter.
+delivery arguments remain limited to 32 and 16,384 bytes in total. Pi reaches the
+gateway through `mcp.json`.
 
 **Access.** The library runs under its caller's scope. The `access_scope`
 requirement names the host group whose members use it; that group receives

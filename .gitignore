@@ -4,6 +4,7 @@ dist/
 .claude/
 
 wippy.build.local.json
+wippy.lock.runtime.lock
 tests/fixtures/harness/bin/gateway-client
 .bee/
 

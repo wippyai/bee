@@ -92,6 +92,8 @@ entries:
     path: .storage
   - entry: bee.drivers.opencode.env:api_key
     path: .storage
+  - entry: bee.drivers.pi.env:api_key
+    path: .storage
 - name: types
   kind: library.lua
   source: file://types.lua

@@ -200,6 +200,12 @@ entries:
           kind: env_variable
           ref: bee.drivers.grok.env:api_key
         optional: true
+      pi_api_key:
+        provider: pi
+        source:
+          kind: env_variable
+          ref: bee.drivers.pi.env:api_key
+        optional: true
       muse_api_key:
         provider: muse
         source:

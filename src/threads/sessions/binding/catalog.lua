@@ -2,6 +2,7 @@
 -- profiles, measuring each route with the host-selected driver locator.
 local bounds = require("bounds")
 local funcs = require("funcs")
+local json = require("json")
 local harness_catalog = require("harness_catalog")
 local definition = require("definition")
 local resolution = require("resolution")
@@ -14,6 +15,8 @@ local hook_capabilities = require("hook_capabilities")
 local M = {}
 
 M.PAGE_SIZE = 64
+-- A page leaves headroom under the 65536-byte value bound for its envelope.
+M.PAGE_BYTES = 60000
 M.MAX_DEFINITIONS = 64
 M.MAX_PROFILE_PAGES = 16
 M.PROFILE_CALL = "bee.harness.binding:call"
@@ -404,9 +407,21 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
         return left.ref < right.ref
     end)
     local rows: {locate.Candidate} = {}
-    local first = offset + 1
-    local last = math.min(#candidates, offset + M.PAGE_SIZE)
-    for index = first, last do rows[#rows + 1] = candidates[index] end
+    local last = offset
+    -- The page measures its own encoding, so rows grow by what the consumer
+    -- receives, and the cursor continues where the bound stopped it.
+    while last < math.min(#candidates, offset + M.PAGE_SIZE) do
+        rows[#rows + 1] = candidates[last + 1]
+        local trial, trial_error = locate.page(rows, false, diagnostics, "catalog:" .. tostring(last + 1))
+        if not trial then return nil, fault("INTERNAL", trial_error or "Catalog page could not be built.", "never") end
+        local encoded = json.encode(trial)
+        if not encoded then return nil, fault("INTERNAL", "Catalog page could not be encoded.", "never") end
+        if #rows > 1 and #encoded > M.PAGE_BYTES then
+            rows[#rows] = nil
+            break
+        end
+        last = last + 1
+    end
     local complete = last >= #candidates and not profiles_incomplete
     local next_cursor: string? = nil
     if last < #candidates then next_cursor = "catalog:" .. tostring(last) end

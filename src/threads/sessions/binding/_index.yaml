@@ -2136,6 +2136,7 @@ entries:
   source: file://catalog.lua
   modules:
   - funcs
+  - json
   imports:
     bounds: bee.drivers.values:bounds
     harness_catalog: bee.harness.catalog:catalog

@@ -235,6 +235,10 @@ local function define_tests()
             test.eq(provider.apiKey, "$OPENAI_API_KEY")
             test.eq(provider.baseUrl, "http://models.example.com:8000/v1")
             test.is_true(table.concat(launch.argv, " "):find("--model endpoint/local-model-1", 1, true) ~= nil, table.concat(launch.argv, " "))
+            local delivered = {endpoint = {baseUrl = "http://models.example.com:8000/v1", api = "openai-completions", apiKey = "$ANTHROPIC_API_KEY",
+                authHeader = true, models = {{id = "local-model-1"}}}}
+            local accepted = assert(drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, options = {providers = delivered, model = "endpoint/local-model-1"}}))
+            test.eq(object(object(object(json.decode(accepted.files[1].content)).providers).endpoint).apiKey, "$ANTHROPIC_API_KEY")
             local literal = {endpoint = {baseUrl = "http://models.example.com:8000/v1", api = "openai-completions", apiKey = "sk-literal", models = {{id = "m"}}}}
             local refused = drivers.launch("pi", {brief = "x", home = "/home", placement = placements.DOCKER, options = {providers = literal}})
             test.is_nil(refused)

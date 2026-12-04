@@ -145,7 +145,7 @@ entries:
                   enum: [openai-completions, openai-responses, anthropic-messages]
                 apiKey:
                   type: string
-                  enum: ['$OPENAI_API_KEY']
+                  enum: ['$OPENAI_API_KEY', '$ANTHROPIC_API_KEY']
                 authHeader:
                   type: boolean
                 models:
@@ -172,7 +172,7 @@ entries:
                     required: [id]
               required: [baseUrl, api, apiKey, models]
           label: Custom providers
-          description: Model servers Pi reaches in addition to its built-in providers; select one with the model option as provider/id. The key is read from OPENAI_API_KEY in the environment.
+          description: Model servers Pi reaches in addition to its built-in providers; select one with the model option as provider/id. The key is read from OPENAI_API_KEY, or from ANTHROPIC_API_KEY where Bee delivers the Pi key.
           section: advanced
           order: 10
           group: model/provider

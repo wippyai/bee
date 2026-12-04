@@ -17,9 +17,18 @@ type Page = {items: {Candidate}, next: string?, complete: boolean, unavailable_c
     diagnostics: {Object}}
 
 local function listed(include_unavailable: boolean?): Page
-    local page, failure = catalog.list({kind = "definition", include_unavailable = include_unavailable}, "catalog-test-workspace")
-    if not page then error(failure and failure.message or "Sessions catalog returned no page") end
-    return page
+    local merged: Page? = nil
+    local cursor: string? = nil
+    repeat
+        local page, failure = catalog.list({kind = "definition", include_unavailable = include_unavailable, cursor = cursor}, "catalog-test-workspace")
+        if not page then error(failure and failure.message or "Sessions catalog returned no page") end
+        if merged then
+            for _, candidate in ipairs(page.items) do merged.items[#merged.items + 1] = candidate end
+            merged.complete = page.complete
+        else merged = page end
+        cursor = page.next
+    until cursor == nil
+    return assert(merged)
 end
 
 local function define_tests()
@@ -71,16 +80,20 @@ local function define_tests()
                 profile_id = "catalog-saved-selection", expected_revision = 0, idempotency_key = "catalog-saved-selection",
                 profile = {schema_revision = "bee.agent-profile@3", name = "Selected container profile", definition_ref = "bee.driver.claude.profiles:default_window", driver_binding_ref = "bee.drivers.claude.binding:binding", provider = {}, bee = {mcp = {}}}}))
             test.is_true((assert(bounds.object(saved))).ok == true,assert(json.encode(saved)))
-            local page, page_fault = catalog.list({include_unavailable = true}, "saved-profile-workspace")
-            if not page then error(page_fault and page_fault.message or "catalog list failed") end
             local found = false
-            for _, candidate in ipairs(page.items) do
-                if candidate.kind == "profile" and candidate.title == "Selected container profile" then
-                    test.eq(candidate.ref, "catalog-saved-selection")
-                    test.eq(candidate.title, "Selected container profile")
-                    found = true
+            local cursor: string? = nil
+            repeat
+                local page, page_fault = catalog.list({include_unavailable = true, cursor = cursor}, "saved-profile-workspace")
+                if not page then error(page_fault and page_fault.message or "catalog list failed") end
+                for _, candidate in ipairs(page.items) do
+                    if candidate.kind == "profile" and candidate.title == "Selected container profile" then
+                        test.eq(candidate.ref, "catalog-saved-selection")
+                        test.eq(candidate.title, "Selected container profile")
+                        found = true
+                    end
                 end
-            end
+                cursor = page.next
+            until cursor == nil
             test.is_true(found)
         end)
         test.it("registers every operation of the host-selected Threads journal", function()
@@ -227,6 +240,40 @@ local function define_tests()
             restore:update(original)
             assert(restore:apply())
             if not ok then error(tostring(failure)) end
+        end)
+        test.it("pages by encoded size so a catalog of many drivers stays under the value bound", function()
+            local bound = 65536
+            local source = assert(registry.get("bee.driver.claude.profiles:default_window"))
+            local added: {string} = {}
+            local declared = assert(registry.snapshot()):changes()
+            for index = 1, 36 do
+                local data = assert(bounds.object(assert(registry.get("bee.driver.claude.profiles:default_window")).data))
+                data.launch_id = "paging-" .. tostring(index)
+                data.title = "Paging agent " .. string.format("%02d", index)
+                local id = "bee.tests.threads.sessions.paging.profiles:agent_" .. tostring(index)
+                declared:create({id = id, kind = "registry.entry", meta = {type = "bee.launch_definition"}, data = data})
+                added[#added + 1] = id
+            end
+            assert(declared:apply())
+            local ok, failure = pcall(function()
+                local seen: {[string]: boolean} = {}
+                local cursor: string? = nil
+                local pages = 0
+                repeat
+                    local page, page_error = catalog.list({kind = "definition", include_unavailable = true, cursor = cursor}, "catalog-test-workspace")
+                    if not page then error(page_error and page_error.message or "catalog page unavailable") end
+                    test.is_true(#assert(json.encode(page)) <= bound, "a catalog page exceeds the value bound")
+                    for _, candidate in ipairs(page.items) do seen[candidate.ref] = true end
+                    pages = pages + 1
+                    cursor = page.next
+                until cursor == nil or pages > 64
+                for _, id in ipairs(added) do test.is_true(seen[id] == true, id .. " is on no page") end
+            end)
+            local restore = assert(registry.snapshot()):changes()
+            for _, id in ipairs(added) do restore:delete(id) end
+            assert(restore:apply())
+            if not ok then error(tostring(failure)) end
+            test.not_nil(source)
         end)
         test.it("hides unavailable definitions by default and explains them when requested", function()
             local ready = listed(nil)

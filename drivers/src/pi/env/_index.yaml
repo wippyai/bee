@@ -11,3 +11,7 @@ entries:
   variable: PI_CODING_AGENT_DIR
   default: ''
   readonly: true
+- name: api_key
+  kind: env.variable
+  variable: pi_api_key
+  default: ''

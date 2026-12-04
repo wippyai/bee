@@ -23,7 +23,8 @@ entries:
     thread_policy:
       kind: new
     session_resource: session
-    credentials: []
+    credentials:
+    - pi_api_key
     presentation:
       start_menu: true
       fullscreen: true
@@ -52,7 +53,8 @@ entries:
     thread_policy:
       kind: caller
     session_resource: session
-    credentials: []
+    credentials:
+    - pi_api_key
     presentation:
       start_menu: false
       fullscreen: false

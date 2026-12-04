@@ -163,6 +163,20 @@ local function define_tests()
             test.eq(launch.argv[#launch.argv], "say pong")
             test.eq(launch.environment.CLAUDE_CONFIG_DIR, CLAUDE_HOME .. "/.claude")
         end)
+        test.it("passes Claude's schema on first and resumed turns", function()
+            local spec = {type = "object", properties = {ok = {type = "boolean"}}}
+            for _, resume in ipairs({false, true}) do
+                local launch = assert(drivers.launch("claude", {brief = "report", home = CLAUDE_HOME, placement = placements.DOCKER,
+                    resume_ref = resume and "session-id" or nil, options = {json_schema = spec}}))
+                local argv = joined(launch.argv)
+                test.is_true(argv:find('--json-schema {"properties":{"ok":{"type":"boolean"}},"type":"object"}', 1, true) ~= nil, argv)
+                test.is_true(argv:find("--output-format stream-json", 1, true) ~= nil, argv)
+            end
+            local invalid, err = drivers.launch("claude", {brief = "report", home = CLAUDE_HOME,
+                placement = placements.DOCKER, options = {json_schema = "{}"}})
+            test.is_nil(invalid)
+            test.is_true(errors.is(err, errors.INVALID))
+        end)
         test.it("keeps the host API key out of the Claude child environment", function()
             local launch = assert(drivers.launch("claude", {brief = "say pong", home = CLAUDE_HOME, placement = placements.DOCKER}))
             test.is_nil(launch.environment.ANTHROPIC_API_KEY)
@@ -336,6 +350,25 @@ local function define_tests()
             test.eq(problems, 0)
             test.eq(assert(terminal).outcome, "succeeded")
             test.eq(assert(terminal).answer, "pong")
+        end)
+        test.it("returns a Claude result's native data from the public reader", function()
+            local reader = assert(drivers.reader("claude"))
+            local step = assert(reader:feed('{"type":"result","subtype":"success","result":"Done.","structured_output":{"ok":true}}\n'))
+            local terminal = assert(step.terminal)
+            test.eq(terminal.answer, "Done.")
+            test.eq(terminal.structured_output.ok, true)
+            test.eq(#step.problems, 0)
+        end)
+        test.it("keeps Codex exec JSON output in the answer when the protocol reports text", function()
+            local reader = assert(drivers.reader("codex"))
+            local step = assert(reader:feed([[
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"{\"ok\":true}"}}
+{"type":"turn.completed"}
+]]))
+            local terminal = assert(step.terminal)
+            test.eq(terminal.answer, '{"ok":true}')
+            test.is_nil(terminal.structured_output)
         end)
         test.it("reads a recorded Codex stream with provider notices", function()
             local terminal, observations = read("codex", "/codex/exec-json-1/tool.jsonl", 64)

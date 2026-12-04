@@ -107,6 +107,7 @@ type Fault = {code: string, message: string, retryable: boolean}
 type Terminal = {
     outcome: Outcome,
     answer: string?,
+    structured_output: unknown?,
     resume_ref: string?,
     usage: Usage?,
     rate_limits: RateLimits?,
@@ -115,6 +116,7 @@ type Terminal = {
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
 local events = require("events")
+local json = require("json")
 local values = require("values")
 local login_evidence = require("login_evidence")
 local M = {}
@@ -123,7 +125,7 @@ M.AUTHENTICATION_STATUS = "unproven"
 function M.decode_terminal(value: unknown): (Terminal?, string?)
     local object = bounds.object(value)
     if not object then return nil, "terminal must be an object" end
-    local unknown = bounds.fields(object, {"outcome", "answer", "resume_ref", "usage", "error", "rate_limits"})
+    local unknown = bounds.fields(object, {"outcome", "answer", "structured_output", "resume_ref", "usage", "error", "rate_limits"})
     if unknown then return nil, "terminal: " .. unknown end
     local outcome = bounds.member(object.outcome, {"succeeded", "failed", "cancelled", "uncertain"})
     if outcome ~= "succeeded" and outcome ~= "failed" and outcome ~= "cancelled" and outcome ~= "uncertain" then return nil, "terminal.outcome is not a carrier outcome" end
@@ -132,6 +134,10 @@ function M.decode_terminal(value: unknown): (Terminal?, string?)
     if object.answer ~= nil then
         answer = bounds.text(object.answer, 32768)
         if not answer then return nil, "terminal.answer exceeds its byte bound" end
+    end
+    if object.structured_output ~= nil then
+        local _, encode_error = json.encode(object.structured_output)
+        if encode_error then return nil, "terminal.structured_output must be a JSON value" end
     end
     local resume_ref: string? = nil
     if object.resume_ref ~= nil then
@@ -164,6 +170,7 @@ function M.decode_terminal(value: unknown): (Terminal?, string?)
         fault = {code = code, message = message, retryable = raw_fault.retryable}
     end
     if outcome == "failed" and not fault then return nil, "failed terminal must include an error" end
-    return {outcome = terminal_outcome, answer = answer, resume_ref = resume_ref, usage = usage, error = fault, rate_limits = rate_limits}, nil
+    return {outcome = terminal_outcome, answer = answer, structured_output = object.structured_output,
+        resume_ref = resume_ref, usage = usage, error = fault, rate_limits = rate_limits}, nil
 end
 return M

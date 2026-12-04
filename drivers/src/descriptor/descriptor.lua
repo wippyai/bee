@@ -241,8 +241,9 @@ function M.decode(value: unknown): (Descriptor?, string?)
 
     local paths, paths_error = object(item.json_paths == nil and {} or item.json_paths, "CLI descriptor.json_paths")
     if not paths then return nil, paths_error end
-    if bounds.fields(paths, {"resume_id", "result_text", "errors", "usage"}) then return nil, "CLI descriptor.json_paths has unknown fields" end
-    for _, name in ipairs({"resume_id", "result_text", "errors", "usage"}) do
+    local path_names = {"resume_id", "result_text", "structured_output", "errors", "usage"}
+    if bounds.fields(paths, path_names) then return nil, "CLI descriptor.json_paths has unknown fields" end
+    for _, name in ipairs(path_names) do
         if paths[name] ~= nil then
             local path, path_error = sequence(paths[name], "CLI descriptor.json_paths." .. name, 12)
             if not path then

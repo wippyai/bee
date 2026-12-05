@@ -12,7 +12,6 @@ local hook_limits = require("hook_limits")
 
 local M = {}
 
-M.REVISION = "bee.agy-config@1"
 M.MCP_REVISION = "bee.agy-mcp@3"
 M.HOOKS_REVISION = "bee.agy-hooks@3"
 M.USER_DIRECTORY = ".gemini/config"

@@ -264,7 +264,7 @@ func TestEndpointFileRoundTripsLoopbackOnly(t *testing.T) {
 	require.NoError(t, Withdraw(state))
 	_, err = Lookup(state)
 	require.ErrorIs(t, err, ErrNoEndpoint)
-	for _, bad := range []string{"", "example.com:80", "10.0.0.1:80", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:80/path"} {
+	for _, bad := range []string{"", "gateway.invalid:80", "203.0.113.5:80", "127.0.0.1", "127.0.0.1:0", "127.0.0.1:99999", "127.0.0.1:80/path"} {
 		require.Error(t, Publish(state, bad), bad)
 	}
 }

@@ -3,7 +3,7 @@ local test = require("test")
 local configuration = require("configuration")
 local json = require("json")
 local bounds = require("bounds")
-local STATE = "/home/person/work folder/.bee"
+local STATE = "/srv/work folder/.bee"
 local function define_tests()
     test.describe("External MCP configuration", function()
         test.it("renders stdio configuration for Claude Code and Codex with one token disclosure", function()

@@ -36,19 +36,24 @@ bee mcp connect --name <name>
 2. Keep that terminal open. In Bee's Needs you, approve the named client and
    its requested access. Until approval, no token is issued and no traits are active.
 
-3. The requesting terminal prints the token and ready configurations:
+3. The requesting terminal prints the token once and ready configurations that
+   start `bee --state <folder>/.bee mcp serve --action <id>` as a stdio MCP server:
 
-- Claude Code: `claude mcp add --transport http ...` or `.mcp.json`.
-- Codex: `config.toml` with `bearer_token_env_var`.
+- Claude Code: a `claude mcp add bee -e BEE_MCP_TOKEN=... -- bee ...` line, or `.mcp.json`.
+- Codex: `config.toml` with `command`, `args` and `env_vars = ["BEE_MCP_TOKEN"]`.
 
 Use the printed `BEE_MCP_TOKEN` export. The configurations reference it instead
 of duplicating the token.
 
+`bee mcp serve` finds the folder's running node on every request, so the
+configuration names no port. When Bee is not running, or the token is refused,
+the client receives a JSON-RPC error that says so.
+
 By default, the client can read Bee's documentation, capabilities and its own
 thread. Additional access requires approval in Needs you.
 
-Connections last at most 24 hours. A Bee restart keeps the token valid, but the
-listener address can change; rerun the connect command to print the current endpoint, and after expiry for a new connection.
+Connections last at most 24 hours and survive Bee restarts. Run the connect
+command again after expiry for a new connection.
 
 To revoke access, open Agents > MCP clients (also in Start), select the client
 and choose X Revoke, then confirm. Revoke closes access immediately; its token

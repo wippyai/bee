@@ -34,7 +34,7 @@ local function define_tests()
                 local definition = assert(bounds.object(entry.data))
                 local policy = assert(registry.get(tostring(definition.policy_ref)))
                 local policy_data = policy.data
-                local private = case.provider == "grok" or case.provider == "muse"
+                local private = case.provider == "grok" or case.provider == "muse" or case.provider == "agy"
                 if private then
                     local credentials = principals.strings(definition.credentials)
                     test.eq(credentials[1], case.provider .. "_login")

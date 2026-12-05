@@ -1,6 +1,7 @@
 -- MIT. Typed Antigravity CLI (agy) configuration delivery under an empty callee scope.
--- Agy accepts no host provider configuration. Gateway tools are rendered as
--- safe-relative configuration files. Command hooks use the host-selected Bee
+-- Agy accepts no host provider configuration. Gateway tools and command hooks
+-- are rendered as safe-relative user-level configuration files of the private
+-- HOME the profile declares. Command hooks use the host-selected Bee
 -- executable and return admitted permission gate decisions.
 local configure_protocol_types = require("configure_protocol_types")
 local hash = require("hash")
@@ -12,9 +13,9 @@ local hook_limits = require("hook_limits")
 local M = {}
 
 M.REVISION = "bee.agy-config@1"
-M.MCP_REVISION = "bee.agy-mcp@2"
-M.CUSTOMIZATION_DIRECTORY = ".agents"
-M.MCP_PATH = M.CUSTOMIZATION_DIRECTORY .. "/mcp_config.json"
+M.MCP_REVISION = "bee.agy-mcp@3"
+M.HOOKS_REVISION = "bee.agy-hooks@3"
+M.USER_DIRECTORY = ".gemini/config"
 
 function M.render_mcp(gateway: configure_protocol_types.GatewayInput): string
     local url = "http://" .. gateway.endpoint .. "/mcp/" .. gateway.action_id
@@ -40,7 +41,7 @@ function M.mcp_file(gateway: configure_protocol_types.GatewayInput): (configure_
     return {
         revision = M.MCP_REVISION,
         secret_fields = {{path = {"mcpServers", "bee", "headers", "Authorization"}, environment = gateway.token_environment, prefix = "Bearer "}},
-        path = M.MCP_PATH,
+        path = M.USER_DIRECTORY .. "/mcp_config.json",
         content = content,
         digest = digest,
         provider_ref = configure_protocol.GATEWAY_PROVIDER_REF,
@@ -76,7 +77,7 @@ function M.hooks_file(gateway: configure_protocol_types.GatewayInput): (configur
     content = content .. "\n"
     local digest, digest_error = hash.sha256(content)
     if not digest then return nil, "hook configuration digest failed" end
-    return {revision = "bee.agy-hooks@2", path = M.CUSTOMIZATION_DIRECTORY .. "/hooks.json", content = content,
+    return {revision = M.HOOKS_REVISION, path = M.USER_DIRECTORY .. "/hooks.json", content = content,
         digest = digest, provider_ref = configure_protocol.GATEWAY_PROVIDER_REF}, nil
 end
 return M

@@ -121,7 +121,7 @@ local function define_tests()
                 profile_id = "window-saved-profile", expected_revision = 0, idempotency_key = harness.key(),
                 profile = {schema_revision = "bee.agent-profile@3", name = "Saved Agy window",
                     definition_ref = "bee.driver.agy.profiles:default_window", driver_binding_ref = "bee.drivers.agy.binding:binding",
-                    provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}}})
+                    provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "private"}}})
             if save_error then error(tostring(save_error)) end
             local saved = assert(bounds.object(raw_saved))
             test.eq(saved.ok, true, tostring(saved.error and assert(bounds.object(saved.error)).message))
@@ -249,7 +249,7 @@ local function define_tests()
                         profile_id = "window-changed-profile", expected_revision = revision, idempotency_key = harness.key(),
                         profile = {schema_revision = "bee.agent-profile@3", name = name,
                             definition_ref = "bee.driver.agy.profiles:default_window", driver_binding_ref = "bee.drivers.agy.binding:binding",
-                            provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}}})
+                            provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "private"}}})
                     if err then error(tostring(err)) end
                     local saved = assert(bounds.object(raw))
                     test.eq(saved.ok, true, tostring(saved.error and assert(bounds.object(saved.error)).message))
@@ -287,7 +287,7 @@ local function define_tests()
                     profile_id = "window-removed-profile", expected_revision = 0, idempotency_key = harness.key(),
                     profile = {schema_revision = "bee.agent-profile@3", name = "Agy window removed",
                         definition_ref = "bee.driver.agy.profiles:default_window", driver_binding_ref = "bee.drivers.agy.binding:binding",
-                        provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}}})
+                        provider = {}, bee = {permission_answers = "provider"}, placement = {kind = "native", home = "private"}}})
                 if err then error(tostring(err)) end
                 test.eq(assert(bounds.object(raw)).ok, true)
                 local plan = assert((resolution.resolve("bee.driver.agy.profiles:default_window", "window", WORKSPACE, "window-removed-profile", 1)))

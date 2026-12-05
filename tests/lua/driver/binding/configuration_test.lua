@@ -54,7 +54,7 @@ local function define_tests()
             if not output then error(tostring(output_error)) end
             local template = output.files[1]
             local before = template.content
-            test.eq(template.revision, "bee.agy-mcp@2")
+            test.eq(template.revision, "bee.agy-mcp@3")
             test.is_nil((before:find("BEE_GATEWAY_TOKEN", 1, true)))
             local secret = 'fixture-"quoted"-token'
             local content, content_error = placement_configuration.render(template, {BEE_GATEWAY_TOKEN = secret},
@@ -164,9 +164,8 @@ local function define_tests()
             local output, err = configuration.decode_reply(reply, nil, selected)
             if not output then error(tostring(err)) end
             test.eq(#output.files, 1)
-            test.eq(output.arguments[1], "--add-dir")
-            test.eq(output.arguments[2], "/private/agy-session")
-            test.eq(output.files[1].path, ".agents/hooks.json")
+            test.eq(#output.arguments, 0)
+            test.eq(output.files[1].path, ".gemini/config/hooks.json")
             local raw, decode_error = json.decode(output.files[1].content)
             if decode_error then error(tostring(decode_error)) end
             local doc = raw
@@ -221,8 +220,7 @@ local function define_tests()
             local agy_reply = agy.handle({fixture = false, instructions = text, home_directory = "/private/agy-session"})
             local agy_delivery, agy_error = configuration.decode_reply(agy_reply, nil, nil, text)
             if not agy_delivery then error(tostring(agy_error)) end
-            test.eq(agy_delivery.arguments[1], "--add-dir")
-            test.eq(agy_delivery.arguments[2], "/private/agy-session")
+            test.eq(#agy_delivery.arguments, 0)
             test.eq(agy_delivery.files[1].path, ".agents/AGENTS.md")
             test.eq(agy_delivery.files[1].content, text)
             test.is_nil(configuration.decode_reply(agy_reply, nil))
@@ -416,8 +414,7 @@ local function define_tests()
             -- Static + Dynamic append for Agy
             local agy_delivery, agy_err = configuration.call("bee.drivers.agy.binding:binding", "bee.drivers.agy.binding:configure", request)
             if not agy_delivery then error(tostring(agy_err)) end
-            test.eq(agy_delivery.arguments[1], "--add-dir")
-            test.eq(agy_delivery.arguments[2], "/private/agy-session")
+            test.eq(#agy_delivery.arguments, 0)
             test.eq(agy_delivery.files[1].path, ".agents/AGENTS.md")
             test.eq(agy_delivery.files[1].content, expected_combined)
 

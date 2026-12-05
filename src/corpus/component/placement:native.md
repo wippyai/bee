@@ -143,8 +143,9 @@ the credential broker supplies secrets; precedence is not used to hide conflicts
 Nested configuration paths create each missing parent in order. Every existing
 ancestor must belong to the current materialization's created-parent set;
 retained byte-identical file replay remains unchanged. This permits Agy's
-`.agents/mcp_config.json` in a retained customization root without adopting
-or changing the user's global configuration directories.
+`.gemini/config/mcp_config.json` in a private HOME, where it is Agy's user-level
+MCP file, without adopting or changing the person's global configuration
+directories.
 
 ## Input closure
 

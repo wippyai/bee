@@ -30,6 +30,7 @@ entries:
       kind: new
     session_resource: session
     credentials:
+    - agy_login
     - agy_api_key
     presentation:
       start_menu: true

@@ -71,7 +71,6 @@ entries:
     executable_env:
       agy: bee.drivers.agy.env:executable
     environment: {}
-    allow_host_home: true
     gateway_tools:
     - session_catalog
     - profile

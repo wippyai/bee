@@ -115,7 +115,7 @@ entries:
         isolation_env:
           variables:
           - HOME
-          private_home: false
+          private_home: true
         exit_codes_trustworthy: false
         input_ready:
           strategy: none

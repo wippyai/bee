@@ -19,18 +19,9 @@ local function handle(request: configure_protocol.Request): {[string]: unknown}
             files[#files + 1] = mcp_file
         end
     end
-    local arguments = {}
-    if #files > 0 or request.instructions then
-        if not request.home_directory then
-            return {ok = false, error = "agy additive configuration needs the owner-derived home_directory"}
-        end
-        -- Agy has no alternate config-home variable. Its supported --add-dir
-        -- makes this retained, session-owned directory an additional
-        -- customization root while HOME continues to name the user's ordinary
-        -- global configuration and credentials.
-        arguments = {"--add-dir", request.home_directory}
-    end
-    return {ok = true, delivery = {arguments = arguments, files = files}}
+    -- Agy has no alternate config-home variable. The private HOME holds the
+    -- user-level files it always loads, so no extra customization root is added.
+    return {ok = true, delivery = {arguments = {}, files = files}}
 end
 
 return {handle = universal.configure("agy", {agy = handle})}

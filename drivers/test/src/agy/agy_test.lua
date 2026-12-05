@@ -177,11 +177,10 @@ local function define_tests()
             })
             if configure_error then error(tostring(configure_error)) end
             test.is_true(configured.ok)
-            test.eq(configured.delivery.arguments[1], "--add-dir")
-            test.eq(configured.delivery.arguments[2], "/private/agy-batch-session")
+            test.eq(#configured.delivery.arguments, 0)
             test.eq(#configured.delivery.files, 1)
             local mcp_file = configured.delivery.files[1]
-            test.eq(mcp_file.path, ".agents/mcp_config.json")
+            test.eq(mcp_file.path, ".gemini/config/mcp_config.json")
             test.eq(mcp_file.provider_ref, "bee.drivers:gateway_endpoint")
             test.is_true(mcp_file.content:find("/mcp/agy%-batch%-proof") ~= nil)
             test.eq(mcp_file.secret_fields[1].environment, "BEE_GATEWAY_TOKEN")
@@ -873,12 +872,11 @@ local function define_tests()
             test.eq(#reply_mcp.delivery.files, 1)
 
             local file = reply_mcp.delivery.files[1]
-            -- verified declared MCP file path
-            test.eq(file.path, ".agents/mcp_config.json")
-            test.eq(file.revision, "bee.agy-mcp@2")
+            -- Agy loads the user-level MCP file of its own HOME.
+            test.eq(file.path, ".gemini/config/mcp_config.json")
+            test.eq(file.revision, "bee.agy-mcp@3")
             test.eq(file.provider_ref, "bee.drivers:gateway_endpoint")
-            test.eq(reply_mcp.delivery.arguments[1], "--add-dir")
-            test.eq(reply_mcp.delivery.arguments[2], "/private/agy-session")
+            test.eq(#reply_mcp.delivery.arguments, 0)
 
             local content = tostring(file.content)
             local expected_hash, hash_err = hash.sha256(content)
@@ -901,6 +899,14 @@ local function define_tests()
             if val_err then error("decode_reply failed: " .. tostring(val_err)) end
             test.not_nil(validated)
             test.eq(#validated.files, 1)
+        end)
+
+        test.it("runs every profile in a private HOME", function()
+            local entry = assert(registry.get("bee.drivers.agy.profiles:profiles"))
+            local declaration = assert(bounds.object(entry.data))
+            for _, profile in ipairs(assert(bounds.object(declaration.driver)).profiles) do
+                test.is_true(profile.isolation_env.private_home)
+            end
         end)
     end)
 end

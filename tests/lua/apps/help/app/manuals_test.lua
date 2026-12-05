@@ -47,7 +47,7 @@ local function define_tests()
         end)
         test.it("finds a known phrase in text and a document title", function()
             local documents = assert(manuals.load())
-            local found = manuals.search(documents, "bearer_token_env_var")
+            local found = manuals.search(documents, "BEE_MCP_TOKEN")
             test.is_true(#found > 0)
             local external = false
             for _, document in ipairs(found) do if document.id == "docs/external_mcp" then external = true end end

@@ -33,7 +33,7 @@ local function define_tests()
             local guide = assert(manuals.connect())
             local shown = view.draw(120, 40, appearance.defaults(), {}, 0, "", nil, guide, 0)
             local content = tty.text.plain(table.concat(shown.rows, " ")):gsub("%s+", " ")
-            for _, phrase in ipairs({"HOW TO CONNECT", "bee mcp connect --name <name>", "Needs you", "claude mcp add --transport http", ".mcp.json", "config.toml", "bearer_token_env_var", "24 hours", "Revoke"}) do
+            for _, phrase in ipairs({"HOW TO CONNECT", "bee mcp connect --name <name>", "Needs you", "mcp serve", "claude mcp add bee", ".mcp.json", "config.toml", "env_vars", "survive Bee restarts", "24 hours", "Revoke"}) do
                 test.contains(content, phrase)
             end
         end)

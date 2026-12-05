@@ -295,7 +295,7 @@ endpoint's `baseUrl`, `api: openai-completions`, `apiKey: "$OPENAI_API_KEY"`,
 with that model; the provider and model options must be unset or equal it.
 A profile reaches its own model server through the `providers` option, which
 renders the same `models.json` provider shape (`baseUrl`, `api`, `apiKey` fixed
-to `$OPENAI_API_KEY` or `$ANTHROPIC_API_KEY`, the variable Bee delivers the Pi key in, `authHeader`, `models`); the model option then names
+to `$OPENAI_API_KEY` or `$ANTHROPIC_API_KEY`, each delivered by its own Bee credential, `authHeader`, `models`); the model option then names
 `provider/id`. A configured `models.json` or `auth.json` in the Pi home counts
 as login evidence.
 Capture evidence lives in `test/fixtures/drivers/pi/json-1/manifest.json`.

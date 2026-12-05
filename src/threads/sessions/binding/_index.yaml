@@ -2136,7 +2136,6 @@ entries:
   source: file://catalog.lua
   modules:
   - funcs
-  - json
   imports:
     bounds: bee.drivers.values:bounds
     harness_catalog: bee.harness.catalog:catalog
@@ -2148,6 +2147,7 @@ entries:
     configuration_setup: bee.harness.launch:configuration_setup
     readiness: bee.harness.launch:readiness
     hook_capabilities: bee.threads.hooks:capabilities
+    protocol: bee.threads.sessions.types:protocol
 - name: cancellation
   kind: library.lua
   source: file://cancellation.lua

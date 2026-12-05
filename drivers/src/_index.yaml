@@ -92,7 +92,9 @@ entries:
     path: .storage
   - entry: bee.drivers.opencode.env:api_key
     path: .storage
-  - entry: bee.drivers.pi.env:api_key
+  - entry: bee.drivers.pi.env:anthropic_api_key
+    path: .storage
+  - entry: bee.drivers.pi.env:openai_api_key
     path: .storage
 - name: types
   kind: library.lua

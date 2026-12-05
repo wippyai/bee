@@ -7,19 +7,6 @@ local policy = require("policy")
 local definitions = require("definitions")
 local function define_tests()
     test.describe("Pi host wiring", function()
-        test.it("delivers the Pi key through the host credential source and format", function()
-            local sources = assert(bounds.object(assert(registry.get("bee.credentials.env:credential_sources")).data))
-            test.eq(assert(bounds.object(sources.formats)).pi, "bee.drivers.pi.credentials:credential_format")
-            local found = false
-            for _, source in ipairs(principals.items(sources.sources)) do
-                local item = assert(bounds.object(source))
-                if item.provider == "pi" and item.ref == "bee.drivers.pi.env:api_key" then found = true end
-            end
-            test.is_true(found)
-            local setup = assert(bounds.object(assert(registry.get("bee.harness.launch:harness_setup")).data))
-            local credential = assert(bounds.object(assert(bounds.object(setup.credentials)).pi_api_key))
-            test.eq(credential.provider, "pi")
-        end)
         test.it("activates the Pi binding", function()
             local data = assert(bounds.object(assert(registry.get("bee.harness.launch:harness_activation")).data))
             local found = false
@@ -38,7 +25,7 @@ local function define_tests()
                 test.eq(definition.default_mode, want.mode)
                 test.eq(definition.profile_id, want.profile)
                 test.eq(definition.presentation.start_menu, want.menu)
-                test.eq(definition.credentials[1], "pi_api_key")
+                test.eq(table.concat(definition.credentials, ","), "pi_anthropic_key,pi_openai_key")
                 local entry = assert(registry.get(want.policy))
                 local decoded, policy_error = policy.decode(want.policy, entry, function(_: string): (string?, string?) return "/usr/bin/pi", nil end)
                 if not decoded then error(tostring(policy_error)) end

@@ -2,7 +2,7 @@
 -- profiles, measuring each route with the host-selected driver locator.
 local bounds = require("bounds")
 local funcs = require("funcs")
-local json = require("json")
+local protocol = require("protocol")
 local harness_catalog = require("harness_catalog")
 local definition = require("definition")
 local resolution = require("resolution")
@@ -15,8 +15,6 @@ local hook_capabilities = require("hook_capabilities")
 local M = {}
 
 M.PAGE_SIZE = 64
--- A page leaves headroom under the 65536-byte value bound for its envelope.
-M.PAGE_BYTES = 60000
 M.MAX_DEFINITIONS = 64
 M.MAX_PROFILE_PAGES = 16
 M.PROFILE_CALL = "bee.harness.binding:call"
@@ -406,30 +404,32 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
         if left.kind ~= right.kind then return left.kind < right.kind end
         return left.ref < right.ref
     end)
+    local function built(rows: {locate.Candidate}, last: integer): (locate.Page?, Fault?)
+        local next_cursor: string? = nil
+        if last < #candidates then next_cursor = "catalog:" .. tostring(last) end
+        local page, page_error = locate.page(rows, last >= #candidates and not profiles_incomplete, diagnostics, next_cursor)
+        if not page then return nil, fault("INTERNAL", page_error or "Catalog page could not be built.", "never") end
+        local result: locate.Page = page
+        result.unavailable_count = unavailable
+        return result, nil
+    end
+    -- A page is the longest run of rows whose finished reply stays inside the
+    -- value bound; the cursor continues where the bound stopped it.
     local rows: {locate.Candidate} = {}
     local last = offset
-    -- The page measures its own encoding, so rows grow by what the consumer
-    -- receives, and the cursor continues where the bound stopped it.
+    local page: locate.Page? = nil
     while last < math.min(#candidates, offset + M.PAGE_SIZE) do
         rows[#rows + 1] = candidates[last + 1]
-        local trial, trial_error = locate.page(rows, false, diagnostics, "catalog:" .. tostring(last + 1))
-        if not trial then return nil, fault("INTERNAL", trial_error or "Catalog page could not be built.", "never") end
-        local encoded = json.encode(trial)
-        if not encoded then return nil, fault("INTERNAL", "Catalog page could not be encoded.", "never") end
-        if #rows > 1 and #encoded > M.PAGE_BYTES then
+        local trial, trial_fault = built(rows, last + 1)
+        if not trial then return nil, trial_fault end
+        if #rows > 1 and not protocol.json(trial) then
             rows[#rows] = nil
             break
         end
-        last = last + 1
+        page, last = trial, last + 1
     end
-    local complete = last >= #candidates and not profiles_incomplete
-    local next_cursor: string? = nil
-    if last < #candidates then next_cursor = "catalog:" .. tostring(last) end
-    local page, page_error = locate.page(rows, complete, diagnostics, next_cursor)
-    if not page then return nil, fault("INTERNAL", page_error or "Catalog page could not be built.", "never") end
-    local result: locate.Page = page
-    result.unavailable_count = unavailable
-    return result, nil
+    if not page then return built(rows, last) end
+    return page, nil
 end
 
 return M

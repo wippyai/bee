@@ -11,7 +11,29 @@ entries:
   variable: PI_CODING_AGENT_DIR
   default: ''
   readonly: true
-- name: api_key
+- name: anthropic_api_key
   kind: env.variable
-  variable: pi_api_key
+  variable: pi_anthropic_api_key
   default: ''
+  meta:
+    type: bee.credential_source
+    credential_name: pi_anthropic_key
+    credential:
+      provider: pi
+      format_ref: bee.drivers.pi.credentials:credential_format
+      workspace_id: '*'
+      audience: '*'
+      projection_kinds: [environment]
+- name: openai_api_key
+  kind: env.variable
+  variable: pi_openai_api_key
+  default: ''
+  meta:
+    type: bee.credential_source
+    credential_name: pi_openai_key
+    credential:
+      provider: pi-openai
+      format_ref: bee.drivers.pi.credentials:openai_format
+      workspace_id: '*'
+      audience: '*'
+      projection_kinds: [environment]

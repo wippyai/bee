@@ -172,7 +172,7 @@ entries:
                     required: [id]
               required: [baseUrl, api, apiKey, models]
           label: Custom providers
-          description: Model servers Pi reaches in addition to its built-in providers; select one with the model option as provider/id. The key is read from OPENAI_API_KEY, or from ANTHROPIC_API_KEY where Bee delivers the Pi key.
+          description: Model servers Pi reaches in addition to its built-in providers; select one with the model option as provider/id. The key is read from OPENAI_API_KEY, or from ANTHROPIC_API_KEY for an Anthropic model server; Bee delivers each key in its own variable.
           section: advanced
           order: 10
           group: model/provider

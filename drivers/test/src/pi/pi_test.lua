@@ -88,6 +88,20 @@ local function define_tests()
                 test.is_false(prepare.handle(input).ok)
             end
         end)
+        test.it("delivers an OpenAI-compatible endpoint key in the variable its provider reads", function()
+            local keys = assert(format.decode(assert(registry.get("bee.drivers.pi.credentials:openai_format")).data))
+            test.eq(table.concat(keys.environments, ","), "OPENAI_API_KEY")
+            for name, want in pairs({anthropic_api_key = {"pi_anthropic_key", "pi", "bee.drivers.pi.credentials:credential_format"},
+                openai_api_key = {"pi_openai_key", "pi-openai", "bee.drivers.pi.credentials:openai_format"}}) do
+                local entry = assert(registry.get("bee.drivers.pi.env:" .. name))
+                local meta = object(entry.meta)
+                test.eq(meta.type, "bee.credential_source")
+                test.eq(meta.credential_name, want[1])
+                local credential = object(meta.credential)
+                test.eq(credential.provider, want[2])
+                test.eq(credential.format_ref, want[3])
+            end
+        end)
         test.it("renders unattended batch argv and preserves a literal stdin prompt", function()
             local prompt = "-literal @prompt\nwith 'quotes' and $symbols"
             local launch = assert(drivers.launch("pi", {brief = prompt, home = "/home", placement = placements.DOCKER,

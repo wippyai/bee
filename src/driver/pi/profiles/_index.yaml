@@ -24,7 +24,8 @@ entries:
       kind: new
     session_resource: session
     credentials:
-    - pi_api_key
+    - pi_anthropic_key
+    - pi_openai_key
     presentation:
       start_menu: true
       fullscreen: true
@@ -54,7 +55,8 @@ entries:
       kind: caller
     session_resource: session
     credentials:
-    - pi_api_key
+    - pi_anthropic_key
+    - pi_openai_key
     presentation:
       start_menu: false
       fullscreen: false

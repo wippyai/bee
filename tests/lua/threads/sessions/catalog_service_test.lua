@@ -259,10 +259,19 @@ local function define_tests()
                 local seen: {[string]: boolean} = {}
                 local cursor: string? = nil
                 local pages = 0
+                local previous_size: integer? = nil
                 repeat
                     local page, page_error = catalog.list({kind = "definition", include_unavailable = true, cursor = cursor}, "catalog-test-workspace")
                     if not page then error(page_error and page_error.message or "catalog page unavailable") end
-                    test.is_true(#assert(json.encode(page)) <= bound, "a catalog page exceeds the value bound")
+                    -- The previous page took every row that fit: its size plus the
+                    -- next row and a separator reaches the bound, within the few
+                    -- bytes the cursor and counters change.
+                    if previous_size then
+                        local next_row = #assert(json.encode(page.items[1]))
+                        test.is_true(previous_size + next_row + 1 > bound - 16, "a page stopped short of the value bound")
+                    end
+                    previous_size = #assert(json.encode(page))
+                    test.is_true(previous_size <= bound, "a catalog page exceeds the value bound")
                     for _, candidate in ipairs(page.items) do seen[candidate.ref] = true end
                     pages = pages + 1
                     cursor = page.next

@@ -201,6 +201,22 @@ func TestARefusedTokenIsReported(t *testing.T) {
 	}
 }
 
+func TestARefusedTokenNamesTheGatewayReason(t *testing.T) {
+	address, _ := gateway(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"token is bound to another action"}}`)
+	})
+	state := t.TempDir()
+	require.NoError(t, Publish(state, address))
+	lines, _ := serve(t, options(t, state, alive), `{"jsonrpc":"2.0","id":6,"method":"tools/list"}`+"\n")
+	require.Len(t, lines, 1)
+	require.Equal(t, float64(6), lines[0]["id"])
+	code, message := faultCode(t, lines[0])
+	require.Equal(t, float64(codeTokenDenied), code)
+	require.Contains(t, message, "token is bound to another action")
+	require.Contains(t, message, "bee mcp connect")
+}
+
 func TestAGatewayFailureBodyPassesThrough(t *testing.T) {
 	address, _ := gateway(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

@@ -271,7 +271,7 @@ func (b *bridge) forward(ctx context.Context, id json.RawMessage, address string
 	defer response.Body.Close()
 	switch {
 	case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
-		b.fault(id, codeTokenDenied, "the gateway refused the token in "+TokenVariable+"; pair again with bee mcp connect")
+		b.fault(id, codeTokenDenied, "the gateway refused the token in "+TokenVariable+refusal(response.Body)+"; pair again with bee mcp connect")
 	case strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream"):
 		b.events(response.Body)
 	case response.StatusCode == http.StatusAccepted:
@@ -288,6 +288,24 @@ func (b *bridge) forward(ctx context.Context, id json.RawMessage, address string
 		}
 		b.fault(id, codeUnreachable, "the gateway answered with status "+strconv.Itoa(response.StatusCode)+" and no JSON-RPC message")
 	}
+}
+
+// refusal reads the reason a gateway refusal carries as a JSON-RPC error and
+// returns it as ": reason", or "" when the answer names none.
+func refusal(body io.Reader) string {
+	data, err := io.ReadAll(io.LimitReader(body, MaxMessageBytes+1))
+	if err != nil || len(data) > MaxMessageBytes {
+		return ""
+	}
+	var answer struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(data, &answer) != nil || strings.TrimSpace(answer.Error.Message) == "" {
+		return ""
+	}
+	return ": " + strings.TrimSpace(answer.Error.Message)
 }
 
 // events forwards each server-sent event's data as one message.

@@ -206,6 +206,28 @@ function M.compare(before: Snapshot, after: Snapshot, reported: {[string]: boole
     return leaks
 end
 
+-- rewritten names each grant row present in both snapshots whose immutable
+-- columns differ: a suite that changes a row it did not create alters what
+-- every later suite reads.
+function M.rewritten(before: {[string]: string}, after: {[string]: string}): {string}
+    local names: {string} = {}
+    for id, digest in pairs(before) do
+        if after[id] and after[id] ~= digest then names[#names + 1] = "rewritten grant " .. id end
+    end
+    table.sort(names)
+    return names
+end
+
+local function grant_rows(): {[string]: string}
+    local db = assert(sql.get("bee:db"))
+    local rows: {[string]: string} = {}
+    for _, row in ipairs(assert(db:query("SELECT grant_id, until_ms, subject_json, scope_json, terms_json FROM bee_approval_grants"))) do
+        rows[tostring(row.grant_id)] = tostring(row.until_ms) .. "|" .. tostring(row.subject_json) .. "|" .. tostring(row.scope_json) .. "|" .. tostring(row.terms_json)
+    end
+    db:release()
+    return rows
+end
+
 function M.reply(peer: string, leaks: {string})
     local sent, problem = process.send(peer, "bee.test.hygiene.reply", {leaks = leaks})
     assert(sent or processes.vanished(problem), tostring(problem))
@@ -220,6 +242,7 @@ function M.main()
     end
     updates:close()
     local baseline: Snapshot? = nil
+    local begun: {[string]: string} = {}
     local reported: {[string]: boolean} = {}
     while true do
         local message = assert((requests:receive()))
@@ -233,6 +256,7 @@ function M.main()
             sync_idle()
             baseline = snapshot()
         end
+        if request.operation == "begin" then begun = grant_rows() end
         local inspected = time.now()
         local after: Snapshot? = nil
         if request.operation == "check" then
@@ -250,6 +274,9 @@ function M.main()
             updates:close()
         end
         local leaks = after and M.compare(assert(baseline), after, reported) or {}
+        if after then
+            for _, name in ipairs(M.rewritten(begun, grant_rows())) do leaks[#leaks + 1] = name end
+        end
         if request.operation == "check" then
             local identity, elapsed, body_elapsed = request.identity, request.elapsed, request.body_elapsed
             assert(type(identity) == "string" and type(elapsed) == "number" and type(body_elapsed) == "number")

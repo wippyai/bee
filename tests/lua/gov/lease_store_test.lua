@@ -111,7 +111,7 @@ local function define_tests()
         test.it("stops authorizing after expiry", function()
             local state = open()
             ok(store.call(state, "actor-a", grant_input("g-1", "lease-1", "approval-1")))
-            assert(state.db:execute("UPDATE bee_approval_grants SET until_ms = 1"))
+            assert(state.db:execute("UPDATE bee_approval_grants SET until_ms = 1 WHERE workspace_id = ? AND domain = 'governance_lease'", {state.workspace}))
             local refused = store.call(state, "actor-a", {operation = "use", idempotency_key = "u-1", lease_id = "lease-1",
                 expected_revision = 1, intent_id = "intent-1", proposal_capabilities = {NARROW}})
             test.eq(refused.code, "DENIED")

@@ -79,6 +79,15 @@ local function define_tests()
             test.eq(#owner.compare(baseline, baseline, reported), 0)
             test.eq(#owner.compare(baseline, leaked, reported), 6)
         end)
+        test.it("names a grant row a suite rewrites, not one it adds or removes", function()
+            local before = {a = "100|{}", b = "200|{}"}
+            test.eq(#owner.rewritten(before, before), 0)
+            test.eq(#owner.rewritten(before, {a = "100|{}", b = "200|{}", c = "300|{}"}), 0)
+            test.eq(#owner.rewritten(before, {a = "100|{}"}), 0)
+            local changed = owner.rewritten(before, {a = "1|{}", b = "200|{}"})
+            test.eq(#changed, 1)
+            test.eq(changed[1], "rewritten grant a")
+        end)
         test.it("names a demand owner's process a host still lists whatever its service reports", function()
             local before = {kept = {source = "owner:worker", parent = "root"}}
             local after = {kept = {source = "owner:worker", parent = "root"}, fresh = {source = "owner:worker", parent = "root"}, other = {source = "other:worker", parent = "root"}}

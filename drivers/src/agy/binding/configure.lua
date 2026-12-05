@@ -19,8 +19,8 @@ local function handle(request: configure_protocol.Request): {[string]: unknown}
             files[#files + 1] = mcp_file
         end
     end
-    -- Agy has no alternate config-home variable. The private HOME holds the
-    -- user-level files it always loads, so no extra customization root is added.
+    -- Agy reads its configuration from HOME; the private HOME holds the
+    -- user-level files agy always loads.
     return {ok = true, delivery = {arguments = {}, files = files}}
 end
 

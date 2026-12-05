@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and discussions
+    url: https://github.com/orgs/wippyai/discussions
+    about: Ask usage questions or discuss an idea before filing an issue.
+  - name: Discord
+    url: "[DISCORD INVITE, pending]"
+    about: Chat with maintainers and other Bee users.
+  - name: Website
+    url: https://bee.wippy.ai/
+    about: Install instructions and an overview of Bee.
+  - name: Report a vulnerability
+    url: https://github.com/wippyai/bee/security/advisories/new
+    about: Report security problems privately. Do not open a public issue.

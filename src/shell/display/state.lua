@@ -112,13 +112,14 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
     return state
 end
 
--- handover is what the display gives the new code on an upgrade.
-function M.handover(state: State): Saved
+-- handover is what the display gives the new code on an upgrade; inputs are
+-- the events it read from the terminal and has not handled.
+function M.handover(state: State, inputs: {tty.TTYEvent}): Saved
     local windows: {SavedWindow} = {}
     for id, view in pairs(state.views) do windows[#windows + 1] = {id = id, handle = view:handle()} end
     return {target = state.target, origin = state.origin, owner = state.owner, supervisor = state.supervisor,
         desktop = state.desktop, scenes = state.scenes, orders = state.orders, windows = windows,
-        welcomed = state.welcomed, appearance = state.preferences}
+        welcomed = state.welcomed, appearance = state.preferences, inputs = inputs}
 end
 
 local function place(state: State): string return state.target .. "/" .. state.desktop end

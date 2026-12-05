@@ -88,6 +88,12 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
     local upgrading = false
     actions.connect(state, state.desktop)
     paint(state)
+    if saved then seam.call("bee.shell.shell.resumed") end
+    local quit_on_replay = false
+    for _, event in ipairs(saved and saved.inputs or {}) do
+        if input.on_input(state, event) then quit_on_replay = true; break end
+    end
+    if saved and #saved.inputs > 0 then paint(state) end
 
     local function cases()
         local list = {inputs:case_receive(), lifecycle:case_receive(), results:case_receive(), node_events:case_receive(),
@@ -164,7 +170,7 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
     end
 
     -- Each turn handles every ready case, then paints once.
-    while not state.stopped do
+    while not state.stopped and not quit_on_replay do
         local quit = handle(channel.select(cases()))
         while not quit and not state.stopped do
             local ready = channel.select(cases(), true)
@@ -175,9 +181,17 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
         paint(state)
     end
     if upgrading then
+        seam.hold("bee.shell.shell.upgrading")
         -- The surface lease belongs to this code; input and viewports stay
         -- with the process for the new code to take over.
-        local saved_state = display_state.handover(state)
+        local unhandled: {tty.TTYEvent} = {}
+        while true do
+            local ready = channel.select({inputs:case_receive()}, true)
+            if ready.default or not ready.ok then break end
+            unhandled[#unhandled + 1] = ready.value
+        end
+        process.unlisten(inputs)
+        local saved_state = display_state.handover(state, unhandled)
         membership_events:close()
         surface:close()
         process.upgrade("", saved_state)

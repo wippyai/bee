@@ -17,7 +17,7 @@ type Launch = {name: string, arguments: {string}}
 type SavedWindow = {id: string, handle: string}
 type Saved = {target: string, origin: string, owner: string?, supervisor: string?, desktop: string,
     scenes: {[string]: model.Scene}, orders: {[string]: {string}}, windows: {SavedWindow}, welcomed: boolean,
-    appearance: appearance.Preferences?}
+    appearance: appearance.Preferences?, inputs: {tty.TTYEvent}}
 local function window_mode(value: unknown): model.Mode?
     if value == "floating" then return "floating" end
     if value == "fullscreen" then return "fullscreen" end
@@ -116,9 +116,15 @@ local function saved_handover(value: unknown): Saved?
         if type(item) ~= "table" or type(item.id) ~= "string" or type(item.handle) ~= "string" then return nil end
         windows[#windows + 1] = {id = item.id, handle = item.handle}
     end
+    local inputs: {tty.TTYEvent} = {}
+    if type(value.inputs) ~= "table" then return nil end
+    for _, item in ipairs(value.inputs) do
+        if type(item) ~= "table" or type(item.type) ~= "string" then return nil end
+        inputs[#inputs + 1] = item :: tty.TTYEvent
+    end
     return {target = value.target, origin = value.origin, owner = owner, supervisor = supervisor, desktop = value.desktop,
         scenes = scenes, orders = orders, windows = windows, welcomed = value.welcomed,
-        appearance = appearance.decode(value.appearance)}
+        appearance = appearance.decode(value.appearance), inputs = inputs}
 end
 
 M.window_mode = window_mode

@@ -36,6 +36,30 @@ local function define_tests()
             test.is_nil(scope.check(profile, "session_send", operation, "home", {session = "bs:node:other:id"}))
             test.not_nil(scope.check(profile, "session_send", operation, "home", {session = "bs:node:home:id"}))
         end)
+        test.it("asks the person's allowance for a destination the profile does not name", function()
+            local operation = "bee.threads.sessions:contract.send"
+            local profile = assert(access.decode({workspaces = {}}))
+            local asked: {string} = {}
+            local arguments = {session = "bs:other-bee:foreign:id"}
+            test.is_nil(scope.check(profile, "session_send", operation, "home", arguments, nil, function(host: string, workspace: string, requested: string): (boolean, string?)
+                asked = {host, workspace, requested}
+                return true, nil
+            end))
+            test.eq(asked[1], "other-bee")
+            test.eq(asked[2], "foreign")
+            test.eq(asked[3], operation)
+            local refusal = scope.check(profile, "session_send", operation, "home", arguments, nil, function(): (boolean, string?)
+                return false, "this agent has no access to sessions on that bee yet; the request is in Needs you"
+            end)
+            test.contains(tostring(refusal), "Needs you")
+            local plain = tostring(scope.check(profile, "session_send", operation, "home", arguments))
+            test.contains(plain, "no access to sessions")
+            test.is_nil((plain:find("workspaces", 1, true)))
+            local named = assert(access.decode({workspaces = {{workspace_id = "foreign", operations = {operation}}}}))
+            test.is_nil(scope.check(named, "session_send", operation, "home", arguments, nil, function(): (boolean, string?)
+                error("a named destination is not asked")
+            end))
+        end)
         test.it("supplies admitted grant references through authenticated tool context", function()
             local grants: {context.ResourceGrant} = {{grant_ref = "g", workspace_id = "home", name = "project", subpath = "src", access = "read", subject = "owner"}}
             local binding = {binding_id = "binding", subject = "owner", action_id = "action", attempt_id = "attempt", thread_id = "thread", workspace_id = "home"}

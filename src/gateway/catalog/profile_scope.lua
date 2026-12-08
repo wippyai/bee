@@ -7,7 +7,11 @@ type Object = {[string]: unknown}
 local function inside(parent: string, child: unknown): boolean
     return type(child) == "string" and (parent == "" or child == parent or child:sub(1, #parent + 1) == parent .. "/")
 end
-function M.check(profile: access.Bee?, tool: string, operation: string, workspace: string?, arguments: Object, application: {definition: string, trait: string}?): string?
+-- Delegate answers for a destination the profile does not name: the bee that
+-- hosts it, its workspace and the operation. It returns whether the person
+-- allowed it and the reason to show when not.
+type Delegate = (string, string, string) -> (boolean, string?)
+function M.check(profile: access.Bee?, tool: string, operation: string, workspace: string?, arguments: Object, application: {definition: string, trait: string}?, delegate: Delegate?): string?
     if not profile then return nil end
     local spec = bounds.object(arguments.spec) or arguments
     if application then
@@ -19,22 +23,32 @@ function M.check(profile: access.Bee?, tool: string, operation: string, workspac
     local supplied = spec.workspace_id or spec.workspace or arguments.workspace_id
     local requested = supplied or workspace
     local destinations: {unknown} = {}
+    local hosts: {[string]: string} = {}
     local function destination(raw: unknown)
         if type(raw) ~= "string" or #raw > 256 then return end
-        local prefix, _node, home, _id = raw:match("^([a-z]+):([^:]+):([^:]+):([^:]+)$")
-        if prefix == "bs" or prefix == "bw" or prefix == "bo" then destinations[#destinations + 1] = home end
+        local prefix, node, home, _id = raw:match("^([a-z]+):([^:]+):([^:]+):([^:]+)$")
+        if prefix == "bs" or prefix == "bw" or prefix == "bo" then destinations[#destinations + 1] = home; hosts[home] = node end
     end
     for _, name in ipairs({"session", "work", "operation"}) do destination(arguments[name]) end
     for _, item in ipairs(bounds.array(arguments.works, 64) or {}) do destination(item) end
     if supplied ~= nil or #destinations == 0 then destinations[#destinations + 1] = requested
     else requested = destinations[1] end
+    local named = spec.node or arguments.node
+    if type(named) == "string" and type(requested) == "string" and hosts[requested] == nil then hosts[requested] = named end
     for _, destination in ipairs(destinations) do
         if destination ~= workspace then
             local granted = false
             for _, grant in ipairs(profile.workspaces or {}) do
                 if grant.workspace_id == destination and bounds.member(operation, grant.operations) then granted = true end
             end
-            if not granted then return "profile does not grant this workspace operation" end
+            local host = hosts[destination]
+            local reason = "this agent has no access to sessions in that workspace"
+            if not granted and delegate and host then
+                local allowed, why = delegate(host, destination, operation)
+                granted = allowed
+                reason = why or reason
+            end
+            if not granted then return reason end
         end
     end
     local selected: access.Scope? = nil

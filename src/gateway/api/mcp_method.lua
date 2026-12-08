@@ -6,6 +6,7 @@
 local http = require("http")
 local json = require("json")
 local funcs = require("funcs")
+local system = require("system")
 local security = require("security")
 local registry = require("registry")
 local gateway = require("gateway")
@@ -440,7 +441,17 @@ local function handle(): nil
             end
         end
     end
-    local scope_error = profile_scope.check(bound.configuration.profile, tool.name, session_tools.operation(tool.name, arguments) or tool.operation, binding.workspace_id, arguments, application)
+    local function peer_access(host: string, destination: string, operation: string): (boolean, string?)
+        if host == system.node.id() then return false, nil end
+        local raw, err = funcs.call("bee.threads.sessions.binding:peer_access", {workspace_id = binding.workspace_id, subject = binding.subject,
+            agent = "An agent in " .. binding.workspace_name .. " on this bee", peer = host, destination = destination, operation = operation})
+        local reply = not err and bounds.object(raw)
+        local value = reply and reply.ok == true and bounds.object(reply.value)
+        if value and value.granted == true then return true, nil end
+        return false, value and "this agent has no access to sessions on that bee yet; the request is in Needs you"
+            or "this agent's access to sessions on that bee could not be checked"
+    end
+    local scope_error = profile_scope.check(bound.configuration.profile, tool.name, session_tools.operation(tool.name, arguments) or tool.operation, binding.workspace_id, arguments, application, peer_access)
     if scope_error then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, scope_error)); return nil end
     if tool.name == "app_tools" then
         if arguments.node ~= nil or arguments.operation ~= "list" then

@@ -30,6 +30,7 @@ end
 local function new_state(workspaces: {string}): model.State
     local state = model.new(workspaces)
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
+    state.owners = model.owners(registry.find({["meta.type"] = model.OWNER_ACTOR}))
     return state
 end
 -- by_person records the decision as the owner does for a person deciding
@@ -152,14 +153,13 @@ local function define_tests()
             test.contains(listed, "Approved by Bee on your answer")
             test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
         end)
-        test.it("names an older decision of a declared Bee approver as Bee's when its record holds no actor kind", function()
+        test.it("names an older decision of an actor declared a Bee owner as Bee's when its record holds no actor kind", function()
             local state = new_state({"ws-1"})
             local item = request("decided-old", "decided", "Allow this agent to message and await sessions on bee remote-box")
             item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {}}
             item.decision = "approved"
             item.decider_id = "bee.sessions.allowance.owner"
             item.decided_at = "2026-09-09T09:30:00.000Z"
-            item.contract.policy_snapshot = {name = "hive-session-agents", approvers = {"bee.sessions.allowance.owner", {definition_id = "bee.approvals.inbox.app:app"}, {hive_peers = true}}}
             item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner","provenance":"authenticated_local_actor"}'}}, grants = {}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))

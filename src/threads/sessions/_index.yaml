@@ -17,6 +17,12 @@ entries:
     comment: An agent's request to use sessions on another bee is decided in the allowance form
   data:
     form: allowance
+- name: allowance_owner
+  kind: registry.entry
+  meta:
+    type: bee.approvals.owner-actor
+    actor_id: bee.sessions.allowance.owner
+    comment: The Sessions allowance owner records the person's answer to a peer question as its decision
 - name: contract
   kind: contract.definition
   methods:

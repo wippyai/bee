@@ -98,8 +98,9 @@ local function define_tests()
 
             local session = sessions.open(workspace, "appopen-agent")
             test.is_nil(sessions.listed(session).application_open)
-            test.eq(refusal(sessions.tool_call(session, "application_open", {definition_id = APP, arguments = {"Ada"},
-                idempotency_key = "greet-early"})), "tool is not admitted for this binding")
+            local early = refusal(sessions.tool_call(session, "application_open", {definition_id = APP, arguments = {"Ada"},
+                idempotency_key = "greet-early"}))
+            test.is_true(early:find('session with operation request_access and traits ["bee.app:runtime"]', 1, true) ~= nil, early)
             local requested = sessions.structured(sessions.tool_call(session, "session", {operation = "request_access",
                 idempotency_key = "appopen-runtime", traits = {"bee.hub:library", "bee.app:runtime"}, reason = "Start Hello on your desktop"}))
             local asked = harness.approve(workspace, requested.approval_id)

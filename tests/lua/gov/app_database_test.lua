@@ -244,7 +244,7 @@ local function define_tests()
             test.is_nil(unapproved.app_tools)
             test.is_nil(unapproved.counter_list)
             local refused = assert(bounds.object(tool_call(other, "counter_list", {}).error))
-            test.eq(refused.message, "tool is not admitted for this binding")
+            test.is_true(tostring(refused.message):find("tool is not admitted for this binding; call session with operation request_access", 1, true) ~= nil, tostring(refused.message))
             -- Sharing with the hive reaches the session the same way.
             local share = structured(tool_call(asking, "session", {operation = "request_access",
                 idempotency_key = "notesdb-share", traits = {"bee.app:share"}, reason = "Share the counter with the hive"}))

@@ -387,6 +387,18 @@ local function define_tests()
             test.is_nil(session_tools.result("session_manage", success("session_manage.rename"), "close"))
             test.is_nil(session_tools.result("session_manage", success("session_manage.close"), nil))
         end)
+        test.it("names the hive's other bees in a session_list that selects no node", function()
+            local local_list: Object = {}
+            local reply = session_tools.with_other_bees("session_list", local_list, success("session_list"), {"attic", "studio"})
+            test.not_nil(session_tools.result("session_list", reply, nil))
+            local value = assert(bounds.object(reply.value))
+            test.eq(table.concat(assert(bounds.array(value.bees, 16)) :: {string}, ","), "attic,studio")
+            test.contains(tostring(value.hint), "node")
+            local remote: Object = {node = "bee-aaa"}
+            test.is_nil(assert(bounds.object(session_tools.with_other_bees("session_list", remote, success("session_list"), {"attic"}).value)).bees)
+            test.is_nil(assert(bounds.object(session_tools.with_other_bees("session_list", local_list, success("session_list"), {}).value)).bees)
+            test.is_nil(assert(bounds.object(session_tools.with_other_bees("session_get", local_list, success("session_get"), {"attic"}).value)).bees)
+        end)
         test.it("resolves a machine name to its node id without regard to case and refuses an ambiguous name", function()
             local names = {["bee-aaa"] = "bee-fed-2", ["bee-bbb"] = "bee-fed-3", ["bee-ccc"] = "Studio", ["bee-ddd"] = "studio"}
             local request: Object = {node = "BEE-FED-3", session = SESSION}

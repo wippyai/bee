@@ -228,7 +228,7 @@ local function settle(turn: Turn, observed: unknown)
             turn.state, turn.text = "budget_exceeded", result.evidence.summary
         else
             local fault = result.error
-            turn.state, turn.text = "failed", tostring(result.outcome) .. ": " .. (fault and (fault.code .. ": " .. fault.message) or describe(fault))
+            turn.state, turn.text = "failed", tostring(result.outcome) .. ": " .. (fault and (fault.code .. ": " .. fault.message) or describe(nil))
         end
     elseif await.tag == "blocked" then
         local blocker = await.blocker

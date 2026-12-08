@@ -18,7 +18,10 @@ request as decision evidence and creates the exact peer/workspace/scope
 permission in Approvals.
 
 Revocation withdraws a still-pending question. A denied or revoked allowance
-does not create repeated background prompts.
+does not create repeated background prompts. A pending question of an agent
+whose session closed or was removed is withdrawn with that reason, and a node
+start also withdraws the questions of a previous run that name no asking
+session.
 
 List-only consent permits session state, history and the catalog. Message and
 await consent additionally permits sending work and observing/joining its

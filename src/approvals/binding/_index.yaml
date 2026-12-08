@@ -210,6 +210,8 @@ entries:
             type: string
           reviewed_digest:
             type: string
+          reason:
+            type: string
       output:
         type: object
         additionalProperties: false

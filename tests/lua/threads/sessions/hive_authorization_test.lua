@@ -202,6 +202,32 @@ local function define_tests()
             test.eq(decide(view, view.revision).ok, false)
             test.is_nil(authorized(request("list"), "{peer-withdraw@workers|2}", "receiver"))
         end)
+        test.it("asks again when the peer's earlier question was withdrawn and reports only a pending request as held", function()
+            authorized(request("list"), "{peer-again@workers|1}", "receiver")
+            local first = needs("peer-again")
+            local raw = funcs.call("bee.threads.sessions.binding:allowance", {operation = "revoke", peer = "peer-again", workspace_id = WORKSPACE})
+            test.eq(assert(bounds.object(raw)).ok, true)
+            local _, err = authorized(request("list"), "{peer-again@workers|2}", "receiver")
+            test.contains(tostring(err), "Needs you holds the request")
+            local pending = 0
+            for _, item in ipairs(assert(bounds.array(authority("list", {workspace_id = WORKSPACE}).requests, 64))) do
+                local view = assert(bounds.object(item))
+                local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
+                if payload.peer == "peer-again" and view.state == "pending" then
+                    pending = pending + 1
+                    test.is_true(view.approval_id ~= first.approval_id)
+                end
+            end
+            test.eq(pending, 1)
+            authorized(request("list"), "{peer-again@workers|3}", "receiver")
+            local count = 0
+            for _, item in ipairs(assert(bounds.array(authority("list", {workspace_id = WORKSPACE}).requests, 64))) do
+                local view = assert(bounds.object(item))
+                local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
+                if payload.peer == "peer-again" then count = count + 1 end
+            end
+            test.eq(count, 2)
+        end)
         test.it("holds one question for an agent that may not use sessions on another bee and grants it once answered", function()
             local first = outbound("bee.threads.sessions:contract.send")
             test.eq(first.ok, true)

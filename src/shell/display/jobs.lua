@@ -3,6 +3,7 @@ local tty = require("tty")
 local channel = require("channel")
 local process = require("process")
 local client = require("client")
+local machines = require("machines")
 local part_handover = require("part_handover")
 local seam = require("seam")
 local M = {}
@@ -63,10 +64,10 @@ function M.new(current_target: () -> string, results: channel.Channel<Result>)
         local value, watch_error = client.call(node, "watch", args)
         if not value then
             if not client.serving(node) then return {kind = "away", desktop = requested} end
-            return {kind = "failed", problem = "Cannot reach " .. node .. ": " .. tostring(watch_error)}
+            return {kind = "failed", problem = "Cannot reach " .. (machines.read()[node] or "another bee") .. ": " .. tostring(watch_error)}
         end
         local decoded = client.state(value)
-        if not decoded then return {kind = "failed", problem = "malformed state from " .. node} end
+        if not decoded then return {kind = "failed", problem = "malformed state from " .. (machines.read()[node] or "another bee")} end
         return {kind = "watched", state = decoded}
     end
 

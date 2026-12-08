@@ -13,7 +13,6 @@ M.MAX_PLANS = 128
 M.MAX_AVAILABLE = 512
 M.MAX_ACTIVATIONS = 128
 M.MAX_NODES = 64
-M.NAMES = "bee.node.binding:names"
 M.MAX_CHANGES = 512
 type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
@@ -45,7 +44,7 @@ type ReviewRow = {text: string, heading: boolean, summary: string?}
 type PendingPrepare = {plan_key: string, intent_id: string, receipt_key: string}
 type PendingStep = {intent_id: string, receipt_key: string}
 type PendingStage = {available_key: string, idempotency_key: string}
-type State = {workspace_id: string, owner_node: string?, names: {[string]: string}, available: {Available}, selected_available_key: string?,
+type State = {workspace_id: string, owner_node: string?, available: {Available}, selected_available_key: string?,
     plans: {Plan}, activations: {Intent}, selected_key: string?, detail: Plan?, intent: Intent?,
     technical: boolean, notice: string, fault: string, pending_prepare: PendingPrepare?,
     pending_step: PendingStep?, pending_recover_key: string?, restored_intent_id: string?, pending_stage: PendingStage?,
@@ -376,7 +375,7 @@ function M.available_plan_key(item: Available): string
     return item.owner_id .. "\0" .. item.source_workspace .. "\0" .. item.version
 end
 function M.new(workspace_id: string): State
-    return {workspace_id = workspace_id, owner_node = nil, names = {}, available = {}, selected_available_key = nil,
+    return {workspace_id = workspace_id, owner_node = nil, available = {}, selected_available_key = nil,
         plans = {}, activations = {}, selected_key = nil, detail = nil, intent = nil,
         technical = false, notice = "", fault = "", pending_prepare = nil, pending_step = nil,
         pending_recover_key = nil, restored_intent_id = nil, pending_stage = nil,
@@ -576,23 +575,6 @@ function M.apply_activation(state: State, reply: Reply?): boolean
     if not item then fail(state, UNREADABLE, err or "Destination returned an invalid activation"); return false end
     state.intent = item
     fail(state, M.phase_notice(item), "Activation " .. item.phase)
-    return true
-end
--- The names the bees that made versions go by; a node that has none stays
--- unnamed.
-function M.names_request(nodes: {string}): Object
-    return {nodes = nodes}
-end
-function M.apply_names(state: State, reply: Reply?): boolean
-    local value = result_object(reply)
-    local names = value and object(value.names)
-    if not value or not names or bounds.fields(value, {"names"}) then refuse(state, reply); return false end
-    local decoded: {[string]: string} = {}
-    for node, name in pairs(names) do
-        local line = bounds.line(name, 80)
-        if bounds.id(node) and line then decoded[node] = line end
-    end
-    for node, name in pairs(decoded) do state.names[node] = name end
     return true
 end
 -- share_request publishes the installed version of an application made on

@@ -109,23 +109,6 @@ function M.source(state: State, node: string, author: string?, source_workspace:
     return "from " .. M.bee(state, node)
 end
 
--- The bees other than this one that versions came from, which the Library
--- asks for names.
-function M.sources(state: State): {string}
-    local seen: {[string]: boolean} = {}
-    local nodes: {string} = {}
-    local function note(node: string)
-        if node ~= governed.own_node(state.governed) and not seen[node] and #nodes < governed.MAX_NODES then
-            seen[node] = true
-            nodes[#nodes + 1] = node
-        end
-    end
-    for _, item in ipairs(state.governed.available) do note(item.owner_id) end
-    for _, item in ipairs(state.governed.activations) do note(item.source_node) end
-    table.sort(nodes)
-    return nodes
-end
-
 type App = {name: string, owner: string, installed: governed.Intent?, flight: governed.Intent?, left_out: governed.Intent?}
 
 -- The applications this workspace holds, newest activity first: an application

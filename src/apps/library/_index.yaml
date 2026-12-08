@@ -52,16 +52,6 @@ entries:
     - bee.hub.manage
     resources: '*'
     effect: allow
-- name: names_client
-  kind: security.policy
-  meta:
-    comment: The Library asks the node names facade, and only that, which bees its shared versions came from are called
-  policy:
-    actions:
-    - funcs.call
-    resources:
-    - bee.node.binding:names
-    effect: allow
 - name: machine_names
   kind: security.policy
   meta:
@@ -72,16 +62,6 @@ entries:
     - system.read
     resources:
     - cluster
-    effect: allow
-- name: names_read
-  kind: security.policy
-  meta:
-    comment: The person operating the Library reads the name each bee reports for itself; the read names nothing else of a node
-  policy:
-    actions:
-    - bee.node.names.read
-    resources:
-    - nodes
     effect: allow
 - name: self_update
   kind: security.policy

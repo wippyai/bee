@@ -19,6 +19,7 @@ entries:
   - process
   - tty
   imports:
+    machines: bee.node:machines
     client: bee.node:client
     part_handover: bee.shell.display:handover
     seam: bee.process:seam

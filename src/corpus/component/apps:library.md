@@ -37,10 +37,9 @@ A version names the agent that made it when its session says so: publication
 reads the caller's session through the public Sessions contract and puts the
 title of the definition it runs (for example Claude Code) in the version and its
 manifest; the first author of a version stays. A row then reads `made by Claude
-Code`; a version from another bee reads `from bee <name>`, where the name is
-what that bee's node reports for itself, read through `bee.node.binding:names`
-under the one action `bee.node.names.read` the Library holds. A bee that gives
-no name shows the start of its identity.
+Code`; a version from another bee reads `from <machine>`, where the machine name is
+the one its person gave it, which the hive's gossip keeps current. A bee that
+advertises no machine reads `from another machine`.
 
 An installed application opens from its row: the destination returns the
 `bee.app` definition each applied activation declares and the Library asks its
@@ -73,7 +72,7 @@ Package and activation operations use the public Hub and governance facades.
 `activate` and `follow`; the operations it uses are `available`, `list`,
 `activations`, `stage`, `stage_hub`, `get`, `changes`, `review`, `select`,
 `prepare`, `step`, `status`, `recover`, `revert`, `uninstall` and `follow`.
-The Library reads node names through `bee.node.binding:names`, shares installed
+The Library shares installed
 versions through `bee.gov.binding:delivery_call`, and opens applications through
 its `bee.app:client` broker. The public Hub
 facade `bee.hub.binding:call` runs under `bee.hub.read`, `bee.hub.manage` and,

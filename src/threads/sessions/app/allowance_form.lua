@@ -93,6 +93,16 @@ function M.intent(state: State): (Intent?, string?)
     return {target = "bee.threads.sessions.binding:allowance", request = {operation = action, peer = peer, workspace_id = state.workspace,
         scope = scope, duration_ms = milliseconds}}, nil
 end
+local PHRASES = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
+local LASTING = {["3600000"] = "for 1 hour", ["86400000"] = "for 24 hours", ["604800000"] = "for 7 days", permanent = "until you revoke it"}
+-- confirmation words the applied choice for the status line.
+function M.confirmation(state: State): string
+    local peer = forms.value(state.form.fields[1])
+    local name = state.machines[peer] or UNKNOWN
+    local scope, duration, action = forms.value(state.form.fields[2]), forms.value(state.form.fields[3]), forms.value(state.form.fields[4])
+    if action == "revoke" then return state.approval and ("Denied " .. name) or (name .. " may no longer use sessions here") end
+    return name .. " may " .. (PHRASES[scope] or "use sessions") .. " here " .. (LASTING[duration] or "")
+end
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): Frame
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "AGENT ALLOWANCES", "This bee · " .. state.workspace)

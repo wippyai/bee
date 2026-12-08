@@ -232,7 +232,7 @@ function M.apply_inbox(state: State, workspace: string, reply: Reply): boolean
             state.unavailable[workspace] = nil
             return true
         end
-        state.unavailable[workspace] = wire.text(code .. ": " .. message, wire.LINE_LIMIT)
+        state.unavailable[workspace] = wire.text(message, wire.LINE_LIMIT)
         return false
     end
     local page, page_error = wire.decode_page(reply.value, workspace)
@@ -351,7 +351,7 @@ function M.apply_read(state: State, approval_id: string, reply: Reply)
         if state.selected == approval_id then state.detail = nil end
         state.notice = "You may not read this request"
     else
-        state.notice = wire.text(code .. ": " .. message, wire.LINE_LIMIT)
+        state.notice = wire.text(message, wire.LINE_LIMIT)
     end
 end
 -- decision_intent: an explicit decision on the request whose detail is
@@ -484,7 +484,7 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
         return
     end
     if reply.kind == "failure" and reply.code == "UNKNOWN_OUTCOME" then
-        state.notice = wire.text(reply.code .. ": " .. reply.message, wire.LINE_LIMIT)
+        state.notice = wire.text(reply.message, wire.LINE_LIMIT)
         return
     end
     if pending.kind == "batch" and reply.kind == "success" then
@@ -532,10 +532,10 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
     local notice: string? = nil
     if reply.kind == "conflict" then
         committed = reply.request
-        notice = reply.code .. ": " .. outcome_text(reply.request) .. " at revision " .. tostring(reply.request.revision)
+        notice = outcome_text(reply.request) .. " at revision " .. tostring(reply.request.revision)
     elseif reply.kind == "settled" then
         committed = reply.request
-        notice = reply.code .. ": " .. reply.message .. " (" .. outcome_text(reply.request) .. ")"
+        notice = reply.message .. " (" .. outcome_text(reply.request) .. ")"
     end
     if committed and committed.approval_id == pending.approval_id then
         keep(state, committed, seq)
@@ -543,7 +543,7 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
         state.notice = wire.text(notice or "INTERNAL: invalid settled request", wire.LINE_LIMIT)
     else
         local code, message = fault_details(reply)
-        state.notice = wire.text(code .. ": " .. message, wire.LINE_LIMIT)
+        state.notice = wire.text(message, wire.LINE_LIMIT)
     end
 end
 -- recovery_intent: after an unknown answer the request is read; the owner's

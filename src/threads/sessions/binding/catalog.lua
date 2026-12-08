@@ -19,6 +19,7 @@ local system = require("system")
 local driver_resolver = require("driver_resolver")
 local profile_codec = require("profile_codec")
 local driver_types = require("driver_types")
+local titles = require("titles")
 local M = {}
 
 M.PAGE_SIZE = 64
@@ -426,7 +427,7 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
                     end}
             elseif not row.tombstone and row.profile then
                 local profile = row.profile
-                local title = profile.name .. (profile.role and (" · " .. profile.role) or "")
+                local title = titles.join({profile.name, profile.role})
                 local entry = harness_catalog.entry(pinned, profile.definition_ref)
                 if not entry then
                     slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = "",

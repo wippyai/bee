@@ -29,6 +29,9 @@ entries:
 - name: names
   kind: library.lua
   source: file://names.lua
+- name: titles
+  kind: library.lua
+  source: file://titles.lua
 - name: descriptor
   kind: library.lua
   source: file://descriptor.lua

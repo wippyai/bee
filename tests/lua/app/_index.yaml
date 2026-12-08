@@ -1,0 +1,11 @@
+version: '1.0'
+namespace: bee.tests.app
+entries:
+- name: titles_test
+  kind: function.lua
+  source: file://titles_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    titles: bee.app:titles

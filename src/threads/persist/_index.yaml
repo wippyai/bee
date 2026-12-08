@@ -65,4 +65,5 @@ entries:
     access: bee.threads.service:access
     transaction: bee.threads.persist:transaction
     reader: bee.threads.persist:reader
+    titles: bee.app:titles
     part_work_records: bee.threads.service:work_records

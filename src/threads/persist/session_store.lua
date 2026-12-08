@@ -4,6 +4,7 @@ local access = require("access")
 local journal = require("journal")
 local transaction = require("transaction")
 local reader = require("reader")
+local titles = require("titles")
 local part_work_records = require("part_work_records")
 local M = {}
 type Result = part_work_records.Result
@@ -172,9 +173,10 @@ end
 -- the title it opened with and the first nonblank line of the first prompt its owner or its own window sent.
 local function shown_title(tx: sql.Transaction, session: Session): (string?, Result?)
     if session.name then return session.name, nil end
+    local opened = titles.clean(tostring(session.title))
     local first, first_error = journal.first_work(tx, session.session_ref, session.owner_actor)
     if first_error then return nil, transaction.storage_failure(first_error) end
-    if not first then return session.title, nil end
+    if not first then return opened, nil end
     local decoded, decode_error = decode_json(tostring(first.input_json or ""))
     if decode_error then return nil, failure("INTERNAL", "first session work is corrupt") end
     local input = object(decoded)
@@ -184,8 +186,7 @@ local function shown_title(tx: sql.Transaction, session: Session): (string?, Res
         local plain = candidate:gsub("%c", " "):match("^%s*(.-)%s*$")
         if plain ~= "" then line = plain:sub(1, 160); break end
     end
-    if not line then return session.title, nil end
-    return tostring(session.title) .. " · " .. line, nil
+    return titles.join({opened, line}), nil
 end
 
 -- The node's scheduler acts for every workspace: it describes and closes a

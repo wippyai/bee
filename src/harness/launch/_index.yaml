@@ -55,6 +55,7 @@ entries:
     descriptors: bee.drivers.descriptor:descriptor
     placement_profiles: bee.placement.profiles:profiles
     policy_types: bee.harness:policy_types
+    titles: bee.app:titles
 - name: agent_resolver
   kind: library.lua
   source: file://agent_resolver.lua

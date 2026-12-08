@@ -2157,6 +2157,7 @@ entries:
     driver_resolver: bee.drivers.binding:resolver
     profile_codec: bee.drivers.profiles:profile
     driver_types: bee.drivers:types
+    titles: bee.app:titles
 - name: cancellation
   kind: library.lua
   source: file://cancellation.lua
@@ -2207,6 +2208,7 @@ entries:
     replies: bee.threads.sessions.binding:replies
     machines: bee.node:machines
     journal: bee.threads.sessions.binding:threads_journal
+    titles: bee.app:titles
 - name: allowance
   kind: function.lua
   source: 'local allowances = require("allowances")

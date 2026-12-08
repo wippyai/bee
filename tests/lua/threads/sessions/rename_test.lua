@@ -38,8 +38,8 @@ local function snapshot(owner: funcs.Executor, session: string): Object
     return assert(bounds.object(got.value))
 end
 
-local function opened(journal: harness.Client, prompt: string?): string
-    local created = harness.value(journal:call("session_create", {operation_key = harness.key(), title = "Claude Code", route = {}}))
+local function opened(journal: harness.Client, prompt: string?, title: string?): string
+    local created = harness.value(journal:call("session_create", {operation_key = harness.key(), title = title or "Claude Code", route = {}}))
     local session = assert(bounds.id(created.session))
     if prompt then harness.value(journal:call("work_send", {session = session, input = prompt, operation_key = harness.key()})) end
     return session
@@ -83,6 +83,13 @@ local function define_tests()
             local blank = opened(journal, nil)
             harness.value(journal:call("work_send", {session = blank, input = " \t \n  ", operation_key = harness.key()}))
             test.eq(snapshot(caller("sessions-owner", WORKSPACE), blank).title, "Claude Code")
+        end)
+        test.it("shows a session stored with a blank part or a dangling separator by its parts alone", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local session = opened(journal, nil, "fin2 ·   ")
+            test.eq(snapshot(caller("sessions-owner", WORKSPACE), session).title, "fin2")
+            harness.value(journal:call("work_send", {session = session, input = "list my tasks", operation_key = harness.key()}))
+            test.eq(snapshot(caller("sessions-owner", WORKSPACE), session).title, "fin2 · list my tasks")
         end)
         test.it("titles the session by the prompt typed into its own window, which the session itself records", function()
             local journal = harness.session_owner(WORKSPACE)

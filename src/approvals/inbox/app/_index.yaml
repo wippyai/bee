@@ -87,6 +87,7 @@ entries:
     bounds: bee.drivers.values:bounds
     typed_form: bee.apps.library.app:form
     wire: bee.approvals.inbox.app:wire
+    titles: bee.app:titles
 - name: wire
   kind: library.lua
   source: file://wire.lua

@@ -84,9 +84,9 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if #rows > 0 then buttons[#buttons + 1] = {kind = "open", key = "Enter", label = "Open", enabled = rows[selected] ~= nil, primary = true} end
         buttons[#buttons + 1] = {kind = "new_session", key = "N", label = "Start agent", enabled = true, primary = #rows == 0}
         buttons[#buttons + 1] = {kind = "profiles", key = "P", label = "Profiles", enabled = true}
-        buttons[#buttons + 1] = {kind = "details_listed", key = "Ctrl+D", label = "Details", enabled = rows[selected] ~= nil, more = true}
         buttons[#buttons + 1] = {kind = "allowances", key = "A", label = "Allowances", enabled = true, more = true}
         buttons[#buttons + 1] = {kind = "mcp_clients", key = "M", label = "MCP clients", enabled = true, more = true}
+        buttons[#buttons + 1] = {kind = "details_listed", key = "Ctrl+D", label = "Details", enabled = rows[selected] ~= nil, more = true}
         footer_buttons = buttons
     end
     frame.footer(painter, "", HINTS, MORE, footer_buttons)

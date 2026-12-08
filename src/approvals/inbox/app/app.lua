@@ -94,6 +94,9 @@ local function main(value: unknown)
     local declared_displays, display_error = registry.find({["meta.type"] = model.DISPLAY})
     if display_error then error("approval displays are unavailable: " .. tostring(display_error)) end
     state.displays = model.displays(declared_displays or {})
+    local declared_owners, owner_error = registry.find({["meta.type"] = model.OWNER_ACTOR})
+    if owner_error then error("approval owner actors are unavailable: " .. tostring(owner_error)) end
+    state.owners = model.owners(declared_owners or {})
     local slice: leases.Slice = leases.new()
     local answer_form: question_form.State? = nil
     local access_request: access_form.State? = nil
@@ -362,7 +365,7 @@ local function main(value: unknown)
         dirty = true
     end
     local function reviewed(): boolean
-        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays); dirty = true; return false end
+        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state.owners); dirty = true; return false end
         if not shown_review or not model.confirmation_matches(state, shown_review) or state.technical or state.grants_view then
             status = state.detail and "Read every line before deciding · ↓ scroll" or "Open a pending request before deciding"
             dirty = true; return false

@@ -15,6 +15,7 @@ local states = require("states")
 local wire = require("wire")
 local M = {}
 M.DISPLAY = "bee.approvals.display"
+M.OWNER_ACTOR = "bee.approvals.owner-actor"
 M.MAX_ROWS = 256
 type Object = wire.Object
 type Decision = wire.Decision
@@ -54,6 +55,7 @@ type State = {
     machines: {[string]: string},
     requester_names: {[string]: string}?,
     displays: {[string]: Display}?,
+    owners: {[string]: boolean},
     resyncing: {[string]: boolean},
     grant_line_count: integer?, grant_detail: {string}?, grants_view: boolean, grants: {grants.Grant}, grant_selected: integer, longer: boolean, longer_choices: {windows.Choice},
     workspaces: {string},
@@ -117,6 +119,18 @@ function M.displays(entries: unknown): {[string]: Display}
     end
     return result
 end
+-- owners reads the actors components declare as Bee owners: a decision one
+-- of them records answers for the person.
+function M.owners(entries: unknown): {[string]: boolean}
+    local result: {[string]: boolean} = {}
+    for _, raw in ipairs(bounds.dense_list(entries, 256, "approval owner actors") or {}) do
+        local entry = bounds.object(raw)
+        local meta = entry and bounds.object(entry.meta)
+        local actor = meta and meta.type == M.OWNER_ACTOR and bounds.id(meta.actor_id) or nil
+        if actor then result[actor] = true end
+    end
+    return result
+end
 function M.display(view: ApprovalView, displays: {[string]: Display}?): Display?
     return displays and displays[view.proposal.ref] or nil
 end
@@ -170,7 +184,7 @@ function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}): State
-    return {machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+    return {machines = {}, owners = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- inbox_intent: the next bounded page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
@@ -418,26 +432,17 @@ function M.answered_lifetime(view: ApprovalView): string?
     local duration = answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
     return duration and windows.duration(duration) or "until you revoke it"
 end
--- declared_approver: the decider is one of the request's policy approvers
--- named as a plain actor, a Bee component answering for the person.
-local function declared_approver(view: ApprovalView, actor_id: string): boolean
-    local approvers = view.contract and bounds.array(view.contract.approvers, 64)
-    for _, approver in ipairs(approvers or {}) do
-        if approver == actor_id then return true end
-    end
-    return false
-end
 -- Who decided, as the person reads it: a decision the owner recorded from
 -- an application principal is the person's own, "you"; any other approver
 -- is named by the last part of its identity.
-function M.decider(view: ApprovalView, decider_id: string?): string
+function M.decider(view: ApprovalView, decider_id: string?, owners: {[string]: boolean}?): string
     if not decider_id then return "unknown" end
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)
     local record = decisions and decisions[#decisions] and bounds.object(decisions[#decisions])
     local raw = record and bounds.text(record.decider_json, 4096)
     local principal = raw and bounds.object(json.decode(raw))
     if principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) then return "you" end
-    if principal and principal.actor_id == decider_id and (principal.actor_kind == "bee_owner" or (principal.actor_kind == nil and declared_approver(view, decider_id))) then return "Bee on your answer" end
+    if principal and principal.actor_id == decider_id and (principal.actor_kind == "bee_owner" or (principal.actor_kind == nil and owners ~= nil and owners[decider_id] == true)) then return "Bee on your answer" end
     return wire.text(decider_id:match("([^:]+)$") or decider_id, 40)
 end
 -- The decision line of a request: what was decided and by whom, or why it is
@@ -450,21 +455,21 @@ function M.assurance(view: ApprovalView): string?
     if not assurance or assurance.kind ~= "explicit_gesture" then return nil end
     return wire.text(assurance.gesture, 32) .. " · " .. wire.text(assurance.presentation, 32)
 end
-function M.decision_line(view: ApprovalView, displays: {[string]: Display}?): string
+function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, owners: {[string]: boolean}?): string
     local effect = bounds.object(view.effect)
     local display = M.display(view, displays)
     local label = display and display.subject or "Action"
     if effect and effect.state == "failed" then return label .. " failed" end
     if effect and effect.state == "uncertain" then return label .. " outcome uncertain" end
     if view.state == "decided" and view.decision then
-        return (view.decision == "approved" and (display and display.approved or "Approved") or "Denied") .. " by " .. M.decider(view, view.decider_id)
+        return (view.decision == "approved" and (display and display.approved or "Approved") or "Denied") .. " by " .. M.decider(view, view.decider_id, owners)
     end
     if view.state == "pending" then return "Waiting for your decision" end
     if view.state == "withdrawn" then return "Withdrawn" end
     return "Expired"
 end
 local function outcome_text(view: ApprovalView): string
-    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id) end
+    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id, owners) end
     return view.state
 end
 -- apply_answer: the owner's answer to the in-flight request. A conflict or

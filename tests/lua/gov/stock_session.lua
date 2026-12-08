@@ -7,6 +7,7 @@ local funcs = require("funcs")
 local security = require("security")
 local registry = require("registry")
 local json = require("json")
+local system = require("system")
 local http_client = require("http_client")
 local bounds = require("bounds")
 local harness = require("harness")
@@ -51,11 +52,12 @@ function M.restart(workspace: string, subject: string)
 end
 
 -- A session with selectable names only those traits as its profile's
--- active and requestable set.
-function M.open(workspace: string, label: string, restore: Restore?, selectable: {string}?): Session
+-- active and requestable set. A session with a profile launches under the
+-- launch policy that profile's preferences resolve.
+function M.open(workspace: string, label: string, restore: Restore?, selectable: {string}?, profile: Object?): Session
     local decoded = assert(launch_policy.decode(STOCK_POLICY, assert(registry.get(STOCK_POLICY)),
-        function(_ref: string): (string?, string?) return "/usr/bin/claude-fixture", nil end))
-    local subject = restore and restore.subject or ("bee.tests.session_" .. (label:gsub("-", "_")))
+        function(_ref: string): (string?, string?) return "/usr/bin/claude-fixture", nil end, profile))
+    local subject = restore and restore.subject or ("bs:" .. tostring(assert(system.node.id())) .. ":" .. workspace .. ":" .. label)
     local surface: Object = {}
     for key, value in pairs(assert(decoded.gateway_surface)) do surface[key] = value end
     if selectable then surface.selectable_traits = selectable end

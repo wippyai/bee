@@ -169,15 +169,15 @@ local function active_windows(workspace: string, ref: string): ({Object}?, strin
     return nil, "approval windows exceed the Sessions directory bound"
 end
 local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
-local function outbound_key(subject: string, peer: string, destination: string, scope: string): string
-    return "bee.threads.sessions.peer_access:" .. assert(hash.sha256(subject .. "\n" .. peer .. "\n" .. destination .. "\n" .. scope))
+local function outbound_key(subject: string, peer: string, destination: string, scope: string, action: string?): string
+    return "bee.threads.sessions.peer_access:" .. assert(hash.sha256(subject .. "\n" .. peer .. "\n" .. destination .. "\n" .. scope .. (action and ("\n" .. action) or "")))
 end
 local function ask_outbound(data: Object, workspace: string, scope: string): (Object?, string?)
     local terms: Object = {}
     for name, value in pairs(data) do terms[name] = value end
     terms.scope = scope
     terms.requester_name = data.agent
-    return approval("request", {workspace_id = workspace, idempotency_key = outbound_key(tostring(data.subject), tostring(data.peer), tostring(data.destination), scope),
+    return approval("request", {workspace_id = workspace, idempotency_key = outbound_key(tostring(data.subject), tostring(data.peer), tostring(data.destination), scope, bounds.id(data.action)),
         request_kind = "question", policy = "hive-session-agents",
         proposal = {kind = "operation", ref = M.OUTBOUND, revision = "1", payload = terms},
         prompt = {text = tostring(data.agent) .. " asks to " .. LEVELS[scope] .. " on bee " .. tostring(data.peer) .. ". Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
@@ -201,12 +201,24 @@ local function agent_of(subject: string, workspace: string): string
     end
     return M.agent_label(session, machines.read()[system.node.id()])
 end
+-- outcome words the state of the question an agent's request holds: pending in
+-- Needs you, denied by the person, or ended without an answer.
+local function outcome(view: Object): string
+    if view.state == "pending" then return "pending" end
+    if view.state == "decided" and view.decision == "denied" then return "denied" end
+    return "ended"
+end
 -- peer_access: the gateway asks whether one agent may use sessions on another
 -- bee. A decided answer becomes a window here; a missing one opens the
--- question in Needs you once per agent, bee and level.
+-- question in Needs you once per agent action, bee and level. The question
+-- keeps its outcome for the rest of that action, so a denial answers every
+-- retry; the agent's next action asks again, and the question of an earlier
+-- action still pending is withdrawn.
 function M.peer_access(raw: unknown): Object
     local asked = bounds.object(raw)
-    if not asked or bounds.fields(asked, {"workspace_id", "subject", "peer", "destination", "operation"}) then return failure("invalid peer access request") end
+    if not asked or bounds.fields(asked, {"workspace_id", "subject", "peer", "destination", "operation", "action"}) then return failure("invalid peer access request") end
+    local action = asked.action ~= nil and bounds.id(asked.action) or nil
+    if asked.action ~= nil and not action then return failure("invalid peer access request") end
     local workspace, subject, peer, destination = bounds.id(asked.workspace_id), bounds.id(asked.subject), bounds.id(asked.peer), bounds.id(asked.destination)
     local operation = type(asked.operation) == "string" and (asked.operation):match("([^.]+)$") or nil
     local scope = operation and minimum(operation)
@@ -229,9 +241,20 @@ function M.peer_access(raw: unknown): Object
             return {ok = true, value = {granted = true, scope = item.scope}}
         end
     end
-    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, agent = agent_of(subject, workspace)}, workspace, scope)
+    for _, item in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
+        local view = bounds.object(item)
+        local data, ref = nil, nil
+        if view then data, ref = payload(view) end
+        if view and data and ref == M.OUTBOUND and view.state == "pending" and data.subject == subject and data.peer == peer
+            and data.destination == destination and data.action ~= action then
+            local withdrawn, withdraw_error = approval("withdraw", {approval_id = view.approval_id, expected_revision = view.revision,
+                proposal_digest = view.proposal_digest, reviewed_digest = view.reviewed_digest}, workspace)
+            if not withdrawn then return failure(tostring(withdraw_error)) end
+        end
+    end
+    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, action = action, agent = agent_of(subject, workspace)}, workspace, scope)
     if not view then return failure(tostring(ask_error)) end
-    return {ok = true, value = {granted = false, state = view.state, approval_id = view.approval_id}}
+    return {ok = true, value = {granted = false, state = view.state, outcome = outcome(view), approval_id = view.approval_id}}
 end
 local function entries(workspace: string): ({Object}?, string?)
     local listed, list_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)

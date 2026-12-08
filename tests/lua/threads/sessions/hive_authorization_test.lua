@@ -65,9 +65,17 @@ local function directory(): {[string]: unknown}
     return assert(bounds.object(raw))
 end
 local DESTINATION = string.rep("b", 32)
-local function outbound(operation: string, subject: string?): {[string]: unknown}
+local function deny(view: {[string]: unknown}): {[string]: unknown}
+    local caller = funcs.new():with_actor(assert(security.new_actor("bee.application:" .. WORKSPACE .. ":needs-you",
+        {workspace_id = WORKSPACE, definition_id = "bee.approvals.inbox.app:app"})))
+    local raw, err = caller:call("bee.approvals.binding:decide", {approval_id = view.approval_id, expected_revision = view.revision,
+        proposal_digest = view.proposal_digest, decision = "denied"})
+    assert(not err, tostring(err))
+    return assert(bounds.object(raw))
+end
+local function outbound(operation: string, subject: string?, action: string?): {[string]: unknown}
     local raw, err = funcs.call("bee.threads.sessions.binding:peer_access", {workspace_id = WORKSPACE, subject = subject or "agent-out",
-        peer = "receiver-node", destination = DESTINATION, operation = operation})
+        peer = "receiver-node", destination = DESTINATION, operation = operation, action = action})
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
@@ -76,8 +84,8 @@ local function outbound_question(subject: string?): {[string]: unknown}
     for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
         local view = assert(bounds.object(raw))
         local proposal = assert(bounds.object(view.proposal))
-        if proposal.ref == "bee.threads.sessions:peer_access" and view.state == "pending"
-            and (subject == nil or assert(bounds.object(proposal.payload)).subject == subject) then return view end
+        local payload = assert(bounds.object(proposal.payload))
+        if proposal.ref == "bee.threads.sessions:peer_access" and view.state == "pending" and (subject == nil or payload.subject == subject) then return view end
     end
     error("no outbound question")
 end
@@ -256,6 +264,35 @@ local function define_tests()
             local other = funcs.call("bee.threads.sessions.binding:allowance", {operation = "list", workspace_id = WORKSPACE, subject = "other-agent"})
             test.eq(#assert(bounds.array(assert(bounds.object(assert(bounds.object(other)).value)).items, 64)), 0)
             test.eq(directory().ok, true)
+        end)
+        test.it("answers a denied peer request as declined and asks again only for a new action", function()
+            local subject = "agent-denied"
+            local send = "bee.threads.sessions:contract.send"
+            local first = assert(bounds.object(outbound(send, subject, "action-1").value))
+            test.eq(first.granted, false)
+            test.eq(first.outcome, "pending")
+            local view = outbound_question(subject)
+            test.eq(deny(view).ok, true)
+            local retry = assert(bounds.object(outbound(send, subject, "action-1").value))
+            test.eq(retry.granted, false)
+            test.eq(retry.outcome, "denied")
+            test.eq(retry.approval_id, view.approval_id)
+            local again = assert(bounds.object(outbound(send, subject, "action-1").value))
+            test.eq(again.outcome, "denied")
+            local asked = assert(bounds.object(outbound(send, subject, "action-2").value))
+            test.eq(asked.outcome, "pending")
+            test.is_true(asked.approval_id ~= view.approval_id)
+            test.eq(outbound_question(subject).approval_id, asked.approval_id)
+        end)
+        test.it("withdraws the pending request an agent's newer action replaces", function()
+            local subject = "agent-superseded"
+            local send = "bee.threads.sessions:contract.send"
+            local first = assert(bounds.object(outbound(send, subject, "action-1").value))
+            local second = assert(bounds.object(outbound(send, subject, "action-2").value))
+            test.is_true(first.approval_id ~= second.approval_id)
+            local old = authority("read", {approval_id = first.approval_id})
+            test.eq(old.state, "withdrawn")
+            test.eq(authority("read", {approval_id = second.approval_id}).state, "pending")
         end)
         test.it("names the asking agent by its driver, title and machine and never by an identifier", function()
             test.eq(allowances.agent_label({provider = "pi", title = "agentB"}, "bee-fed-3"), "pi · agentB on bee-fed-3")

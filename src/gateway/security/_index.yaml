@@ -88,6 +88,17 @@ entries:
     resources:
     - bee.gateway.binding:address
     effect: allow
+- name: peer_access_call_policy
+  kind: security.policy
+  groups: [external_owner]
+  meta:
+    comment: The HTTP MCP adapter asks Sessions whether an agent may use sessions on another bee
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.threads.sessions.binding:peer_access
+    effect: allow
 - name: execute_policy
   kind: security.policy.expr
   groups: [external_owner]

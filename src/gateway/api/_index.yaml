@@ -131,6 +131,7 @@ entries:
   - funcs
   - security
   - registry
+  - system
   imports:
     app_tools: bee.node:app_tools
     profile_scope: bee.gateway.catalog:profile_scope
@@ -146,6 +147,7 @@ entries:
     policies:
     - bee.resources.security:resource_resolve_policy
     - bee.gateway.security:address_call_policy
+    - bee.gateway.security:peer_access_call_policy
     - bee.gateway.security:store_policy
     - bee.gateway.security:grant_context_policy
     - bee.gateway.security:trait_registry_policy

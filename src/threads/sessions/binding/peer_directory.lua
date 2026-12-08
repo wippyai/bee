@@ -1,8 +1,11 @@
 -- MIT. The node's holder of the other bees' Sessions listings. It reads a
 -- peer's listing when it starts, when the peer joins the hive and when the
 -- peer's holder says its exposure changed, and it says the same to the other
--- bees' holders when this node's registry or grants change. Windows read the
--- held listing; nothing asks a peer on a timer.
+-- bees' holders when this node's registry or grants change. It also announces
+-- every change of this node's sessions, to the windows here and to the other
+-- bees' holders, which pass it to their windows. Windows read the held
+-- listing and read a session when told it changed; nothing asks a peer on a
+-- timer.
 local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")
@@ -34,6 +37,9 @@ local function main()
     local commits = commit_subscription:channel()
     local stream = assert(cdc.stream(CHANGES, {tables = {"bee_approval_grants"}}))
     local grants = assert(stream:channel())
+    local session_stream = assert(cdc.stream(CHANGES, {tables = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_thread_records"}}))
+    local session_changes = assert(session_stream:channel())
+    local sessions_notices = assert(process.listen(listing.SESSIONS, {message = true}))
     local finished = channel.new(64)
     assert(process.registry.register(listing.NAME))
     if protocol.clustered() then
@@ -78,10 +84,10 @@ local function main()
         end
         return found
     end
-    local function tell()
+    local function tell(topic: string)
         for _, node in ipairs(peers()) do
             local pid = process.registry.lookup(listing.remote_name(node), process.registry.EVENTUAL)
-            if pid then process.send(pid, listing.CHANGED, {}) end
+            if pid then process.send(pid, topic, {}) end
         end
     end
     local function release()
@@ -91,10 +97,11 @@ local function main()
     end
 
     for _, node in ipairs(peers()) do read(node) end
-    tell()
+    tell(listing.CHANGED)
     while true do
         local selected = channel.select({lifecycle:case_receive(), reads:case_receive(), notices:case_receive(), joins:case_receive(),
-            leaves:case_receive(), commits:case_receive(), grants:case_receive(), finished:case_receive()})
+            leaves:case_receive(), commits:case_receive(), grants:case_receive(), finished:case_receive(),
+            session_changes:case_receive(), sessions_notices:case_receive()})
         if not selected.ok then break end
         local source = selected.channel
         if source == lifecycle then
@@ -122,18 +129,25 @@ local function main()
         elseif source == finished then
             events.send(listing.EVENTS, "changed", tostring(selected.value))
             if not reading() then release() end
+        elseif source == session_changes then
+            events.send(listing.EVENTS, "local", local_node)
+            tell(listing.SESSIONS)
+        elseif source == sessions_notices then
+            local node = protocol.node_of(tostring(selected.value:from()), local_node)
+            if node ~= local_node then events.send(listing.EVENTS, "peer", node) end
         else
             changed = true
         end
         if changed then
             changed = false
-            tell()
+            tell(listing.CHANGED)
         end
     end
     join_subscription:close()
     leave_subscription:close()
     commit_subscription:close()
     stream:close()
+    session_stream:close()
     lifecycle:close()
 end
 

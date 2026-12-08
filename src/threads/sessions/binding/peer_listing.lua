@@ -9,6 +9,7 @@ local M = {}
 M.NAME = "bee.sessions.peer_directory"
 M.READ = "bee.sessions.peer_directory.read"
 M.CHANGED = "bee.sessions.peer_directory.changed"
+M.SESSIONS = "bee.sessions.peer_directory.sessions"
 M.EVENTS = "bee.sessions.peers"
 M.APP = "bee.harness.app:app"
 type Entry = {node: string, workspace_id: string, scope: string}

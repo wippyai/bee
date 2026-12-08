@@ -64,8 +64,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         loads_pending[key] = value
         loads:send(key)
     end
-    local ticker: time.Ticker? = time.ticker("1s")
-    local peers_subscription = assert(events.subscribe("bee.sessions.peers", "changed"))
+    local peers_subscription = assert(events.subscribe("bee.sessions.peers"))
     local peers_changed = peers_subscription:channel()
     local function finish(admitted: nil, err: string?): (nil, string?)
         confirmation.cancel(review)
@@ -74,7 +73,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         process.unlisten(states)
         process.unlisten(navigation)
         peers_subscription:close()
-        if ticker then ticker:stop(); ticker = nil end
         local closed, close_error = output:close()
         return admitted, not closed and ("Close profile screen: " .. tostring(close_error)) or err
     end
@@ -109,7 +107,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local session_busy = false
     local session_frame: session_view.Frame = {rows = {}, hits = {}}
     local menu = frame.menu()
-    local ticks = 0
+    local refresh_pending = false
     local opening = false
     -- The profile a new session is opening for; the window shows its launch
     -- frame from the keypress until the session's terminal attaches.
@@ -467,7 +465,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         local cases = {input = input:case_receive(), lifecycle = lifecycle:case_receive(), closes = closes:case_receive(),
             states = states:case_receive(), navigation = navigation:case_receive(), loads = loads:case_receive(),
             opens = opens:case_receive(), progress = progress:case_receive()}
-        if ticker then cases.ticks = ticker:channel():case_receive() end
         cases.peers = peers_changed:case_receive()
         local event = channel.select(cases)
         if not event.ok then return finish(nil, nil) end
@@ -570,9 +567,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                         if row.session == ref then directory[index] = result.conversation.session.snapshot; found = true; break end
                     end
                     if not found then directory[#directory + 1] = result.conversation.session.snapshot end
-                    ticks = 0
-                    if ticker then ticker:stop() end
-                    ticker = time.ticker("1s")
                     client.title(launch, text.bound(agents.label(conversation.session.snapshot.provider, conversation.title), 76))
                 else
                     status = result.error or "Agent session did not open"
@@ -583,6 +577,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             local result = event.value
             if conversation and result.conversation == conversation then
                 session_busy = false; dirty = true
+                if refresh_pending then
+                    refresh_pending = false
+                    table.insert(queued_tasks, 1, function(current: agents.Conversation) agents.refresh(current) end)
+                end
                 for index, row in ipairs(directory) do
                     if row.session == conversation.session:ref() then directory[index] = conversation.session.snapshot end
                 end
@@ -597,13 +595,16 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 end
             end
         elseif event.channel == peers_changed then
-            if not catalog_open and not editing then load() end
-        elseif ticker and event.channel == ticker:channel() then
+            local kind, source = event.value.kind, event.value.path
+            if not catalog_open and not editing then
+                if kind == "changed" then load()
+                elseif kind == "local" then load(true)
+                elseif kind == "peer" then load() end
+            end
             local shown = conversation
-            ticks = ticks + 1
-            if not catalog_open and not editing and not loading and ticks % 5 == 0 then load(true) end
-            if shown and not session_busy and (agents.pending(shown) or shown.activity ~= "idle" or ticks % 5 == 0) then
-                start_task(function(current: agents.Conversation) agents.refresh(current) end)
+            if shown and ((kind == "local" and not shown.node) or (kind == "peer" and shown.node == source)) then
+                if session_busy then refresh_pending = true
+                else start_task(function(current: agents.Conversation) agents.refresh(current) end) end
             end
         else
             local data = input_event.decode(event.value)

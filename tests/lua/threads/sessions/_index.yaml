@@ -562,6 +562,8 @@ entries:
     test: wippy.test:test
     point_count: bee.tests.support:point_count
     listing: bee.threads.sessions.binding:peer_listing
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
 - name: rename_test
   kind: function.lua
   source: file://rename_test.lua

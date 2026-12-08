@@ -27,6 +27,14 @@ function M.new(workspace: string, approval: Object?, known: {string}?): State
             if row then rows[#rows + 1] = row end
         end
     end
+    local levels: {forms.Option} = {{label = "List sessions: see agents here", value = "list"},
+        {label = "Message and await: list, and send work and wait for results", value = "message"},
+        {label = "Open sessions: message, and start and control sessions", value = "open"}}
+    local requested = payload and bounds.member(payload.scope, {"list", "message", "open"}) or "list"
+    if approval then
+        table.insert(levels, 1, {label = "Choose what they may do", value = ""})
+        requested = payload and bounds.member(payload.scope, {"list", "message", "open"}) or ""
+    end
     local choices: {forms.Option} = {{label = "Enter an identity", value = ""}}
     local seen: {[string]: boolean} = {}
     local local_node = system.node.id()
@@ -48,11 +56,10 @@ function M.new(workspace: string, approval: Object?, known: {string}?): State
     for _, row in ipairs(rows) do offer(row.peer) end
     return {workspace = workspace, approval = approval, rows = rows, status = directory_error, known = "", form = forms.form_new({
         forms.field_text("peer", "Bee", peer, {max_length = 160, hint = "Node identity; choose a known bee below or enter it here"}),
-        forms.field_select("scope", "Access", {{label = "See agents (list only)", value = "list"},
-            {label = "Message and await", value = "message"}, {label = "Open new sessions and control", value = "open"}}, "list"),
+        forms.field_select("scope", "Access", levels, requested),
         forms.field_select("duration", "Duration", {{label = "1 hour", value = "3600000"}, {label = "24 hours", value = "86400000"},
-            {label = "7 days", value = "604800000"}, {label = "Permanent", value = "permanent"}}, "3600000"),
-        forms.field_select("action", "Action", {{label = "Allow", value = "grant"}, {label = "Revoke", value = "revoke"}}, "grant"),
+            {label = "7 days", value = "604800000"}, {label = "Until revoked", value = "permanent"}}, "3600000"),
+        forms.field_select("action", "Action", {{label = "Allow", value = "grant"}, {label = approval and "Deny" or "Revoke", value = "revoke"}}, "grant"),
         forms.field_select("known", "Known bee", choices, "", {disabled = approval ~= nil}),
     })}
 end
@@ -71,6 +78,7 @@ function M.intent(state: State): (Intent?, string?)
     local scope, duration, action = forms.value(state.form.fields[2]), forms.value(state.form.fields[3]), forms.value(state.form.fields[4])
     local milliseconds = duration ~= "permanent" and math.tointeger(tonumber(duration)) or nil
     local approved = state.approval
+    if scope == "" and action == "grant" then return nil, "Choose what agents from this bee may do" end
     if approved then
         local proposal = bounds.object(approved.proposal)
         local payload = proposal and bounds.object(proposal.payload)

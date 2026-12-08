@@ -435,14 +435,14 @@ local function main(value: unknown)
         if kind == "approve" and leases.is_review(state.detail) and not slice.review_complete then
             status = "Scroll to the end of the lease terms before approving"; dirty = true; return
         end
-        if kind == "approve" and state.detail and state.detail.request_kind == "question" then
-            answer_form = question_form.new(state.detail)
-            dirty = true
-            return
-        end
         local detail_display = state.detail and model.display(state.detail, state.displays)
         if kind == "approve" and state.detail and detail_display and detail_display.form == "allowance" then
             allowance_request = allowance_form.new(state.detail.source_workspace_id or state.detail.workspace_id, state.detail)
+            dirty = true
+            return
+        end
+        if kind == "approve" and state.detail and state.detail.request_kind == "question" then
+            answer_form = question_form.new(state.detail)
             dirty = true
             return
         end

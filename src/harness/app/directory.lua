@@ -33,15 +33,24 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
     local peers = peer_value and bounds.dense_list(peer_value.items, 16, "peer bees")
     if peer_error then load_error = tostring(peer_error) end
     local rows = local_rows or {}
+    local reads: {{node: string, scope: string, rows: {sessions_protocol.SessionSnapshot}?, error: string?}} = {}
     for _, raw in ipairs(peers or {}) do
         local peer = bounds.object(raw)
         local node, scope = peer and bounds.id(peer.node), peer and bounds.id(peer.scope)
-        if node and scope then
-            local remote, err = io.directory(node, nil, closed_requested)
-            if remote then
-                for _, row in ipairs(remote) do row.node, row.peer_scope = node, scope; rows[#rows + 1] = row end
-            else load_error = err end
-        end
+        if node and scope then reads[#reads + 1] = {node = node, scope = scope} end
+    end
+    local read_done = channel.new(math.max(1, #reads))
+    for _, read in ipairs(reads) do
+        coroutine.spawn(function()
+            read.rows, read.error = io.directory(read.node, nil, closed_requested)
+            read_done:send(true)
+        end)
+    end
+    for _ = 1, #reads do read_done:receive() end
+    for _, read in ipairs(reads) do
+        if read.rows then
+            for _, row in ipairs(read.rows) do row.node, row.peer_scope = read.node, read.scope; rows[#rows + 1] = row end
+        else load_error = read.error end
     end
     table.sort(rows, function(a: sessions_protocol.SessionSnapshot, b: sessions_protocol.SessionSnapshot): boolean
         if a.node ~= b.node then return (a.node or "") < (b.node or "") end

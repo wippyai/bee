@@ -56,6 +56,11 @@ local function define_tests()
             test.eq(table.concat(ids, ","), "n1,n2")
         end)
 
+        test.it("lists the other machines' bees by name, sorted, without clients", function()
+            local names = machines.peers({member("n1", "m1", "laptop"), member("n2", "m2", "Studio"), client("c1", "m3", "ghost"), member("n3", "m4", "attic")}, "n1")
+            test.eq(table.concat(names, ","), "attic,Studio")
+        end)
+
         test.it("lists the names of the other machines", function()
             local names = machines.others({member("n1", "m1", "laptop"), member("n2", "m2", "studio"), member("n3", "m2", "studio")}, "m1")
             test.eq(table.concat(names, ","), "studio")

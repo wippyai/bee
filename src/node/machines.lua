@@ -75,6 +75,17 @@ function M.others(members: {Member}, machine: string): {string}
     return names
 end
 
+-- peers lists, sorted, the names of the other machines' bees as seen from node.
+function M.peers(members: {Member}, node: string): {string}
+    local machine = ""
+    for _, member in ipairs(members) do
+        if member.id == node and member.meta and member.meta[M.ID] then machine = member.meta[M.ID] end
+    end
+    local names = M.others(members, machine)
+    table.sort(names, function(a: string, b: string): boolean return a:lower() < b:lower() end)
+    return names
+end
+
 -- members reads the cluster's nodes with their advertised metadata.
 function M.members(): {Member}
     local found: {Member} = {}

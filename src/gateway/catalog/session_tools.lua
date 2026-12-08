@@ -205,6 +205,18 @@ function M.resolve_node(request: Object, names: {[string]: string}): string?
     return nil
 end
 
+-- with_other_bees names the hive's other bees in a successful reply to a
+-- session_list that selected no node, so the agent can list their sessions.
+function M.with_other_bees(name: string, request: Object, reply: Object, names: {string}): Object
+    local value = bounds.object(reply.value)
+    if name ~= "session_list" or request.node ~= nil or reply.ok ~= true or not value or #names == 0 then return reply end
+    local listed: {string} = {}
+    for index, machine in ipairs(names) do if index <= 16 then listed[index] = machine end end
+    value.bees = listed
+    value.hint = 'Other bees of this hive; pass node: "<machine>" to list their sessions.'
+    return reply
+end
+
 local resolved: {[string]: Object} = {}
 
 -- result: the owner reply when it satisfies the published output schema and,

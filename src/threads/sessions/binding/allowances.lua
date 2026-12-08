@@ -164,6 +164,7 @@ local function active_windows(workspace: string, ref: string): ({Object}?, strin
     end
     return nil, "approval windows exceed the Sessions directory bound"
 end
+local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
 local function outbound_key(subject: string, peer: string, destination: string, scope: string): string
     return "bee.threads.sessions.peer_access:" .. assert(hash.sha256(subject .. "\n" .. peer .. "\n" .. destination .. "\n" .. scope))
 end
@@ -174,7 +175,7 @@ local function ask_outbound(data: Object, workspace: string, scope: string): (Ob
     return approval("request", {workspace_id = workspace, idempotency_key = outbound_key(tostring(data.subject), tostring(data.peer), tostring(data.destination), scope),
         request_kind = "question", policy = "hive-session-agents",
         proposal = {kind = "operation", ref = M.OUTBOUND, revision = "1", payload = terms},
-        prompt = {text = tostring(data.agent) .. " asks to use sessions on bee " .. tostring(data.peer) .. " (" .. scope .. "). Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
+        prompt = {text = tostring(data.agent) .. " asks to " .. LEVELS[scope] .. " on bee " .. tostring(data.peer) .. ". Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
         response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
             scope = {type = "string", enum = {"list", "message", "open"}},
             duration_ms = {type = "integer", minimum = 1, maximum = 2592000000}}}}, workspace)

@@ -41,6 +41,30 @@ local function define_tests()
             local shown = table.concat(view.draw(160, 45, appearance.defaults(), s).rows, "\n")
             for _, value in ipairs({"Driver:", "Effort: low", "Permission answers:", "System prompt:"}) do test.contains(shown, value) end
         end)
+        test.it("shows and removes a profile's grants to use sessions on other workspaces", function()
+            local draft = assert(editor.new({schema_revision = "bee.agent-profile@3", name = "Small worker", definition_ref = "bee.tests.harness:fixture_definition",
+                driver_binding_ref = "bee.drivers.claude.binding:binding", provider = {effort = "low"},
+                bee = {mcp = {{tool = "thread_read", scope = {}}}, workspaces = {{workspace_id = string.rep("c", 32),
+                    operations = {"bee.threads.sessions:contract.send", "bee.threads.sessions:contract.await"}}}}},
+                {options = {effort = {"low", "high"}}, mcp_tools = {"thread_read"}, instructions = true}))
+            local s = view.new({workspace_id = "workspace", profile_id = "profile", revision = 1, draft = draft,
+                fields = {effort = {label = "Effort", section = "basic", order = 1}}, save_key = "save", remove_key = "remove"},
+                function(target, _request): caller.Reply return {ok = false, value = nil, replayed = false, error = {code = "NOT_FOUND", message = target}} end)
+            local drawn = view.draw(160, 45, appearance.defaults(), s)
+            local shown = table.concat(drawn.rows, "\n")
+            test.contains(shown, "Sessions on another bee")
+            test.contains(shown, "message and await")
+            test.is_nil((shown:find("bee.workspaces", 1, true)))
+            for _, hit in ipairs(drawn.hits) do
+                local row = drawn.rows[hit.y] or ""
+                if hit.kind == "field" and row:find("Sessions on another bee", 1, true) then
+                    view.input(s, {type = "mouse", action = "press", button = "left", x = hit.x, y = hit.y, ctrl = false, alt = false, shift = false}, drawn)
+                end
+            end
+            view.input(s, {type = "key", action = "press", key_type = "space", key = " ", ctrl = false, alt = false, shift = false}, drawn)
+            test.is_nil(s.form.draft.bee.workspaces)
+            test.is_nil((table.concat(view.draw(160, 45, appearance.defaults(), s).rows, "\n"):find("Sessions on another bee", 1, true)))
+        end)
         test.it("saves validated MCP scopes and traits without replacing unrelated grants", function()
             local s = state()
             s.settings["mcp.thread_read"] = '{"workspace_id":"workspace","traits":["docs"]}'

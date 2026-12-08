@@ -11,12 +11,12 @@ local function call(person: funcs.Executor, operation: string, request: Object):
     assert(reply.ok == true, fault and tostring(fault.message))
     return assert(bounds.object(reply.value))
 end
-function M.decide(person: funcs.Executor, approval_id: unknown, decision: string): Object
+function M.decide(person: funcs.Executor, approval_id: unknown, decision: string, response: unknown?): Object
     local question = call(person, "read", {approval_id = approval_id})
     local effect = bounds.object(question.effect)
     local function decide(): Object
         return call(person, "decide", {approval_id = approval_id, decision = decision, expected_revision = question.revision,
-            proposal_digest = question.proposal_digest, reviewed_digest = question.reviewed_digest})
+            proposal_digest = question.proposal_digest, reviewed_digest = question.reviewed_digest, response = response})
     end
     if effect and effect.destination == "gateway.access" then
         local first = true

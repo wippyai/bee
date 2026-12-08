@@ -27,6 +27,11 @@ Request and wait:
    traits' titles (for `bee.app:runtime`, "Open apps on your desktop") and your reason.
 2. Poll `session` `{operation: "access_status", approval_id}` until `status` is
    `granted`. The trait is then active; call `tools/list` again to see its tools.
+   An installed app's trait your profile does not list is requested the same
+   way: Needs you shows the person a card naming you, your profile and the app's
+   tools, and the person chooses to allow it for this session only, to add it
+   to the profile as requestable or active, or to deny it. A denial's
+   `access_status` carries the person's `message`.
 
 ## Find the app (list installed apps)
 
@@ -93,7 +98,8 @@ sees. Apps do not read this thread; give an app input through
 | You see | Cause | Do |
 |---|---|---|
 | JSON-RPC error `tool is not admitted for this binding` | the tool's trait is not active | request the trait (Access you request) |
-| `request_access` `DENIED`: `trait is not requestable` | your launch does not offer that trait | ask the person to start you with a profile that offers it |
+| `request_access` `DENIED`: `trait is not requestable` | the trait is not an installed app's trait and your launch does not offer it | ask the person to start you with a profile that offers it |
+| `access_status` `denied` with a `message` | the person declined an installed app's trait that your profile does not list | read the message; do not ask again unless the task changes |
 | `DENIED`: `application runtime access is not active` | `bee.app:runtime` granted but deselected | `session` `{operation: "select", expected_revision, active_traits: [..., "bee.app:runtime"], context: {}}` |
 | `FAILED`: `no display shows a desktop of workspace <id>` | the person is not looking at a desktop of your workspace | tell the person on the thread to show one, then retry with the same key |
 | `FAILED`: `unknown app <id>` or `<id> is not an app` | wrong definition id | use the `process.lua` app entry id |

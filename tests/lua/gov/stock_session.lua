@@ -50,10 +50,15 @@ function M.restart(workspace: string, subject: string)
     listener_open = true
 end
 
-function M.open(workspace: string, label: string, restore: Restore?): Session
+-- A session with selectable names only those traits as its profile's
+-- active and requestable set.
+function M.open(workspace: string, label: string, restore: Restore?, selectable: {string}?): Session
     local decoded = assert(launch_policy.decode(STOCK_POLICY, assert(registry.get(STOCK_POLICY)),
         function(_ref: string): (string?, string?) return "/usr/bin/claude-fixture", nil end))
     local subject = restore and restore.subject or ("bee.tests.session_" .. (label:gsub("-", "_")))
+    local surface: Object = {}
+    for key, value in pairs(assert(decoded.gateway_surface)) do surface[key] = value end
+    if selectable then surface.selectable_traits = selectable end
     local address = endpoint()
     if not listener_open then
         gateway_call(subject, workspace, "bee.gateway.binding:open", {address = address})
@@ -75,7 +80,7 @@ function M.open(workspace: string, label: string, restore: Restore?): Session
             placement_attempt_id = label .. "-placement", plan_digest = "stock"}})
     local admitted = gateway_call(subject, workspace, "bee.gateway.binding:admit", {subject = subject, action_id = action_id,
         attempt_id = attempt_id, thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1,
-        tools = decoded.gateway_tools, hooks = {}, surface = decoded.gateway_surface, policy_ref = STOCK_POLICY, workspace_id = workspace})
+        tools = decoded.gateway_tools, hooks = {}, surface = surface, policy_ref = STOCK_POLICY, workspace_id = workspace})
     local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
     local authorized = gateway_call(subject, workspace, "bee.gateway.binding:authorize_materialization",
         {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})

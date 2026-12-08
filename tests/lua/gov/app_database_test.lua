@@ -255,6 +255,29 @@ local function define_tests()
             test.is_true(published.published == true, tostring(json.encode(published)))
             test.is_nil(listed(other).publish)
 
+            -- A profile that does not offer the application's trait turns the
+            -- request into a typed card; the person's answer decides what lasts.
+            local narrowed = sessions.open(workspace, "notesdb-narrowed", nil, {"bee.app:runtime"})
+            local declined = structured(tool_call(narrowed, "session", {operation = "request_access",
+                idempotency_key = "unlisted-declined", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
+            local declined_id = assert(bounds.id(declined.approval_id), tostring(json.encode(declined)))
+            harness.answer(workspace, declined_id, "denied", {reason = "Not for this project"})
+            local refusal = structured(tool_call(narrowed, "session", {operation = "access_status", approval_id = declined_id}))
+            test.eq(refusal.status, "denied")
+            test.eq(refusal.message, "Not for this project")
+            test.is_nil(listed(narrowed).counter_list)
+            local wanted = structured(tool_call(narrowed, "session", {operation = "request_access",
+                idempotency_key = "unlisted-allowed", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
+            local card = harness.answer(workspace, wanted.approval_id, "approved", {choice = "session"})
+            local card_payload = assert(bounds.object((assert(bounds.object(card.proposal))).payload))
+            test.is_true(card_payload.unlisted == true, "the request names itself as outside the profile")
+            local allowed = structured(tool_call(narrowed, "session", {operation = "access_status", approval_id = wanted.approval_id}))
+            test.eq(allowed.status, "granted")
+            test.is_true(listed(narrowed).counter_list and listed(narrowed).counter_record)
+            test.eq(counts(structured(tool_call(narrowed, "counter_list", {}))), "1,2")
+            local bystander = sessions.open(workspace, "notesdb-bystander", nil, {"bee.app:runtime"})
+            test.is_nil(listed(bystander).counter_list)
+
             local second = harness.value(harness.deliver(writer, OVERLAY, workspace, second_version(), "1.0.1"))
             test.eq(second.pending_migrations, 1)
             test.eq(second.activation_phase, "approval_bound")

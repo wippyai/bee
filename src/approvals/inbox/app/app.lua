@@ -30,6 +30,7 @@ local feeds = require("feeds")
 local leases = require("leases")
 local lease_form = require("lease_form")
 local question_form = require("question_form")
+local access_form = require("access_form")
 local allowance_form = require("allowance_form")
 local source_config = require("source_config")
 local protocol = require("protocol")
@@ -94,6 +95,7 @@ local function main(value: unknown)
     state.displays = model.displays(declared_displays or {})
     local slice: leases.Slice = leases.new()
     local answer_form: question_form.State? = nil
+    local access_request: access_form.State? = nil
     local request_form: lease_form.State? = nil
     local allowance_request: allowance_form.State? = nil
     local form_frame: {rows: {string}, hits: {frame.Hit}} = {rows = {}, hits = {}}
@@ -230,6 +232,13 @@ local function main(value: unknown)
             if not current or current.state ~= "pending" then
                 status = "Question " .. (current and current.state or "closed")
                 answer_form = nil
+            end
+        end
+        if access_request then
+            local current = state.rows[access_request.view.approval_id]
+            if not current or current.state ~= "pending" then
+                status = "Request " .. (current and current.state or "closed")
+                access_request = nil
             end
         end
         if state.grants_view then
@@ -441,6 +450,11 @@ local function main(value: unknown)
             dirty = true
             return
         end
+        if kind == "approve" and state.detail and access_form.applies(state.detail) then
+            access_request = access_form.new(state.detail, access_form.locate(state.detail))
+            dirty = true
+            return
+        end
         if kind == "approve" and state.detail and state.detail.request_kind == "question" then
             answer_form = question_form.new(state.detail)
             dirty = true
@@ -476,6 +490,11 @@ local function main(value: unknown)
             local open_form = request_form
             if answer_form then
                 form_frame = question_form.draw(width, height, preferences, answer_form)
+                frame.render(form_frame, menu, preferences)
+                assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
+            elseif access_request then
+                form_frame = access_form.draw(width, height, preferences, access_request,
+                    model.requester_name(access_request.view, state.requester_names, state.displays))
                 frame.render(form_frame, menu, preferences)
                 assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
             elseif allowance_request then
@@ -599,7 +618,7 @@ local function main(value: unknown)
                 end) end
             end
         else
-            local data, handled = frame.route(menu, event.value, request_form ~= nil or answer_form ~= nil)
+            local data, handled = frame.route(menu, event.value, request_form ~= nil or answer_form ~= nil or access_request ~= nil)
             if handled then dirty = true end
             if data then
                 if data.type == "close" then running = false
@@ -626,6 +645,34 @@ local function main(value: unknown)
                                     rows = model.rows(state)
                                 end)
                             end
+                        end
+                    end
+                    dirty = true
+                elseif access_request and (data.type == "key" or data.type == "mouse" or data.type == "paste") then
+                    local opened = access_request
+                    local outcome = access_form.input(opened, data, form_frame)
+                    if outcome == "cancel" then access_request = nil
+                    elseif outcome == "submit" then
+                        local answer, problem = access_form.answer(opened)
+                        if not answer then opened.status = problem or "Choose a decision"
+                        elseif busy or state.pending then opened.status = "Sync in progress"
+                        elseif not state.detail or state.detail.approval_id ~= opened.view.approval_id or state.detail.revision ~= opened.view.revision then
+                            opened.status = "The request changed; reopen it"
+                        else
+                            local deciding: access_form.State = access_request
+                            perform(function()
+                                local saved_error = access_form.persist(deciding, answer)
+                                if saved_error then deciding.status = saved_error; return end
+                                local request_id = uuid.v7()
+                                local intent, refused = model.decision_intent(state, request_id, answer.choice == "deny" and "denied" or "approved", nil,
+                                    access_form.response(answer))
+                                if not intent then deciding.status = refused or "Cannot decide this request"; return end
+                                model.apply_answer(state, request_id, owner:invoke(intent.target, intent.request))
+                                if state.pending then recover() end
+                                access_request = nil
+                                status = access_form.outcome(answer.choice)
+                                rows = model.rows(state)
+                            end)
                         end
                     end
                     dirty = true

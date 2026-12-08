@@ -30,6 +30,7 @@ entries:
     caller: bee.app:caller
     inbox: bee.approvals.inbox.app:client
     question_form: bee.approvals.inbox.app:question_form
+    access_form: bee.approvals.inbox.app:access_form
 - name: feeds_test
   kind: function.lua
   source: file://feeds_test.lua

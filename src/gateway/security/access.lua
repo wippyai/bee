@@ -18,7 +18,7 @@ type Grant = {approval_id: string, proposal_digest: string, traits: {string}}
 local NO_WORKSPACE = "this binding names no workspace to request MCP access in"
 local fail = subject_call.fail
 local function proposal(binding: Binding, configuration: surface.Surface, digest: string,
-    capability: Object): Object
+    capability: Object, unlisted: boolean): Object
     local declarations: {agent_trait.Declaration} = {}
     local scope = bounds.object(capability.scope)
     for _, id in ipairs(scope and bounds.ids(scope.traits, true) or {}) do
@@ -29,7 +29,7 @@ local function proposal(binding: Binding, configuration: surface.Surface, digest
     return {grant_adapter = "bee.gateway.security:grant",kind = "operation", ref = "bee.gateway:access", revision = capability_model.REVISION,
         payload = {action_id = binding.action_id, attempt_id = binding.attempt_id, binding_id = binding.binding_id, subject = binding.subject, thread_id = binding.thread_id,
             configuration_digest = digest, capability = capability, fixed_context = configuration.fixed_context,
-            session_ref = trait_access.session(binding), declarations = declarations}}
+            session_ref = trait_access.session(binding), declarations = declarations, unlisted = unlisted or nil}}
 end
 function M.request(binding: Binding, configuration: surface.Surface, digest: string, raw: unknown): Reply
     local request = bounds.object(raw)
@@ -42,8 +42,13 @@ function M.request(binding: Binding, configuration: surface.Surface, digest: str
     local traits, traits_error = bounds.ids(request.traits, true)
     if not key or not reason or #reason == 0 or not traits or #traits == 0 then return fail("INVALID", traits_error or "access request fields are invalid") end
     table.sort(traits)
+    local unlisted = false
     local granted, grant_error = surface.grant(configuration, traits)
-    if not granted then return fail("DENIED", grant_error or "traits are not requestable") end
+    if not granted then
+        local _, unlisted_error = surface.unlisted(configuration, traits)
+        if unlisted_error then return fail("DENIED", unlisted_error) end
+        unlisted = true
+    end
     local capability, capability_error = capability_model.traits(binding.binding_id, traits)
     if not capability then return fail("INVALID", capability_error or "invalid MCP capability") end
     local request_key, key_error = hash.sha256(binding.binding_id .. ":" .. key)
@@ -80,13 +85,16 @@ function M.request(binding: Binding, configuration: surface.Surface, digest: str
     end
     local exposure = has_extension and " Listening and hooks include the content of the declared events." or ""
     if retains_originals then exposure = exposure .. " When an app replaces a tool result, originals are stored under its trait consent." end
-    local requested_proposal = proposal(binding, configuration, digest, capability)
+    local requested_proposal = proposal(binding, configuration, digest, capability, unlisted)
     local payload = assert(bounds.object(requested_proposal.payload))
-    payload.review = {title = "Let this agent session use " .. table.concat(review_titles, ", ") .. "?",
+    local question = unlisted and "Add " .. table.concat(review_titles, ", ") .. ", not on this agent's profile, to this session?"
+        or "Let this agent session use " .. table.concat(review_titles, ", ") .. "?"
+    payload.review = {title = question,
         access = table.concat(review_titles, ", "), reason = reason, exposure = exposure}
     return subject_call.approvals(binding, M.ACCESS_CALL_POLICY)("request", {workspace_id = workspace_id, idempotency_key = "mcp:" .. request_key,
         request_kind = "permission", policy = access.policy, proposal = requested_proposal,
-        prompt = {text = "Let this agent session use " .. table.concat(titles, ", ") .. "?" .. exposure .. " It asks: " .. reason}, thread_id = binding.thread_id})
+        prompt = {text = (unlisted and "Add " .. table.concat(titles, ", ") .. ", not on this agent's profile, to this session?"
+            or "Let this agent session use " .. table.concat(titles, ", ") .. "?") .. exposure .. " It asks: " .. reason}, thread_id = binding.thread_id})
 end
 -- Re-read the authoritative decision; the agent never supplies a proposal or digest.
 function M.approved(binding: Binding, configuration: surface.Surface, digest: string, approval_id: string): (Grant?, Reply?)
@@ -117,14 +125,17 @@ function M.approved(binding: Binding, configuration: surface.Surface, digest: st
             end
         end
     end
-    local permitted, permission_error = surface.grant(configuration, traits)
+    local unlisted = payload.unlisted == true
+    local permitted, permission_error
+    if unlisted then permitted, permission_error = surface.admit(configuration, traits)
+    else permitted, permission_error = surface.grant(configuration, traits) end
     if not permitted then return nil, fail("DENIED", permission_error or "traits are not requestable") end
     local expected_capability, capability_error = capability_model.traits(binding.binding_id, traits)
     if not expected_capability or not capability_model.contains(declared_capability, expected_capability)
         or not capability_model.contains(expected_capability, declared_capability) then
         return nil, fail("DENIED", capability_error or "approval capability differs from the requested MCP access")
     end
-    local expected = proposal(binding, configuration, digest, expected_capability)
+    local expected = proposal(binding, configuration, digest, expected_capability, unlisted)
     local expected_payload = assert(bounds.object(expected.payload))
     expected_payload.review = payload.review
     local expected_json, encode_error = canonical.encode(expected)
@@ -133,7 +144,13 @@ function M.approved(binding: Binding, configuration: surface.Surface, digest: st
     if not expected_digest then return nil, fail("INVALID", tostring(digest_error)) end
     if view.proposal_digest ~= expected_digest then return nil, fail("DENIED", "approval proposal differs from the requested capability") end
     if view.state ~= "decided" or view.decision ~= "approved" then
-        return nil, {ok = true, value = {approval_id = approval_id, status = view.decision or view.state}}
+        local status: Object = {approval_id = approval_id, status = view.decision or view.state}
+        if view.decision == "denied" then
+            local response = bounds.object(view.response)
+            local reason = response and bounds.text(response.reason, 512)
+            status.message = reason and #reason > 0 and reason or "The person declined this access request."
+        end
+        return nil, {ok = true, value = status}
     end
     return {approval_id = approval_id, proposal_digest = expected_digest, traits = traits}, nil
 end

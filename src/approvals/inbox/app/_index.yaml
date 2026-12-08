@@ -35,6 +35,7 @@ entries:
     leases: bee.approvals.inbox.app:leases
     lease_form: bee.approvals.inbox.app:lease_form
     question_form: bee.approvals.inbox.app:question_form
+    access_form: bee.approvals.inbox.app:access_form
     source_config: bee.approvals.inbox.app:source_config
     protocol: bee.hive:protocol
     allowance_form: bee.threads.sessions.app:allowance_form
@@ -70,6 +71,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.threads.sessions.security:person_allowance_policy
+    - bee.harness.security:profile_workspace_policy
 - name: model
   kind: library.lua
   source: file://model.lua
@@ -191,6 +193,18 @@ entries:
     frame: bee.ui:frame
     forms: bee.ui.forms:forms
     typed_form: bee.apps.library.app:form
+    model: bee.approvals.inbox.app:model
+    wire: bee.approvals.inbox.app:wire
+    lease_form: bee.approvals.inbox.app:lease_form
+- name: access_form
+  kind: library.lua
+  source: file://access_form.lua
+  modules: [tty, funcs, json]
+  imports:
+    appearance: bee.ui:appearance
+    frame: bee.ui:frame
+    forms: bee.ui.forms:forms
+    bounds: bee.drivers.values:bounds
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     lease_form: bee.approvals.inbox.app:lease_form

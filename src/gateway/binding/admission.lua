@@ -286,7 +286,7 @@ function M.admit(value: unknown): Reply
     surface_json = authorized_surface
     if workspace_id and subject:match("^bs:") then
         local carried, carry_error = surface_store.carry(tx, binding_id, subject, workspace_id,
-            function(traits: {string}): boolean return surface.grant(prepared, traits) ~= nil end, created)
+            function(traits: {string}): boolean return surface.admit(prepared, traits) ~= nil end, created)
         if not carried then tx:rollback(); db:release(); return fail(carry_error and carry_error.code or "STORAGE", carry_error and carry_error.message or "carry session access") end
         for _, id in ipairs(carried) do if not bounds.member(id, initial.active) then initial.active[#initial.active + 1] = id end end
     end

@@ -401,7 +401,7 @@ local function main(value: unknown)
                 local source = owner:invoke("bee.approvals.binding:read", {approval_id = grant.approval_id})
                 local request = source and source.kind == "success" and wire.decode_view(source.value) or nil
                 if request then
-                    lines[#lines + 1] = model.prompt(request)
+                    lines[#lines + 1] = review_lines.allowance_text(request, state.machines) or model.prompt(request)
                     lines[#lines + 1] = "Lasts: " .. model.duration(request, state.displays)
                     for _, line in ipairs(review_lines.permission_lines(request)) do lines[#lines + 1] = line end
                 end
@@ -460,7 +460,7 @@ local function main(value: unknown)
         end
         local detail_display = state.detail and model.display(state.detail, state.displays)
         if kind == "approve" and state.detail and detail_display and detail_display.form == "allowance" then
-            allowance_request = allowance_form.new(state.detail.source_workspace_id or state.detail.workspace_id, state.detail)
+            allowance_request = allowance_form.new(state.detail.source_workspace_id or state.detail.workspace_id, state.detail, nil, state.machines)
             dirty = true
             return
         end

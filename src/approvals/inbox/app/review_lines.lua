@@ -141,13 +141,44 @@ local function place(owner: string, payload: {[string]: unknown}, machines: {[st
     return "from " .. (machines[source] or "another machine")
 end
 
+local ALLOWANCE_INBOUND = "bee.threads.sessions:allowance"
+local ALLOWANCE_OUTBOUND = "bee.threads.sessions:peer_access"
+local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
+
+-- allowance_text words a hive session allowance request from its payload, the
+-- peer named by its machine; nil for any other request.
+function M.allowance_text(value: unknown, machines: {[string]: string}): string?
+    local view = wire.decode_view(value)
+    if not view or view.policy ~= "hive-session-agents" then return nil end
+    local ref = view.proposal.ref
+    if ref ~= ALLOWANCE_INBOUND and ref ~= ALLOWANCE_OUTBOUND then return nil end
+    local payload = view.proposal.payload
+    local peer = type(payload.peer) == "string" and payload.peer or ""
+    local machine = wire.text(machines[peer] or "another machine", 160)
+    local level = type(payload.scope) == "string" and LEVELS[payload.scope] or nil
+    local asking = view.request_kind == "question"
+    if ref == ALLOWANCE_INBOUND then
+        if asking then return "Allow agents from " .. machine .. " to use sessions here?" end
+        return "Allow agents from " .. machine .. " to " .. (level or "use sessions here")
+    end
+    local agent = type(payload.agent) == "string" and wire.text(payload.agent, 160) or "An agent"
+    if asking then return agent .. " asks to " .. (level or "use sessions") .. " on " .. machine end
+    return "Allow this agent to " .. (level or "use sessions") .. " on " .. machine
+end
+
 -- card reads an install question into the lines it shows, or nil for any
 -- other request. Each statement appears once; "Now also" appears only for an
 -- upgrade, where it is what the new version adds to the grant already held.
 -- machines names the machine of each node of the hive.
 function M.card(value: unknown, machines: {[string]: string}): Card?
     local view = wire.decode_view(value)
-    if not view or view.proposal.ref ~= "bee.gov:establish-overlay" then return nil end
+    if not view then return nil end
+    local allowance = M.allowance_text(value, machines)
+    if allowance then
+        return {glyph = glyphs.app, title = allowance, maker = nil, sections = {},
+            scope = "Choose what they may do and for how long. You can revoke in Agents."}
+    end
+    if view.proposal.ref ~= "bee.gov:establish-overlay" then return nil end
     local payload = view.proposal.payload
     if payload.title == nil and payload.source_workspace == nil then return nil end
     local name = wire.text(payload.title or payload.source_workspace, 80)

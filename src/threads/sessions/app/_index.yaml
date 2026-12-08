@@ -11,3 +11,4 @@ entries:
     appearance: bee.ui:appearance
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
+    machines: bee.node:machines

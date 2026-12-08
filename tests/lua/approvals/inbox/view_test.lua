@@ -12,6 +12,7 @@ local view = require("view")
 local question_form = require("question_form")
 local frames = require("frames")
 local appearance = require("appearance")
+local review_lines = require("review_lines")
 type Object = {[string]: unknown}
 local function reply(raw: Object): model.Reply
     local decoded = wire.decode_reply(raw)
@@ -656,6 +657,66 @@ local function define_tests()
                 if button.kind == "technical" and button.label == "Hide details" then details_button = true end
             end
             test.is_true(details_button)
+        end)
+        test.describe("a hive session allowance request", function()
+            local function allowance(ref: string, kind: string, payload: Object, prompt: string): Object
+                local item = request("allow-" .. kind, "pending", prompt)
+                item.request_kind = kind
+                item.policy = "hive-session-agents"
+                item.proposal = {kind = "operation", ref = ref, revision = "1", payload = payload}
+                return item
+            end
+            local function drawn(state: model.State, item: Object): (string, string)
+                model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+                local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+                model.select(state, tostring(item.approval_id))
+                model.apply_read(state, tostring(item.approval_id), reply({ok = true, value = item}))
+                local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+                return listed, opened
+            end
+            local stored = "Allow agents from bee node-far to use sessions here. Choose List sessions, Message and await, or Open sessions, and how long."
+            test.it("names the machine of an inbound request in the row and the detail, never its node", function()
+                local state = new_state({"ws-1"})
+                state.machines = {["node-far"] = "studio"}
+                local listed, opened = drawn(state, allowance("bee.threads.sessions:allowance", "question",
+                    {peer = "node-far", workspace_id = "ws-1", scope = "message"}, stored))
+                for _, text in ipairs({listed, opened}) do
+                    test.contains(text, "Allow agents from studio")
+                    test.is_nil((text:find("node-far", 1, true)))
+                    test.is_nil((text:find("bee node", 1, true)))
+                end
+            end)
+            test.it("names an unknown machine another machine", function()
+                local state = new_state({"ws-1"})
+                local listed, opened = drawn(state, allowance("bee.threads.sessions:allowance", "question",
+                    {peer = "node-far", workspace_id = "ws-1"}, stored))
+                for _, text in ipairs({listed, opened}) do
+                    test.contains(text, "Allow agents from another machine")
+                    test.is_nil((text:find("node-far", 1, true)))
+                end
+            end)
+            test.it("names the machine an agent asks to use", function()
+                local state = new_state({"ws-1"})
+                state.machines = {["node-far"] = "studio"}
+                local listed, opened = drawn(state, allowance("bee.threads.sessions:peer_access", "question",
+                    {peer = "node-far", workspace_id = "ws-1", destination = "d", subject = "s", scope = "open", agent = "An agent in notes on this bee"},
+                    "An agent in notes on this bee asks to open and control sessions on bee node-far."))
+                for _, text in ipairs({listed, opened}) do
+                    test.contains(text, "An agent in notes on this bee asks to open and control sessions on studio")
+                    test.is_nil((text:find("node-far", 1, true)))
+                end
+            end)
+            test.it("words a stored window request from its payload", function()
+                local machines = {["node-far"] = "studio"}
+                local outbound = allowance("bee.threads.sessions:peer_access", "permission",
+                    {peer = "node-far", workspace_id = "ws-1", destination = "d", subject = "s", scope = "list", agent = "An agent"},
+                    "Allow this agent to use sessions on bee node-far with list scope; person consent: x")
+                test.eq(review_lines.allowance_text(outbound, machines), "Allow this agent to list sessions on studio")
+                local inbound = allowance("bee.threads.sessions:allowance", "permission",
+                    {peer = "node-far", workspace_id = "ws-1", scope = "message"}, "Allow agents from bee node-far with message scope; person consent: x")
+                test.eq(review_lines.allowance_text(inbound, {}), "Allow agents from another machine to message and await sessions")
+                test.is_nil(review_lines.allowance_text(request("other", "pending", "Other"), machines))
+            end)
         end)
         test.it("shows keyboard guidance when no operation needs attention", function()
             local state = new_state({"ws-1"})

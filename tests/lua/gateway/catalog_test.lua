@@ -185,6 +185,35 @@ local function define_tests()
             if not prepared then error("surface with deferred tool refused") end
             test.is_nil(surface.grant(prepared, {"research:export"}))
         end)
+        test.it("admits an application trait the profile does not offer only when it is a plain application trait", function()
+            local raw = requestable_surface()
+            raw.tools[#raw.tools + 1] = {name = "notes", operation = "research:notes", description = "Notes",
+                policies = {"research:notes_policy"}, schema = {type = "object"}, annotations = {readOnlyHint = false}}
+            raw.tools[#raw.tools + 1] = {name = "watch", operation = "research:watch", description = "Watch",
+                policies = {"research:watch_policy"}, schema = {type = "object"}, annotations = {readOnlyHint = false}}
+            raw.traits[#raw.traits + 1] = {id = "app:notes", title = "Notes", prompt = "Keep notes", tools = {"notes"}, application_ref = "app:notes_app"}
+            raw.traits[#raw.traits + 1] = {id = "app:watch", title = "Watch", prompt = "Watch events", tools = {"watch"},
+                application_ref = "app:watch_app", listens = {"turn.completed"}}
+            raw.access.traits = {"research:export", "app:notes", "app:watch"}
+            raw.selectable_traits = {"research:benchmark", "research:export"}
+            local prepared = surface.prepare(raw, {}, {"measure", "export", "notes", "watch"})
+            if not prepared then error("surface with application traits refused") end
+            test.is_nil(surface.grant(prepared, {"app:notes"}))
+            local unlisted, unlisted_error = surface.unlisted(prepared, {"app:notes"})
+            if not unlisted then error(tostring(unlisted_error)) end
+            test.eq(#unlisted, 1)
+            test.eq(unlisted[1].id, "app:notes")
+            local admitted, admit_error = surface.admit(prepared, {"app:notes"})
+            if not admitted then error(tostring(admit_error)) end
+            test.is_true(surface.select(admitted, {"app:notes"}, {}) ~= nil)
+            test.is_nil(surface.select(prepared, {"app:notes"}, {}))
+            test.eq(#prepared.access.traits, 1)
+            test.is_nil(surface.unlisted(prepared, {"app:watch"}))
+            test.is_nil(surface.unlisted(prepared, {"research:benchmark"}))
+            test.is_nil(surface.unlisted(prepared, {"research:export"}))
+            test.is_nil(surface.unlisted(prepared, {"app:missing"}))
+            test.is_nil(surface.admit(prepared, {"app:watch"}))
+        end)
         test.it("keeps surfaces without access configuration freely selectable", function()
             local raw = requestable_surface()
             raw.access = nil

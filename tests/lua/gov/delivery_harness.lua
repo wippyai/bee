@@ -108,9 +108,9 @@ function M.person(workspace: string): funcs.Executor
 end
 
 -- answer reads what Needs you shows for the installation and decides it as the person.
-function M.answer(workspace: string, approval_id: unknown, decision: string): Object
+function M.answer(workspace: string, approval_id: unknown, decision: string, response: unknown?): Object
     local person = M.person(workspace)
-    return approval_effect.decide(person, approval_id, decision)
+    return approval_effect.decide(person, approval_id, decision, response)
 end
 
 function M.approve(workspace: string, approval_id: unknown): Object

@@ -270,6 +270,52 @@ function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
         access = copied_access}, nil
 end
 
+-- unlisted returns the declarations of application traits the catalog
+-- carries but the profile does not offer. A trait that listens or hooks needs
+-- its own approval of those events and is never unlisted.
+function M.unlisted(surface: Surface, trait_ids: unknown): ({catalog.Trait}?, string?)
+    local requested, request_error = bounds.ids(trait_ids, true)
+    if not requested then return nil, request_error end
+    if not surface.access then return nil, "surface has no requestable traits" end
+    local found: {catalog.Trait} = {}
+    for _, id in ipairs(requested) do
+        if bounds.member(id, surface.access.traits) then return nil, "trait is already requestable: " .. id end
+        local declared: catalog.Trait? = nil
+        for _, trait in ipairs(surface.catalog.traits) do
+            if trait.id == id then declared = trait end
+        end
+        if not declared or declared.application_ref == nil then return nil, "trait is not requestable" end
+        if agent_trait.extension(declared) then return nil, "trait listens or hooks and needs its own approval: " .. id end
+        found[#found + 1] = declared
+    end
+    return found, nil
+end
+
+-- admit returns a copied surface that offers the unlisted application traits
+-- as requestable and grants them. Only a person's decision on a request
+-- for these exact traits may call it.
+function M.admit(surface: Surface, trait_ids: unknown): (Surface?, string?)
+    local requested, request_error = bounds.ids(trait_ids, true)
+    if not requested then return nil, request_error end
+    local access = surface.access
+    if not access then return nil, "surface has no requestable traits" end
+    local missing: {string} = {}
+    for _, id in ipairs(requested) do
+        if not bounds.member(id, access.traits) then missing[#missing + 1] = id end
+    end
+    local widened_traits: {string} = {}
+    for _, id in ipairs(access.traits) do widened_traits[#widened_traits + 1] = id end
+    if #missing > 0 then
+        local _, unlisted_error = M.unlisted(surface, missing)
+        if unlisted_error then return nil, unlisted_error end
+        for _, id in ipairs(missing) do widened_traits[#widened_traits + 1] = id end
+    end
+    local widened: Surface = {authority_grant_id = surface.authority_grant_id, resource_grants = surface.resource_grants, profile = surface.profile,
+        catalog = surface.catalog, ceiling = surface.ceiling, base_tools = surface.base_tools, allowed_traits = surface.allowed_traits,
+        fixed_context = surface.fixed_context, dynamic_keys = surface.dynamic_keys, access = {policy = access.policy, traits = widened_traits}}
+    return M.grant(widened, requested)
+end
+
 function M.select(surface: Surface, active_value: unknown, dynamic: unknown): (Selection?, string?)
     local active, active_error = bounds.ids(active_value, true)
     if not active then return nil, active_error end

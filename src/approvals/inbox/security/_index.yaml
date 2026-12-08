@@ -11,6 +11,7 @@ entries:
     - registry.get
     resources:
     - bee.threads.sessions.binding:get
+    - bee.harness.binding:call
     - bee.node.binding:read
     - bee.approvals.binding:inbox
     - bee.approvals.binding:feed_snapshot

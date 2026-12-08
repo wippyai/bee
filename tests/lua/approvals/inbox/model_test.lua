@@ -13,6 +13,7 @@ local wire = require("wire")
 local inbox = require("inbox")
 local caller = require("caller")
 local question_form = require("question_form")
+local access_form = require("access_form")
 type Object = {[string]: unknown}
 local function view(id: string, revision: integer, state: string, extra: Object?): Object
     local item: Object = {approval_id = id, workspace_id = "ws-1", requester_id = "bee.test.requester", request_kind = "permission", policy = "inbox-test",
@@ -420,6 +421,49 @@ local function define_tests()
             test.is_true(restored.technical)
             test.is_false(model.restore(model.new({}), json.encode({selected = 7}) or ""))
             test.is_false(model.restore(model.new({}), "nonsense"))
+        end)
+        test.it("asks an unlisted application's tools as a form that preselects nothing and keeps profile choices to a saved profile", function()
+            local function access(payload: Object): model.ApprovalView
+                local value, err = wire.decode_view(view("access-1", 1, "pending", {requesting_session = "bs:n:w:s", proposal = {kind = "operation",
+                    ref = "bee.gateway:access", revision = "1", payload = payload}}))
+                if not value then error(tostring(err)) end
+                return value
+            end
+            local listed = access({capability = {scope = {traits = {"app:notes"}}}})
+            local unlisted = access({unlisted = true, capability = {scope = {traits = {"app:notes", "app:board"}}}})
+            test.is_false(access_form.applies(listed))
+            test.is_true(access_form.applies(unlisted))
+            test.eq(table.concat(access_form.traits(unlisted), ","), "app:notes,app:board")
+            local saved: access_form.Saved = {workspace_id = "ws-1", profile_id = "p-1", revision = 3, name = "ink2", profile = {name = "ink2"}}
+            local with_profile = access_form.new(unlisted, saved)
+            local answer, problem = access_form.answer(with_profile)
+            test.is_nil(answer)
+            test.eq(problem, "Choose a decision")
+            test.eq(#assert(with_profile.form.fields[1].select).options, 5)
+            local session_only = access_form.new(unlisted, nil)
+            test.eq(#assert(session_only.form.fields[1].select).options, 3)
+            test.eq(access_form.persist(session_only, {choice = "session"}), nil)
+            test.eq(access_form.persist(session_only, {choice = "active"}), "This session runs no saved profile")
+            test.eq(access_form.outcome("requestable"), "Allowed for this session and added to the profile as requestable")
+            local recorded = access_form.response({choice = "deny", reason = "Not now"})
+            test.eq(recorded.choice, "deny")
+            test.eq(recorded.reason, "Not now")
+        end)
+        test.it("adds the traits to the profile list the choice names and never beyond the profile limits", function()
+            local profile: Object = {name = "ink2", active_traits = {"a:one"}, requestable = {"a:two", "a:three"}}
+            local requestable = assert(access_form.with_traits(profile, "requestable", {"app:notes", "a:one"}))
+            test.eq(table.concat(assert(bounds.ids(requestable.requestable, true)), ","), "a:two,a:three,app:notes")
+            test.eq(table.concat(assert(bounds.ids(requestable.active_traits, true)), ","), "a:one")
+            local active = assert(access_form.with_traits(profile, "active", {"a:two"}))
+            test.eq(table.concat(assert(bounds.ids(active.active_traits, true)), ","), "a:one,a:two")
+            test.eq(table.concat(assert(bounds.ids(active.requestable, true)), ","), "a:three")
+            test.eq(table.concat(assert(bounds.ids(profile.requestable, true)), ","), "a:two,a:three")
+            test.is_nil(access_form.with_traits(profile, "session", {"app:notes"}))
+            local full: {string} = {}
+            for index = 1, 16 do full[index] = "t:" .. tostring(index) end
+            local crowded, crowded_error = access_form.with_traits({name = "ink2", requestable = full}, "requestable", {"app:notes"})
+            test.is_nil(crowded)
+            test.eq(crowded_error, "At most 16 requestable traits")
         end)
         test.it("treats a transport failure as an unknown answer and admits only bounded workspace ids", function()
             local owner = caller.new(function(target: string, request: unknown): (unknown, string?) return nil, "no handler" end)

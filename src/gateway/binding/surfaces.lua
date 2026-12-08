@@ -67,7 +67,7 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     for _, id in ipairs(saved) do if known[id] then binding_traits[#binding_traits + 1] = id end end
     for _, id in ipairs(granted) do if known[id] and not extensions[id] and not bounds.member(id, binding_traits) then binding_traits[#binding_traits + 1] = id end end
     if #binding_traits > 0 then
-        local extended, extend_error = surface.grant(configured, binding_traits)
+        local extended, extend_error = surface.admit(configured, binding_traits)
         if not extended then return nil, fail("STORAGE", extend_error or "invalid grant") end
         configured = extended
     end
@@ -81,7 +81,7 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     session_db:release()
     if commit_error then return nil, fail("STORAGE", "commit trait consent check") end
     if #session_allowed > 0 then
-        local extended, err = surface.grant(configured, session_allowed)
+        local extended, err = surface.admit(configured, session_allowed)
         if not extended then return nil, fail("DENIED", err or "invalid trait grant") end
         configured = extended
     end

@@ -222,7 +222,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         request = decoded
         assert(process.registry.register(name))
         local admitted, refused = admission.admit_request(decoded, operation_key)
-        if not admitted or not admitted.session_ref then error(tostring(refused and refused.error and refused.error.message or "window was not admitted")) end
+        if not admitted or not admitted.session_ref then error(tostring(refused and refused.error and refused.error.message or "window was not admitted"), 0) end
         local alias = OWNER .. admitted.session_ref
         session_ref = admitted.session_ref
         thread_id = admitted.thread_id

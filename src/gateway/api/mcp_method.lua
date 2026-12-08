@@ -334,7 +334,7 @@ local function handle(): nil
     if call.method == "tools/list" then
         local listed: {Object} = {}
         for _, item in ipairs(described) do listed[#listed + 1] = item end
-        listed[#listed + 1] = {name = "session", description = "Read or select traits/context. Request host-declared access with request_access, then poll access_status with its approval_id; only an approved request enables access for this agent.",
+        listed[#listed + 1] = {name = "session", description = "Read or select traits/context. A tool or app you do not see is behind a trait: call operation request_access with traits [<trait id>], an idempotency_key and a reason, then poll operation access_status with its approval_id; only an approved request enables access for this agent. operation read lists the trait ids.",
             inputSchema = {type = "object", additionalProperties = false, required = {"operation"}, properties = {
                 operation = {type = "string", enum = {"read", "select", "request_access", "access_status"}}, expected_revision = {type = "integer", minimum = 1},
                 active_traits = {type = "array", items = {type = "string"}}, context = {type = "object"},
@@ -400,7 +400,7 @@ local function handle(): nil
     end
     local tool: mcp.Tool? = nil
     for _, item in ipairs(available) do if item.name == name then tool = item end end
-    if not tool then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "tool is not admitted for this binding")); return nil end
+    if not tool then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, mcp.unadmitted_message(name, config.catalog.traits, trait_ceiling))); return nil end
     local admitted = gateway.admit_call(binding,tool.name)
     if not admitted.ok then answer(response,http.STATUS.OK,mcp.result(call.id,reply_result(admitted,nil))); return nil end
     local admission = bounds.object(admitted.value)

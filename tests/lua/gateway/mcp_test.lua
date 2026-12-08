@@ -49,6 +49,16 @@ end
 
 local function define_tests()
     test.describe("Gateway MCP protocol", function()
+        test.it("names the access request that unlocks a tool this session does not list", function()
+            local traits = {{id = "app.demo:tools", tools = {"demo_list"}}, {id = "app.other:tools", tools = {"other_run"}}}
+            local named = mcp.unadmitted_message("demo_list", traits, {"app.demo:tools"})
+            test.is_true(named:find('session with operation request_access and traits ["app.demo:tools"]', 1, true) ~= nil, named)
+            local unreachable = mcp.unadmitted_message("other_run", traits, {"app.demo:tools"})
+            test.is_true(unreachable:find("request_access", 1, true) == nil, unreachable)
+            test.is_true(unreachable:find("session with operation read", 1, true) ~= nil, unreachable)
+            local unknown = mcp.unadmitted_message("nothing", traits, {"app.demo:tools"})
+            test.is_true(unknown:find("session with operation read", 1, true) ~= nil, unknown)
+        end)
         test.it("lists every tool with an input schema whose properties are a JSON object", function()
             -- A client validates tools/list as a whole: one schema whose
             -- properties arrive as a list makes it drop every tool.

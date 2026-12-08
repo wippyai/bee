@@ -11,7 +11,9 @@ Every tool below is an MCP tool of your session.
 
 Some tools reach you only after the person approves them. Read what you have
 with `capabilities` or `session` `{operation: "read"}`: `requestable_access`
-names the traits you may ask for, and `tools` lists what is active.
+names the traits you may ask for, and `tools` lists what is active. A tool or
+app you cannot see is asked for with `session` `{operation: "request_access", traits: ["<trait id>"], ...}`;
+a refusal for a tool you call names that call.
 
 | Trait | Gives | Ask for it when |
 |---|---|---|
@@ -97,7 +99,7 @@ sees. Apps do not read this thread; give an app input through
 
 | You see | Cause | Do |
 |---|---|---|
-| JSON-RPC error `tool is not admitted for this binding` | the tool's trait is not active | request the trait (Access you request) |
+| JSON-RPC error `tool is not admitted for this binding; call session with operation request_access ...` | the tool's trait is not active | call `session` with `operation: "request_access"` and the trait id the message names (Access you request) |
 | `request_access` `DENIED`: `trait is not requestable` | the trait is not an installed app's trait and your launch does not offer it | ask the person to start you with a profile that offers it |
 | `access_status` `denied` with a `message` | the person declined an installed app's trait that your profile does not list | read the message; do not ask again unless the task changes |
 | `DENIED`: `application runtime access is not active` | `bee.app:runtime` granted but deselected | `session` `{operation: "select", expected_revision, active_traits: [..., "bee.app:runtime"], context: {}}` |

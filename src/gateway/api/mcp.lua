@@ -476,6 +476,21 @@ M.INSTRUCTIONS = table.concat({
         .. " one and request_access asks the person for one that is not allowed.",
 }, "\n\n")
 
+-- The refusal for a tool the binding does not list: the traits that carry the
+-- tool and may be requested, and the exact session call that asks for one.
+function M.unadmitted_message(name: string, traits: {{id: string, tools: {string}}}, requestable: {string}): string
+    local owners: {string} = {}
+    for _, trait in ipairs(traits) do
+        if bounds.member(trait.id, requestable) and bounds.member(name, trait.tools) then owners[#owners + 1] = '"' .. trait.id .. '"' end
+    end
+    local base = "tool is not admitted for this binding"
+    if #owners == 0 then
+        return base .. "; call session with operation read to see the traits and tools this session can use"
+    end
+    return base .. "; call session with operation request_access and traits [" .. table.concat(owners, ", ")
+        .. "], an idempotency_key and a reason, then poll operation access_status with the returned approval_id"
+end
+
 -- Trait selection changes the admitted tool set, so the list changes.
 -- Clients re-list after session select; select names the new revision.
 function M.initialize(instructions: string?): Object

@@ -297,7 +297,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local workspace = locations[row.workspace_id]
         if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end
         local one_time = row.view.proposal.ref == leases.ACTIVATION
-        local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "once/30 min" or "once"
+        local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "for this action or 30 min" or "for this action"
         if row.view.window_grant then
             local grant = row.view.window_grant
             scope = windows.permanent(grant.until_ms) and windows.lasting(grant.granted_ms, grant.until_ms)

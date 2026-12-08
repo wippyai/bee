@@ -11,6 +11,7 @@ local time = require("time")
 local bounds = require("bounds")
 local json = require("json")
 local fixture = require("fixture")
+local schema = require("schema")
 local REQUESTER = fixture.REQUESTER
 local DEFINITION = fixture.DEFINITION
 local RETAINED_DEFINITION = fixture.RETAINED_DEFINITION
@@ -25,6 +26,40 @@ local open_gateway = fixture.open_gateway
 local with_entry = fixture.with_entry
 local fixture_paths = fixture.fixture_paths
 local await_settled = fixture.await_settled
+local MIGRATION_DATABASE = "bee.tests.harness:spec_boundary_migration_db"
+local function copy_rows(from: sql.DB, to: sql.DB, name: string, where: string, args: {unknown})
+    for _, row in ipairs(assert(from:query("SELECT * FROM " .. name .. " WHERE " .. where, args))) do
+        local columns: {string}, marks: {string}, values: {unknown} = {}, {}, {}
+        for column in pairs(row) do columns[#columns + 1] = column end
+        table.sort(columns)
+        for _, column in ipairs(columns) do marks[#marks + 1], values[#values + 1] = "?", row[column] end
+        assert(to:execute("INSERT INTO " .. name .. " (" .. table.concat(columns, ",") .. ") VALUES (" .. table.concat(marks, ",") .. ")", values))
+    end
+end
+-- migrate_consent runs the saved consent traits migration over a private copy
+-- of one profile's rows and writes the result back, so it never reads another
+-- suite's profiles.
+local function migrate_consent(db: sql.DB, profile_id: string)
+    local private = schema.open(MIGRATION_DATABASE, "bee.approvals.migrations")
+    private:release()
+    private = schema.open(MIGRATION_DATABASE, "bee.sync.migrations")
+    for _, projection in ipairs(assert(db:query("SELECT owner_id, feed FROM bee_sync_projections WHERE projection_key = ?", {profile_id}))) do
+        copy_rows(db, private, "bee_sync_feeds", "owner_id = ? AND feed = ?", {projection.owner_id, projection.feed})
+    end
+    copy_rows(db, private, "bee_sync_projections", "projection_key = ?", {profile_id})
+    copy_rows(db, private, "bee_approval_grants", "domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?", {profile_id})
+    local migration = "bee.harness.migrations:profile_consent_traits"
+    local migrated, err = funcs.call(migration, {target_db = "bee:db", database_id = MIGRATION_DATABASE, direction = "up", id = migration})
+    assert(not err, tostring(err))
+    assert(assert(bounds.object(migrated)).status ~= "error", json.encode(migrated))
+    for _, row in ipairs(assert(private:query("SELECT owner_id, feed, projection_key, value_json FROM bee_sync_projections"))) do
+        assert(db:execute("UPDATE bee_sync_projections SET value_json = ? WHERE owner_id = ? AND feed = ? AND projection_key = ?", {row.value_json, row.owner_id, row.feed, row.projection_key}))
+    end
+    for _, row in ipairs(assert(private:query("SELECT grant_id, scope_json, provenance_json FROM bee_approval_grants"))) do
+        assert(db:execute("UPDATE bee_approval_grants SET scope_json = ?, provenance_json = ? WHERE grant_id = ?", {row.scope_json, row.provenance_json, row.grant_id}))
+    end
+    private:release()
+end
 local function define_tests()
     test.describe("Launch spec boundary", function()
         local workspace = fixture.prepare()
@@ -59,23 +94,30 @@ local function define_tests()
                 end, function()
                     local mcp: {{tool: string, scope: {[string]: unknown}}} = {}
                     for _, name in ipairs(tools) do mcp[#mcp + 1] = {tool = name, scope = {}} end
-                    for _, selected in ipairs({{id = parent_id, definition = DEFINITION}, {id = child_id, definition = RETAINED_DEFINITION}}) do
+                    local sibling_id = fresh("regression-sibling")
+                    local saved = {{id = parent_id, definition = DEFINITION}, {id = child_id, definition = RETAINED_DEFINITION}}
+                    if scenario == "legacy" then saved[#saved + 1] = {id = sibling_id, definition = DEFINITION} end
+                    for _, selected in ipairs(saved) do
                         value(call("bee.harness.binding:call", {operation = "put", workspace_id = workspace, profile_id = selected.id,
                             expected_revision = 0, idempotency_key = fresh("put"), profile = {schema_revision = "bee.agent-profile@3",
-                                definition_ref = selected.definition, driver_binding_ref = "bee.drivers.claude.binding:binding", name = (selected.id == child_id and "Saved child " or "Saved parent ") .. scenario,
+                                definition_ref = selected.definition, driver_binding_ref = "bee.drivers.claude.binding:binding", name = (selected.id == child_id and "Saved child " or selected.id == sibling_id and "Saved sibling " or "Saved parent ") .. scenario,
                                 provider = {}, bee = {mcp = mcp}, active_traits = {"bee.app:tools"}, requestable = {},
                                 context = {project = "profile-project", parent_profile = parent_id, child_profile = child_id, child_definition = RETAINED_DEFINITION}}}))
                     end
                     if scenario == "legacy" then
                         local db = assert(sql.get("bee:db"))
-                        assert(db:execute("UPDATE bee_sync_projections SET value_json = json_remove(value_json, '$.active_traits', '$.requestable') WHERE projection_key = ?", {parent_id}))
-                        assert(db:execute("UPDATE bee_approval_grants SET scope_json = json_remove(scope_json, '$.parameters.configuration.active_traits', '$.parameters.configuration.requestable'), provenance_json = json_set(provenance_json, '$.kind', 'legacy') WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?", {parent_id}))
-                        assert(db:execute("DELETE FROM _migrations WHERE id = 'bee.harness.migrations:profile_consent_traits'"))
+                        local unversioned = "UPDATE bee_approval_grants SET scope_json = json_remove(scope_json, '$.parameters.configuration.active_traits', '$.parameters.configuration.requestable'), provenance_json = json_set(provenance_json, '$.kind', 'legacy') WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?"
+                        for _, id in ipairs({parent_id, sibling_id}) do
+                            assert(db:execute("UPDATE bee_sync_projections SET value_json = json_remove(value_json, '$.active_traits', '$.requestable') WHERE projection_key = ?", {id}))
+                            assert(db:execute(unversioned, {id}))
+                        end
+                        local function grant_scope(id: string): string
+                            return tostring(assert(db:query("SELECT scope_json FROM bee_approval_grants WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?", {id}))[1].scope_json)
+                        end
+                        local sibling_scope = grant_scope(sibling_id)
+                        migrate_consent(db, parent_id)
+                        test.eq(grant_scope(sibling_id), sibling_scope, "the migration of one saved profile leaves another's consent as it was")
                         db:release()
-                        local migration = "bee.harness.migrations:profile_consent_traits"
-                        local migrated, err = funcs.call(migration, {target_db = "bee:db", database_id = "bee:db", direction = "up", id = migration})
-                        assert(not err, tostring(err))
-                        assert(assert(bounds.object(migrated)).status ~= "error", json.encode(migrated))
                         local stored = value(call("bee.harness.binding:call", {operation = "get", workspace_id = workspace, profile_id = parent_id}))
                         test.eq(assert(bounds.ids(assert(bounds.object(stored.profile)).active_traits, true))[1], "bee.app:tools")
                     end

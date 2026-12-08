@@ -257,10 +257,10 @@ function M.peer_access(raw: unknown): Object
     if not view then return failure(tostring(ask_error)) end
     return {ok = true, value = {granted = false, state = view.state, outcome = outcome(view), approval_id = view.approval_id}}
 end
--- ended_reason says why the session behind a pending cross-bee question can
--- no longer use its answer: a question of this bee's agent whose session was
--- removed or closed, or an inbound question that names no asking session. A
--- question whose session cannot be read stays.
+-- ended_reason says why the session behind a pending cross-bee question has
+-- nothing to gain from its answer: a question of this bee's agent whose
+-- session was removed or closed, or an inbound question that names its asking
+-- session nowhere. A question whose session is unreadable stays.
 local function ended_reason(view: Object, data: Object, ref: string, workspace: string): (string?, string?)
     if ref == M.INBOUND then
         if data.session == nil then return "the question names no asking session", nil end
@@ -279,8 +279,8 @@ local function ended_reason(view: Object, data: Object, ref: string, workspace: 
     return nil, nil
 end
 -- withdraw_stale ends the pending cross-bee questions of every workspace
--- whose asking session can no longer use the answer, each with its reason;
--- a workspace_id limits it to one workspace.
+-- whose asking session has ended, each with its reason; a workspace_id limits
+-- it to one workspace.
 function M.withdraw_stale(raw: unknown): Object
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {"workspace_id"}) then return failure("withdraw_stale takes only a workspace_id") end

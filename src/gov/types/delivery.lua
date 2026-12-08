@@ -101,6 +101,9 @@ local function finish(value: Envelope, bytes: string, digest: string): (Delivery
         source_workspace = value.source_workspace, component = value.component,
         artifact_digest = value.artifact.digest}
     if value.author then manifest.author = value.author end
+    local declared = artifact.decode(value.artifact.bytes, value.artifact.digest)
+    local title = declared and artifact.title(declared)
+    if title then manifest.title = title end
     return {value = value, bytes = bytes, digest = digest, manifest = manifest,
         key = version_key, slot = version_slot}, nil
 end
@@ -146,7 +149,15 @@ end
 function M.verify_descriptor(raw: unknown, delivery: Delivery): (version.Descriptor?, string?)
     local descriptor, descriptor_error = version.decode(raw)
     if not descriptor then return nil, descriptor_error end
-    local expected_manifest = canonical.encode(delivery.manifest)
+    -- A descriptor made before manifests carried titles names none.
+    local expected: {[string]: unknown} = delivery.manifest
+    if descriptor.manifest.title == nil and expected.title ~= nil then
+        expected = {}
+        for field, value in pairs(delivery.manifest) do
+            if field ~= "title" then expected[field] = value end
+        end
+    end
+    local expected_manifest = canonical.encode(expected)
     local actual_manifest = canonical.encode(descriptor.manifest)
     if descriptor.owner_id ~= delivery.value.source_node then return nil, "sync descriptor does not identify this application version" end
     if descriptor.feed ~= M.FEED then return nil, "sync descriptor does not identify this application version" end

@@ -347,7 +347,7 @@ local function shared_rows(state: State): {Row}
         local item = assert(best[group])
         local attempt = last[item.source_workspace]
         local spec: Spec = {key = "g:ver:" .. governed.available_key(item), origin = "governed", kind = "app",
-            name = M.title(item.source_workspace), version = item.version, status = M.STATUS_SHARED,
+            name = item.title or M.title(item.source_workspace), version = item.version, status = M.STATUS_SHARED,
             source = M.source(state, item.owner_id, item.author, item.source_workspace), available_key = governed.available_key(item),
             app = item.source_workspace, source_node = item.owner_id, component = item.component,
             follow_state = "off", made_here = item.owner_id == state.governed.owner_node,

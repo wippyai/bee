@@ -61,6 +61,23 @@ local function define_tests()
             local compact = view.draw(40, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
             for _, hit in ipairs(compact.hits) do test.is_false(hit.kind == "approve" or hit.kind == "deny") end
         end)
+        test.it("names the machine of a request that comes from another machine and keeps a local request to its folder", function()
+            local state = new_state({"ws-1", "ws-2"})
+            local remote = request("remote", "pending", "Remote?")
+            remote.workspace_id = "ws-2"
+            local near = request("near", "pending", "Near?")
+            for _, item in ipairs({remote, near}) do
+                item.proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {review = {title = "Use Progress? " .. item.approval_id, access = "Progress", reason = "Track"}}}
+                model.apply_inbox(state, tostring(item.workspace_id), reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            end
+            local names: {[string]: wire.Workspace} = {
+                ["ws-1"] = {label = "work", folder = "root/work", machine = nil},
+                ["ws-2"] = {label = "work", folder = "root/work", machine = "studio"}}
+            local listed = tty.text.plain(table.concat(view.draw(160, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), names).rows, "\n"))
+            test.contains(listed, "studio · work")
+            test.contains(listed, "work / root/work")
+            test.is_nil((listed:find("studio · work / ", 1, true)))
+        end)
         test.it("uses proposal fields in list rows and offers Details on the opened card", function()
             local state = new_state({"ws-1"})
             local item = request("structured", "pending", "Let this agent session use Wrong? It asks: Wrong reason")

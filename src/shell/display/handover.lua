@@ -9,7 +9,7 @@ local M = {}
 type Binding = {ok: boolean, problem: string?, vanished: boolean?}
 -- generation is the connection a result belongs to; a result from an earlier
 -- connection (another node, or before the owner came back) is dropped.
-type Result = {kind: string, problem: string?, state: client.State?, id: string?, title: string?,
+type Result = {kind: string, problem: string?, state: client.State?, id: string?, title: string?, machine: string?,
     view: tty.Viewport?, desktop: string?, node: string?, generation: integer?, fullscreen: boolean?,
     following: string?, bound: channel.Channel<Binding>?}
 -- A command bee runs with: the app command name and the words after it.

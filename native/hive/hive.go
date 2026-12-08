@@ -25,6 +25,7 @@ import (
 	clusterapi "github.com/wippyai/runtime/api/cluster"
 	"github.com/wippyai/runtime/api/event"
 	"github.com/wippyai/runtime/api/supervisor"
+	luaboot "github.com/wippyai/runtime/boot/components/runtime/lua"
 	app "github.com/wippyai/runtime/cmd/app"
 
 	"github.com/wippyai/bee/native/hookpost"
@@ -42,8 +43,13 @@ const (
 // Hive is the machine-wide hive configuration created by `bee hive init`.
 type Hive struct {
 	Secret string `json:"secret"`
-	// Machine names this machine in invites.
+	// Machine identifies this machine in invites.
 	Machine string `json:"machine,omitempty"`
+	// Name is what the person calls this machine: its host name until renamed.
+	Name string `json:"name,omitempty"`
+	// Machines are the names of the other machines of the hive by machine id,
+	// as learned when they joined.
+	Machines map[string]string `json:"machines,omitempty"`
 	// Port is the gossip port the first node of this machine binds, so other
 	// machines know where to dial.
 	Port int `json:"port,omitempty"`
@@ -103,16 +109,22 @@ func Component() *Host { return &Host{} }
 // Name implements boot.Component.
 func (h *Host) Name() string { return "bee.hive" }
 
-// DependsOn implements boot.Component: the address exists once the cluster runs.
-func (h *Host) DependsOn() []string { return []string{"cluster"} }
+// DependsOn implements boot.Component: the address exists once the cluster
+// runs, and the machine name module joins the Lua engine.
+func (h *Host) DependsOn() []string { return []string{"cluster", string(luaboot.EngineName)} }
 
 // Load implements boot.Component: the cluster created its membership, which
-// resolves the keys of nodes on other machines.
+// resolves the keys of nodes on other machines, and the Lua engine learns the
+// machine name module.
 func (h *Host) Load(ctx context.Context) (context.Context, error) {
 	if membership := clusterapi.GetMembership(ctx); membership != nil {
 		h.members.bind(membership)
 	}
-	return ctx, nil
+	code := luaboot.GetCodeManager(ctx)
+	if code == nil {
+		return ctx, errors.New("bee hive: Lua code manager is unavailable")
+	}
+	return ctx, luaboot.AddModules(ctx, code, MachineModule)
 }
 
 // Start records this node's membership address so other nodes can join it.
@@ -215,8 +227,17 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		case len(launch.Args) == 3 && launch.Args[1] == "join":
 			token := launch.Args[2]
 			return app.Plan{Run: func(ctx context.Context) error { return Join(ctx, dir, token, os.Stdout) }}, nil
+		case len(launch.Args) >= 3 && launch.Args[1] == "rename":
+			name := strings.Join(launch.Args[2:], " ")
+			return app.Plan{Run: func(context.Context) error {
+				if err := Rename(dir, name); err != nil {
+					return err
+				}
+				fmt.Printf("This machine is now named %s.\n", name)
+				return nil
+			}}, nil
 		}
-		return app.Plan{}, fmt.Errorf("bee hive: unknown command %q; available: bee hive init, bee hive invite, bee hive join TOKEN", strings.Join(launch.Args[1:], " "))
+		return app.Plan{}, fmt.Errorf("bee hive: unknown command %q; available: bee hive init, bee hive invite, bee hive join TOKEN, bee hive rename NAME", strings.Join(launch.Args[1:], " "))
 	}
 	hive, err := ReadHive(dir)
 	if err != nil {
@@ -397,7 +418,7 @@ func Init(dir string) error {
 }
 
 // Ensure returns the machine's hive, creating it when there is none and
-// completing a record that lacks its machine name or gossip port.
+// completing a record that lacks its machine id, name or gossip port.
 func Ensure(dir string) (*Hive, error) {
 	hive, err := ReadHive(dir)
 	if err != nil {
@@ -410,9 +431,12 @@ func Ensure(dir string) (*Hive, error) {
 		}
 		hive = &Hive{Secret: base64.StdEncoding.EncodeToString(secret)}
 	}
-	complete := hive.Machine != "" && hive.Port != 0
+	complete := hive.Machine != "" && hive.Port != 0 && hive.Name != ""
 	if hive.Machine == "" {
 		hive.Machine = randomHex(8)
+	}
+	if hive.Name == "" {
+		hive.Name = uniqueName(hostName(), hive.Machines)
 	}
 	if hive.Port == 0 {
 		port, err := randomPort()

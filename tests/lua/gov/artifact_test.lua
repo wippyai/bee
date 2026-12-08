@@ -109,6 +109,16 @@ local function define_tests()
             input[2].meta.application_ref = nil
             test.is_nil(artifact.create(input))
         end)
+        test.it("reads the title its application declares", function()
+            test.eq(artifact.title(sdk()), "Project SDK")
+            test.is_nil(artifact.title(entries()))
+            local untitled = sdk()
+            untitled[1].meta.application.title = nil
+            test.is_nil(artifact.title(untitled))
+            local long = sdk()
+            long[1].meta.application.title = string.rep("x", 81)
+            test.is_nil(artifact.title(long))
+        end)
         test.it("names the meta.application field the desktop cannot open an application with", function()
             local function problem(restart: unknown, schema: unknown): string?
                 return artifact.application_problem({meta = {type = "bee.application",

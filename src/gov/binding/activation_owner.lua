@@ -240,10 +240,8 @@ local function presentation(config: Config, intent: Object, plan: Object): appro
         if config.super_edit and id then replaces[#replaces + 1] = id end
         local alias = meta and meta.type == "tool" and bounds.line(meta.llm_alias, 80) or nil
         if id and alias and shown.tools then shown.tools[id] = alias end
-        local declared = meta and meta.type == "bee.application" and object(meta.application) or nil
-        local title = declared and bounds.line(declared.title, 80) or nil
-        if title and title ~= "" then shown.title = title end
     end
+    shown.title = artifact.title(entries or {})
     -- The person reads who made the version and, when another bee sent it,
     -- which one.
     local author = bounds.line(plan.author, 80)

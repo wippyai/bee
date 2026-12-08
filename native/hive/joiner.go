@@ -55,7 +55,7 @@ func Join(ctx context.Context, dir, token string, out io.Writer) error {
 	probing, stopProbing := context.WithCancel(ctx)
 	defer stopProbing()
 	go func() { _ = invite.ServeProbe(probing, probe, identity) }()
-	request := invite.Request{Node: hive.Machine, Addresses: addresses, ProbePort: probe.Addr().(*net.TCPAddr).Port, Port: hive.Port}
+	request := invite.Request{Node: hive.Machine, Name: hive.Name, Addresses: addresses, ProbePort: probe.Addr().(*net.TCPAddr).Port, Port: hive.Port}
 	admission, _, path, err := invite.DialCandidates(ctx, line, identity, request)
 	if err != nil {
 		var refused *invite.Refused
@@ -82,12 +82,16 @@ func Join(ctx context.Context, dir, token string, out io.Writer) error {
 		}
 	}
 	hive.Secret = admission.Secret
+	if ValidName(admission.Name) {
+		hive.Name = admission.Name
+	}
+	hive.Machines = otherMachines(admission.Machines, hive.Machine)
 	hive.Advertise = advertise.String()
 	hive.Seeds = seeds
 	if err := WriteHive(dir, *hive); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Joined the hive of machine %s through %s.\nThis machine is %s at %s.\n", admission.Node, path.Endpoint, hive.Machine, hive.Advertise)
+	fmt.Fprintf(out, "Joined the hive of machine %s through %s.\nThis machine is %s at %s.\n", admission.Node, path.Endpoint, hive.Name, hive.Advertise)
 	if !verified {
 		fmt.Fprintf(out, "The other machine cannot dial %s back.\n%s", hive.Advertise, oneWayNotice)
 		if guest, ok := wslNATGuest(assigned); ok {

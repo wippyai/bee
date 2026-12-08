@@ -8,7 +8,8 @@
 -- display to the browsed node) unless another display shows it; Enter on a
 -- folder makes the shown desktop work there. On the shown node N makes a new
 -- desktop, A adds a folder, R renames the selected desktop and X closes a
--- desktop or forgets a folder; / searches. The line above the footer names
+-- desktop or forgets a folder, and M renames the machine of the browsed node;
+-- / searches. The line above the footer names
 -- the keys that act on the selected row. The menu holds only what the nodes
 -- answered; every change is a request the shell sends to a node.
 local tty = require("tty")
@@ -20,15 +21,17 @@ type Desktop = {id: string, title: string, workspace: string, shown: boolean}
 type Row = {kind: "desktop" | "workspace" | "new_desktop" | "add_folder", desktop: Desktop?, workspace: Workspace?}
 -- The desktops and folders are the browsed node's, counts how many apps each
 -- of its desktops runs, and loaded whether that node has answered. nodes are
--- the hive's nodes, node the one this display shows, tab the one browsed and
--- labels the folder each node runs in, once known.
+-- the hive's nodes, node the one this display shows, tab the one browsed,
+-- labels the folder each node runs in and machines the name of its machine,
+-- once known.
 type Menu = {current: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, loaded: boolean, rows: {Row},
-    nodes: {string}, node: string, tab: string, labels: {[string]: string}, selected: integer, query: string, editing: boolean, status: string}
+    nodes: {string}, node: string, tab: string, labels: {[string]: string}, machines: {[string]: string}, selected: integer, query: string, editing: boolean, status: string}
 -- browse asks the shell for a node's catalog; switch names the desktop to
 -- show, on node when the display moves to another node; use names the folder
 -- for the shown desktop; create, rename, remove and add ask the shell for the
--- shown node's operation (rename and add first ask for text).
-type Response = {close: boolean, browse: string?, node: string?, switch: string?, use: string?, create: boolean, rename: Desktop?,
+-- shown node's operation (rename and add first ask for text); machine names
+-- the node whose machine to rename.
+type Response = {close: boolean, browse: string?, node: string?, switch: string?, use: string?, create: boolean, rename: Desktop?, machine: string?,
     remove: Desktop?, add: boolean, forget: Workspace?}
 -- body is the first row of the listed lines and capacity how many fit.
 type Panel = {x: integer, y: integer, width: integer, height: integer, body: integer, capacity: integer}
@@ -39,7 +42,7 @@ M.MAX_QUERY = 120
 local WIDTH = 64
 
 local function none(): Response
-    return {close = false, browse = nil, node = nil, switch = nil, use = nil, create = false, rename = nil, remove = nil, add = false,
+    return {close = false, browse = nil, node = nil, switch = nil, use = nil, create = false, rename = nil, machine = nil, remove = nil, add = false,
         forget = nil}
 end
 
@@ -54,15 +57,22 @@ local function matches(menu: Menu, text: string): boolean
     return menu.query == "" or text:lower():find(menu.query:lower(), 1, true) ~= nil
 end
 
--- node_name is how the menu names a node: the folder it runs in, with its
--- identity only while that folder is unknown or another node shares it.
+-- place names the machine and the folder a node runs in, whichever is known.
+local function place(machine: string?, folder: string?): string?
+    if machine and folder then return machine .. " · " .. folder end
+    return machine or folder
+end
+
+-- node_name is how the menu names a node: its machine and the folder it runs
+-- in, with its identity only while both are unknown or another node shares
+-- the name.
 local function node_name(menu: Menu, node: string): string
-    local label = menu.labels[node]
-    if not label then return node end
+    local name = place(menu.machines[node], menu.labels[node])
+    if not name then return node end
     for _, other in ipairs(menu.nodes) do
-        if other ~= node and menu.labels[other] == label then return label .. " (" .. node:sub(1, 12) .. ")" end
+        if other ~= node and place(menu.machines[other], menu.labels[other]) == name then return name .. " (" .. node:sub(1, 12) .. ")" end
     end
-    return label
+    return name
 end
 
 -- shown reports whether the browsed node is the one this display shows.
@@ -114,7 +124,7 @@ function M.new(current: string, desktops: {Desktop}, workspaces: {Workspace}, co
     table.sort(others)
     for _, item in ipairs(others) do ordered[#ordered + 1] = item end
     local menu: Menu = {current = current, desktops = desktops, workspaces = workspaces, counts = counts, loaded = true, rows = {},
-        nodes = ordered, node = node, tab = node, labels = {}, selected = 1, query = "", editing = false, status = ""}
+        nodes = ordered, node = node, tab = node, labels = {}, machines = {}, selected = 1, query = "", editing = false, status = ""}
     rebuild(menu)
     for index, row in ipairs(menu.rows) do
         if row.desktop and row.desktop.id == current then menu.selected = index end
@@ -186,19 +196,26 @@ function M.leave(menu: Menu, node: string): boolean
     return false
 end
 
--- label records the folder node runs in.
-function M.label(menu: Menu, node: string, label: string)
-    menu.labels[node] = label
+-- label records the folder node runs in and the machine it runs on.
+function M.label(menu: Menu, node: string, label: string?, machine: string?)
+    if label then menu.labels[node] = label end
+    if machine then menu.machines[node] = machine end
 end
 
--- describe is the bar label of desktop id: its title and its folder.
-function M.describe(desktops: {Desktop}, workspaces: {Workspace}, id: string): string?
+-- machine_of is the name of the machine node runs on, once known.
+function M.machine_of(menu: Menu, node: string): string?
+    return menu.machines[node]
+end
+
+-- describe is the bar label of desktop id: its title, the machine when one is
+-- given and its folder.
+function M.describe(desktops: {Desktop}, workspaces: {Workspace}, id: string, machine: string?): string?
     for _, desktop in ipairs(desktops) do
         if desktop.id == id then
             for _, workspace in ipairs(workspaces) do
-                if workspace.id == desktop.workspace then return desktop.title .. " · " .. workspace.label end
+                if workspace.id == desktop.workspace then return desktop.title .. " · " .. (place(machine, workspace.label) or workspace.label) end
             end
-            return desktop.title
+            return machine and desktop.title .. " · " .. machine or desktop.title
         end
     end
     return nil
@@ -245,6 +262,7 @@ function M.respond(menu: Menu, event: unknown): Response
     elseif key == "/" then menu.editing = true
     elseif (key == "a" or key == "A") and plain and here then response.add = true
     elseif (key == "n" or key == "N") and plain and here then response.create = true
+    elseif (key == "m" or key == "M") and plain then response.machine = menu.tab
     elseif (key == "r" or key == "R") and plain and here and row and row.desktop then response.rename = row.desktop
     elseif (key == "x" or key == "X") and plain and here and row and row.desktop then
         if row.desktop.id == menu.current then menu.status = "This display shows that desktop"
@@ -404,20 +422,20 @@ end
 -- hints are the keys that act on the selected row.
 local function hints(menu: Menu, row: Row?): string
     if not shown(menu) then
-        if row and row.desktop and not row.desktop.shown then return "Enter show here (this display moves to " .. node_name(menu, menu.tab) .. ")" end
+        if row and row.desktop and not row.desktop.shown then return "Enter show here (this display moves to " .. node_name(menu, menu.tab) .. ") · M machine name" end
         if row and row.desktop then return "On another display" end
-        return "Browsing " .. node_name(menu, menu.tab) .. " · Enter on a desktop shows it here"
+        return "Browsing " .. node_name(menu, menu.tab) .. " · Enter on a desktop shows it here · M machine name"
     end
-    if not row then return "N new desktop · A add folder" end
+    if not row then return "N new desktop · A add folder · M machine name" end
     if row.kind == "new_desktop" then return "Enter make a desktop on " .. node_name(menu, menu.node) end
     if row.kind == "add_folder" then return "Enter add a folder this node works in" end
     if row.desktop then
-        if row.desktop.id == menu.current then return "Shown here · R rename" end
-        if row.desktop.shown then return "On another display · R rename" end
-        return "Enter show here · R rename · X close"
+        if row.desktop.id == menu.current then return "Shown here · R rename · M machine name" end
+        if row.desktop.shown then return "On another display · R rename · M machine name" end
+        return "Enter show here · R rename · X close · M machine name"
     end
-    if row.workspace and row.workspace.id == current_workspace(menu) then return "This desktop works here · X forget" end
-    return "Enter work here · X forget"
+    if row.workspace and row.workspace.id == current_workspace(menu) then return "This desktop works here · X forget · M machine name" end
+    return "Enter work here · X forget · M machine name"
 end
 
 -- fit pads or cuts text to exactly width columns.

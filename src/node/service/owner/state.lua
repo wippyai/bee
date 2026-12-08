@@ -4,6 +4,7 @@
 -- from. revision counts the node's events; a display applies a snapshot and
 -- the events after its revision, and a gap tells it to watch again.
 local process = require("process")
+local machinename = require("machinename")
 local logger = require("logger")
 local protocol = require("protocol")
 local workspaces = require("workspaces")
@@ -111,9 +112,25 @@ function M.workspace_catalog(state: State): ({[string]: unknown}?, string?)
     return {workspaces = listed_workspaces, desktops = listed_desktops}, nil
 end
 
+-- machine is the name of the machine this node runs on.
+function M.machine(): string?
+    local info = machinename.info()
+    return info and info.name or nil
+end
+
+-- rename_machine gives the machine the node runs on a new name and tells the
+-- watching displays.
+function M.rename_machine(state: State, name: unknown): protocol.Reply
+    if type(name) ~= "string" then return protocol.fail("machine name must be text") end
+    local done, rename_error = machinename.rename(name)
+    if not done then return protocol.fail(tostring(rename_error)) end
+    M.announce_workspaces(state)
+    return protocol.ok({machine = M.machine()})
+end
+
 function M.announce_workspaces(state: State)
     local listed, err = M.workspace_catalog(state)
-    if listed then broadcast(state, {kind = "workspaces", workspaces = listed.workspaces, desktops = listed.desktops})
+    if listed then broadcast(state, {kind = "workspaces", workspaces = listed.workspaces, desktops = listed.desktops, machine = M.machine()})
     else logger:warn("Workspace catalog unavailable", {error = err}) end
 end
 
@@ -142,7 +159,7 @@ function M.snapshot(state: State, caller: string?): {[string]: unknown}
     return {node = state.node, owner = tostring(process.pid()), supervisor = protocol.supervisor_pid() or "",
         revision = state.revision, home = state.home_id, appearance = state.current, running = running,
         apps = visible_apps or {}, workspaces = listed.workspaces, desktops = listed.desktops, dialogs = dialogs(state), alerts = pending_alerts,
-        problem = visible_error or M.problem(state)}
+        machine = M.machine(), problem = visible_error or M.problem(state)}
 end
 
 function M.theme_list(state: State): protocol.Reply

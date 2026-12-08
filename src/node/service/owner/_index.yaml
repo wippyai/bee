@@ -32,7 +32,7 @@ entries:
 - name: state
   kind: library.lua
   source: file://state.lua
-  modules: [process, logger]
+  modules: [process, logger, machinename]
   imports:
     protocol: bee.hive:protocol
     workspaces: bee.node.persist:workspaces

@@ -291,6 +291,17 @@ local function define_tests()
             test.eq(#state.available, 1)
         end)
 
+        test.it("reads the title a version declares and refuses a malformed one", function()
+            local state = model.new("workspace-destination")
+            local named = available("2.0.0")
+            assert(named.manifest :: {[string]: unknown}).title = "Hive Tasks"
+            test.is_true(model.apply_available(state, reply({workspace_id = "workspace-destination", versions = {named}})))
+            test.eq(state.available[1].title, "Hive Tasks")
+            local malformed = available("4.0.0")
+            assert(malformed.manifest :: {[string]: unknown}).title = 7
+            test.is_false(model.apply_available(state, reply({workspace_id = "workspace-destination", versions = {malformed}})))
+        end)
+
         test.it("reads which application an install runs and the version it replaced", function()
             local state = model.new("workspace-destination")
             local installed = {owner_node = "node-destination", workspace_id = "workspace-destination",

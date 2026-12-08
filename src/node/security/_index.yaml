@@ -41,6 +41,14 @@ entries:
     actions: [system.read]
     resources: [node, cluster, cwd, memory, goroutines, cpu]
     effect: allow
+- name: owner_machine
+  kind: security.policy
+  meta:
+    comment: The node owner reads the name of the machine it runs on and renames it when the person asks
+  policy:
+    actions: [machinename.read, machinename.rename]
+    resources: [machine]
+    effect: allow
 - name: identity
   kind: security.policy
   meta:

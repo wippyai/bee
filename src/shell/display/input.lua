@@ -36,6 +36,13 @@ local function answer(state: State, spec_id: string, value: string, gesture: str
             if type(added.workspace) ~= "string" then return {kind = "failed", problem = "workspace_add returned no workspace"} end
             return call_job("desktop_workspace", {id = shown, workspace = added.workspace})
         end)
+    elseif spec_id:sub(1, 15) == "machine_rename:" then
+        local node = spec_id:sub(16)
+        run(state, function(): Result
+            local renamed, err = client.call(node, "machine_rename", {name = value})
+            if not renamed then return {kind = "failed", problem = err} end
+            return {kind = "labelled", id = node, machine = client.machine_name(renamed.machine)}
+        end)
     elseif spec_id:sub(1, 15) == "desktop_rename:" then
         actions.call(state, "desktop_rename", {id = spec_id:sub(16), title = value})
     elseif spec_id:sub(1, 14) == "desktop_close:" then
@@ -189,6 +196,11 @@ local function on_workspaces(state: State, current_menu: workspace_menu.Menu, ev
     if response.rename then
         actions.ask(state, {id = "desktop_rename:" .. response.rename.id, kind = "text", title = "Rename desktop",
             message = "", accept = "Rename", initial = response.rename.title})
+    end
+    if response.machine then
+        actions.ask(state, {id = "machine_rename:" .. response.machine, kind = "text", title = "Rename machine",
+            message = "The name this machine shows across the hive", accept = "Rename",
+            initial = workspace_menu.machine_of(current_menu, response.machine) or ""})
     end
     if response.remove then
         local opened, err = client.call(state.target, "desktop_confirmation", {id = response.remove.id})

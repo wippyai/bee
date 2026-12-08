@@ -22,7 +22,7 @@ type Reply = {ok: true, error: nil, value: unknown} | {ok: false, error: Fault, 
 type Status = "staged" | "reviewed" | "rejected"
 type Available = {owner_id: string, feed: string, version_key: string, component: string,
     version: string, source_workspace: string, content_digest: string, descriptor_digest: string,
-    total_bytes: integer, author: string?}
+    total_bytes: integer, author: string?, title: string?}
 type Plan = {owner_node: string, workspace_id: string, source_node: string, source_workspace: string,
     version: string, plan_digest: string, candidate_digest: string, artifact_digest: string,
     preflight_digest: string, revision: integer, status: Status, review_status: string?,
@@ -74,7 +74,7 @@ local INTENT_FIELDS = {"owner_node", "workspace_id", "intent_id", "actor_id", "o
     "left_out", "recovered"}
 local DESCRIPTOR_FIELDS = {"schema", "owner_id", "feed", "key", "object_id", "version_id", "content_digest",
     "manifest_digest", "content_kind", "total_bytes", "manifest", "digest"}
-local MANIFEST_FIELDS = {"schema_revision", "source_workspace", "component", "artifact_digest", "author"}
+local MANIFEST_FIELDS = {"schema_revision", "source_workspace", "component", "artifact_digest", "author", "title"}
 local PHASES: {[string]: boolean} = {prepared = true, approval_bound = true, consuming = true,
     authorized = true, applying = true, settled = true}
 local OUTCOMES: {[string]: boolean} = {applied = true, blocked = true, failed = true, uncertain = true,
@@ -206,9 +206,11 @@ local function available(raw: unknown): (Available?, string?)
     end
     local author = optional_text(manifest.author, 80)
     if manifest.author ~= nil and not author then return nil, "available version author is malformed" end
+    local title = optional_text(manifest.title, 80)
+    if manifest.title ~= nil and not title then return nil, "available version title is malformed" end
     return {owner_id = owner_id, feed = feed, version_key = version_key, component = component,
         version = version, source_workspace = source_workspace, content_digest = content_digest,
-        descriptor_digest = descriptor_digest, total_bytes = total_bytes, author = author}, nil
+        descriptor_digest = descriptor_digest, total_bytes = total_bytes, author = author, title = title}, nil
 end
 local function intent(raw: unknown, workspace_id: string): (Intent?, string?)
     local value = object(raw)

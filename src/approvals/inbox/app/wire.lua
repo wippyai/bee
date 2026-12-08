@@ -11,7 +11,8 @@ M.TEXT_LIMIT = 512
 M.LINE_LIMIT = 160
 M.INBOX_PAGE = 64
 type Object = {[string]: unknown}
-type Workspace = {label: string, folder: string}
+-- machine names the machine a remote workspace's node runs on.
+type Workspace = {label: string, folder: string, machine: string?}
 type Decision = "approved" | "denied"
 type ApprovalState = states.ApprovalState
 type RequestKind = states.RequestKind
@@ -55,7 +56,7 @@ function M.workspace(value: unknown, id: string): Workspace?
     local label = bounds.text(row.label, 240)
     local path = bounds.subpath(row.subpath)
     if not label or not path then return nil end
-    return {label = label ~= "" and label or "Workspace", folder = path ~= "" and path or "Workspace root"}
+    return {label = label ~= "" and label or "Workspace", folder = path ~= "" and path or "Workspace root", machine = nil}
 end
 
 local function proposal_kind(value: unknown): ProposalKind?

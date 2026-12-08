@@ -79,6 +79,16 @@ local function outbound(operation: string, subject: string?, action: string?): {
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
+local function outbound_question_of(subject: string): {[string]: unknown}
+    local listed = authority("list", {workspace_id = WORKSPACE})
+    for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
+        local view = assert(bounds.object(raw))
+        local proposal = assert(bounds.object(view.proposal))
+        local payload = assert(bounds.object(proposal.payload))
+        if proposal.ref == "bee.threads.sessions:peer_access" and payload.subject == subject then return view end
+    end
+    error("no outbound question of " .. subject)
+end
 local function outbound_question(subject: string?): {[string]: unknown}
     local listed = authority("list", {workspace_id = WORKSPACE})
     for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
@@ -348,6 +358,38 @@ local function define_tests()
             local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
             test.contains(tostring(payload.agent), "agentB")
             test.eq(payload.requester_name, payload.agent)
+        end)
+        test.it("withdraws the pending question of a session that ended and keeps one a live session still asks", function()
+            local gateway = funcs.new():with_scope(security.new_scope({assert(security.policy("bee.gateway.security:peer_access_call_policy"))}))
+            local owner = harness.session_owner(WORKSPACE)
+            local function asking(title: string): string
+                local created = harness.value(owner:call("session_create", {operation_key = harness.key(), title = title, route = {}}))
+                local session = assert(bounds.id(created.session))
+                local raw, err = gateway:call("bee.threads.sessions.binding:peer_access", {workspace_id = WORKSPACE, subject = session,
+                    peer = "receiver-node", destination = DESTINATION, operation = "bee.threads.sessions:contract.send"})
+                assert(not err, tostring(err))
+                test.eq(assert(bounds.object(raw)).ok, true)
+                return session
+            end
+            local ended = asking("endingAgent")
+            local live = asking("liveAgent")
+            local closing = owner:call("session_transition", {session = ended, state = "closing", operation_key = harness.key()})
+            harness.value(closing)
+            local raw, err = funcs.call("bee.threads.sessions.binding:withdraw_stale", {workspace_id = WORKSPACE})
+            assert(not err, tostring(err))
+            local reply = assert(bounds.object(raw))
+            test.eq(reply.ok, true)
+            test.eq(authority("read", {approval_id = outbound_question_of(ended).approval_id}).state, "withdrawn")
+            test.eq(authority("read", {approval_id = outbound_question_of(live).approval_id}).state, "pending")
+        end)
+        test.it("withdraws a pending peer question that names no asking session", function()
+            test.is_nil(authorized(request("list"), "{peer-unnamed@workers|1}", "receiver"))
+            local view = needs("peer-unnamed")
+            test.eq(view.state, "pending")
+            local raw, err = funcs.call("bee.threads.sessions.binding:withdraw_stale", {workspace_id = WORKSPACE})
+            assert(not err, tostring(err))
+            test.eq(assert(bounds.object(raw)).ok, true)
+            test.eq(authority("read", {approval_id = view.approval_id}).state, "withdrawn")
         end)
         test.it("asks for the minimum level the requested operation needs", function()
             test.is_nil(authorized(request("send", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "min"}), "{peer-min@workers|1}", "receiver"))

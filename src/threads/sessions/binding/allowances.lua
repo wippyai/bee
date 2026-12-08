@@ -11,6 +11,7 @@ local bounds = require("bounds")
 local windows = require("windows")
 local replies = require("replies")
 local machines = require("machines")
+local journal = require("journal")
 local M = {}
 M.APP = "bee.harness.app:app"
 M.INBOUND = "bee.threads.sessions:allowance"
@@ -255,6 +256,67 @@ function M.peer_access(raw: unknown): Object
     local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, action = action, agent = agent_of(subject, workspace)}, workspace, scope)
     if not view then return failure(tostring(ask_error)) end
     return {ok = true, value = {granted = false, state = view.state, outcome = outcome(view), approval_id = view.approval_id}}
+end
+-- ended_reason says why the session behind a pending cross-bee question can
+-- no longer use its answer: a question of this bee's agent whose session was
+-- removed or closed, or an inbound question that names no asking session. A
+-- question whose session cannot be read stays.
+local function ended_reason(view: Object, data: Object, ref: string, workspace: string): (string?, string?)
+    if ref == M.INBOUND then
+        if data.session == nil then return "the question names no asking session", nil end
+        return nil, nil
+    end
+    local subject = bounds.id(data.subject)
+    if not subject or not subject:match("^bs:") then return nil, nil end
+    local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace}))
+    local value, fault = journal.call("session_describe", {session = subject}, funcs.new():with_actor(actor))
+    if fault then
+        if fault.code == "NOT_FOUND" then return "the asking session was removed", nil end
+        return nil, fault.message
+    end
+    local session = bounds.object(value)
+    if session and (session.state == "closing" or session.state == "closed") then return "the asking session ended", nil end
+    return nil, nil
+end
+-- withdraw_stale ends the pending cross-bee questions of every workspace
+-- whose asking session can no longer use the answer, each with its reason;
+-- a workspace_id limits it to one workspace.
+function M.withdraw_stale(raw: unknown): Object
+    local asked = bounds.object(raw)
+    if not asked or bounds.fields(asked, {"workspace_id"}) then return failure("withdraw_stale takes only a workspace_id") end
+    local only = asked.workspace_id ~= nil and bounds.id(asked.workspace_id) or nil
+    if asked.workspace_id ~= nil and not only then return failure("workspace_id is malformed") end
+    local rows: {{id: string}} = {}
+    if only then rows[1] = {id = only}
+    else
+        local listed, rows_error = workspaces.list()
+        if not listed then return failure(tostring(rows_error)) end
+        rows = listed
+    end
+    local withdrawn = 0
+    local problem: string? = nil
+    for _, row in ipairs(rows) do
+        local listed, list_error = approval("list", {workspace_id = row.id, limit = 64}, row.id)
+        if not listed then problem = problem or list_error
+        else
+            for _, item in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
+                local view = bounds.object(item)
+                local data, ref = nil, nil
+                if view then data, ref = payload(view) end
+                if view and data and ref and view.request_kind == "question" and view.state == "pending" then
+                    local reason, read_error = ended_reason(view, data, ref, row.id)
+                    if read_error then problem = problem or read_error end
+                    if reason then
+                        local settled, withdraw_error = approval("withdraw", {approval_id = view.approval_id, expected_revision = view.revision,
+                            proposal_digest = view.proposal_digest, reviewed_digest = view.reviewed_digest, reason = reason}, row.id)
+                        if settled then withdrawn = withdrawn + 1 else problem = problem or withdraw_error end
+                    end
+                end
+            end
+        end
+    end
+    if problem then return failure(problem) end
+    return {ok = true, value = {withdrawn = withdrawn}}
 end
 local function entries(workspace: string): ({Object}?, string?)
     local listed, list_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)

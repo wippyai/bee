@@ -124,6 +124,14 @@ entries:
     resources:
     - '*'
     effect: allow
+- name: stale_requests_policy
+  kind: security.policy
+  meta:
+    comment: The request keeper follows closed sessions and withdraws the questions their agents can no longer use
+  policy:
+    actions: [cdc.subscribe, funcs.call]
+    resources: [bee:changes, bee.threads.sessions.binding:withdraw_stale]
+    effect: allow
 - name: allowance_authority_policy
   kind: security.policy
   policy:

@@ -243,8 +243,10 @@ end
 -- withdraw: the requester ends its own pending request; a request already
 -- settled reports the outcome that actually committed.
 local function op_withdraw(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
-    local unknown_field = bounds.fields(object, {"approval_id", "expected_revision", "proposal_digest", "reviewed_digest"})
+    local unknown_field = bounds.fields(object, {"approval_id", "expected_revision", "proposal_digest", "reviewed_digest", "reason"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
+    local reason = object.reason == nil and "withdrawn by the requester" or bounds.line(object.reason, 200)
+    if not reason or reason == "" then return failure("INVALID_ARGUMENT", "reason must be one line of at most 200 bytes") end
     local approval_id = bounds.id(object.approval_id)
     if not approval_id then return failure("INVALID_ARGUMENT", "approval_id is not an identifier") end
     local row, load_error = load(tx, approval_id)
@@ -258,7 +260,7 @@ local function op_withdraw(tx: sql.Transaction, actor: string, object: Object, n
     if not current then return storage(expire_error or "expire approval request") end
     if current.state ~= "pending" then return success({withdrawn = false, request = part_records.view(current)}, current.state == "withdrawn") end
     if expected ~= current.revision then return failure("CONFLICT", "withdraw revision differs from the pending request", part_records.view(current)) end
-    local settled, settle_error = settle(tx, current, "withdrawn", nil, nil, nil, actor, "withdrawn by the requester", now)
+    local settled, settle_error = settle(tx, current, "withdrawn", nil, nil, nil, actor, reason, now)
     if not settled then return storage(settle_error or "withdraw request") end
     return success({withdrawn = true, request = part_records.view(settled)}, false)
 end

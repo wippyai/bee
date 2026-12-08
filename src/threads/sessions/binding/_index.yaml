@@ -2204,6 +2204,7 @@ entries:
     windows: bee.approvals.types:windows
     replies: bee.threads.sessions.binding:replies
     machines: bee.node:machines
+    journal: bee.threads.sessions.binding:threads_journal
 - name: allowance
   kind: function.lua
   source: 'local allowances = require("allowances")
@@ -2227,6 +2228,51 @@ entries:
     policies:
     - bee.threads.sessions.security:allowance_authority_policy
     - bee.threads.security:sessions_owner
+- name: withdraw_stale
+  kind: function.lua
+  source: 'local allowances = require("allowances")
+
+    return {handle = allowances.withdraw_stale}'
+  method: handle
+  imports:
+    allowances: bee.threads.sessions.binding:allowances
+  security:
+    policies:
+    - bee.threads.sessions.security:allowance_authority_policy
+    - bee.threads.security:sessions_owner
+- name: stale_requests
+  kind: process.lua
+  source: file://stale_requests.lua
+  method: main
+  modules:
+  - process
+  - channel
+  - cdc
+  - env
+  - funcs
+  - logger
+  imports:
+    worker: bee.process:worker
+- name: stale_requests_service
+  meta:
+    title: "Sessions \xB7 requests"
+  kind: process.service
+  process: bee.threads.sessions.binding:stale_requests
+  host: bee:workers
+  lifecycle:
+    auto_start: true
+    requires:
+    - wippy.bootloader:bootloader.service
+    - bee:changes
+    - bee.threads.service:service
+    - bee.approvals.service:authority_service
+    security:
+      actor:
+        id: bee.sessions.requests
+      policies:
+      - bee.threads.sessions.security:stale_requests_policy
+    restart:
+      max_attempts: 10
 - name: peer_authorize
   kind: function.lua
   source: 'local allowances = require("allowances")

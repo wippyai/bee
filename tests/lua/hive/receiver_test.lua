@@ -143,8 +143,27 @@ local function program(source: string, output: Object)
     assert(changes:apply())
 end
 
+-- withdraw_allowance_requests ends the session allowance questions the
+-- fixture's peer calls raised, which would otherwise stay in Needs you.
+local function withdraw_allowance_requests()
+    local db = assert(sql.get("bee:db"))
+    local rows = assert(db:query("SELECT approval_id, requester_id, workspace_id FROM bee_approval_requests WHERE state = 'pending' AND policy = 'hive-session-agents'"))
+    db:release()
+    for _, row in ipairs(rows) do
+        local actor = assert(security.new_actor(tostring(row.requester_id), {workspace_id = tostring(row.workspace_id)}))
+        local owner = funcs.new():with_actor(actor)
+        local read = assert(bounds.object(owner:call("bee.approvals.binding:read", {approval_id = row.approval_id})))
+        assert(read.ok == true)
+        local pending = assert(bounds.object(read.value))
+        local withdrawn = assert(bounds.object(owner:call("bee.approvals.binding:withdraw", {approval_id = row.approval_id,
+            expected_revision = pending.revision, proposal_digest = pending.proposal_digest, reviewed_digest = pending.reviewed_digest})))
+        assert(withdrawn.ok == true)
+    end
+end
+
 local function define_tests()
     test.describe("Hive receiver authorization", function()
+        test.after_all(withdraw_allowance_requests)
         test.it("runs an explicitly associated operation under its admitted application's scope", function()
             install(assert(system.node.id()))
             local reply = call()

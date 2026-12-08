@@ -144,6 +144,7 @@ entries:
   source: file://view.lua
   modules:
   - tty
+  - time
   imports:
     frame: bee.ui:frame
     appearance: bee.ui:appearance

@@ -735,9 +735,11 @@ local function define_tests()
         end)
         test.it("marks the selected request without color and counts pending requests in the header", function()
             local state = new_state({"ws-1"})
+            local first, second = request("r1", "pending", "x"), request("r2", "pending", "y")
+            first.expires_at, second.expires_at = "2100-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z"
             model.apply_inbox(state, "ws-1", reply({ok = true, error = nil, value = {changes = {
-                {seq = 1, approval_id = "r1", revision = 1, request = request("r1", "pending", "x")},
-                {seq = 2, approval_id = "r2", revision = 1, request = request("r2", "pending", "y")}}, next_seq = 2, more = false}, replayed = false}))
+                {seq = 1, approval_id = "r1", revision = 1, request = first},
+                {seq = 2, approval_id = "r2", revision = 1, request = second}}, next_seq = 2, more = false}, replayed = false}))
             model.select(state, "r2")
             local drawn = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
             local rows: {string} = {}

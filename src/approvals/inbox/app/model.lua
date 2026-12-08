@@ -63,6 +63,7 @@ type State = {
     cursors: {[string]: integer},
     unavailable: {[string]: string},
     rows: {[string]: Row},
+    known: {[string]: boolean}?,
     selected: string?,
     detail: ApprovalView?,
     technical: boolean,
@@ -192,7 +193,7 @@ function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}): State
-    return {machines = {}, owners = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+    return {machines = {}, owners = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- inbox_intent: the next bounded page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
@@ -296,6 +297,25 @@ function M.rows(state: State): {Row}
     end)
     while #list > M.MAX_ROWS do table.remove(list) end
     return list
+end
+-- arrive: the newest request that came to wait for the person since the
+-- last listing takes the selection while no request is open, so a request
+-- waiting at the top is not scrolled out of sight by an older selection.
+-- It returns whether the selection moved.
+function M.arrive(state: State, rows: {Row}): boolean
+    local previous = state.known
+    local known: {[string]: boolean} = {}
+    local newest: Row? = nil
+    for _, row in ipairs(rows) do
+        known[row.approval_id] = true
+        if previous and not previous[row.approval_id] and row.state == "pending" and not newest then newest = row end
+    end
+    state.known = known
+    if newest and not state.detail and state.selected ~= newest.approval_id then
+        M.select(state, newest.approval_id)
+        return true
+    end
+    return false
 end
 function M.selected_row(state: State): Row?
     if not state.selected then return nil end

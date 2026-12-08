@@ -100,6 +100,39 @@ local function define_tests()
             state.machines = {}
             test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.owners, state.machines), "Denied on another machine by its person")
         end)
+        test.it("counts in its header only the requests still waiting for the person", function()
+            local state = new_state({"ws-1"})
+            local lapsed = request("lapsed", "pending", "Run the API")
+            local open_request = request("open", "pending", "Run the shell")
+            open_request.expires_at = "2100-01-01T00:00:00.000Z"
+            local settled = request("settled", "withdrawn", "Run the tests")
+            for index, item in ipairs({lapsed, open_request, settled}) do
+                model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = index, request = item}}, next_seq = index, more = false}}))
+            end
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "1 pending · 3 shown")
+        end)
+        test.it("brings a request that starts waiting into view above an older selection", function()
+            local state = new_state({"ws-1"})
+            local first = request("first", "withdrawn", "Run the API")
+            first.created_at = "2026-09-09T08:00:00.000Z"
+            local second = request("second", "withdrawn", "Run the shell")
+            second.created_at = "2026-09-09T07:00:00.000Z"
+            for index, item in ipairs({first, second}) do
+                model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = index, request = item}}, next_seq = index, more = false}}))
+            end
+            test.is_false(model.arrive(state, model.rows(state)))
+            model.select(state, "second")
+            local waiting = request("waiting", "pending", "Run the tests")
+            waiting.created_at = "2026-09-09T09:00:00.000Z"
+            waiting.expires_at = "2100-01-01T00:00:00.000Z"
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 3, request = waiting}}, next_seq = 3, more = false}}))
+            test.is_true(model.arrive(state, model.rows(state)))
+            test.eq(state.selected, "waiting")
+            test.is_false(model.arrive(state, model.rows(state)))
+            local listed = tty.text.plain(table.concat(view.draw(120, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Run the tests")
+        end)
     end)
 end
 return test.run_cases(define_tests)

@@ -14,6 +14,7 @@ local glyphs = require("glyphs")
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, review_first: integer?, review_last: integer?, review_total: integer?}
 local windows = require("windows")
 local clock = require("clock")
+local time = require("time")
 local M = {}
 -- The time fact of a request: its deadline while it waits for the person,
 -- afterwards who settled it and when.
@@ -259,7 +260,11 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local theme = painter.theme
     local locations: {[string]: wire.Workspace} = workspace_names or {}
     local pending_total = 0
-    for _, row in ipairs(rows) do if row.state == "pending" then pending_total = pending_total + 1 end end
+    local now = clock.epoch_seconds(time.now())
+    for _, row in ipairs(rows) do
+        local deadline = row.state == "pending" and clock.parse(row.view.expires_at) or nil
+        if row.state == "pending" and (not deadline or clock.epoch_seconds(deadline) > now) then pending_total = pending_total + 1 end
+    end
     frame.header(painter, "NEEDS YOU", #rows == 0 and "" or (tostring(pending_total) .. " pending · " .. tostring(#rows) .. " shown"))
     local selected = model.selected_row(state)
     local list_first = 3

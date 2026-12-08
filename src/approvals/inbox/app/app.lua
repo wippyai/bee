@@ -217,6 +217,7 @@ local function main(value: unknown)
             end
         end
         rows = model.rows(state)
+        if model.arrive(state, rows) then offset = 0 end
         if not state.selected and rows[1] then model.select(state, rows[1].approval_id) end
         state.requester_names = state.requester_names or {}
         local directory = node_client.call(local_node, "list", {})

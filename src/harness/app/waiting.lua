@@ -17,4 +17,13 @@ function M.read(thread_id: string): (Review?, string?)
     if not id or not title then return nil, "invalid waiting request" end
     return {approval_id = id, title = title}, nil
 end
+-- concerns says whether an attention event announces a change to a request
+-- bound to the thread.
+function M.concerns(event: unknown, thread_id: string): boolean
+    local announced = bounds.object(event)
+    if not announced or (announced.kind ~= "approval.requested" and announced.kind ~= "approval.changed") then return false end
+    local data = bounds.object(announced.data)
+    local request = data and bounds.object(data.request)
+    return request ~= nil and request.thread_id == thread_id
+end
 return M

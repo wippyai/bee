@@ -970,8 +970,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     publish_title()
     if not selected and not ready_announced then client.ready(launch, {negotiate_close = true}) end
 
-    local review_ticks = not retained and assert(time.ticker("1s")) or nil
-    local reviews = review_ticks and review_ticks:channel()
+    local review_events = not retained and assert(events.subscribe("bee.attention")) or nil
+    local reviews = review_events and review_events:channel()
     local review_key = ""
     local function publish_review()
         if retained then return end
@@ -1036,7 +1036,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                 queued = nil
             end
         elseif reviews and selected.channel == reviews then
-            publish_review()
+            if not selected.ok then reviews = nil
+            elseif waiting.concerns(selected.value, admitted.thread_id) then publish_review() end
         elseif selected.channel == checkpoint_results and selected.ok then
             if checkpoint_id then
                 local acknowledged, result_error = recovery.acknowledged(launch, tostring(selected.value:from()),
@@ -1082,7 +1083,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             pending = delivery.advance(driver, now_ms())
         end
     end
-    if review_ticks then review_ticks:stop(); client.review(launch, nil) end
+    if review_events then review_events:close(); client.review(launch, nil) end
     if signals then signals:close() end
     terminal:close()
     if not terminal_result then terminal_result = done:receive() end

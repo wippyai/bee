@@ -102,9 +102,20 @@ entries:
   policy:
     actions:
     - events.send
+    - events.subscribe
     - system.read
     resources:
     - supervisor
+    effect: allow
+- name: environment_attention_policy
+  kind: security.policy
+  meta:
+    comment: The Docker environment wait hears the approval owner's announcements
+  policy:
+    actions:
+    - events.subscribe
+    resources:
+    - bee.attention
     effect: allow
 - name: host_user_policy
   kind: security.policy

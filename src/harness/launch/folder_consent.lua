@@ -2,7 +2,7 @@ local funcs = require("funcs")
 local security = require("security")
 local ctx = require("ctx")
 local uuid = require("uuid")
-local time = require("time")
+local events = require("events")
 local bounds = require("bounds")
 local resolution = require("resolution")
 local profile_values = require("profile_values")
@@ -90,13 +90,18 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: string?, execu
     if not requested then return request_error end
     local approval = bounds.id(requested.approval_id)
     if not approval then return "Folder consent has no approval identity" end
+    local announcements, subscribe_error = events.subscribe("bee.attention")
+    if not announcements then return tostring(subscribe_error or "approval announcements are unavailable") end
+    local announced = announcements:channel()
     local view = requested
-    while view.state == "pending" do
-        time.after("100ms"):receive()
+    while true do
         local observed, read_error = call("bee.approvals.binding:read", {approval_id = approval})
-        if not observed then return read_error end
+        if not observed then announcements:close(); return read_error end
         view = observed
+        if view.state ~= "pending" then break end
+        if not announced:receive() then announcements:close(); return "approval announcements ended before the folder trust was decided" end
     end
+    announcements:close()
     if view.state ~= "decided" or view.decision ~= "approved" then return "Folder trust was not approved" end
     local claim: Object = {operation = "claim", approval_id = approval, proposal_digest = view.proposal_digest,
         effect_key = approval, owner_incarnation = view.owner_incarnation}

@@ -5,7 +5,6 @@ local fs = require("fs")
 local json = require("json")
 local process = require("process")
 local channel = require("channel")
-local time = require("time")
 local bounds = require("bounds")
 local environment = require("environment")
 local resources = require("resources")
@@ -114,15 +113,23 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         return nil
     end
     local function listener_action(kind: string, expected: string): string?
+        local updates, subscribe_error = events.subscribe("supervisor", "service.update")
+        if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
         local sent, send_error = events.send("supervisor", "service." .. kind, tostring(config.listener))
-        if not sent then return tostring(send_error or "gateway listener lifecycle request refused") end
+        if not sent then
+            updates:close()
+            return tostring(send_error or "gateway listener lifecycle request refused")
+        end
+        local result: string? = nil
         while true do
             local current, read_error = system.supervisor.state(tostring(config.listener))
-            if read_error or not current then return tostring(read_error or "gateway listener state unavailable") end
-            if current.status == expected then return nil end
-            local selected = channel.select({time.after("50ms"):case_receive()})
-            if not selected.ok then return "gateway listener state observation was interrupted" end
+            if read_error or not current then result = tostring(read_error or "gateway listener state unavailable"); break end
+            if current.status == expected then break end
+            local _, open = updates:channel():receive()
+            if not open then result = "gateway listener state observation was interrupted"; break end
         end
+        updates:close()
+        return result
     end
     if revoke then
         local recorded, read_error = load()
@@ -152,16 +159,26 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             return chosen, nil
         end,
         await = function(approval: environment.Approval): (string?, string?)
+            local announcements, subscribe_error = events.subscribe("bee.attention")
+            if not announcements then return nil, tostring(subscribe_error or "approval announcements are unavailable") end
+            local announced = announcements:channel()
+            local decision: string? = nil
+            local problem: string? = nil
             while true do
                 local current, error = approval_call("read", {approval_id = approval.approval_id})
-                if not current then return nil, error end
-                if current.proposal_digest ~= approval.proposal_digest then return nil, "Docker environment approval changed" end
-                if current.state ~= "pending" then return bounds.line(current.decision,32) or tostring(current.state), nil end
-                local cases = {time.after("250ms"):case_receive()}
+                if not current then problem = error; break end
+                if current.proposal_digest ~= approval.proposal_digest then problem = "Docker environment approval changed"; break end
+                if current.state ~= "pending" then decision = bounds.line(current.decision,32) or tostring(current.state); break end
+                local cases = {announced:case_receive()}
                 if cancel then cases[#cases + 1] = cancel:case_receive() end
                 local next_event = channel.select(cases)
-                if not next_event.ok or next_event.channel == cancel then return nil, "Docker environment approval wait was cancelled; no launch occurred" end
+                if not next_event.ok or next_event.channel == cancel then
+                    problem = "Docker environment approval wait was cancelled; no launch occurred"
+                    break
+                end
             end
+            announcements:close()
+            return decision, problem
         end,
         check = function(recorded: environment.Receipt,selected: environment.Selection): string?
             local grant, err = M.authority(recorded,selected)
@@ -222,13 +239,18 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                 local started = listener_action("start", "running")
                 if started then return started end
             end
-                while true do
+            local updates, subscribe_error = events.subscribe("supervisor", "service.update")
+            if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
+            local result: string? = nil
+            while true do
                 local address = funcs.call("bee.gateway.binding:address", {})
                 local chosen = bounds.object(address)
-                if chosen and type(chosen.address) == "string" and chosen.address:match("^([^:]+):") == recorded.address:match("^([^:]+):") then return nil end
-                local selected = channel.select({time.after("50ms"):case_receive()})
-                if not selected.ok then return "approved Docker gateway readiness observation was interrupted" end
+                if chosen and type(chosen.address) == "string" and chosen.address:match("^([^:]+):") == recorded.address:match("^([^:]+):") then break end
+                local _, open = updates:channel():receive()
+                if not open then result = "approved Docker gateway readiness observation was interrupted"; break end
             end
+            updates:close()
+            return result
         end,
     }
     local selected: environment.Selection = {workspace = workspace, profile = profile_ref, digest = digest, network = network, policy = tostring(config.approval_policy)}

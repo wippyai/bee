@@ -262,7 +262,7 @@ end
 -- session was removed or closed or, when unattributed is set, an inbound
 -- question of a previous run that names its asking session nowhere. A
 -- question whose session is unreadable stays.
-local function ended_reason(view: Object, data: Object, ref: string, workspace: string, unattributed: boolean): (string?, string?)
+local function ended_reason(data: Object, ref: string, workspace: string, unattributed: boolean): (string?, string?)
     if ref == M.INBOUND then
         if unattributed and data.session == nil then return "the question names no asking session", nil end
         return nil, nil
@@ -308,7 +308,7 @@ function M.withdraw_stale(raw: unknown): Object
                 local data, ref = nil, nil
                 if view then data, ref = payload(view) end
                 if view and data and ref and view.request_kind == "question" and view.state == "pending" then
-                    local reason, read_error = ended_reason(view, data, ref, row.id, asked.unattributed == true)
+                    local reason, read_error = ended_reason(data, ref, row.id, asked.unattributed == true)
                     if read_error then problem = problem or read_error end
                     if reason then
                         local settled, withdraw_error = approval("withdraw", {approval_id = view.approval_id, expected_revision = view.revision,

@@ -198,7 +198,7 @@ accepts a stable `idempotency_key`, `prompt`, `response_schema` and optional
 the agent cannot select an approver policy or answer its own question. `read`
 returns the same request and its schema-validated response. The requesting session receives the terminal outcome as a queued message;
 denial, expiry and withdrawal finish the wait without an answer. A requester
-without a session can read its durable requester events. `withdraw` supplies the observed revision and proposal/review digests.
+without a session can read its durable requester events. `withdraw` supplies the observed revision and proposal/review digests and may add a one-line reason the request keeps.
 
 Needs you presents a question card and an Answer action. The typed answer form
 uses Library Configure's field declarations, parser, assignment and validation

@@ -588,7 +588,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         elseif ticker and event.channel == ticker:channel() then
             local shown = conversation
             ticks = ticks + 1
-            if not catalog_open and not editing and ticks % 5 == 0 then load() end
+            if not catalog_open and not editing and not loading and ticks % 5 == 0 then load() end
             if shown and not session_busy and (agents.pending(shown) or shown.activity ~= "idle" or ticks % 5 == 0) then
                 start_task(function(current: agents.Conversation) agents.refresh(current) end)
             end

@@ -147,6 +147,12 @@ entries:
   method: open
   meta: {type: test_support}
   modules: [process]
+- name: fake_held_list
+  kind: function.lua
+  source: file://held_open.lua
+  method: list
+  meta: {type: test_support}
+  modules: [process]
 - name: fake_held_catalog
   kind: function.lua
   source: file://held_open.lua

@@ -30,7 +30,7 @@ local function key(viewport: tty.Viewport, kind: string, value: string?)
 end
 -- swap makes the node's sessions owner and catalog the defaults for body;
 -- with held, the catalog lists the test definition and opening it calls held.
-local function swap(held: string?, body: () -> ())
+local function swap(held: string?, body: () -> (), held_list: string?)
     local originals: {registry.Entry} = {}
     local changes = assert(registry.snapshot()):changes()
     for _, ref in ipairs({"bee.tests.threads.sessions:fake_owner", "bee.tests.threads.sessions:fake_catalog_owner", "bee.threads.sessions.binding:owner_binding", "bee.threads.sessions.binding:catalog_binding"}) do
@@ -42,6 +42,7 @@ local function swap(held: string?, body: () -> ())
             selected.default = ref:find("bee.threads", 1, true) ~= nil
             local methods = assert(bounds.object(selected.methods))
             if held and ref == "bee.threads.sessions.binding:owner_binding" then methods.open = held end
+            if held_list and ref == "bee.threads.sessions.binding:owner_binding" then methods.list = held_list end
             if held and ref == "bee.threads.sessions.binding:catalog_binding" then methods.list = "bee.tests.threads.sessions:fake_held_catalog" end
         end
         changes:update(entry)
@@ -92,6 +93,27 @@ local function define_tests()
         end)
     end)
     test.describe("Profile editor driver row", function()
+        test.it("reads the sessions again only on its own schedule while a read is still running", function()
+            assert(process.registry.register("bee.tests.threads.sessions.held_list"))
+            local called = assert(process.listen("bee.tests.held_list.called", {message = true}))
+            swap(nil, function()
+                local state = assert(client.state(call("watch", {})))
+                local opened = call("open", {app = "bee.harness.app:app", desktop = state.desktop})
+                local id = tostring(opened.id)
+                local ok, failure = pcall(function()
+                    local first = channel.select({called:case_receive(), time.after("10s"):case_receive()})
+                    assert(first.ok and first.value, "the sessions read did not start")
+                    -- Five of the window's own ticks pass while the read is held.
+                    assert(channel.select({time.after("6500ms"):case_receive()}).ok)
+                    process.send(tostring(first.value:from()), "bee.tests.held_list.resume", {})
+                    local again = channel.select({called:case_receive(), time.after("1500ms"):case_receive()})
+                    test.eq(again.channel == called, false)
+                end)
+                call("close", {id = id})
+                call("leave", {})
+                if not ok then error(tostring(failure)) end
+            end, "bee.tests.threads.sessions:fake_held_list")
+        end)
         test.it("changes the driver without discarding the draft and says what starts from defaults", function()
             swap(nil, function()
                 local state = assert(client.state(call("watch", {})))

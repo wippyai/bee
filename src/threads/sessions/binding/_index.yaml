@@ -2314,7 +2314,7 @@ entries:
 - name: replies
   kind: library.lua
   source: file://replies.lua
-  modules: [security]
+  modules: [security, funcs]
   imports:
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal

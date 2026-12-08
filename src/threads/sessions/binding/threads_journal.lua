@@ -65,7 +65,7 @@ type Fault = {code: string, message: string}
 
 -- call invokes one journal operation and returns its value, or the code and
 -- message of its refusal.
-function M.call(method: string, request: unknown): (unknown?, Fault?)
+function M.call(method: string, request: unknown, executor: funcs.Executor?): (unknown?, Fault?)
     local allowed = false
     for _, name in ipairs(M.METHODS) do if name == method then allowed = true; break end end
     if not allowed then return nil, {code = "UNSUPPORTED", message = "unknown Threads journal operation"} end
@@ -73,7 +73,7 @@ function M.call(method: string, request: unknown): (unknown?, Fault?)
     if not targets then return nil, {code = "UNAVAILABLE", message = tostring(resolve_error)} end
     local target = (targets)[method]
     if not target then return nil, {code = "UNAVAILABLE", message = "Threads journal binding omits " .. method} end
-    local raw, call_error = funcs.call(target, request)
+    local raw, call_error = (executor or funcs.new()):call(target, request)
     if call_error then return nil, {code = "UNAVAILABLE", message = tostring(call_error)} end
     local reply = object(raw)
     if not reply then return nil, {code = "UNAVAILABLE", message = "Threads journal returned a malformed Reply"} end
@@ -86,8 +86,8 @@ function M.call(method: string, request: unknown): (unknown?, Fault?)
     return nil, {code = "UNAVAILABLE", message = "Threads journal returned a malformed Reply"}
 end
 
-function M.invoke(method: string, request: unknown): (unknown?, string?)
-    local value, fault = M.call(method, request)
+function M.invoke(method: string, request: unknown, executor: funcs.Executor?): (unknown?, string?)
+    local value, fault = M.call(method, request, executor)
     if fault then
         if fault.code == "UNSUPPORTED" then return nil, "UNSUPPORTED: " .. fault.message end
         return nil, fault.message

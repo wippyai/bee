@@ -193,9 +193,12 @@ function M.agent_label(session: Object?, machine: string?): string
     local name = title and (provider and (provider .. " · " .. title) or title) or "An agent"
     return machine and (name .. " on " .. machine) or name
 end
-local function agent_of(subject: string): string
+local function agent_of(subject: string, workspace: string): string
     local session: Object? = nil
-    if subject:match("^bs:") then session = replies.describe(subject) end
+    if subject:match("^bs:") then
+        local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace}))
+        session = replies.describe(subject, funcs.new():with_actor(actor))
+    end
     return M.agent_label(session, machines.read()[system.node.id()])
 end
 -- peer_access: the gateway asks whether one agent may use sessions on another
@@ -226,7 +229,7 @@ function M.peer_access(raw: unknown): Object
             return {ok = true, value = {granted = true, scope = item.scope}}
         end
     end
-    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, agent = agent_of(subject)}, workspace, scope)
+    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, agent = agent_of(subject, workspace)}, workspace, scope)
     if not view then return failure(tostring(ask_error)) end
     return {ok = true, value = {granted = false, state = view.state, approval_id = view.approval_id}}
 end

@@ -200,9 +200,9 @@ local function fields(state: State): {Field}
                 local held = state.form.credential_set and state.form.credential_set[ref]
                 local shown = "********"
                 if entered == "" then shown = "will be cleared on save"
-                elseif entered == nil and held == true then shown = "set; Enter to replace, or enter nothing to clear"
-                elseif entered == nil and held == false then shown = "key not set; Enter to set"
-                elseif entered == nil then shown = "key state unavailable; Enter to set" end
+                elseif entered == nil and held == true then shown = "set; type a new key to replace it, Enter keeps, Ctrl+S saves"
+                elseif entered == nil and held == false then shown = "key not set; type it, Enter keeps, Ctrl+S saves"
+                elseif entered == nil then shown = "key state unavailable; type it, Enter keeps, Ctrl+S saves" end
                 result[#result + 1] = {kind = "credential_value", name = ref, label = "API key " .. ref .. ": " .. shown}
             end
         end
@@ -225,6 +225,11 @@ local function fields(state: State): {Field}
         return basic
     end
     return result
+end
+local function typed(event: tty.TTYEvent): string?
+    if event.ctrl or event.alt or (event.key_type ~= "runes" and event.key_type ~= "rune") then return nil end
+    if event.key == "" or event.key:find("%c") then return nil end
+    return event.key
 end
 local function erase(value: string): string
     local index = #value
@@ -499,7 +504,9 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
                 if event.ctrl and event.key == "u" then value = ""
                 elseif event.key_type == "backspace" or event.key_type == "backspace2" then value = erase(value)
                 elseif event.key_type == "space" and not event.ctrl and not event.alt then value = value .. " "
-                elseif not event.ctrl and not event.alt and event.key ~= "" and not event.key:find("%c") then value = value .. event.key end
+                elseif event.key_type == "enter" and control.kind == "text" then
+                    state.selected = state.selected % #listed + 1
+                else value = value .. (typed(event) or "") end
             end
             if #value > 4096 then state.status = "Text exceeds 4096 bytes"; return nil end
             if value ~= current then
@@ -611,7 +618,8 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
         elseif event.key_type == "backspace" or event.key_type == "backspace2" then value = erase(value)
         elseif event.key_type == "enter" and field.kind == "guidance" then value = value .. "\n"
         elseif event.key_type == "space" and not event.ctrl and not event.alt then value = value .. " "
-        elseif not event.ctrl and not event.alt and event.key ~= "" and not event.key:find("%c") then value = value .. event.key end
+        elseif event.key_type == "enter" then state.selected = state.selected % #listed + 1; return nil
+        else value = value .. (typed(event) or "") end
     end
     if #value > limit then state.status = "Text exceeds " .. tostring(limit) .. " bytes"; return nil end
     if field.kind == "credential_value" then state.credential_text[field.name] = value

@@ -187,12 +187,17 @@ local function ask_outbound(data: Object, workspace: string, scope: string): (Ob
             scope = {type = "string", enum = {"list", "message", "open"}},
             duration_ms = {type = "integer", minimum = 1, maximum = 2592000000}}}}, workspace)
 end
--- agent_label names an agent as the person knows it: its driver and session
--- title, then the machine it runs on.
+-- agent_label names an agent as the person knows it: its driver, saved
+-- profile and session title, then the machine it runs on. A title that
+-- begins with the profile name stands for both.
 function M.agent_label(session: Object?, machine: string?): string
     local title = session and bounds.line(session.title, 80)
     local provider = session and bounds.line(session.provider, 40)
-    local name = titles.join({provider, title})
+    local profile = session and bounds.object(session.effective_profile)
+    local profile_name = profile and bounds.line(profile.name, 80)
+    local named = titles.join({profile_name})
+    if title and named ~= "" and (title == named or title:find(named .. " · ", 1, true) == 1) then named = "" end
+    local name = titles.join({provider, named, title})
     if name == "" then name = "An agent" end
     return machine and (name .. " on " .. machine) or name
 end
@@ -203,6 +208,15 @@ local function agent_of(subject: string, workspace: string): string
         session = replies.describe(subject, funcs.new():with_actor(actor))
     end
     return M.agent_label(session, machines.read()[system.node.id()])
+end
+-- agent_name: the label of the agent session that asks the person something,
+-- worded where its session and machine are known.
+function M.agent_name(raw: unknown): Object
+    local asked = bounds.object(raw)
+    if not asked or bounds.fields(asked, {"session", "workspace_id"}) then return failure("invalid agent name request") end
+    local session, workspace = bounds.id(asked.session), bounds.id(asked.workspace_id)
+    if not session or not workspace or not session:match("^bs:") then return failure("invalid agent name request") end
+    return {ok = true, value = {name = agent_of(session, workspace)}}
 end
 -- outcome words the state of the question an agent's request holds: pending in
 -- Needs you, denied by the person, or ended without an answer.

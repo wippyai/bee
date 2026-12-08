@@ -93,12 +93,13 @@ entries:
   kind: security.policy
   groups: [external_owner]
   meta:
-    comment: The HTTP MCP adapter asks Sessions whether an agent may use sessions on another bee
+    comment: The HTTP MCP adapter asks Sessions whether an agent may use sessions on another bee and how the person knows the agent
   policy:
     actions:
     - funcs.call
     resources:
     - bee.threads.sessions.binding:peer_access
+    - bee.threads.sessions.binding:agent_name
     effect: allow
 - name: execute_policy
   kind: security.policy.expr

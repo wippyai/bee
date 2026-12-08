@@ -2232,6 +2232,18 @@ entries:
     policies:
     - bee.threads.sessions.security:allowance_authority_policy
     - bee.threads.security:sessions_owner
+- name: agent_name
+  kind: function.lua
+  source: 'local allowances = require("allowances")
+
+    return {handle = allowances.agent_name}'
+  method: handle
+  imports:
+    allowances: bee.threads.sessions.binding:allowances
+  security:
+    policies:
+    - bee.threads.sessions.security:allowance_authority_policy
+    - bee.threads.security:sessions_owner
 - name: withdraw_stale
   kind: function.lua
   source: 'local allowances = require("allowances")

@@ -245,8 +245,14 @@ local function run(binding: gateway.Binding, tool: mcp.Tool, request: Object, va
         local operation = request.operation
         if operation == "ask" then
             if not bounds.text(request.prompt, 4096) or not bounds.object(request.response_schema) then return refused("INVALID_ARGUMENT", "question needs prompt and response_schema") end
-            local proposal = {kind = "operation", ref = "bee.approvals:question", revision = "1",
-                payload = {binding_id = binding.binding_id, attempt_id = binding.attempt_id}}
+            local payload: Object = {binding_id = binding.binding_id, attempt_id = binding.attempt_id}
+            if binding.subject:match("^bs:") then
+                local raw, name_error = funcs.call("bee.threads.sessions.binding:agent_name", {workspace_id = binding.workspace_id, session = binding.subject})
+                local named = not name_error and bounds.object(raw)
+                local value = named and named.ok == true and bounds.object(named.value)
+                if value and bounds.line(value.name, 160) then payload.requester_name = value.name end
+            end
+            local proposal = {kind = "operation", ref = "bee.approvals:question", revision = "1", payload = payload}
             local reply, err = executor:call(tool.operation, {contract_version = 2, workspace_id = binding.workspace_id,
                 idempotency_key = request.idempotency_key, request_kind = "question", policy = "agent-access", proposal = proposal,
                 prompt = {text = request.prompt}, response_schema = request.response_schema, ttl_ms = request.ttl_ms,

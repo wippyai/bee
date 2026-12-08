@@ -86,7 +86,13 @@ function M.prompt(view: ApprovalView): string
     return wire.text(view.prompt.text, 16384)
 end
 type Review = {title: string, access: string?, reason: string?, exposure: string?}
+M.QUESTION = "bee.approvals:question"
+-- review: the facts of a request as the card words them. A question an agent
+-- asks leads with the fact that an agent asks; its own words are the reason.
 function M.review(view: ApprovalView): Review
+    if view.proposal.ref == M.QUESTION and view.proposal.payload.review == nil then
+        return {title = "An agent asks you a question", reason = "\"" .. M.prompt(view) .. "\""}
+    end
     local fields = bounds.object(view.proposal.payload.review)
     local title = fields and bounds.text(fields.title, 8192)
     local access = fields and bounds.text(fields.access, 8192) or bounds.text(view.proposal.payload.access_summary, 8192)

@@ -124,11 +124,7 @@ function M.attach(tx: sql.Transaction, approval_id: string, contract: Contract, 
     return execute(tx, "INSERT INTO bee_approval_effects (approval_id, effect_id, destination, context_json, state, updated_at) VALUES (?, ?, ?, ?, 'waiting', ?)",
         {approval_id, effect_id, continuation and continuation.destination, context, at})
 end
-function M.read(tx: sql.Transaction, approval_id: string): (Object?, string?)
-    local rows, err = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id = ?", {approval_id})
-    if err or not rows or #rows ~= 1 then return nil, "read approval effect" end
-    local row = bounds.object(rows[1])
-    if not row then return nil, "invalid approval effect" end
+local function effect_of(row: Object): (Object?, string?)
     if not bounds.id(row.effect_id) or not bounds.member(row.state, M.EFFECT_STATES) or not bounds.integer(row.revision)
         or (row.destination ~= nil and not bounds.id(row.destination)) then return nil, "approval effect identity or state is corrupt" end
     local context = type(row.context_json) == "string" and json.decode(row.context_json) or nil
@@ -137,6 +133,46 @@ function M.read(tx: sql.Transaction, approval_id: string): (Object?, string?)
     return {effect_id = row.effect_id, destination = row.destination, context = context, state = row.state,
         revision = row.revision, consumer_id = row.consumer_id, owner_incarnation = row.owner_incarnation,
         receipt = receipt, updated_at = row.updated_at}, nil
+end
+-- Fetched holds the effect, decision and grant rows of several requests, read
+-- in one query each, so a listing reads its lifecycles without a query a request.
+type Fetched = {effects: {[string]: Object}, decisions: {[string]: {unknown}}, grants: {[string]: {unknown}}}
+function M.fetch(tx: sql.Transaction, ids: {string}): (Fetched?, string?)
+    local fetched: Fetched = {effects = {}, decisions = {}, grants = {}}
+    if #ids == 0 then return fetched, nil end
+    local marks = string.rep("?,", #ids):sub(1, -2)
+    local effects, effect_error = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id IN (" .. marks .. ")", ids)
+    local decisions, decision_error = tx:query("SELECT * FROM bee_approval_decisions WHERE approval_id IN (" .. marks .. ") ORDER BY revision", ids)
+    local grants, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id IN (" .. marks .. ")", ids)
+    if not effects or effect_error or not decisions or decision_error or not grants or grant_error then return nil, "read lifecycle records" end
+    for _, raw in ipairs(effects) do
+        local row = bounds.object(raw)
+        local id = row and bounds.id(row.approval_id)
+        if row and id then fetched.effects[id] = row end
+    end
+    for _, raw in ipairs(decisions) do
+        local row = bounds.object(raw)
+        local id = row and bounds.id(row.approval_id)
+        if id then fetched.decisions[id] = fetched.decisions[id] or {}; table.insert(fetched.decisions[id], raw) end
+    end
+    for _, raw in ipairs(grants) do
+        local row = bounds.object(raw)
+        local id = row and bounds.id(row.approval_id)
+        if id then fetched.grants[id] = fetched.grants[id] or {}; table.insert(fetched.grants[id], raw) end
+    end
+    return fetched, nil
+end
+function M.read(tx: sql.Transaction, approval_id: string, fetched: Fetched?): (Object?, string?)
+    if fetched then
+        local row = fetched.effects[approval_id]
+        if not row then return nil, "read approval effect" end
+        return effect_of(row)
+    end
+    local rows, err = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id = ?", {approval_id})
+    if err or not rows or #rows ~= 1 then return nil, "read approval effect" end
+    local row = bounds.object(rows[1])
+    if not row then return nil, "invalid approval effect" end
+    return effect_of(row)
 end
 function M.change(tx: sql.Transaction, row: Object, revision: integer, state: string, decision: string?, actor: string, reason: string, at: string, response: unknown?): string?
     local approval_id = bounds.id(row.approval_id)
@@ -276,7 +312,8 @@ end
 function M.ack_effect(tx: sql.Transaction, approval_id: string, at: string): string?
     return execute(tx, "UPDATE bee_approval_events SET acknowledged_at = COALESCE(acknowledged_at, ?) WHERE approval_id = ? AND destination IN (SELECT destination FROM bee_approval_effects WHERE approval_id = ?)", {at, approval_id, approval_id})
 end
-function M.records(tx: sql.Transaction, approval_id: string): (Object?, string?)
+function M.records(tx: sql.Transaction, approval_id: string, fetched: Fetched?): (Object?, string?)
+    if fetched then return {decisions = fetched.decisions[approval_id] or {}, grants = fetched.grants[approval_id] or {}}, nil end
     local decisions, decision_error = tx:query("SELECT * FROM bee_approval_decisions WHERE approval_id = ? ORDER BY revision", {approval_id})
     local grants, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {approval_id})
     if not decisions or decision_error or not grants or grant_error then return nil, "read lifecycle records" end

@@ -19,7 +19,7 @@ local function fields(choices: {forms.Option}, levels: {forms.Option}, requested
         forms.field_select("peer", "Machine", choices, choices[1].value, {disabled = fixed}),
         forms.field_select("scope", "Access", levels, requested),
         forms.field_select("duration", "Duration", {{label = "1 hour", value = "3600000"}, {label = "24 hours", value = "86400000"},
-            {label = "7 days", value = "604800000"}, {label = "Until revoked", value = "permanent"}}, "3600000"),
+            {label = "7 days", value = "604800000"}, {label = "Until you revoke it", value = "permanent"}}, "3600000"),
         forms.field_select("action", "Action", {{label = "Allow", value = "grant"}, {label = fixed and "Deny" or "Revoke", value = "revoke"}}, "grant"),
     })
 end
@@ -85,12 +85,24 @@ function M.new(workspace: string, approval: Object?, known: {string}?, machines:
         form = fields(choices, levels, requested, approval ~= nil)}
 end
 local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
--- access_lines words the sessions an agent may use on other bees, one line per bee.
+local RANK: {[string]: integer} = {list = 1, message = 2, open = 3}
+-- access_lines words the sessions an agent may use on other bees: a heading,
+-- then one line per machine with the broadest level it holds there.
 function M.access_lines(items: {Object}, names: {[string]: string}): {string}
-    local lines: {string} = {}
+    local held: {[string]: Object} = {}
+    local order: {string} = {}
     for _, row in ipairs(items) do
-        local level = LEVELS[tostring(row.scope)] or tostring(row.scope)
-        lines[#lines + 1] = "Access on " .. (names[tostring(row.peer)] or UNKNOWN) .. ": " .. level
+        local name = names[tostring(row.peer)] or UNKNOWN
+        local known = held[name]
+        if not known then order[#order + 1] = name end
+        local rank, known_rank = RANK[tostring(row.scope)] or 0, known and RANK[tostring(known.scope)] or 0
+        if not known or rank > known_rank or (rank == known_rank and type(row.expires_ms) ~= "number") then held[name] = row end
+    end
+    if #order == 0 then return {} end
+    local lines: {string} = {"Access on other bees"}
+    for _, name in ipairs(order) do
+        local row = held[name]
+        lines[#lines + 1] = "  " .. name .. ": " .. (LEVELS[tostring(row.scope)] or tostring(row.scope))
             .. (type(row.expires_ms) == "number" and (" · until " .. clock.stamp(math.floor(row.expires_ms))) or " · until you revoke it")
     end
     return lines

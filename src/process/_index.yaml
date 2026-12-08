@@ -49,6 +49,8 @@ entries:
     path: .imports.seam
   - entry: bee.harness.launch:configuration_setup
     path: .imports.seam
+  - entry: bee.harness.launch:readiness
+    path: .imports.seam
   - entry: bee.threads.sessions.binding:catalog_service
     path: .imports.seam
   - entry: bee.threads.sessions.client:sessions

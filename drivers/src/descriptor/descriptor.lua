@@ -693,8 +693,10 @@ function M.find_provider(pinned: registry.Snapshot, provider: string): (Descript
 end
 
 -- A pinned registry is immutable, so a descriptor decoded from it is decoded
--- once for that pin; the entry lives as long as the pin.
-local loaded: {[registry.Snapshot]: {[string]: Descriptor}} = setmetatable({}, {__mode = "k"})
+-- once for that pin. Only the latest pin loaded is kept: Lua tables here hold
+-- their keys strongly, so a table keyed by pin would keep every pin.
+local loaded_pin: registry.Snapshot? = nil
+local loaded: {[string]: Descriptor} = {}
 
 -- A descriptor decodes from its declaration alone, so a declaration identical
 -- to the last one decoded for the entry yields the descriptor already built.
@@ -703,8 +705,11 @@ local decoded_declarations: {[string]: {declaration: string, descriptor: Descrip
 function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, string?)
     local id = bounds.id(ref)
     if not id then return nil, "CLI descriptor reference is invalid" end
-    local pinned_loaded = loaded[pinned]
-    if pinned_loaded and pinned_loaded[id] then return pinned_loaded[id], nil end
+    if loaded_pin ~= pinned then
+        loaded = {}
+        loaded_pin = pinned
+    end
+    if loaded[id] then return loaded[id], nil end
     local raw, get_error = pinned:get(id)
     if get_error or not raw then return nil, "CLI descriptor " .. id .. " is unavailable" end
     local entry = bounds.object(raw)
@@ -724,11 +729,7 @@ function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, stri
         local _, codec_error = codec_registry.find(pinned, decoded.codec)
         if codec_error then return nil, id .. ": " .. codec_error end
     end
-    if not pinned_loaded then
-        pinned_loaded = {}
-        loaded[pinned] = pinned_loaded
-    end
-    pinned_loaded[id] = decoded
+    loaded[id] = decoded
     return decoded, nil
 end
 

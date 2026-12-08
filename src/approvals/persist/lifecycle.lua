@@ -40,11 +40,13 @@ end
 function M.principal(actor: string): Object
     local current = security.actor()
     local definition: string? = nil
+    local kind: string? = nil
     if current and current:id() == actor then
         local metadata = bounds.object(current:meta())
         definition = metadata and bounds.id(metadata.definition_id) or nil
+        kind = metadata and metadata.actor_kind == "bee_owner" and "bee_owner" or nil
     end
-    return {actor_id = actor, definition_id = definition, provenance = "authenticated_local_actor"}
+    return {actor_id = actor, definition_id = definition, actor_kind = kind, provenance = "authenticated_local_actor"}
 end
 function M.prepare(actor: string, request: Object, proposal: Object, proposal_digest: string, deadline: integer, policy: resources.Policy): (Contract?, string?)
     if request.contract_version ~= nil and request.contract_version ~= M.VERSION then return nil, "unsupported approval contract version" end

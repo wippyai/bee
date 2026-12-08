@@ -132,11 +132,24 @@ local function define_tests()
             item.decision = "approved"
             item.decider_id = "bee.sessions.allowance.owner"
             item.decided_at = "2026-09-09T09:30:00.000Z"
-            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner"}'}}, grants = {}}
+            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner","actor_kind":"bee_owner"}'}}, grants = {}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
             test.contains(listed, "Approved by Bee on your answer")
             test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
+        end)
+        test.it("keeps the name of a decider that is not a Bee owner", function()
+            local state = new_state({"ws-1"})
+            local item = request("decided-by-alice", "decided", "Let this agent session use Hub and Library?")
+            item.proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {}}
+            item.decision = "approved"
+            item.decider_id = "bee.test.alice"
+            item.decided_at = "2026-09-09T09:30:00.000Z"
+            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.test.alice"}'}}, grants = {}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Approved by bee.test.alice")
+            test.is_nil((listed:find("Bee on your answer", 1, true)))
         end)
         test.it("shows who decided a request and when instead of its deadline", function()
             local state = new_state({"ws-1"})

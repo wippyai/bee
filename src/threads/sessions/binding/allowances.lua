@@ -29,7 +29,7 @@ local function permitted(scope: string, operation: string): boolean
 end
 local function failure(message: string): Object return {ok = false, error = message} end
 local function approval(method: string, request: Object, workspace: string): (Object?, string?, Object?)
-    local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace}))
+    local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace, actor_kind = "bee_owner"}))
     local raw, err = funcs.new():with_actor(actor):call("bee.approvals.binding:" .. method, request)
     local reply = bounds.object(raw)
     if err or not reply or reply.ok ~= true then

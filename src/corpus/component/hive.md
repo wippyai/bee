@@ -7,7 +7,9 @@ exposure and the authenticated peer-node audience, then executes them inside
 the installed application scope. Legacy service routes pass the caller's
 authenticated PID to the destination service for domain authorization. `bee hive init` joins the Bee
 nodes on a machine into one hive; `bee hive invite` on one machine and
-`bee hive join TOKEN` on another join their hives. The token carries every
+`bee hive join TOKEN` on another join their hives. Each machine has a name, its host name
+until `bee hive rename NAME` or the Bees window's `M` renames it, and the hive keeps the names of its
+machines apart; the desktop shows nodes as `machine · folder`. The token carries every
 endpoint the inviting machine is reachable at (LAN, Tailscale, virtual
 interfaces); the joiner dials them concurrently, pins the first whose identity
 matches the token, and the inviting machine dials back to verify the joiner's

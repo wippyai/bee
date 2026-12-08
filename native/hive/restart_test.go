@@ -30,11 +30,11 @@ func TestOnlyNetworkChangesRestartABee(t *testing.T) {
 func TestARunningBeeStopsAndRelaunchesWhenItsMachineJoinsAHive(t *testing.T) {
 	dir := isolatedConfig(t)
 	interrupted := make(chan struct{}, 1)
-	watch := &hiveWatch{dir: dir, applied: nil, interval: 10 * time.Millisecond, interrupt: func() { interrupted <- struct{}{} }}
+	watch := &hiveWatch{dir: dir, applied: nil, interrupt: func() { interrupted <- struct{}{} }}
 	host := &Host{watch: watch}
 	var relaunched atomic.Int32
 	host.relaunch = func() error { relaunched.Add(1); return nil }
-	watch.start()
+	require.NoError(t, watch.start())
 	defer watch.close()
 
 	require.NoError(t, host.finish())
@@ -56,8 +56,8 @@ func TestARunningBeeKeepsRunningWhenOnlySeedsChange(t *testing.T) {
 	hive, err := Ensure(dir)
 	require.NoError(t, err)
 	interrupted := make(chan struct{}, 1)
-	watch := &hiveWatch{dir: dir, applied: hive, interval: 10 * time.Millisecond, interrupt: func() { interrupted <- struct{}{} }}
-	watch.start()
+	watch := &hiveWatch{dir: dir, applied: hive, interrupt: func() { interrupted <- struct{}{} }}
+	require.NoError(t, watch.start())
 	defer watch.close()
 	changed := *hive
 	changed.Seeds = []string{"192.0.2.1:31000"}
@@ -107,7 +107,6 @@ func TestABeeRestartsAsTheSameCommandWhenItStopsForAJoinedHive(t *testing.T) {
 	var relaunched atomic.Int32
 	host.relaunch = func() error { relaunched.Add(1); return nil }
 	host.watch.interrupt = func() {}
-	host.watch.interval = 10 * time.Millisecond
 	require.NoError(t, host.Start(context.Background()))
 	_, err = Ensure(dir)
 	require.NoError(t, err)
@@ -123,9 +122,9 @@ func TestARunningBeeReportsARenamedMachineWithoutRestarting(t *testing.T) {
 	require.NoError(t, err)
 	interrupted := make(chan struct{}, 1)
 	renamed := make(chan string, 4)
-	watch := &hiveWatch{dir: dir, applied: hive, interval: 10 * time.Millisecond, interrupt: func() { interrupted <- struct{}{} },
+	watch := &hiveWatch{dir: dir, applied: hive, interrupt: func() { interrupted <- struct{}{} },
 		renamed: func(current *Hive) { renamed <- current.Name }}
-	watch.start()
+	require.NoError(t, watch.start())
 	defer watch.close()
 	require.NoError(t, Rename(dir, "studio", nil))
 	select {

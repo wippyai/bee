@@ -8,12 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"time"
-)
 
-// pollInterval is how often a running bee compares the machine's hive file
-// with the hive it started in.
-const pollInterval = time.Second
+	"github.com/fsnotify/fsnotify"
+)
 
 // networkChanged reports whether the hive on disk differs from applied in what
 // a running node cannot change in place: the secret, the address other
@@ -32,7 +29,6 @@ func networkChanged(applied *Hive, current *Hive) bool {
 type hiveWatch struct {
 	dir       string
 	applied   *Hive
-	interval  time.Duration
 	interrupt func()
 	// renamed runs with the hive record whenever it changes without needing a
 	// restart.
@@ -44,14 +40,29 @@ type hiveWatch struct {
 	done    sync.WaitGroup
 }
 
-func (w *hiveWatch) start() {
+// start watches the machine's hive directory, so a change to the hive file
+// reaches the bee as a file event.
+func (w *hiveWatch) start() error {
+	if err := os.MkdirAll(w.dir, 0o700); err != nil {
+		return err
+	}
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return err
+	}
+	if err := watcher.Add(w.dir); err != nil {
+		_ = watcher.Close()
+		return err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w.stop = cancel
 	w.done.Add(1)
 	go func() {
 		defer w.done.Done()
-		w.run(ctx)
+		defer func() { _ = watcher.Close() }()
+		w.run(ctx, watcher.Events)
 	}()
+	return nil
 }
 
 func (w *hiveWatch) close() {
@@ -68,37 +79,55 @@ func (w *hiveWatch) restartRequested() bool {
 	return w.restart
 }
 
-func (w *hiveWatch) run(ctx context.Context) {
-	ticker := time.NewTicker(w.interval)
-	defer ticker.Stop()
+// run reads the hive file once for a restart it may have missed before the
+// watch began, then again for every event on it.
+func (w *hiveWatch) run(ctx context.Context, events <-chan fsnotify.Event) {
 	var seen os.FileInfo
+	announce := false
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
 		info, err := os.Stat(filepath.Join(w.dir, hiveFile))
-		if err != nil || (seen != nil && info.ModTime().Equal(seen.ModTime()) && info.Size() == seen.Size()) {
-			continue
-		}
-		seen = info
-		current, err := ReadHive(w.dir)
-		if err != nil {
-			continue
-		}
-		if !networkChanged(w.applied, current) {
-			if w.renamed != nil && current != nil {
-				w.renamed(current)
+		if err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size()) {
+			seen = info
+			if w.apply(announce) {
+				return
 			}
-			continue
 		}
-		w.mu.Lock()
-		w.restart = true
-		w.mu.Unlock()
-		w.interrupt()
-		return
+		announce = true
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				if filepath.Base(event.Name) != hiveFile {
+					continue
+				}
+			}
+			break
+		}
 	}
+}
+
+// apply reports whether the hive on disk asked the bee to restart, and tells
+// the renamed hook about a change that needs none when announce is set.
+func (w *hiveWatch) apply(announce bool) bool {
+	current, err := ReadHive(w.dir)
+	if err != nil {
+		return false
+	}
+	if !networkChanged(w.applied, current) {
+		if announce && w.renamed != nil && current != nil {
+			w.renamed(current)
+		}
+		return false
+	}
+	w.mu.Lock()
+	w.restart = true
+	w.mu.Unlock()
+	w.interrupt()
+	return true
 }
 
 // relaunch replaces the process with the command it was started with.

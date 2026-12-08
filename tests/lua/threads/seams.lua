@@ -2,6 +2,7 @@
 local controllers = require("controllers")
 local ctx = require("ctx")
 local registry = require("registry")
+local process = require("process")
 -- The Sessions SDK suites' synthetic owners answer the session contracts
 -- unless a suite hands the contract back to the node's owner by marking the
 -- synthetic binding default = false.
@@ -20,7 +21,16 @@ local function answering(contract: string): string?
     end
     return nil
 end
+local function registered(name: string): boolean
+    return process.registry.lookup(name, process.registry.LOCAL) ~= nil
+end
 return {
+    ["bee.sessions.peer_directory.discover"] = function(payload: unknown?): unknown
+        if not registered("bee.test.sessions.peer_discovered") then return nil end
+        controllers.notify("bee.test.sessions.peer_discovered", nil, payload)
+        return {ok = true, value = {tools = {{definition_id = "bee.harness.app:app", service = "sessions", operation = "list",
+            workspace_id = string.rep("c", 32)}}}}
+    end,
     ["bee.threads.sessions.catalog.measured"] = function(payload: unknown?): unknown
         controllers.notify("bee.test.catalog.measured", nil, payload)
         return nil

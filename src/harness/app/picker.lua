@@ -6,6 +6,7 @@ local channel = require("channel")
 local time = require("time")
 local uuid = require("uuid")
 local funcs = require("funcs")
+local events = require("events")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local client = require("client")
@@ -64,12 +65,15 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         loads:send(key)
     end
     local ticker: time.Ticker? = time.ticker("1s")
+    local peers_subscription = assert(events.subscribe("bee.sessions.peers", "changed"))
+    local peers_changed = peers_subscription:channel()
     local function finish(admitted: nil, err: string?): (nil, string?)
         confirmation.cancel(review)
         running = false
         load_serial = load_serial + 1
         process.unlisten(states)
         process.unlisten(navigation)
+        peers_subscription:close()
         if ticker then ticker:stop(); ticker = nil end
         local closed, close_error = output:close()
         return admitted, not closed and ("Close profile screen: " .. tostring(close_error)) or err
@@ -134,7 +138,13 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local dirty = true
     local drawn: view.Frame = {rows = {}, hits = {}, capacity = 0, offset = 0}
     -- directory_loaded reads the sessions and the workspaces they live in.
-    local function directory_loaded(serial: integer, workspace_filter: string?, closed_requested: boolean): Loaded
+    -- With local_only the other bees' rows stay as they are shown.
+    local function directory_loaded(serial: integer, workspace_filter: string?, closed_requested: boolean, local_only: boolean?): Loaded
+        local kept: {sessions_protocol.SessionSnapshot}? = nil
+        if local_only then
+            kept = {}
+            for _, row in ipairs(directory) do if row.node then kept[#kept + 1] = row end end
+        end
         local rows, names, load_error = directory_reader.load({
             directory = function(node: string?, workspace: string?, closed: boolean)
                 return agents.directory(sessions.client(node and {node = node} or nil), workspace, closed)
@@ -145,10 +155,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             if running and serial == load_serial then
                 send_loads({serial = serial, partial = true, directory = read_rows, workspaces = read_names})
             end
-        end)
+        end, kept)
         return {serial = serial, directory = rows, workspaces = names, error = load_error}
     end
-    local function load()
+    local function load(local_only: boolean?)
         if loading then reload_pending = true; return end
         load_serial = load_serial + 1
         local serial = load_serial
@@ -174,7 +184,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     send_loads(sent)
                 end
             else
-                local sent = directory_loaded(serial, workspace_filter, closed_requested)
+                local sent = directory_loaded(serial, workspace_filter, closed_requested, local_only)
                 if running and serial == load_serial then send_loads(sent) end
             end
         end)
@@ -458,6 +468,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             states = states:case_receive(), navigation = navigation:case_receive(), loads = loads:case_receive(),
             opens = opens:case_receive(), progress = progress:case_receive()}
         if ticker then cases.ticks = ticker:channel():case_receive() end
+        cases.peers = peers_changed:case_receive()
         local event = channel.select(cases)
         if not event.ok then return finish(nil, nil) end
         local refresh = false
@@ -585,10 +596,12 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     if next_task then start_task(next_task) end
                 end
             end
+        elseif event.channel == peers_changed then
+            if not catalog_open and not editing then load() end
         elseif ticker and event.channel == ticker:channel() then
             local shown = conversation
             ticks = ticks + 1
-            if not catalog_open and not editing and not loading and ticks % 5 == 0 then load() end
+            if not catalog_open and not editing and not loading and ticks % 5 == 0 then load(true) end
             if shown and not session_busy and (agents.pending(shown) or shown.activity ~= "idle" or ticks % 5 == 0) then
                 start_task(function(current: agents.Conversation) agents.refresh(current) end)
             end

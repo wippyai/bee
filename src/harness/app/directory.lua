@@ -31,9 +31,10 @@ end
 -- load reads the sessions of this bee and of every peer bee. When on_rows is
 -- given, it receives the rows read so far and their workspaces as soon as
 -- this bee's rows are read and again as each peer bee's rows arrive, while
--- the other peer bees are still being read.
+-- the other peer bees are still being read. When kept is given, the peer
+-- bees are not read: their rows are the kept ones.
 function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_requested: boolean,
-    on_rows: (({sessions_protocol.SessionSnapshot}, Names) -> ())?): ({sessions_protocol.SessionSnapshot}, Names, string?)
+    on_rows: (({sessions_protocol.SessionSnapshot}, Names) -> ())?, kept: {sessions_protocol.SessionSnapshot}?): ({sessions_protocol.SessionSnapshot}, Names, string?)
     local completed = channel.new(3)
     local local_rows: {sessions_protocol.SessionSnapshot}? = nil
     local load_error: string? = nil
@@ -45,7 +46,7 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
         completed:send("local")
     end)
     coroutine.spawn(function()
-        peer_raw, peer_error = io.peers()
+        if not kept then peer_raw, peer_error = io.peers() end
         completed:send("peers")
     end)
     coroutine.spawn(function()
@@ -68,6 +69,7 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
     local peers = peer_value and bounds.dense_list(peer_value.items, 16, "peer bees")
     if peer_error then load_error = tostring(peer_error) end
     local rows = local_rows or {}
+    for _, row in ipairs(kept or {}) do rows[#rows + 1] = row end
     local reads: {{node: string, scope: string, rows: {sessions_protocol.SessionSnapshot}?, error: string?}} = {}
     for _, raw in ipairs(peers or {}) do
         local peer = bounds.object(raw)

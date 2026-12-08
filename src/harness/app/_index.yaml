@@ -191,6 +191,7 @@ entries:
   - time
   - uuid
   - funcs
+  - events
   imports:
     directory: bee.harness.app:directory
     canonical: bee.drivers.values:canonical

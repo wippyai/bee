@@ -132,6 +132,28 @@ entries:
     actions: [cdc.subscribe, funcs.call]
     resources: [bee:changes, bee.threads.sessions.binding:withdraw_stale]
     effect: allow
+- name: peer_directory_policy
+  kind: security.policy
+  meta:
+    comment: The peer directory follows the hive's membership, this bee's registry and grants, and tells windows and the other bees' directories
+  policy:
+    actions: [cdc.subscribe, events.subscribe, events.send, process.registry.register, process.registry.register.eventual]
+    resources: '*'
+    effect: allow
+- name: peer_directory_role_policy
+  kind: security.policy
+  policy:
+    actions: [env.get]
+    resources: [bee:role]
+    effect: allow
+- name: peer_listing_policy
+  kind: security.policy
+  meta:
+    comment: A listing read resolves the node's directory, asks it and watches it
+  policy:
+    actions: [process.registry.lookup, process.send, process.monitor, process.unmonitor]
+    resources: '*'
+    effect: allow
 - name: allowance_authority_policy
   kind: security.policy
   policy:
@@ -175,11 +197,13 @@ entries:
     actions:
     - bee.sessions.allowance.manage
     - funcs.call
+    - events.subscribe
     resources: '*'
     effect: allow
     expression: actor.id matches "^bee[.]application:[0-9a-f]{32}:[A-Za-z0-9_.:-]+$" && actor.meta.definition_id in ["bee.harness.app:app",
       "bee.approvals.inbox.app:app"] && ((action == "bee.sessions.allowance.manage" && resource == actor.meta.workspace_id)
-      || (action == "funcs.call" && resource in ["bee.threads.sessions.binding:allowance", "bee.threads.sessions.binding:peers"]))
+      || (action == "funcs.call" && resource in ["bee.threads.sessions.binding:allowance", "bee.threads.sessions.binding:peers"])
+      || (action == "events.subscribe" && resource == "bee.sessions.peers"))
 - name: source_identity_call_policy
   kind: security.policy
   policy:

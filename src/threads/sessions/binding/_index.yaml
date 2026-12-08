@@ -2307,24 +2307,68 @@ entries:
     hive: bee.hive:hive
     bounds: bee.drivers.values:bounds
     pump: bee.threads.service:pump
+- name: peer_listing
+  kind: library.lua
+  source: file://peer_listing.lua
+  modules:
+  - process
+  - channel
+  - uuid
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: peers
   kind: function.lua
   source: file://peers.lua
   method: list
   modules:
-  - channel
   - security
+  imports:
+    machines: bee.node:machines
+    listing: bee.threads.sessions.binding:peer_listing
+  security:
+    policies:
+    - bee.threads.sessions.security:peer_listing_policy
+- name: peer_directory
+  kind: process.lua
+  source: file://peer_directory.lua
+  method: main
+  modules:
+  - process
+  - channel
+  - cdc
+  - env
+  - events
   - system
   imports:
     protocol: bee.hive:protocol
-    nodes: bee.node:client
-    bounds: bee.drivers.values:bounds
     machines: bee.node:machines
-  security:
-    policies:
-    - bee.hive.security:caller
-    - bee.hive.security:messaging
-    - bee.hive.security:outbound
+    bounds: bee.drivers.values:bounds
+    listing: bee.threads.sessions.binding:peer_listing
+    worker: bee.process:worker
+    seam: bee.process:seam
+- name: peer_directory_service
+  meta:
+    title: "Sessions \xB7 peers"
+  kind: process.service
+  process: bee.threads.sessions.binding:peer_directory
+  host: bee:workers
+  lifecycle:
+    auto_start: true
+    requires:
+    - wippy.bootloader:bootloader.service
+    - bee:changes
+    - bee.hive.service:supervisor_service
+    security:
+      actor:
+        id: bee.sessions.peers
+      policies:
+      - bee.threads.sessions.security:peer_directory_policy
+      - bee.threads.sessions.security:peer_directory_role_policy
+      - bee.hive.security:caller
+      - bee.hive.security:messaging
+      - bee.hive.security:outbound
+    restart:
+      max_attempts: 10
 - name: source_identity
   kind: function.lua
   source: file://owner.lua

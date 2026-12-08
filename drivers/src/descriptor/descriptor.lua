@@ -2,6 +2,7 @@
 local login_evidence_types = require("login_evidence_types")
 local bounds = require("bounds")
 local registry = require("registry")
+local json = require("json")
 local login_evidence = require("login_evidence")
 local schema_values = require("schema_values")
 local codec_registry = require("codec_registry")
@@ -695,6 +696,10 @@ end
 -- once for that pin; the entry lives as long as the pin.
 local loaded: {[registry.Snapshot]: {[string]: Descriptor}} = setmetatable({}, {__mode = "k"})
 
+-- A descriptor decodes from its declaration alone, so a declaration identical
+-- to the last one decoded for the entry yields the descriptor already built.
+local decoded_declarations: {[string]: {declaration: string, descriptor: Descriptor}} = {}
+
 function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, string?)
     local id = bounds.id(ref)
     if not id then return nil, "CLI descriptor reference is invalid" end
@@ -706,8 +711,15 @@ function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, stri
     if not entry or entry.kind ~= "registry.entry" or bounds.id(entry.id) ~= id then return nil, "CLI descriptor registry entry is malformed" end
     local meta = bounds.object(entry.meta)
     if not meta or meta.type ~= M.TYPE then return nil, "registry entry is not a CLI descriptor" end
-    local decoded, decode_error = M.decode(entry.data)
-    if not decoded then return nil, id .. ": " .. tostring(decode_error) end
+    local declaration = json.encode(entry.data)
+    local memo = decoded_declarations[id]
+    local decoded: Descriptor? = memo and memo.declaration == declaration and memo.descriptor or nil
+    if not decoded then
+        local decode_error: string?
+        decoded, decode_error = M.decode(entry.data)
+        if not decoded then return nil, id .. ": " .. tostring(decode_error) end
+        if declaration then decoded_declarations[id] = {declaration = declaration, descriptor = decoded} end
+    end
     if decoded.codec then
         local _, codec_error = codec_registry.find(pinned, decoded.codec)
         if codec_error then return nil, id .. ": " .. codec_error end

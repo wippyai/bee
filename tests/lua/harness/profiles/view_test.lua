@@ -195,6 +195,19 @@ local function define_tests()
             test.is_true(at("API key (stored encrypted)") > at("MODEL/PROVIDER"))
             test.is_true(at("API key (stored encrypted)") < at("Credential custom_api_key"))
         end)
+        test.it("labels several API keys by provider and never shows a credential name", function()
+            local s = state()
+            s.form.credentials = {"pi_anthropic_key", "pi_openai_key"}
+            s.form.credential_keys = {pi_anthropic_key = true, pi_openai_key = true}
+            s.form.credential_set = {pi_anthropic_key = false, pi_openai_key = true}
+            view.action(s, "advanced")
+            local rendered = table.concat(view.draw(140, 45, appearance.defaults(), s).rows, "\n")
+            test.contains(rendered, "API key (stored encrypted) · anthropic: key not set")
+            test.contains(rendered, "API key (stored encrypted) · openai: set")
+            for line in rendered:gmatch("[^\n]+") do
+                if line:find("API key", 1, true) then test.is_nil((line:find("pi_", 1, true))) end
+            end
+        end)
         test.it("shows whether an API key is set and clears it when saved empty", function()
             local s = state()
             s.form.credentials = {"custom_api_key"}

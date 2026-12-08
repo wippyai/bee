@@ -1,6 +1,5 @@
 -- MIT. The Sessions request keeper: at start and on every session that ends
--- it withdraws the cross-bee questions whose asking session can no longer
--- use the answer.
+-- it withdraws the cross-bee questions whose asking session has ended.
 local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")

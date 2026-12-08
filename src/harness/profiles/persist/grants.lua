@@ -55,7 +55,7 @@ local function trait_consents(configuration: unknown): {[string]: unknown}?
     local any = false
     for _, id in ipairs(profile and bounds.ids(profile.active_traits, true) or {}) do
         local declared = trait_access.load(id)
-        if declared and #(declared.listens or {}) == 0 and #(declared.hooks or {}) == 0 then
+        if declared then
             pinned[id] = {application_ref = declared.application_ref, application_revision = declared.application_revision,
                 digest = declared.digest, tools = declared.tools}
             any = true

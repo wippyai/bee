@@ -54,12 +54,11 @@ function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace:
 end
 -- pinned_trait reports whether the installed application trait is still the
 -- one the person saw when saving the profile: same application revision,
--- declaration and tools, and no listeners or hooks.
+-- declaration and tools.
 function M.pinned_trait(id: string, recorded: unknown): boolean
     local pin = bounds.object(recorded)
     local live = pin and trait_access.load(id)
-    return live ~= nil and #(live.listens or {}) == 0 and #(live.hooks or {}) == 0
-        and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
+    return live ~= nil and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
         and pin.digest == live.digest and canonical.encode(pin.tools) == canonical.encode(live.tools)
 end
 function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): ({string}?, Fault?)

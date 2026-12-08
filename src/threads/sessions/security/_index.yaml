@@ -110,14 +110,16 @@ entries:
 - name: owner_registry_read_policy
   kind: security.policy
   meta:
-    comment: The Agents application stack (the Sessions owner and its hook endpoints) reads the whole registry because drivers
-      and their hook declarations are declarations it discovers by meta; the registry holds definitions, not secrets. It
+    comment: The Agents application stack (the Sessions owner and its hook endpoints) reads the whole registry, application overlays
+      included, because drivers and their hook declarations are declarations it discovers by meta and profiles name
+      application traits that live in overlays; the registry holds definitions, not secrets. It
       grants no registry mutation or launch permission and belongs to these host functions only, never to a scope handed
       to a launched agent
   policy:
     actions:
     - registry.get
     - registry.snapshot
+    - registry.overlay.get
     - system.read
     resources:
     - '*'

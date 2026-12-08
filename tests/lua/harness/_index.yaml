@@ -808,6 +808,7 @@ entries:
     policies:
     - bee.harness.security:carrier_policy
     - bee.threads.security:waits
+    - bee.harness.security:carrier_hook_signals
 - name: carrier_test
   kind: function.lua
   source: file://carrier_test.lua

@@ -39,7 +39,7 @@ local function fresh(prefix: string): string
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
 end
 local scope_names = {"bee.tests.harness:carrier_client_policy", "bee.tests.harness:gateway_client_policy", "bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle",
-    "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.tests.support:gateway_manage_policy", "bee.tests.support:gateway_admit_policy"}
+    "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.harness.security:carrier_hook_signals", "bee.tests.harness:carrier_spawn_policy", "bee.tests.support:gateway_manage_policy", "bee.tests.support:gateway_admit_policy"}
 local function scope(): security.Scope
     return shared_authority.scope(scope_names)
 end

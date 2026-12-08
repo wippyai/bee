@@ -2,6 +2,7 @@
 local bounds = require("bounds")
 local journal = require("journal")
 local security = require("security")
+local funcs = require("funcs")
 local snapshot = require("snapshot").decode
 
 local M = {}
@@ -55,8 +56,8 @@ local function ref(value: unknown): string?
     return value
 end
 
-local function describe(session: string): (Object?, string?)
-    local value, err = journal.invoke("session_describe", {session = session})
+local function describe(session: string, executor: funcs.Executor?): (Object?, string?)
+    local value, err = journal.invoke("session_describe", {session = session}, executor)
     if err or not value then return nil, err or "Threads returned no session" end
     return snapshot(value)
 end

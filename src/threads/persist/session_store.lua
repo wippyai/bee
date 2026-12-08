@@ -169,10 +169,10 @@ local function consumption(tx: sql.Transaction, session: string): (Row?, string?
 end
 
 -- shown_title is the session's explicit name, or else its automatic title:
--- the title it opened with and the first line of its first prompt.
+-- the title it opened with and the first line of the first prompt its owner sent.
 local function shown_title(tx: sql.Transaction, session: Session): (string?, Result?)
     if session.name then return session.name, nil end
-    local first, first_error = journal.first_work(tx, session.session_ref)
+    local first, first_error = journal.first_work(tx, session.session_ref, session.owner_actor)
     if first_error then return nil, transaction.storage_failure(first_error) end
     if not first then return session.title, nil end
     local decoded, decode_error = decode_json(tostring(first.input_json or ""))

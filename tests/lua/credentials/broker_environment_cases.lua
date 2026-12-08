@@ -252,6 +252,10 @@ function M.define(workspace: string, shipped_sources: registry.Entry)
         test.is_true(not listed:find(secret, 1, true))
         test.eq(value(call(manager, "set_value", {workspace_id = ws, name = "custom", value = ""})).present, false)
         test.eq(present(), false)
+        local required = call(user, "issue_projection", {workspace_id = ws, name = "custom", audience = USER, attempt_id = attempt, profile_id = "batch",
+            profile_digest = DIGEST, binding_digest = DIGEST, launch_policy_digest = DIGEST, idempotency_key = fresh("key"), require_value = true})
+        test.eq(code(required), "UNAVAILABLE")
+        test.is_true(tostring(required.error and required.error.message):find("API key custom is not set", 1, true) ~= nil)
         local projected = issue(user, ws, "custom", attempt)
         local materialized = value(call(runner, "materialize", {projection_id = projected.projection_id, subject = USER,
             audience = USER, attempt_id = attempt, generation_key = "cleared"}))

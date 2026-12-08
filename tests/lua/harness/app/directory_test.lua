@@ -66,5 +66,34 @@ return test.run_cases(function()
             test.eq(rows[1].peer_scope, "open")
             test.eq(rows[2].node, "n2")
         end)
+        test.it("delivers this bee's rows while the peer bees are still being found", function()
+            local local_ready = channel.new(1)
+            local release = channel.new(1)
+            local finished = channel.new(1)
+            local function snapshot(session: string): any
+                return {session = session, lifecycle = "active", execution = {evidence_at = "2026-01-01T00:00:00Z"}}
+            end
+            coroutine.spawn(function()
+                local rows = directory.load({
+                    directory = function(node: string?)
+                        if node == nil then return {snapshot("bs:n0:home:s")}, nil end
+                        return {snapshot("bs:n1:ws:s")}, nil
+                    end,
+                    peers = function()
+                        release:receive()
+                        return {ok = true, value = {items = {{node = "n1", scope = "open"}}}}, nil
+                    end,
+                    workspace = function() return {label = "Home", folder = "/"} end,
+                }, "home", nil, false, function(rows: any, names: any)
+                    local_ready:send({count = #rows, label = names.home.label})
+                end)
+                finished:send(#rows)
+            end)
+            local early = local_ready:receive()
+            test.eq(early.count, 1)
+            test.eq(early.label, "Home")
+            release:send(true)
+            test.eq(finished:receive(), 2)
+        end)
     end)
 end)

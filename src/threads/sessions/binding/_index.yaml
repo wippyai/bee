@@ -2298,6 +2298,7 @@ entries:
   source: file://peers.lua
   method: list
   modules:
+  - channel
   - security
   - system
   imports:

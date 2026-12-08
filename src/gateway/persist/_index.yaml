@@ -6,6 +6,16 @@ entries:
   source: file://binding_store.lua
   modules:
   - sql
+- name: profile_consent
+  kind: library.lua
+  source: file://profile_consent.lua
+  modules:
+  - sql
+  - json
+  imports:
+    grants: bee.approvals.grants:store
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
 - name: credential_store
   kind: library.lua
   source: file://credential_store.lua

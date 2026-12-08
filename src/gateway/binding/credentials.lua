@@ -11,6 +11,7 @@ local credential_store = require("credential_store")
 local subject_call = require("subject_call")
 local hook_store = require("hook_store")
 local authority = require("authority")
+local profile_consent = require("profile_consent")
 local part_listener = require("part_listener")
 local part_model = require("part_model")
 local part_records = require("part_records")
@@ -32,6 +33,13 @@ local random_text = part_values.random_text
 local optional_timestamp = part_values.optional_timestamp
 local view = part_records.view
 local binding_by_id = part_records.binding_by_id
+-- release_consent retires the saved profile consent the ended bindings rested
+-- on once a newer revision has replaced it and no live binding uses it.
+local function release_consent(db: sql.DB | sql.Transaction, binding_ids: {string}): string?
+    local ids, read_error = profile_consent.authorities(db, binding_ids)
+    if not ids then return read_error end
+    return profile_consent.release(db, ids, "bee.gateway.binding")
+end
 local binding_by_carrier = part_records.binding_by_carrier
 local binding_named = part_records.binding_named
 -- materialize: placement's runner receives the token bytes once for the
@@ -264,6 +272,8 @@ function M.revoke(value: unknown): Reply
     local at = stamp(now_ms())
     local _, write_error = binding_store.revoke(db, binding_id, at)
     if write_error then db:release(); return fail("STORAGE", "revoke binding") end
+    local release_error = release_consent(db, {binding_id})
+    if release_error then db:release(); return fail("STORAGE", "release profile consent: " .. release_error) end
     local _, reject_error = hook_store.reject_revoked_for_binding(db, binding_id, at)
     db:release()
     if reject_error then return fail("STORAGE", "reject queued hooks") end
@@ -297,8 +307,10 @@ function M.seal(value: unknown): Reply
     local closed = close_origin(binding)
     if not closed.ok then db:release(); return closed end
     local _, write_error = binding_store.seal(db, binding_id, stamp(now_ms()))
+    if write_error then db:release(); return fail("STORAGE", "seal binding") end
+    local release_error = release_consent(db, {binding_id})
     db:release()
-    if write_error then return fail("STORAGE", "seal binding") end
+    if release_error then return fail("STORAGE", "release profile consent: " .. release_error) end
     binding.sealed = true
     return succeed(view(binding))
 end
@@ -324,10 +336,12 @@ function M.revoke_attempt(value: unknown): Reply
     local at = stamp(now_ms())
     local origins, origins_error = binding_store.origins(db, attempt_id, carrier_epoch)
     if origins_error or not origins then db:release(); return fail("STORAGE", "read attempt origins") end
+    local ended: {string} = {}
     for _, raw in ipairs(origins) do
         local row = bounds.object(raw)
         local id = row and bounds.id(row.binding_id)
         if not id then db:release(); return fail("STORAGE", "invalid attempt origin") end
+        ended[#ended + 1] = id
         local binding, missing = binding_by_id(db, id)
         if not binding then db:release(); return missing end
         local closed = close_origin(binding)
@@ -337,6 +351,8 @@ function M.revoke_attempt(value: unknown): Reply
     if write_error then db:release(); return fail("STORAGE", "revoke attempt bindings") end
     local revoked = result and bounds.count(result.rows_affected)
     if revoked == nil then db:release(); return fail("STORAGE", "revocation result is corrupt") end
+    local release_error = release_consent(db, ended)
+    if release_error then db:release(); return fail("STORAGE", "release profile consent: " .. release_error) end
     local _, reject_error = hook_store.reject_revoked_attempt(db, attempt_id, at)
     db:release()
     if reject_error then return fail("STORAGE", "reject queued hooks") end
@@ -373,8 +389,12 @@ function M.forget_session(value: unknown): Reply
     end
     local tx, begin_error = db:begin()
     if not tx or begin_error then db:release(); return fail("STORAGE", "open session binding removal") end
+    local forgotten: {string} = {}
+    for _, raw in ipairs(rows) do forgotten[#forgotten + 1] = assert(bounds.id(assert(bounds.object(raw)).binding_id)) end
+    local forgotten_consent, consent_read_error = profile_consent.authorities(tx, forgotten)
     local removed, remove_error = binding_store.forget_subject(tx, session)
     local grant_error = removed and authority.forget_requester(tx, "gateway_access", session) or nil
+    if removed and not grant_error then grant_error = consent_read_error or profile_consent.release(tx, forgotten_consent or {}, "bee.gateway.binding") end
     if not removed or grant_error then
         tx:rollback(); db:release()
         return fail("STORAGE", "remove session bindings: " .. tostring(remove_error or grant_error))

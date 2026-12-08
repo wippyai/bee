@@ -164,7 +164,7 @@ function M.define(value: unknown): credential_protocol.Reply
     if not result.ok then return fail(result.code or "STORAGE", result.message or "define failed") end
     return succeed(result.value)
 end
-type Issue = {workspace_id: string, name: string, audience: string, attempt_id: string, profile_id: string, profile_digest: string, binding_digest: string, launch_policy_digest: string, idempotency_key: string, ttl: integer}
+type Issue = {workspace_id: string, name: string, audience: string, attempt_id: string, profile_id: string, profile_digest: string, binding_digest: string, launch_policy_digest: string, idempotency_key: string, ttl: integer, require_value: boolean}
 local function same_issue(row: Row, request: Issue): (boolean?, string?)
     if row.workspace_id ~= request.workspace_id or row.name ~= request.name or row.audience ~= request.audience
         or row.attempt_id ~= request.attempt_id or row.profile_id ~= request.profile_id
@@ -180,7 +180,7 @@ end
 local function decode_issue(value: unknown): (Issue?, string?)
     local object = bounds.object(value)
     if not object then return nil, "request must be an object" end
-    local unknown_field = bounds.fields(object, {"workspace_id", "name", "audience", "attempt_id", "profile_id", "profile_digest", "binding_digest", "launch_policy_digest", "idempotency_key", "ttl_ms"})
+    local unknown_field = bounds.fields(object, {"workspace_id", "name", "audience", "attempt_id", "profile_id", "profile_digest", "binding_digest", "launch_policy_digest", "idempotency_key", "ttl_ms", "require_value"})
     if unknown_field then return nil, unknown_field end
     local workspace_id, name, audience = bounds.id(object.workspace_id), bounds.id(object.name), bounds.id(object.audience)
     local attempt_id, profile_id, key = bounds.id(object.attempt_id), bounds.id(object.profile_id), bounds.id(object.idempotency_key)
@@ -198,8 +198,9 @@ local function decode_issue(value: unknown): (Issue?, string?)
         if not declared or declared < 1 or declared > M.MAX_TTL_MS then return nil, "ttl_ms must be between 1 and " .. tostring(M.MAX_TTL_MS) end
         ttl = declared
     end
+    if object.require_value ~= nil and type(object.require_value) ~= "boolean" then return nil, "require_value must be a boolean" end
     return {workspace_id = workspace_id, name = name, audience = audience, attempt_id = attempt_id, profile_id = profile_id, profile_digest = profile_digest,
-        binding_digest = binding_digest, launch_policy_digest = policy_digest, idempotency_key = key, ttl = ttl}, nil
+        binding_digest = binding_digest, launch_policy_digest = policy_digest, idempotency_key = key, ttl = ttl, require_value = object.require_value == true}, nil
 end
 function M.set_value(value: unknown): credential_protocol.Reply
     local request = bounds.object(value)
@@ -285,6 +286,18 @@ function M.issue_projection(value: unknown): credential_protocol.Reply
     if sources.destination(selected_format, definition_kind) ~= definition.destination then
         db:release()
         return fail("CONFLICT", "credential destination does not match its frozen format")
+    end
+    local source_ref = text(definition.source_ref) or ""
+    if request.require_value and definition.source_kind == "env_variable" and sources.accepts_value(source_ref) then
+        local present, present_error = store.entered_present(db, source_ref)
+        if present == nil then
+            db:release()
+            return fail("STORAGE", present_error or "read entered value")
+        end
+        if not present then
+            db:release()
+            return fail("UNAVAILABLE", "API key " .. request.name .. " is not set; enter it in the profile editor under \"API key " .. request.name .. "\", then start again")
+        end
     end
     local materializer, materializer_error = sources.materializer()
     if not materializer then

@@ -701,9 +701,10 @@ local function main(value: unknown)
                     elseif outcome == "submit" then
                         local intent, err = allowance_form.intent(opened_form)
                         if intent then
+                            local confirmed = allowance_form.confirmation(opened_form)
                             perform(function()
                                 local reply = owner:invoke(intent.target, intent.request)
-                                if reply and reply.kind == "success" then allowance_request = nil; refresh()
+                                if reply and reply.kind == "success" then allowance_request = nil; status = confirmed; refresh()
                                 else opened_form.status = reply and reply.message or "Decision outcome unknown; refresh" end
                             end)
                         else opened_form.status = err or "Invalid allowance" end

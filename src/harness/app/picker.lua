@@ -118,6 +118,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     -- another session stays open; opening a session clears it.
     local sidebar_mark: string? = nil
     local reload_pending = false
+    local applied = ""
     local editing: profile_view.State? = nil
     local edit_frame: profile_view.Frame = {rows = {}, hits = {}}
     local attachment_error: string? = nil
@@ -475,7 +476,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 workspace_names = result.workspaces or workspace_names
                 local count = catalog_open and #listed.items or #directory
                 selected = math.floor(math.min(math.max(1, selected), count))
-                status = result.error or attachment_error or listed.notes[1] or ""
+                status = result.error or attachment_error or listed.notes[1] or applied
+                applied = ""
                 dirty = true
                 if reload_pending then reload_pending = false; load() end
             end
@@ -567,7 +569,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                             local raw, call_error = funcs.call(intent.target, intent.request)
                             local reply = bounds.object(raw)
                             if call_error or not reply or reply.ok ~= true then opened_form.status = tostring(call_error or (reply and reply.error) or "Allowance did not apply")
-                            else allowances = nil; load() end
+                            else allowances = nil; applied = allowance_form.confirmation(opened_form); load() end
                         else opened_form.status = err or "Invalid allowance" end
                     end
                     dirty = true

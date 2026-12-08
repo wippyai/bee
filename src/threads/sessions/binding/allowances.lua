@@ -261,7 +261,7 @@ function M.peer_access(raw: unknown): Object
 end
 -- ended_reason says why the session behind a pending cross-bee question has
 -- nothing to gain from its answer: a question of this bee's agent whose
--- session was removed or closed or, when unattributed is set, an inbound
+-- session was removed, closed or stopped or, when unattributed is set, an inbound
 -- question of a previous run that names its asking session nowhere. A
 -- question whose session is unreadable stays.
 local function ended_reason(data: Object, ref: string, workspace: string, unattributed: boolean): (string?, string?)
@@ -279,6 +279,7 @@ local function ended_reason(data: Object, ref: string, workspace: string, unattr
     end
     local session = bounds.object(value)
     if session and (session.state == "closing" or session.state == "closed") then return "the asking session ended", nil end
+    if session and session.state == "suspended" then return "the asking session stopped", nil end
     return nil, nil
 end
 -- withdraw_stale ends the pending cross-bee questions of every workspace
@@ -481,6 +482,7 @@ function M.authorize(raw: unknown): Object
     end
     if not allowance then
         local source = origin and bounds.id(origin.session) or nil
+        if not source then return failure("peer has no live allowance on this bee; the person allows it in Agents") end
         if previous and previous.declined == true and previous.source == source then
             return failure("the person declined agents from " .. (machines.read()[peer] or peer) .. " on this bee; another agent's request asks again")
         end

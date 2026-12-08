@@ -434,6 +434,11 @@ function M.answered_lifetime(view: ApprovalView): string?
     local duration = answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
     return duration and windows.duration(duration) or "until you revoke it"
 end
+-- chosen_on_answer says whether the person picks the lifetime while answering,
+-- so a pending allowance question has none yet.
+function M.chosen_on_answer(view: ApprovalView): boolean
+    return view.policy == "hive-session-agents" and view.request_kind == "question" and view.state == "pending"
+end
 -- Who decided, as the person reads it: a decision the owner recorded from
 -- an application principal is the person's own, "you"; any other approver
 -- is named by the last part of its identity.

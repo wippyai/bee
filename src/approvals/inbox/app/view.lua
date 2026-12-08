@@ -302,6 +302,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
                 or windows.duration(grant.until_ms - grant.granted_ms) .. " · ends " .. clock.local_deadline(grant.until_at)
         end
         scope = model.answered_lifetime(row.view) or scope
+        if model.chosen_on_answer(row.view) then scope = "lifetime: you choose" end
         local separator = width < 60 and " " or " · "
         local shown = model.display(row.view, state.displays)
         local lasting = shown and shown.lasting and model.duration(row.view, state.displays) or scope

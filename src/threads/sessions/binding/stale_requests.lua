@@ -21,12 +21,12 @@ local function pass(unattributed: boolean)
 end
 
 -- ended says whether a committed session change is an end: the session closed
--- or its record was removed.
+-- or stopped, or its record was removed.
 local function ended(change: {[string]: unknown}): boolean
     if change.table ~= "bee_sessions" then return false end
     if change.op == "delete" then return true end
     local after = change.after
-    return type(after) == "table" and after.state == "closed"
+    return type(after) == "table" and (after.state == "closed" or after.state == "suspended")
 end
 
 local function main()

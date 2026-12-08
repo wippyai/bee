@@ -187,6 +187,17 @@ local function define_tests()
             test.is_nil((forever:find("once", 1, true)))
             test.contains(answered("answered-hour", {scope = "message", duration_ms = 3600000}), "1 hour · Approved by you")
         end)
+        test.it("shows no lifetime on a pending allowance question until the person chooses one", function()
+            local state = new_state({"ws-1"})
+            local item = request("pending-allowance", "pending", "Allow agents from bee remote-box to use sessions here.")
+            item.request_kind = "question"
+            item.policy = "hive-session-agents"
+            item.proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = "remote-box", scope = "open"}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "lifetime: you choose")
+            test.is_nil((listed:find("once", 1, true)))
+        end)
         test.it("keeps the name of a decider that is not a Bee owner", function()
             local state = new_state({"ws-1"})
             local item = request("decided-by-alice", "decided", "Let this agent session use Hub and Library?")

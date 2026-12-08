@@ -101,6 +101,23 @@ local function session_level(operations: {string}): string
     end
     return level
 end
+local function key_rows(state: State): {Field}
+    local rows: {Field} = {}
+    local refs = forms.credential_names(state.form)
+    for _, ref in ipairs(refs) do
+        if state.form.credential_keys and state.form.credential_keys[ref] then
+            local entered = state.credential_text[ref]
+            local held = state.form.credential_set and state.form.credential_set[ref]
+            local shown = "********"
+            if entered == "" then shown = "will be cleared on save"
+            elseif entered == nil and held == true then shown = "set; type a new key to replace it, Enter keeps, Ctrl+S saves"
+            elseif entered == nil and held == false then shown = "key not set; type it, Enter keeps, Ctrl+S saves"
+            elseif entered == nil then shown = "key state unavailable; type it, Enter keeps, Ctrl+S saves" end
+            rows[#rows + 1] = {kind = "credential_value", name = ref, label = "API key " .. (#refs > 1 and (ref .. " ") or "") .. "(stored encrypted): " .. shown}
+        end
+    end
+    return rows
+end
 local function fields(state: State): {Field}
     local result: {Field} = {{kind = "title", name = "", label = "Name"},
         {kind = "driver", name = "", label = "Driver: " .. (state.form.driver_name or state.form.draft.driver_binding_ref)}}
@@ -141,6 +158,13 @@ local function fields(state: State): {Field}
     end)
     for _, group in ipairs({"model/provider", "behavior", "access/trust", "tools/integrations", "advanced"}) do
         local shown = false
+        if group == "model/provider" and state.advanced then
+            local keys = key_rows(state)
+            if #keys > 0 then
+                result[#result + 1] = {kind = "info", name = "", label = string.upper(group)}; shown = true
+                for _, row in ipairs(keys) do result[#result + 1] = row end
+            end
+        end
         for _, option in ipairs(options or {}) do
             local field = metadata[option.name]
             if field and (field.group or "advanced") == group then
@@ -195,16 +219,6 @@ local function fields(state: State): {Field}
             local chosen = state.form.draft.bee.credential_refs
             result[#result + 1] = {kind = "credential", name = ref,
                 label = ((chosen == nil or bounds.member(ref, chosen)) and "[x] " or "[ ] ") .. "Credential " .. ref}
-            if state.form.credential_keys and state.form.credential_keys[ref] then
-                local entered = state.credential_text[ref]
-                local held = state.form.credential_set and state.form.credential_set[ref]
-                local shown = "********"
-                if entered == "" then shown = "will be cleared on save"
-                elseif entered == nil and held == true then shown = "set; type a new key to replace it, Enter keeps, Ctrl+S saves"
-                elseif entered == nil and held == false then shown = "key not set; type it, Enter keeps, Ctrl+S saves"
-                elseif entered == nil then shown = "key state unavailable; type it, Enter keeps, Ctrl+S saves" end
-                result[#result + 1] = {kind = "credential_value", name = ref, label = "API key " .. ref .. ": " .. shown}
-            end
         end
         for _, ref in ipairs(state.form.leases or {}) do
             result[#result + 1] = {kind = "lease", name = ref,

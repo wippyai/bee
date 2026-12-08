@@ -2,6 +2,7 @@ local bounds = require("bounds")
 local journal = require("journal")
 local json = require("json")
 local remote = require("remote")
+local catalog_service = require("catalog_service")
 local system = require("system")
 local replies = require("replies")
 local M = {}
@@ -51,6 +52,7 @@ function M.list(raw_request: unknown): Reply
     -- would not fit, the page ends after the last session scanned.
     local size = LIST_PAGE_OVERHEAD_BYTES
     local scanned: string? = nil
+    local delivers: {[string]: boolean} = {}
     for _, raw_ref in ipairs(refs) do
         local session = ref(raw_ref)
         if not session then return unavailable("Threads returned a malformed session ref", nil) end
@@ -58,6 +60,11 @@ function M.list(raw_request: unknown): Reply
         if not current then return unavailable(read_error or "cannot read a listed session", nil) end
         if (lifecycle == nil or current.lifecycle == lifecycle) and (activity == nil or current.activity == activity)
             and (definition == nil or current.definition == definition) then
+            local route = current.definition
+            if type(route) == "string" then
+                if delivers[route] == nil then delivers[route] = catalog_service.delivery_refusal(route) == nil end
+                current.can_receive_work = delivers[route]
+            end
             local encoded = json.encode(current)
             if not encoded then return unavailable("a listed session is not encodable", nil) end
             if size + #encoded + 1 > M.LIST_PAGE_BYTES then

@@ -196,6 +196,14 @@ local function define_tests()
             test.contains(tostring((assert(bounds.object(awaited.error))).message), "can't receive work")
             local accepted, claude_refusal = send("bee.driver.claude.profiles:default_window", "claude")
             test.not_nil(accepted, tostring(claude_refusal))
+            local listed = assert(bounds.object(owner_caller():call("bee.threads.sessions.binding:list", {})))
+            local can: {[string]: boolean} = {}
+            for _, raw_item in ipairs(assert(bounds.array(assert(bounds.object(listed.value)).items, 64))) do
+                local item = assert(bounds.object(raw_item))
+                if item.definition then can[tostring(item.definition)] = item.can_receive_work == true end
+            end
+            test.eq(can["bee.driver.pi.profiles:default_window"], false)
+            test.eq(can["bee.driver.claude.profiles:default_window"], true)
         end)
         test.it("resumes the terminal of a session whose typed message waits after a restart", function()
             local journal = harness.session_owner(WORKSPACE)

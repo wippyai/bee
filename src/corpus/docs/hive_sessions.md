@@ -38,7 +38,11 @@ Omit `node` for local sessions, or choose a peer:
 {"node":"bee-peer"}
 ```
 
-Pass that object to `session_list` or `session_catalog`. To send and observe:
+Pass that object to `session_list` or `session_catalog`. `session_list` returns
+one summary per session (`session`, `title`, `name`, `driver`, `lifecycle`,
+`activity`, `can_receive_work`, `machine`); pass `detail: true` or call
+`session_get` for the full snapshot. A session with `can_receive_work: false`
+refuses `session_send`. To send and observe:
 
 ```json
 {"node":"bee-peer","session":"<session ref from that bee>","input":"Check the baseline","operation_key":"review/123"}

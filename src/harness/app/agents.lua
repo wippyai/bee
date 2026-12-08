@@ -28,7 +28,7 @@ type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "block
 type Turn = {work: sessions.Work, input: string, state: TurnState, text: string, progress: string?, cancel_key: string?, segments: {[string]: string}?, tools: {[string]: string}?, diagnostics: string?}
 type Unsent = {text: string, key: string}
 type Conversation = {review: waiting.Review?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, title: string, lifecycle: string, activity: string, queued: integer,
-    activity_evidence: sessions_protocol.ActivityEvidence?, turns: {Turn}, details: boolean?, unsent: Unsent?, notice: string, thread_cursor: integer?}
+    activity_evidence: sessions_protocol.ActivityEvidence?, turns: {Turn}, details: boolean?, access: {string}?, unsent: Unsent?, notice: string, thread_cursor: integer?}
 
 local function describe(fault: Fault?): string
     if not fault then return "sessions contract returned no reason" end

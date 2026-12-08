@@ -259,11 +259,12 @@ function M.peer_access(raw: unknown): Object
 end
 -- ended_reason says why the session behind a pending cross-bee question has
 -- nothing to gain from its answer: a question of this bee's agent whose
--- session was removed or closed, or an inbound question that names its asking
--- session nowhere. A question whose session is unreadable stays.
-local function ended_reason(view: Object, data: Object, ref: string, workspace: string): (string?, string?)
+-- session was removed or closed or, when unattributed is set, an inbound
+-- question of a previous run that names its asking session nowhere. A
+-- question whose session is unreadable stays.
+local function ended_reason(view: Object, data: Object, ref: string, workspace: string, unattributed: boolean): (string?, string?)
     if ref == M.INBOUND then
-        if data.session == nil then return "the question names no asking session", nil end
+        if unattributed and data.session == nil then return "the question names no asking session", nil end
         return nil, nil
     end
     local subject = bounds.id(data.subject)
@@ -280,10 +281,13 @@ local function ended_reason(view: Object, data: Object, ref: string, workspace: 
 end
 -- withdraw_stale ends the pending cross-bee questions of every workspace
 -- whose asking session has ended, each with its reason; a workspace_id limits
--- it to one workspace.
+-- it to one workspace, and unattributed also ends the inbound questions that
+-- name no asking session.
 function M.withdraw_stale(raw: unknown): Object
     local asked = bounds.object(raw)
-    if not asked or bounds.fields(asked, {"workspace_id"}) then return failure("withdraw_stale takes only a workspace_id") end
+    if not asked or bounds.fields(asked, {"workspace_id", "unattributed"}) or (asked.unattributed ~= nil and type(asked.unattributed) ~= "boolean") then
+        return failure("withdraw_stale takes a workspace_id and unattributed")
+    end
     local only = asked.workspace_id ~= nil and bounds.id(asked.workspace_id) or nil
     if asked.workspace_id ~= nil and not only then return failure("workspace_id is malformed") end
     local rows: {{id: string}} = {}
@@ -304,7 +308,7 @@ function M.withdraw_stale(raw: unknown): Object
                 local data, ref = nil, nil
                 if view then data, ref = payload(view) end
                 if view and data and ref and view.request_kind == "question" and view.state == "pending" then
-                    local reason, read_error = ended_reason(view, data, ref, row.id)
+                    local reason, read_error = ended_reason(view, data, ref, row.id, asked.unattributed == true)
                     if read_error then problem = problem or read_error end
                     if reason then
                         local settled, withdraw_error = approval("withdraw", {approval_id = view.approval_id, expected_revision = view.revision,

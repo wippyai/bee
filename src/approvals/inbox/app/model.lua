@@ -465,9 +465,6 @@ end
 function M.chosen_on_answer(view: ApprovalView): boolean
     return view.policy == "hive-session-agents" and view.request_kind == "question" and view.state == "pending"
 end
--- Who decided, as the person reads it: a decision the owner recorded from
--- an application principal is the person's own, "you"; any other approver
--- is named by the last part of its identity.
 -- peer_machine: the machine of the bee whose person decided through a hive
 -- peer; nil for any other decider.
 function M.peer_machine(decider_id: string, machines: {[string]: string}?): string?
@@ -476,6 +473,9 @@ function M.peer_machine(decider_id: string, machines: {[string]: string}?): stri
     local node = decider_id:sub(#prefix + 1)
     return wire.text(machines and machines[node] or "another machine", 160)
 end
+-- Who decided, as the person reads it: a decision the owner recorded from
+-- an application principal is the person's own, "you"; any other approver
+-- is named by the last part of its identity.
 function M.decider(view: ApprovalView, decider_id: string?, owners: {[string]: boolean}?): string
     if not decider_id then return "unknown" end
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)

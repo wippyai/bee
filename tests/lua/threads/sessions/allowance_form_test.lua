@@ -26,12 +26,18 @@ local function define_tests()
                 test.is_nil((text:find("Known bee", 1, true)))
                 test.is_nil((text:find("identity", 1, true)))
             end)
-            test.it("lists machines by name and an unknown machine as another machine", function()
+            test.it("offers each live machine once by name and leaves out nodes that advertise no machine", function()
+                local state = view.new("workspace", nil, {"node-a", "node-b", "stale-node", "node-c"},
+                    {["node-a"] = "studio", ["node-b"] = "Studio", ["node-c"] = "laptop"})
+                local labels: {string} = {}
+                for _, option in ipairs(assert(state.form.fields[1].select).options) do labels[#labels + 1] = option.label end
+                test.eq(table.concat(labels, "|"), "Choose a machine|studio|laptop")
+            end)
+            test.it("lists machines by name and never a node identity", function()
                 local state = view.new("workspace", nil, {"fixture-peer", "other-peer"}, names)
                 local labels: {string} = {}
                 for _, option in ipairs(assert(state.form.fields[1].select).options) do labels[#labels + 1] = option.label end
                 test.contains(table.concat(labels, "|"), "studio")
-                test.contains(table.concat(labels, "|"), "another machine")
                 for _, label in ipairs(labels) do test.is_false(label:find("peer", 1, true) ~= nil) end
             end)
         end)

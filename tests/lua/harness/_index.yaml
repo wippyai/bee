@@ -2664,11 +2664,21 @@ entries:
     - bee.tests.harness:carrier_spawn_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.tests.harness:spec_boundary_migration_policy
   imports:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
+    schema: bee.tests.support:schema
+- name: spec_boundary_migration_db
+  kind: db.sql.sqlite
+  file: .wippy/spec-boundary-migration.db
+  lifecycle: {auto_start: true}
+  meta: {type: test_support}
+- name: spec_boundary_migration_policy
+  kind: security.policy
+  policy: {actions: [db.get], resources: ['bee.tests.harness:spec_boundary_migration_db'], effect: allow}
 - name: launch_profiles_test
   kind: function.lua
   source: file://launch_profiles_test.lua

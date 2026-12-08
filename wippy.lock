@@ -3,8 +3,8 @@ directories:
     src: ./src
 modules:
     - name: bee/drivers
-      version: 0.1.29
-      hash: 1bd816b71107e22d5d10a32a0541e17cc907646e380ba4ded3bb8d4577ad802d
+      version: 0.1.30
+      hash: ebb933d02b01eed6d2ffbb854df1eb9da596449a0e3a4227fde1c8ea39d7188a
     - name: wippy/bootloader
       version: 0.3.17
       hash: d4506b7733ba079fb05f5e055c0e58b3f89905f7d627ac2244a819164a0507a0

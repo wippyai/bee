@@ -550,6 +550,7 @@ entries:
     subject_call: bee.gateway.security:subject_call
     hook_store: bee.gateway.persist:hook_store
     authority: bee.approvals.grants:store
+    profile_consent: bee.gateway.persist:profile_consent
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
     part_records: bee.gateway.binding:records

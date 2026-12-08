@@ -8,6 +8,7 @@ local funcs = require("funcs")
 local profile_values = require("profile_values")
 local protocol = require("protocol")
 local profile_grants = require("profile_grants")
+local profile_consent = require("profile_consent")
 local M = {}
 function M.id(owner: string, workspace: string, profile: string, revision: integer): string
     return grants.identity("profile_choices",owner,workspace,profile .. ":" .. tostring(revision))
@@ -65,7 +66,10 @@ function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, 
     if err then return nil,err end
     return record,nil
 end
-function M.retire(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, actor: string, preserving: string?): string?
+-- retire revokes the profile's consent grants. A routine edit keeps those a live
+-- binding rests on (keep_live); the binding's end releases them. A removal
+-- revokes all of them at once.
+function M.retire(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, actor: string, preserving: string?, keep_live: boolean?): string?
     local retained: {[string]: boolean} = {}
     local ancestor = preserving
     for _ = 1, 16 do
@@ -80,7 +84,10 @@ function M.retire(tx: sql.Transaction | sql.DB, owner: string, workspace: string
     local rows, err = grants.find(tx,{domain = "profile_choices",owner_node = owner,workspace_id = workspace,metadata_key = "profile_id",metadata_value = profile,active = true})
     if not rows or err then return "read saved profile authority" end
     for _, record in ipairs(rows) do
-        local revoke_error = not retained[record.grant_id] and grants.revoke(tx,record,record.revision,actor,clock.milliseconds()) or nil
+        local resting, resting_error = false, nil
+        if keep_live and not retained[record.grant_id] then resting, resting_error = profile_consent.in_use(tx, record.grant_id, clock.milliseconds()) end
+        if resting_error then return resting_error end
+        local revoke_error = not retained[record.grant_id] and not resting and grants.revoke(tx,record,record.revision,actor,clock.milliseconds()) or nil
         if revoke_error then return revoke_error end
     end
     return nil

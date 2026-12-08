@@ -35,6 +35,7 @@ entries:
     protocol: bee.harness.profiles:protocol
     profile_values: bee.drivers.descriptor:profile_values
     profile_grants: bee.harness.profiles:grants
+    profile_consent: bee.gateway.persist:profile_consent
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

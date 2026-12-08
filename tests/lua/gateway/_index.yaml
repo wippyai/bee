@@ -33,6 +33,14 @@ entries:
   meta: {type: test, suite: bee}
   security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy]}
   imports: {bounds: 'bee.drivers.values:bounds', clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', test: 'wippy.test:test'}
+- name: profile_consent_test
+  kind: function.lua
+  source: file://profile_consent_test.lua
+  method: run
+  modules: [sql, json]
+  meta: {type: test, suite: bee}
+  security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy]}
+  imports: {grants: 'bee.approvals.grants:store', clock: 'bee.drivers.values:clock', bounds: 'bee.drivers.values:bounds', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', consent: 'bee.gateway.persist:profile_consent', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
 - name: catalog_test
   kind: function.lua
   source: file://catalog_test.lua

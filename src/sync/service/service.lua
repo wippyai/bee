@@ -23,6 +23,7 @@ local env = require("env")
 local funcs = require("funcs")
 local security = require("security")
 local logger = require("logger")
+local machines = require("machines")
 local eventbus = require("events")
 local cdc = require("cdc")
 local protocol = require("protocol")
@@ -143,8 +144,8 @@ local function main()
     local function destinations(): ({[string]: Worker}?, string?)
         local nodes: {string} = {node}
         if protocol.clustered() then
-            for _, member in ipairs(system.cluster.members() or {}) do
-                if type(member.id) == "string" and member.id ~= node then nodes[#nodes + 1] = member.id end
+            for _, member in ipairs(machines.nodes()) do
+                if member ~= node then nodes[#nodes + 1] = member end
             end
         end
         local found: {[string]: Worker} = {}

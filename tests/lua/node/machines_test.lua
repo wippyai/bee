@@ -9,6 +9,10 @@ local function member(id: string, machine: string?, name: string?): machines.Mem
     return {id = id, meta = meta}
 end
 
+local function client(id: string, machine: string, name: string): machines.Member
+    return {id = id, meta = {[machines.ID] = machine, [machines.NAME] = name, [machines.ROLE] = machines.CLIENT}}
+end
+
 local function define_tests()
     test.describe("machine names", function()
         test.it("names every node by the machine it runs on", function()
@@ -31,6 +35,25 @@ local function define_tests()
             test.eq(one.n1, "Work-2")
             test.eq(other.n1, one.n1)
             test.eq(other.n2, one.n2)
+        end)
+
+        test.it("leaves a display client out of the machines, so a name resolves to one node", function()
+            local shown = machines.resolve({member("n1", "m1", "laptop"), client("c1", "m1", "laptop"), member("n2", "m2", "studio")})
+            test.eq(shown.n1, "laptop")
+            test.is_nil(shown.c1)
+            local reversed = machines.resolve({client("c1", "m1", "laptop"), member("n1", "m1", "laptop")})
+            test.eq(reversed.n1, "laptop")
+            test.is_nil(reversed.c1)
+        end)
+
+        test.it("does not name a machine only a display client runs on", function()
+            local names = machines.others({member("n1", "m1", "laptop"), client("c1", "m2", "studio")}, "m1")
+            test.eq(#names, 0)
+        end)
+
+        test.it("lists the bees of the cluster without its display clients", function()
+            local ids = machines.bees({member("n1", "m1", "laptop"), client("c1", "m1", "laptop"), member("n2", nil, nil)})
+            test.eq(table.concat(ids, ","), "n1,n2")
         end)
 
         test.it("lists the names of the other machines", function()

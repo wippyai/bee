@@ -31,6 +31,8 @@ func isNodeName(name string) bool { return nodeName.MatchString(name) }
 // trusted under that key.
 type Members struct {
 	membership atomic.Pointer[clusterapi.Membership]
+	// client marks the node as a display, which advertises its role.
+	client bool
 }
 
 func (m *Members) bind(membership clusterapi.Membership) { m.membership.Store(&membership) }
@@ -40,17 +42,25 @@ func (m *Members) bind(membership clusterapi.Membership) { m.membership.Store(&m
 const (
 	MetaMachine     = "bee.machine"
 	MetaMachineName = "bee.machine_name"
+	// MetaRole is advertised by a node that is not a bee: an in-memory client
+	// displaying another node.
+	MetaRole = "bee.role"
 )
 
 // advertise publishes the machine's id and name in this node's gossip
 // metadata, so every node of the hive sees the current name. A machine
-// without a hive advertises nothing.
+// without a hive advertises nothing. A client also advertises its role, so
+// the hive's nodes tell displays from bees.
 func (m *Members) advertise(hive *Hive) {
 	bound := m.membership.Load()
 	if bound == nil || hive == nil || hive.Machine == "" || hive.Name == "" {
 		return
 	}
-	(*bound).UpdateMeta(map[string]string{MetaMachine: hive.Machine, MetaMachineName: hive.Name})
+	meta := map[string]string{MetaMachine: hive.Machine, MetaMachineName: hive.Name}
+	if m.client {
+		meta[MetaRole] = ClientRole
+	}
+	(*bound).UpdateMeta(meta)
 }
 
 // advertisedKey returns the identity key node advertises in gossip.

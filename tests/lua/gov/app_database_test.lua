@@ -287,6 +287,22 @@ local function define_tests()
             local bystander = sessions.open(workspace, "notesdb-bystander", nil, {"bee.app:runtime"})
             test.is_nil(listed(bystander).counter_list)
 
+            -- Access approved for one session of a profile does not reach a
+            -- session launched after the profile stopped offering the trait.
+            local function launched(label: string, requestable: {string}): sessions.Session
+                return sessions.open(workspace, label, nil, nil, {options = {}, mcp_tools = {"app_tools", "thread_read"},
+                    instructions = "", requestable = requestable, active_traits = {}})
+            end
+            local offered = launched("notesdb-profile-offered", {assert(app_trait)})
+            local profile_request = structured(tool_call(offered, "session", {operation = "request_access",
+                idempotency_key = "profile-offered", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
+            harness.approve(workspace, profile_request.approval_id)
+            test.eq(structured(tool_call(offered, "session", {operation = "access_status", approval_id = profile_request.approval_id})).status, "granted")
+            test.is_true(listed(offered).counter_list, "the approved session lists the counter")
+            local withdrawn = launched("notesdb-profile-withdrawn", {})
+            test.is_nil(listed(withdrawn).counter_list, "a session of the profile with the trait off lists no counter")
+            test.is_true(listed(offered).counter_list, "the approved session keeps its tools")
+
             local second = harness.value(harness.deliver(writer, OVERLAY, workspace, second_version(), "1.0.1"))
             test.eq(second.pending_migrations, 1)
             test.eq(second.activation_phase, "approval_bound")

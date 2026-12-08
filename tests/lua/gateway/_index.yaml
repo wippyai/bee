@@ -41,6 +41,17 @@ entries:
   meta: {type: test, suite: bee}
   security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy, bee.tests.memory:read_policy]}
   imports: {bounds: 'bee.drivers.values:bounds', clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', traits: 'bee.gateway.security:traits', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
+- name: grant_build_policy
+  kind: security.policy
+  policy: {actions: [funcs.call], resources: ['bee.gateway.security:grant'], effect: allow}
+- name: session_grant_test
+  kind: function.lua
+  source: file://session_grant_test.lua
+  method: run
+  modules: [sql, json, funcs]
+  meta: {type: test, suite: bee}
+  security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy, bee.tests.gateway:grant_build_policy]}
+  imports: {clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
 - name: profile_consent_test
   kind: function.lua
   source: file://profile_consent_test.lua

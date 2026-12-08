@@ -1757,7 +1757,7 @@ entries:
   source: file://stock_session.lua
   meta:
     type: test_support
-  modules: [funcs, security, registry, json, http_client]
+  modules: [funcs, security, registry, json, http_client, system]
   imports:
     bounds: bee.drivers.values:bounds
     harness: bee.tests.gov:delivery_harness

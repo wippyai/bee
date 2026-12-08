@@ -146,8 +146,8 @@ function M.saved(workspace: string, id: string, revision: integer): (protocol.Pr
     return protocol.profile(saved.profile)
 end
 
--- profile_line words the saved profile a session started from, by the name
--- the profile holds now.
+-- profile_line words the saved profile a session started from: its stored
+-- name and the revision the session recorded.
 function M.profile_line(workspace: string, saved: {id: string, revision: integer}?): string
     if not saved then return "Profile: none" end
     local stored = call({operation = "get", workspace_id = workspace, profile_id = saved.id})

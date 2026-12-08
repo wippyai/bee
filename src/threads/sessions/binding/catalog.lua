@@ -1,6 +1,7 @@
 -- MIT. Build the public sessions catalog from launch definitions and saved
 -- profiles, measuring each route with the host-selected driver locator.
 local bounds = require("bounds")
+local canonical = require("canonical")
 local funcs = require("funcs")
 local protocol = require("protocol")
 local harness_catalog = require("harness_catalog")
@@ -470,21 +471,30 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
         return result, nil
     end
     -- A page is the longest run of rows whose finished reply stays inside the
-    -- value bound; the cursor continues where the bound stopped it.
+    -- value bound; the cursor continues where the bound stopped it. The running
+    -- size is the page envelope plus each row's encoding and a separator.
+    local envelope_page, envelope_fault = built({}, #candidates)
+    if not envelope_page then return nil, envelope_fault end
+    envelope_page.complete = false
+    local envelope = canonical.encode(envelope_page, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
+    if not envelope then return nil, fault("INTERNAL", "Catalog page envelope exceeds the value bound.", "never") end
+    local size = #envelope - #"[]"
     local rows: {locate.Candidate} = {}
     local last = offset
-    local page: locate.Page? = nil
     while last < math.min(#candidates, offset + M.PAGE_SIZE) do
-        rows[#rows + 1] = candidates[last + 1]
-        local trial, trial_fault = built(rows, last + 1)
-        if not trial then return nil, trial_fault end
-        if #rows > 1 and not protocol.json(trial) then
-            rows[#rows] = nil
-            break
-        end
-        page, last = trial, last + 1
+        local row = candidates[last + 1]
+        local encoded = canonical.encode(row, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
+        if not encoded then return nil, fault("INTERNAL", "A catalog row exceeds the value bound.", "never") end
+        local grown = size + #encoded + (#rows > 0 and 1 or 0)
+        if #rows > 0 and grown > protocol.MAX_VALUE_BYTES then break end
+        rows[#rows + 1] = row
+        size, last = grown, last + 1
     end
-    if not page then return built(rows, last) end
+    local page, page_fault = built(rows, last)
+    if not page then return nil, page_fault end
+    if #rows > 1 and not protocol.json(page) then
+        return nil, fault("INTERNAL", "Catalog page exceeds the value bound.", "never")
+    end
     return page, nil
 end
 

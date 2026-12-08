@@ -572,17 +572,17 @@ function M.renew_attempt(value: unknown): Reply
                 local _, update_error = db:execute("UPDATE bee_resource_grants SET expires_at = ? WHERE grant_id = ? AND revoked_at IS NULL", {clock.stamp(now + lease), row.grant_id})
                 if update_error then db:release(); return fail("STORAGE", "renew grant") end
                 renewed = renewed + 1
-                renew_at = now + lease - lease // 2
+                renew_at = lease - lease // 2
             else
                 local expires = clock.parse(tostring(row.expires_at))
                 if not expires then db:release(); return fail("STORAGE", "grant expiry is corrupt") end
-                renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2
+                renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2 - now
             end
         end
         if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
     end
     db:release()
-    return succeed({attempt_id = attempt_id, renewed = renewed, next_renewal_ms = next_renewal})
+    return succeed({attempt_id = attempt_id, renewed = renewed, renew_in_ms = next_renewal})
 end
 -- list: a manager's view of a workspace's associations and live grants.
 function M.list(value: unknown): Reply

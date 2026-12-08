@@ -224,17 +224,17 @@ function M.renew_attempt(value: unknown): credential_protocol.Reply
                 local extend_error = store.extend(db, tostring(row.projection_id), clock.stamp(now + lease))
                 if extend_error then db:release(); return fail("STORAGE", extend_error) end
                 renewed = renewed + 1
-                renew_at = now + lease - lease // 2
+                renew_at = lease - lease // 2
             else
                 local expires = clock.parse(tostring(row.expires_at))
                 if not expires then db:release(); return fail("STORAGE", "projection expiry is corrupt") end
-                renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2
+                renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2 - now
             end
         end
         if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
     end
     db:release()
-    return succeed({attempt_id = attempt_id, renewed = renewed, next_renewal_ms = next_renewal})
+    return succeed({attempt_id = attempt_id, renewed = renewed, renew_in_ms = next_renewal})
 end
 function M.materialize(value: unknown): credential_protocol.Reply
     local object, decode_error = decode_use(value, {"generation_key", "provider_files"})

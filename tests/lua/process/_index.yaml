@@ -100,7 +100,7 @@ entries:
   source: file://probe_due_worker.lua
   method: main
   meta: {type: test_support}
-  modules: [process, time]
+  modules: [process]
   imports:
     worker: bee.process:worker
 - name: worker_test

@@ -1,7 +1,6 @@
 -- MIT. A worker that names one future instant at which work is due, then
 -- none; it reports each pass to the process that started it.
 local process = require("process")
-local time = require("time")
 local worker = require("worker")
 local function main(parent: string)
     local passes = 0
@@ -10,7 +9,7 @@ local function main(parent: string)
         due = function(): integer?
             if named then return nil end
             named = true
-            return math.floor(time.now():unix_nano() / 1000000) + 3600000
+            return 3600000
         end,
         pass = function(): boolean
             passes = passes + 1

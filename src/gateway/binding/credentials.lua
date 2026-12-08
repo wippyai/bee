@@ -437,16 +437,16 @@ function M.renew_attempt(value: unknown): Reply
             local _, extend_error = binding_store.extend(db, tostring(row.binding_id), stamp(now + lease))
             if extend_error then db:release(); return fail("STORAGE", "renew binding") end
             renewed = renewed + 1
-            renew_at = now + lease - lease // 2
+            renew_at = lease - lease // 2
         else
             local expires = time.parse(FORMAT, tostring(row.expires_at))
             if not expires then db:release(); return fail("STORAGE", "binding expiry is corrupt") end
-            renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2
+            renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2 - now
         end
         if not next_renewal or renew_at < next_renewal then next_renewal = renew_at end
     end
     db:release()
-    return succeed({attempt_id = attempt_id, carrier_epoch = carrier_epoch, renewed = renewed, next_renewal_ms = next_renewal})
+    return succeed({attempt_id = attempt_id, carrier_epoch = carrier_epoch, renewed = renewed, renew_in_ms = next_renewal})
 end
 -- check: a binding in its current state, named by id or by attempt and carrier
 -- epoch, for placement's recheck of what an attempt still holds. Bindings,

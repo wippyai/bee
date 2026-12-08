@@ -42,11 +42,11 @@ function M.main()
         return true
     end)
     build.pending = false
-    local renew_at: integer? = nil
+    local renew_in: integer? = nil
     local sweep = task.new("Docker supervision", function(): boolean
         local swept = service.sweep()
         local value = swept.ok and bounds.object(swept.value) or nil
-        renew_at = value and bounds.count(value.next_renewal_ms) or nil
+        renew_in = value and bounds.count(value.renew_in_ms) or nil
         return swept.ok and not (value and value.renewal_failed == true)
     end)
     -- A live container's exit arrives from the Docker daemon's event stream;
@@ -112,7 +112,7 @@ function M.main()
             task.finish(sweep, selected.value == true)
             if selected.value == true then
                 live = service.pending()
-                if live and renew_at and not sweep.pending then task.defer(sweep, math.max(1, renew_at - clock.milliseconds())) end
+                if live and renew_in and not sweep.pending then task.defer(sweep, math.max(1, renew_in)) end
             end
         elseif selected.channel == requests then
             enqueue(tostring(selected.value:from()), selected.value:payload():data())

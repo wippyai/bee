@@ -299,10 +299,12 @@ function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot
 function M.feed_read_after(value: unknown): Reply return run(value, "feed_read_after") end
 function M.list(value: unknown): Reply return run(value, "list") end
 function M.reconcile(value: unknown): Reply return run(value, "reconcile") end
--- next_deadline: the instant the owner worker next has stored work due
--- without a write, or nil when none waits.
+-- next_deadline: the delay, on the store's clock, after which the owner
+-- worker next has stored work due without a write, or nil when none waits.
 function M.next_deadline(db: sql.DB): (integer?, string?)
-    return store.next_deadline(db, now_ms(), part_model.RETENTION_MS)
+    local now = now_ms()
+    local at, problem = store.next_deadline(db, now, part_model.RETENTION_MS)
+    return at and at - now or nil, problem
 end
 function M.capabilities(): Reply
     return M.reply(success({

@@ -170,6 +170,26 @@ local function define_tests()
             test.eq(far, nil)
             db:release()
         end)
+        test.it("names the delay to stored work on the store's own clock, whatever the real time", function()
+            local instant = assert(registry.get("bee.tests.approvals:fixture_instant"))
+            local original = instant.data
+            local function pin(data: unknown)
+                instant.data = data
+                local changes = registry.snapshot():changes()
+                changes:update(instant)
+                assert(changes:apply())
+            end
+            pin({milliseconds = 1000})
+            local ok, problem = pcall(function()
+                local db = open_test_store()
+                executed(service.execute(db, REQUESTER, "request", request_of("ws-" .. key(), {ttl_ms = 60000}), nil, requester))
+                local delay = assert(service.next_deadline(db))
+                db:release()
+                test.eq(delay >= 1 and delay <= 60000, true)
+            end)
+            pin(original)
+            if not ok then error(tostring(problem)) end
+        end)
         test.it("keeps reconciliation and outbox drain failures diagnosable", function()
             local reconcile_error = worker.run_pass(function(): service.Reply
                 return {ok = false, error = {code = "STORAGE", message = "authority store is corrupt"}, value = nil, replayed = false}

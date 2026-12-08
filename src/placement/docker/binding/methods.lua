@@ -460,7 +460,7 @@ function M.sweep(): Reply
             end
         end
     end
-    return failure or succeed({reconciled = count, next_renewal_ms = next_renewal, renewal_failed = renewal_failed})
+    return failure or succeed({reconciled = count, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
 end
 function M.attach(value: unknown): Reply
     local loaded, load_error = M.load(value)

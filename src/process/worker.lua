@@ -20,9 +20,9 @@ type Options = {
     name: string?,
     -- wake is the message topic that triggers a pass.
     wake: string?,
-    -- due reads the next instant, in unix milliseconds, at which stored work
-    -- becomes due, or nil when none is; the loop arms one wake for it after
-    -- each pass.
+    -- due reads the delay in milliseconds after which stored work next
+    -- becomes due, measured by the clock that stored it, or nil when none is;
+    -- the loop arms one wake for it after each pass.
     due: (() -> integer?)?,
     pass: Pass,
     demand: boolean?,
@@ -46,16 +46,12 @@ function M.run(options: Options)
         demand.ready(options.name)
     end
     local due_wake: channel.Channel<any>? = nil
-    local armed: integer? = nil
     local function arm()
         if not options.due then return end
-        local at = options.due()
-        if at == armed then return end
-        armed = at
+        local delay = options.due()
         due_wake = nil
-        if at then
-            local wait = math.max(1, at - math.floor(time.now():unix_nano() / 1000000))
-            due_wake = seam.after("bee.process.worker.due", tostring(wait) .. "ms", {name = options.name})
+        if delay then
+            due_wake = seam.after("bee.process.worker.due", tostring(math.max(1, delay)) .. "ms", {name = options.name})
         end
     end
     local generation = 0
@@ -100,7 +96,7 @@ function M.run(options: Options)
                     if #value.requests > 0 then goto continue end
                 end
             end
-            if selected.channel == due_wake then armed = nil; due_wake = nil end
+            if selected.channel == due_wake then due_wake = nil end
             retrying = not pass()
             retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
             arm()

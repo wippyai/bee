@@ -131,7 +131,8 @@ end
 -- renew_leases extends the leases a live attempt holds: its resource grants,
 -- credential projections and gateway binding, each renewed by its authority
 -- for the term it was issued with. The first refusal is returned; otherwise
--- the instant the earliest of those leases next needs renewing, when any.
+-- the delay after which the earliest of those leases next needs renewing,
+-- when any.
 function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, integer?)
     local renewals: {{target: string, input: {[string]: unknown}}} = {}
     if #request.resources > 0 then
@@ -152,7 +153,7 @@ function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, 
         if not reply then return fail("UNAVAILABLE", renewal.target .. " returned an invalid reply: " .. tostring(reply_error)) end
         if reply.ok == false then return fail(reply.error.code, renewal.target .. ": " .. reply.error.message) end
         local value = bounds.object(reply.value)
-        local renew_at = value and bounds.count(value.next_renewal_ms)
+        local renew_at = value and bounds.count(value.renew_in_ms)
         if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
     end
     return nil, next_renewal
@@ -526,7 +527,7 @@ function M.sweep(): Reply
         end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
-    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched, next_renewal_ms = next_renewal, renewal_failed = renewal_failed})
+    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
 end
 
 local function completion_observed(attempt: types.Attempt, row: store.Row): (boolean, string)

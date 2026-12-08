@@ -265,7 +265,8 @@ end
 -- forget_session: a removed session's Needs-you requests end. Its pending
 -- requests are withdrawn; when its thread is removed with it, no request
 -- names that thread or carries its thread binding, and no undelivered thread
--- post waits for it.
+-- post waits for it. A pending request another requester raised for the
+-- session, naming it as the subject of its proposal, ends with it.
 local function op_forget_session(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"session", "thread_id", "owner_id", "history"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
@@ -274,7 +275,7 @@ local function op_forget_session(tx: sql.Transaction, actor: string, object: Obj
         return failure("INVALID_ARGUMENT", "forget_session takes a session ref, its thread_id and history")
     end
     if not security.can(part_model.FORGET_SESSION, session) then return failure("DENIED", "caller does not remove this session") end
-    local rows, err = tx:query("SELECT * FROM bee_approval_requests WHERE requester_id = ? AND state = 'pending'", {session})
+    local rows, err = tx:query("SELECT * FROM bee_approval_requests WHERE state = 'pending' AND (requester_id = ? OR json_extract(proposal_json, '$.payload.subject') = ?)", {session, session})
     if err or not rows then return storage("read the removed session's pending approvals") end
     local withdrawn = 0
     for _, raw in ipairs(rows) do

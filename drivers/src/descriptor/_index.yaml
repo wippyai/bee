@@ -23,6 +23,7 @@ entries:
   source: file://descriptor.lua
   modules:
   - registry
+  - json
   imports:
     codec_registry: bee.drivers.codec:codec_registry
     writable_roots: bee.drivers.descriptor:writable_roots

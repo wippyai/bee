@@ -71,13 +71,14 @@ entries:
   kind: security.policy
   groups: [external_owner]
   meta:
-    comment: Gateway address lookup reads only supervisor state
+    comment: Gateway address lookup reads supervisor state and the machine names of the hive
   policy:
     actions:
     - system.read
     resources:
     - supervisor
     - node
+    - cluster
     effect: allow
 - name: address_call_policy
   kind: security.policy

@@ -141,6 +141,7 @@ entries:
     catalog: bee.gateway.catalog:catalog
     context: bee.gateway.catalog:context
     session_tools: bee.gateway.catalog:session_tools
+    machines: bee.node:machines
     bounds: bee.drivers.values:bounds
     subject_call: bee.gateway.security:subject_call
   security:

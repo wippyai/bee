@@ -186,6 +186,25 @@ function M.call(instance: Object, name: string, request: Object): (unknown, unkn
     return (invoke)(instance, owner_request)
 end
 
+-- resolve_node replaces a machine name in the request's node with the id of
+-- the node of that machine; a node id and an unknown name stay as given.
+-- names maps each node id to the name of its machine.
+function M.resolve_node(request: Object, names: {[string]: string}): string?
+    local node = request.node
+    if type(node) ~= "string" or names[node] ~= nil then return nil end
+    local found: {string} = {}
+    for id, name in pairs(names) do
+        if name:lower() == node:lower() then found[#found + 1] = id end
+    end
+    if #found == 0 then return nil end
+    if #found > 1 then
+        table.sort(found)
+        return "machine name " .. node .. " is ambiguous: use one of the node ids " .. table.concat(found, ", ")
+    end
+    request.node = found[1]
+    return nil
+end
+
 local resolved: {[string]: Object} = {}
 
 -- result: the owner reply when it satisfies the published output schema and,

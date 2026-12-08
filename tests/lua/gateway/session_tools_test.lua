@@ -387,6 +387,23 @@ local function define_tests()
             test.is_nil(session_tools.result("session_manage", success("session_manage.rename"), "close"))
             test.is_nil(session_tools.result("session_manage", success("session_manage.close"), nil))
         end)
+        test.it("resolves a machine name to its node id without regard to case and refuses an ambiguous name", function()
+            local names = {["bee-aaa"] = "bee-fed-2", ["bee-bbb"] = "bee-fed-3", ["bee-ccc"] = "Studio", ["bee-ddd"] = "studio"}
+            local request: Object = {node = "BEE-FED-3", session = SESSION}
+            test.is_nil(session_tools.resolve_node(request, names))
+            test.eq(request.node, "bee-bbb")
+            local id: Object = {node = "bee-aaa"}
+            test.is_nil(session_tools.resolve_node(id, names))
+            test.eq(id.node, "bee-aaa")
+            local unknown: Object = {node = "bee-zzz"}
+            test.is_nil(session_tools.resolve_node(unknown, names))
+            test.eq(unknown.node, "bee-zzz")
+            local ambiguous: Object = {node = "studio"}
+            test.contains(tostring(session_tools.resolve_node(ambiguous, names)), "ambiguous")
+            local local_call: Object = {session = SESSION}
+            test.is_nil(session_tools.resolve_node(local_call, names))
+            test.is_nil(local_call.node)
+        end)
     end)
 end
 return require("test").run_cases(define_tests)

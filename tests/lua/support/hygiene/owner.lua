@@ -270,7 +270,11 @@ function M.main()
                 local live = M.owner_processes(assert(baseline).processes, after.processes, owner_sources())
                 local ran = M.retire(assert(baseline), reported, updates)
                 M.await_exit(live)
-                if not ran and #live == 0 then break end
+                local settled = not ran and #live == 0
+                for id in pairs(after.owners) do
+                    if not assert(baseline).owners[id] and not reported["demand owner " .. id] then settled = false end
+                end
+                if settled then break end
             end
             updates:close()
         end

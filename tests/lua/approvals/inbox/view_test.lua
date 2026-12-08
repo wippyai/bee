@@ -114,6 +114,30 @@ local function define_tests()
             for _, button in ipairs(assert(opened.controls).overflow) do if button.kind == "technical" and button.key == "T" and button.label == "Details" then found = true end end
             test.is_true(found)
         end)
+        test.it("names the asking agent on a sender question card", function()
+            local state = new_state({"ws-1"})
+            local item = request("sender-question", "pending", "pi · agentB on home-box asks to message and await sessions on bee remote-box.")
+            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1",
+                payload = {agent = "pi · agentB on home-box", requester_name = "pi · agentB on home-box", peer = "remote-box"}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            model.select(state, "sender-question")
+            model.apply_read(state, "sender-question", reply({ok = true, value = item}))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(opened, "From: pi · agentB on home-box")
+        end)
+        test.it("names a decision Bee recorded on the person's answer as Bee's, never by a service identity", function()
+            local state = new_state({"ws-1"})
+            local item = request("decided-by-bee", "decided", "Allow this agent to message and await sessions on bee remote-box")
+            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {}}
+            item.decision = "approved"
+            item.decider_id = "bee.sessions.allowance.owner"
+            item.decided_at = "2026-09-09T09:30:00.000Z"
+            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner"}'}}, grants = {}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Approved by Bee on your answer")
+            test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
+        end)
         test.it("shows who decided a request and when instead of its deadline", function()
             local state = new_state({"ws-1"})
             local item = request("decided-access", "decided", "Let this agent session use Hub and Library?")

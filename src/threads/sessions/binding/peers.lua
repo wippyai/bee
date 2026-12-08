@@ -4,8 +4,8 @@ local machines = require("machines")
 local listing = require("listing")
 local M = {}
 type Object = {[string]: unknown}
--- list reads the other bees' Sessions the node's holder keeps and the
--- caller may reach, with the machine names the hive advertises now.
+-- list reads the other bees' Sessions the node's holder keeps, for the bees
+-- the caller may reach, named by the machines the hive advertises.
 function M.list(_raw: unknown): Object
     local names = machines.read()
     local read, read_error = listing.read()

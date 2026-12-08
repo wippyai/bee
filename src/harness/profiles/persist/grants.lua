@@ -9,6 +9,7 @@ local profile_values = require("profile_values")
 local protocol = require("protocol")
 local profile_grants = require("profile_grants")
 local profile_consent = require("profile_consent")
+local trait_access = require("trait_access")
 local M = {}
 function M.id(owner: string, workspace: string, profile: string, revision: integer): string
     return grants.identity("profile_choices",owner,workspace,profile .. ":" .. tostring(revision))
@@ -46,6 +47,22 @@ function M.authorize(tx: sql.Transaction | sql.DB, workspace: string, configurat
     end
     return parent, nil
 end
+-- trait_consents pins each active application trait of the saved profile to
+-- the application revision and declaration the person saw when saving.
+local function trait_consents(configuration: unknown): {[string]: unknown}?
+    local profile = bounds.object(configuration)
+    local pinned: {[string]: unknown} = {}
+    local any = false
+    for _, id in ipairs(profile and bounds.ids(profile.active_traits, true) or {}) do
+        local declared = trait_access.load(id)
+        if declared and #(declared.listens or {}) == 0 and #(declared.hooks or {}) == 0 then
+            pinned[id] = {application_ref = declared.application_ref, application_revision = declared.application_revision,
+                digest = declared.digest, tools = declared.tools}
+            any = true
+        end
+    end
+    return any and pinned or nil
+end
 function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, legacy: boolean, at: string, approving: grants.Grant?): (grants.Grant?, string?)
     local id = M.id(owner,workspace,profile,revision)
     local existing, read_error = grants.read(tx,id)
@@ -60,7 +77,7 @@ function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, 
     if parent then granting_definition = parent.granted_definition end
     if legacy then granting_definition = nil end
     local record: grants.Grant = {grant_id = id,domain = "profile_choices",owner_node = owner,workspace_id = workspace,requester_id = legacy and actor or issuer,granted_by = parent and parent.granted_by or (legacy and actor or issuer),granted_definition = granting_definition,
-        subject = {principal_id = owner,audience = profile},scope = {type = "exact",parameters = {profile_id = profile,profile_revision = revision,configuration = configuration}},terms = {kind = "until_revoked",time_basis = "absolute"},
+        subject = {principal_id = owner,audience = profile},scope = {type = "exact",parameters = {profile_id = profile,profile_revision = revision,configuration = configuration,trait_consents = trait_consents(configuration)}},terms = {kind = "until_revoked",time_basis = "absolute"},
         provenance = provenance,metadata = {profile_id = profile,profile_revision = revision},state = "active",revision = 1,used = 0,reserved = 0,created_at = at}
     local err = grants.create(tx,record)
     if err then return nil,err end

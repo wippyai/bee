@@ -2,7 +2,6 @@
 local sql = require("sql")
 local uuid = require("uuid")
 local security = require("security")
-local env = require("env")
 local bounds = require("bounds")
 local clock = require("clock")
 local credential_protocol = require("credential_protocol")

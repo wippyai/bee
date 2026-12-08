@@ -184,7 +184,6 @@ return {
     "bee.credentials.security:credential_materialize_policy",
     "bee.credentials.security:credential_materialize_workspace_policy",
     "bee.credentials.security:credential_store_policy",
-    "bee.credentials.security:credential_value_policy",
     "bee.credentials.service:backlog",
     "bee.credentials.service:backlog_reader",
     "bee.credentials.service:configuration_service",

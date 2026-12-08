@@ -411,6 +411,7 @@ function M.decider(view: ApprovalView, decider_id: string?): string
     local raw = record and bounds.text(record.decider_json, 4096)
     local principal = raw and bounds.object(json.decode(raw))
     if principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) then return "you" end
+    if decider_id:find("^bee%.") and not decider_id:find(":", 1, true) then return "Bee on your answer" end
     return wire.text(decider_id:match("([^:]+)$") or decider_id, 40)
 end
 -- The decision line of a request: what was decided and by whom, or why it is

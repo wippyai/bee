@@ -176,6 +176,7 @@ local function ask_outbound(data: Object, workspace: string, scope: string): (Ob
     local terms: Object = {}
     for name, value in pairs(data) do terms[name] = value end
     terms.scope = scope
+    terms.requester_name = data.agent
     return approval("request", {workspace_id = workspace, idempotency_key = outbound_key(tostring(data.subject), tostring(data.peer), tostring(data.destination), scope),
         request_kind = "question", policy = "hive-session-agents",
         proposal = {kind = "operation", ref = M.OUTBOUND, revision = "1", payload = terms},

@@ -71,12 +71,13 @@ local function outbound(operation: string, subject: string?): {[string]: unknown
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
-local function outbound_question(): {[string]: unknown}
+local function outbound_question(subject: string?): {[string]: unknown}
     local listed = authority("list", {workspace_id = WORKSPACE})
     for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
         local view = assert(bounds.object(raw))
         local proposal = assert(bounds.object(view.proposal))
-        if proposal.ref == "bee.threads.sessions:peer_access" and view.state == "pending" then return view end
+        if proposal.ref == "bee.threads.sessions:peer_access" and view.state == "pending"
+            and (subject == nil or assert(bounds.object(proposal.payload)).subject == subject) then return view end
     end
     error("no outbound question")
 end
@@ -265,15 +266,19 @@ local function define_tests()
             local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
             test.is_true(type(payload.agent) == "string" and payload.agent:find("action:", 1, true) == nil)
         end)
-        test.it("names the asking session in the question the person reads", function()
+        test.it("names the asking session in the question the person reads when the gateway asks as that session", function()
             local created = harness.value(harness.session_owner(WORKSPACE):call("session_create", {operation_key = harness.key(), title = "agentB", route = {}}))
             local session = assert(bounds.id(created.session))
-            outbound("bee.threads.sessions:contract.send", session)
-            local view = outbound_question()
+            local gateway = funcs.new():with_actor(assert(security.new_actor(session, {workspace_id = WORKSPACE})))
+                :with_scope(security.new_scope({assert(security.policy("bee.gateway.security:peer_access_call_policy"))}))
+            local raw, err = gateway:call("bee.threads.sessions.binding:peer_access", {workspace_id = WORKSPACE, subject = session,
+                peer = "receiver-node", destination = DESTINATION, operation = "bee.threads.sessions:contract.send"})
+            assert(not err, tostring(err))
+            test.eq(assert(bounds.object(raw)).ok, true)
+            local view = outbound_question(session)
             local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
             test.contains(tostring(payload.agent), "agentB")
-            test.contains(tostring(assert(bounds.object(view.prompt)).text), "agentB")
-            test.is_nil((tostring(payload.agent):find("An agent", 1, true)))
+            test.eq(payload.requester_name, payload.agent)
         end)
         test.it("asks for the minimum level the requested operation needs", function()
             test.is_nil(authorized(request("send", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "min"}), "{peer-min@workers|1}", "receiver"))

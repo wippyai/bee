@@ -2226,6 +2226,7 @@ entries:
   security:
     policies:
     - bee.threads.sessions.security:allowance_authority_policy
+    - bee.threads.security:sessions_owner
 - name: peer_authorize
   kind: function.lua
   source: 'local allowances = require("allowances")

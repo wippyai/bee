@@ -33,6 +33,31 @@ end
 
 local function define_tests()
     test.describe("Sessions catalog route readiness", function()
+        test.it("keeps the host's registry wording out of a diagnostic refusal", function()
+            local workspace = "diagnostic-workspace"
+            local saved = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", {
+                operation = "put", workspace_id = workspace, profile_id = "diagnostic-profile",
+                expected_revision = 0, idempotency_key = "diagnostic-profile",
+                profile = {schema_revision = "bee.agent-profile@3", name = "Diagnostic",
+                    definition_ref = "bee.driver.claude.profiles:default_window",
+                    driver_binding_ref = "bee.drivers.claude.binding:binding",
+                    provider = {model = "sonnet", effort = "high"},
+                    bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}},
+            }))))
+            test.eq(saved.ok, true)
+            local page, failure = catalog.list({include_unavailable = true}, workspace)
+            if not page then error(failure and failure.message or "catalog unavailable") end
+            local seen = false
+            for _, candidate in ipairs(page.items) do
+                for _, feature in ipairs(candidate.features) do
+                    if feature == "reason:diagnostic" then
+                        seen = true
+                        test.eq(candidate.reasons[1], catalog.DIAGNOSTIC_REASON)
+                    end
+                end
+            end
+            test.is_true(seen)
+        end)
         test.it("explains unsupported permission transport and admits provider answers", function()
             local workspace = "edited-profile-workspace"
             local saved = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", {

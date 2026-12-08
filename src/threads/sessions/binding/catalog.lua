@@ -39,6 +39,10 @@ end
 -- rather than guidance for the person; LOGIN_REFUSED one whose login
 -- evidence the host refused to read.
 M.REASON_DIAGNOSTIC = "reason:diagnostic"
+-- DIAGNOSTIC_REASON is what a caller reads for a refusal that is a host
+-- diagnostic; the host's own wording names registry entries and stays out of
+-- the reply.
+M.DIAGNOSTIC_REASON = "This agent's setup is unavailable on this bee."
 M.LOGIN_REFUSED = "login:refused"
 
 -- failure_status: an admission refusal's readiness and reason. Only an
@@ -219,7 +223,10 @@ local function measured_candidate(cache: locate.Cache, readiness_cache: readines
     if status == "ready" then reasons = value.reasons else reasons[1] = reason end
     local features: {string} = {}
     for _, feature in ipairs(value.features) do features[#features + 1] = feature end
-    if diagnostic and status ~= "ready" then features[#features + 1] = M.REASON_DIAGNOSTIC end
+    if diagnostic and status ~= "ready" then
+        features[#features + 1] = M.REASON_DIAGNOSTIC
+        reasons[1] = M.DIAGNOSTIC_REASON
+    end
     local candidate: locate.Candidate = {ref = value.ref, kind = value.kind, revision = value.revision, title = value.title,
         status = status, checked_at = value.checked_at, reasons = reasons, features = features, actions = actions, hook_capabilities = hook_capabilities.for_driver(plan_object and bounds.id(plan_object.driver_id) or "unknown")}
     return candidate, nil
@@ -230,7 +237,7 @@ local function unavailable_candidate(cache: locate.Cache, kind: Kind, ref: strin
     return locate.locate(cache, {ref = ref, kind = kind, title = title, revision = revision,
         target = "bee.harness.permission.external", binding_ref = "bee.driver.unavailable:binding", binding_digest = "unresolved",
         runtime_identity = "local", availability_revision = tostring(generation)}, function(_: locate.CandidateInput): (locate.LocateObservation?, string?)
-        return {status = status, reasons = {reason}, features = diagnostic and {M.REASON_DIAGNOSTIC} or {}, actions = {}}, nil
+        return {status = status, reasons = {diagnostic and M.DIAGNOSTIC_REASON or reason}, features = diagnostic and {M.REASON_DIAGNOSTIC} or {}, actions = {}}, nil
     end)
 end
 
@@ -271,7 +278,7 @@ local function candidate_for_definition(pinned: harness_catalog.Pinned, ref: str
             result.actions[#result.actions + 1] = {operation = "configuration_setup", label = "Setup"}
         elseif setup_error then
             result.status = "unknown"
-            local reasons: {string} = {setup_error}
+            local reasons: {string} = {M.DIAGNOSTIC_REASON}
             result.reasons = reasons
             result.features[#result.features + 1] = M.REASON_DIAGNOSTIC
         end

@@ -30,7 +30,8 @@ local function bind(tx: sql.Transaction, binding: string, grant: string)
         (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at)
         VALUES (?,'author',?,?,'thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z')]], {binding, binding, binding}))
     local surface = assert(json.encode({authority_grant_id = grant, profile = BEE, base_tools = {"app_tools"}}))
-    assert(store.initialize(tx, binding, surface, "[]", "{}"))
+    local state, state_err = store.initialize(tx, binding, surface, "[]", "{}")
+    if not state then error(tostring(state_err)) end
 end
 local function declaration(grant: string): {[string]: unknown}
     return {authority_grant_id = grant, profile = BEE, base_tools = {"app_tools"}}

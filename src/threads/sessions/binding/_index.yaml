@@ -2140,6 +2140,7 @@ entries:
   imports:
     machines: bee.node:machines
     bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
     harness_catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
     resolution: bee.harness.launch:resolution

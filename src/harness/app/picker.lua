@@ -32,7 +32,7 @@ local restore_view = require("restore_view")
 local M = {}
 type Channel = channel.Channel
 -- The kinds a session row's menu chooses; each carries the row's index.
-local ROW_ACTIONS: {[string]: boolean} = {open = true, rename_listed = true, close_listed = true, remove_listed = true}
+local ROW_ACTIONS: {[string]: boolean} = {open = true, details_listed = true, rename_listed = true, close_listed = true, remove_listed = true}
 -- The form's owner calls run as this Agent's own actor.
 local function ask(target: string, request: {[string]: unknown}): caller.Reply
     local raw, err = funcs.call(target, request)
@@ -76,6 +76,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local function no_agents(): agents.Listing return {items = {}, unavailable = 0, notes = {}} end
     local directory: {sessions_protocol.SessionSnapshot} = {}
     local allowances: allowance_form.State? = nil
+    local listed_details: {entry: sessions_protocol.SessionSnapshot, access: {string}?}? = nil
     local allowance_frame: allowance_form.Frame = {rows = {}, hits = {}}
     local workspace_names: {[string]: agents.Workspace} = {}
     local query = ""
@@ -352,6 +353,11 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         elseif kind == "remove_listed" then
             if entry then ask_control("remove_listed", agents.removal_message(entry.title, entry.lifecycle, entry.thread_shared == true)) end
         elseif kind == "rename_listed" then start_rename(entry, true)
+        elseif kind == "details_listed" then
+            if entry then
+                listed_details = {entry = entry, access = not entry.node and allowance_form.agent_access(launch.workspace_id, entry.session) or nil}
+                dirty = true
+            end
         else return false end
         return true
     end
@@ -405,6 +411,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 session_frame = session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark)
                 frame.render(session_frame, menu, preferences)
                 rows = session_frame.rows
+            elseif listed_details and not conversation and not catalog_open then
+                local shown = directory_view.details(width, height, preferences, listed_details.entry, listed_details.access)
+                frame.render(shown, menu, preferences)
+                rows = shown.rows
             elseif not catalog_open then
                 local line = renaming and agents.rename_message(renaming.title, message_draft.line(renaming.name, sessions_protocol.MAX_NAME_BYTES)) or confirmation.active(review) and prompt or status
                 drawn = directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed)
@@ -654,10 +664,18 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                             if changed then dirty = true end
                         end
                     end
+                elseif listed_details and not catalog_open then
+                    local closing = data.type == "mouse" and data.action == "press" and data.button == "left"
+                    if data.type == "key" and data.action == "press" then
+                        closing = data.key_type == "esc" or data.key_type == "escape" or data.key_type == "enter" or (data.ctrl and data.key:lower() == "d")
+                    end
+                    if closing then listed_details = nil; dirty = true end
                 elseif not catalog_open then
                     local kind = ""
                     if data.type == "key" and data.action == "press" then
                         local key = data.key:lower()
+                        if data.ctrl and key == "d" then key = "details"
+                        elseif data.ctrl or data.alt then key = "" end
                         if confirmation.matches(review, "close_listed") then
                             if data.key_type == "enter" then if accept_control("enter") then close_listed(directory[selected]) end
                             elseif data.key_type == "esc" or data.key_type == "escape" then confirmation.cancel(review); status = ""; dirty = true end
@@ -671,6 +689,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                         elseif key == "n" then kind = "new_session"
                         elseif key == "p" then kind = "profiles"
                         elseif key == "x" then kind = "close_listed"
+                        elseif key == "details" then kind = "details_listed"
                         elseif key == "d" then kind = "remove_listed"
                         elseif key == "e" then kind = "rename_listed"
                         elseif key == "m" then kind = "mcp_clients"

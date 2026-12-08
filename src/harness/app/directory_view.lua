@@ -10,7 +10,7 @@ type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capa
 -- The footer names only keys the buttons above it do not show; help lists
 -- them all.
 local HINTS = frame.hints({{key = "Esc", verb = "back"}})
-local MORE = frame.hints({{key = "Enter", verb = "open"}, {key = "N", verb = "start agent"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "E", verb = "rename"}, {key = "↑↓", verb = "select"},
+local MORE = frame.hints({{key = "Enter", verb = "open"}, {key = "Ctrl+D", verb = "details"}, {key = "N", verb = "start agent"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "E", verb = "rename"}, {key = "↑↓", verb = "select"},
     {key = "W", verb = "this workspace or all"}, {key = "C", verb = "closed sessions"}, {key = "R", verb = "refresh"}, {key = "A", verb = "agent allowances"}})
 
 -- actions are what a session row offers on a right click or Shift+F10, in
@@ -19,6 +19,7 @@ function M.actions(item: protocol.SessionSnapshot): {frame.Button}
     local controlled = not item.node or item.peer_scope == "open"
     return {
         {kind = "open", key = "Enter", label = "Open", enabled = true},
+        {kind = "details_listed", key = "Ctrl+D", label = "Details", enabled = true},
         {kind = "rename_listed", key = "E", label = "Rename…", enabled = controlled},
         {kind = "close_listed", key = "X", label = "Close", enabled = controlled and item.lifecycle ~= "closed" and item.lifecycle ~= "closing"},
         {kind = "remove_listed", key = "D", label = "Delete…", enabled = controlled},
@@ -83,11 +84,30 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if #rows > 0 then buttons[#buttons + 1] = {kind = "open", key = "Enter", label = "Open", enabled = rows[selected] ~= nil, primary = true} end
         buttons[#buttons + 1] = {kind = "new_session", key = "N", label = "Start agent", enabled = true, primary = #rows == 0}
         buttons[#buttons + 1] = {kind = "profiles", key = "P", label = "Profiles", enabled = true}
+        buttons[#buttons + 1] = {kind = "details_listed", key = "Ctrl+D", label = "Details", enabled = rows[selected] ~= nil, more = true}
         buttons[#buttons + 1] = {kind = "allowances", key = "A", label = "Allowances", enabled = true, more = true}
         buttons[#buttons + 1] = {kind = "mcp_clients", key = "M", label = "MCP clients", enabled = true, more = true}
         footer_buttons = buttons
     end
     frame.footer(painter, "", HINTS, MORE, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = window.capacity, offset = window.offset}
+end
+-- details draws one listed session: what it is, where it runs and the
+-- access its agent holds on other bees.
+function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?): Frame
+    local painter = frame.new(width, height, preferences)
+    frame.header(painter, "SESSION DETAILS", agents.label(item.provider, item.title))
+    local lines: {string} = {"Session: " .. item.session, "Bee: " .. (item.node or "This bee"), "Definition: " .. (item.definition or "Unavailable"),
+        "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, false)}
+    for _, row in ipairs(access or {}) do lines[#lines + 1] = row end
+    if access and #access == 0 then lines[#lines + 1] = "Access on other bees: none" end
+    local y = 3
+    for _, line in ipairs(lines) do
+        if y >= height - 3 then break end
+        frame.line(painter, y, text.bound(line, width - 4), painter.theme.text)
+        y = y + 1
+    end
+    frame.footer(painter, "", HINTS, nil, {{kind = "close_details", key = "Esc", label = "Sessions", enabled = true, primary = true}})
+    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = 0, offset = 0}
 end
 return M

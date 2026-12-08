@@ -137,14 +137,16 @@ function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Sn
 end
 -- Pins the current registry and reads it.
 function M.snapshot(): (Snapshot?, string?)
-    local pinned, pin_error = resolver.pin()
+    local pinned, pin_error = registry.snapshot()
     if pin_error or not pinned then return nil, "pin the registry" end
     return M.read(pinned, nil)
 end
 -- pin: the immutable registry a caller reads everything from, so a plan
 -- measures its policy, adapter and acceptance at one generation.
 function M.pin(): (Pinned?, string?)
-    return resolver.pin()
+    local pinned, pin_error = registry.snapshot()
+    if pin_error or not pinned then return nil, "pin the registry" end
+    return pinned, nil
 end
 function M.entry(pinned: Pinned, id: string): Entry?
     return entry(pinned, id)

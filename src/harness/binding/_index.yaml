@@ -36,10 +36,11 @@ entries:
   kind: function.lua
   source: file://locate_probe.lua
   method: handle
+  modules:
+  - registry
   imports:
     bounds: bee.drivers.values:bounds
     locator: bee.harness.launch:locate
-    resolver: bee.drivers.binding:resolver
   security:
     policies:
     - bee.harness.security:launch_locate_probe_policy

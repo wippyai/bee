@@ -119,7 +119,7 @@ local function find(pinned: registry.Snapshot, driver_id: string): (Selected?, e
 end
 
 local function snapshot(): (registry.Snapshot?, error?)
-    local pinned, pin_error = resolver.pin()
+    local pinned, pin_error = registry.snapshot()
     if not pinned then return nil, fail(errors.UNAVAILABLE, "registry snapshot: " .. tostring(pin_error)) end
     return pinned, nil
 end

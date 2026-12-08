@@ -423,7 +423,7 @@ end
 local function hints(menu: Menu, row: Row?): string
     if not shown(menu) then
         if row and row.desktop and not row.desktop.shown then return "Enter show here (this display moves to " .. node_name(menu, menu.tab) .. ") · M machine name" end
-        if row and row.desktop then return "On another display" end
+        if row and row.desktop then return "On another display · M machine name" end
         return "Browsing " .. node_name(menu, menu.tab) .. " · Enter on a desktop shows it here · M machine name"
     end
     if not row then return "N new desktop · A add folder · M machine name" end

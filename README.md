@@ -98,6 +98,7 @@ maximizes, **Ctrl+W** closes the focused app, **Ctrl+Q** leaves the desktop.
 | `bee hive init` | Join every Bee node on this machine into one hive |
 | `bee hive invite` | Print a token that joins another machine to this hive; it is single use and valid ten minutes to join, and a joined machine stays in the hive. Keep it running until the other machine joins |
 | `bee hive join TOKEN` | Join this machine to the hive the token names; bees already running restart themselves into it |
+| `bee hive rename NAME` | Name this machine in its hive; it starts as the host name, a taken name gets a `-2` suffix, and the Bees window renames it with `M` |
 | `bee help` | Show the commands |
 | `bee gov revert OWNER` | Restore an installed application's previous version from the command line |
 

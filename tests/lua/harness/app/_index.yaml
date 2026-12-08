@@ -60,8 +60,8 @@ entries:
   kind: function.lua
   source: file://agent_picker_test.lua
   method: run
-  meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [tty, system, time, channel, registry, process]
+  meta: {type: test, suite: bee, timeout: "120s"}
+  modules: [tty, system, time, channel, registry, process, funcs]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test

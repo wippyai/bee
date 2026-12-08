@@ -484,7 +484,6 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 local count = catalog_open and #listed.items or #directory
                 selected = math.floor(math.min(math.max(1, selected), count))
                 status = result.error or attachment_error or listed.notes[1] or applied
-                applied = ""
                 dirty = true
                 if reload_pending then reload_pending = false; load() end
             end
@@ -558,6 +557,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 data = routed
             end
             if data then
+                if applied ~= "" and data.type == "key" and data.action == "press" then applied = ""; status = "" end
                 if data.type == "close" then return finish(nil, nil)
                 elseif data.type == "start" or data.type == "resize" then
                     width, height = assert(data.width), assert(data.height); dirty = true

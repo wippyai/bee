@@ -8,6 +8,7 @@ local client = require("client")
 local registry = require("registry")
 local process = require("process")
 local bounds = require("bounds")
+local funcs = require("funcs")
 
 local function call(operation: string, request: {[string]: unknown}): {[string]: unknown}
     return assert(client.call(assert(system.node.id()), operation, request))
@@ -119,6 +120,51 @@ local function define_tests()
                 end)
                 call("close", {id = id})
                 viewport:close()
+                call("leave", {})
+                if not ok then error(tostring(failure)) end
+            end)
+        end)
+    end)
+    test.describe("Applying an allowance", function()
+        test.it("keeps its confirmation on screen across the list's own refreshes until a key is pressed", function()
+            swap(nil, function()
+                local state = assert(client.state(call("watch", {})))
+                local opened = call("open", {app = "bee.harness.app:app", desktop = state.desktop})
+                local id = tostring(opened.id)
+                local viewport = assert(tty.attach(tostring(call("attach", {id = id}).ref)))
+                local prior: {[string]: boolean} = {}
+                for _, instance in ipairs(state.running) do prior[instance.id] = true end
+                local ok, failure = pcall(function()
+                    assert(viewport:resize(140, 40))
+                    await(viewport, "SESSIONS")
+                    local workspace = ""
+                    for _, desktop in ipairs(state.desktops) do if desktop.id == state.desktop then workspace = desktop.workspace end end
+                    local granted = assert(funcs.call("bee.threads.sessions.binding:allowance", {operation = "grant", peer = "fixture-peer-node",
+                        workspace_id = workspace, scope = "message"}))
+                    test.is_true(assert(bounds.object(granted)).ok)
+                    key(viewport, "f10")
+                    await(viewport, "Allowances")
+                    key(viewport, "enter")
+                    await(viewport, "AGENT ALLOWANCES", nil, "another machine · message · until you revoke it")
+                    key(viewport, "enter")
+                    key(viewport, "down")
+                    key(viewport, "enter")
+                    key(viewport, "tab"); key(viewport, "tab"); key(viewport, "tab")
+                    key(viewport, "enter")
+                    key(viewport, "down")
+                    key(viewport, "enter")
+                    assert(viewport:send({type = "key", action = "press", key_type = "runes", key = "s", ctrl = true}))
+                    await(viewport, "another machine may no longer use sessions here")
+                    time.sleep("7s")
+                    test.contains(tty.text.plain(table.concat(assert(viewport:snapshot()).rows, "\n")), "another machine may no longer use sessions here")
+                    key(viewport, "down")
+                    await(viewport, "SESSIONS", "may no longer use sessions here")
+                end)
+                call("close", {id = id})
+                viewport:close()
+                for _, instance in ipairs(assert(client.state(call("list", {}))).running) do
+                    if instance.app == "bee.approvals.inbox.app:app" and not prior[instance.id] then call("close", {id = instance.id}) end
+                end
                 call("leave", {})
                 if not ok then error(tostring(failure)) end
             end)

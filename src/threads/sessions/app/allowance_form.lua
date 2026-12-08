@@ -140,7 +140,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     for _, row in ipairs(state.rows) do
         if y >= height - 12 then break end
         frame.line(painter, y, (state.machines[tostring(row.peer)] or UNKNOWN) .. " · " .. (row.allowed == true and tostring(row.scope) or "not allowed")
-            .. (type(row.expires_ms) == "number" and (" · until " .. clock.stamp(math.floor(row.expires_ms))) or row.allowed == true and " · permanent" or ""), painter.theme.muted)
+            .. (type(row.expires_ms) == "number" and (" · until " .. clock.stamp(math.floor(row.expires_ms))) or row.allowed == true and " · until you revoke it" or ""), painter.theme.muted)
         y = y + 1
     end
     local sizes: {integer} = {}

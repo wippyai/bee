@@ -186,7 +186,8 @@ end
 
 function M.desktop_label(state: State): string
     local remote = state.target ~= state.origin
-    local label = workspace_menu.describe(state.desktops, state.workspaces, state.desktop, remote and state.machines[state.target] or nil) or state.target
+    local label = workspace_menu.describe(state.desktops, state.workspaces, state.desktop,
+        workspace_menu.bar_machine(state.machines, state.target, remote)) or state.target
     if remote and not state.machines[state.target] then label = label .. " @ " .. state.target end
     return label
 end

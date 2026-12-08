@@ -91,7 +91,7 @@ local function call(request: unknown): ({[string]: unknown}?, string?)
 end
 
 -- The names the workspace's saved profiles of one driver hold.
-local function names(workspace: string, driver: string): ({string}?, string?)
+local function names(workspace: string): ({string}?, string?)
     local taken: {string} = {}
     local after: string? = nil
     local cursor: integer? = nil
@@ -102,7 +102,7 @@ local function names(workspace: string, driver: string): ({string}?, string?)
             local item = bounds.object(raw)
             local profile = item and bounds.object(item.profile)
             local name = profile and bounds.line(profile.name, protocol.MAX_NAME_BYTES)
-            if profile and name and profile.driver_binding_ref == driver then taken[#taken + 1] = name end
+            if profile and name then taken[#taken + 1] = name end
         end
         cursor = bounds.count(page.cursor)
         after = page.complete ~= true and bounds.id(page.next_key) or nil
@@ -207,7 +207,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         if not fresh then return nil, tostring(fresh_error) end
         id, revision = fresh, 0
         if not initial then
-            local taken, taken_error = names(workspace, base.driver_binding_ref)
+            local taken, taken_error = names(workspace)
             if not taken then return nil, taken_error end
             local title = not profile and choice.title or nil
             base.name = protocol.free_name(title and protocol.default_name(title, docker(base)) or base.name, taken)
@@ -431,7 +431,7 @@ function M.copy(form: Form): (boolean, string?)
     local id, err = uuid.v7()
     local save_key, key_error = uuid.v7()
     if not id or not save_key then return false, tostring(err or key_error) end
-    local taken, taken_error = names(form.workspace_id, form.draft.driver_binding_ref)
+    local taken, taken_error = names(form.workspace_id)
     if not taken then return false, taken_error end
     local named, name_error = editor.set_title(form.draft, protocol.free_name(form.draft.name, taken))
     if not named then return false, name_error end

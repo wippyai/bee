@@ -205,8 +205,8 @@ end
 function M.set_title(draft: Draft, value: unknown): (boolean, string?)
     local base, base_error = current(draft)
     if not base then return false, base_error end
-    local title = bounds.line(value, protocol.MAX_NAME_BYTES)
-    if not title or title:match("^%s*$") then
+    local title = protocol.name(value)
+    if not title then
         return false, "Name must contain 1 to " .. tostring(protocol.MAX_NAME_BYTES) .. " printable bytes"
     end
     -- `current` has already copied and validated every other field. Keep the

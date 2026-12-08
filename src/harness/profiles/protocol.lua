@@ -128,8 +128,8 @@ function M.overrides(value: unknown): (Overrides?, string?)
     if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "workspace", "input"}) then return nil, "invalid spawn overrides" end
     local result: Overrides = {}
     if raw.name ~= nil then
-        local name = bounds.line(raw.name, M.MAX_NAME_BYTES)
-        if not name or name:match("^%s*$") then return nil, "name must contain 1 to 80 printable bytes" end
+        local name = M.name(raw.name)
+        if not name then return nil, "name must contain 1 to 80 printable bytes" end
         result.name = name
     end
     if raw.role ~= nil then
@@ -203,6 +203,17 @@ function M.upgrade(value: unknown): unknown
     result.schema_revision = M.SCHEMA
     return result
 end
+local INVISIBLE = {"\194[\128-\159]", "\226\128[\139-\143\168-\174]", "\226\129[\166-\169]", "\239\187\191"}
+-- name is one printable line: no control characters, including the Unicode
+-- ones that move the cursor or reorder text, and not only spaces.
+function M.name(value: unknown): string?
+    local line = bounds.line(value, M.MAX_NAME_BYTES)
+    if not line or line:match("^%s*$") then return nil end
+    for _, pattern in ipairs(INVISIBLE) do
+        if line:find(pattern) then return nil end
+    end
+    return line
+end
 local function trimmed(name: string): string
     return (name:match("^%s*(.-)%s*$")) or name
 end
@@ -249,8 +260,8 @@ function M.profile(value: unknown): (Profile?, string?)
     local extra = bounds.fields(raw, {"schema_revision", "definition_ref", "driver_binding_ref", "name", "provider", "bee", "placement", "workdir", "thread", "agent_ref", "owner_component_revision", "spec_digest", "active_traits", "requestable", "role", "context"})
     if extra then return nil, extra end
     if raw.schema_revision ~= M.SCHEMA then return nil, "profile.schema_revision must be " .. M.SCHEMA end
-    local definition, driver, name = bounds.id(raw.definition_ref), bounds.id(raw.driver_binding_ref), bounds.line(raw.name, M.MAX_NAME_BYTES)
-    if not definition or not driver or not name or name:match("^%s*$") then return nil, "profile requires definition_ref, driver_binding_ref and name" end
+    local definition, driver, name = bounds.id(raw.definition_ref), bounds.id(raw.driver_binding_ref), M.name(raw.name)
+    if not definition or not driver or not name then return nil, "profile requires definition_ref, driver_binding_ref and name" end
     local provider_input = bounds.object(raw.provider)
     if provider_input and provider_input.schema_ref then
         local placement, placement_error = M.placement(raw.placement)

@@ -203,11 +203,11 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
         local taken: string? = nil
         local _, walk_failure = every(store, tx, input, feed_name, function(item: Stored)
             local other = item.profile
-            if other and item.profile_id ~= input.profile_id and other.driver_binding_ref == profile.driver_binding_ref
+            if other and item.profile_id ~= input.profile_id
                 and protocol.same_name(other.name, profile.name) then taken = other.name end
         end)
         if walk_failure then return walk_failure end
-        if taken then return failure("INVALID_ARGUMENT", "Another profile of this agent is already named " .. taken) end
+        if taken then return failure("INVALID_ARGUMENT", "Another profile in this workspace is already named " .. taken) end
         local retired = authority.retire(tx,node,input.workspace_id,input.profile_id,actor,approving and approving.grant_id or nil,true)
         if retired then return failure("STORAGE",retired) end
         local stored = assert(protocol.storage(profile))

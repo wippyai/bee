@@ -19,9 +19,12 @@ permission in Approvals.
 
 Revocation withdraws a still-pending question. A denied or revoked allowance
 does not create repeated background prompts. A pending question of an agent
-whose session closed or was removed is withdrawn with that reason, and a node
-start also withdraws the questions of a previous run that name no asking
-session.
+whose session closed, stopped or was removed is withdrawn with that reason, and
+a node start also withdraws the questions of a previous run that name no asking
+session. Only an agent's call files a question: a peer call from a person's own
+Agents screen, at node start or on reconnect, files none, and the person allows
+that bee in Agents. A pending allowance question shows no lifetime until the
+person chooses one.
 
 List-only consent permits session state, history and the catalog. Message and
 await consent additionally permits sending work and observing/joining its
@@ -51,7 +54,7 @@ refuses `session_send`. To send and observe:
 
 These are the inputs to `session_send` and `session_await`. Keep the exact refs
 and node. A missing allowance refuses the call and files one question at the
-receiver. Continue only after the person allows the requested scope there.
+receiver for the asking agent session. Continue only after the person allows the requested scope there.
 
 ## Application code
 

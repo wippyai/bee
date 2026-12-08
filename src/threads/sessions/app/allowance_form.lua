@@ -13,6 +13,7 @@ type Object = {[string]: unknown}
 type State = {form: forms.Form, workspace: string, approval: Object?, rows: {Object}, status: string, machines: {[string]: string}}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
 type Intent = {target: string, request: Object}
+local UNKNOWN = "another machine"
 local function fields(choices: {forms.Option}, levels: {forms.Option}, requested: string, fixed: boolean): forms.Form
     return forms.form_new({
         forms.field_select("peer", "Machine", choices, choices[1].value, {disabled = fixed}),
@@ -22,7 +23,6 @@ local function fields(choices: {forms.Option}, levels: {forms.Option}, requested
         forms.field_select("action", "Action", {{label = "Allow", value = "grant"}, {label = fixed and "Deny" or "Revoke", value = "revoke"}}, "grant"),
     })
 end
-local UNKNOWN = "another machine"
 -- new builds the form. machines names each node's machine; known lists the
 -- nodes offered, the cluster's other nodes when nil. Opened for a request, the
 -- form shows the requesting machine and cannot change it.

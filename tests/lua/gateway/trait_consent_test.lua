@@ -21,8 +21,9 @@ local function begin(db: sql.DB): sql.Transaction
     if not tx then error(tostring(err)) end
     return tx
 end
-local function pin(revision: string?, tools: {string}?): {[string]: unknown}
-    local live = assert(traits.load(TRAIT))
+local LISTENING = "bee.tests.memory:trait"
+local function pin(revision: string?, tools: {string}?, id: string?): {[string]: unknown}
+    local live = assert(traits.load(id or TRAIT))
     return {application_ref = live.application_ref, application_revision = revision or live.application_revision,
         digest = live.digest, tools = tools or live.tools}
 end
@@ -53,6 +54,17 @@ local function run()
             local tx = begin(db)
             saved(tx, "pinned", {TRAIT, RUNTIME}, {[TRAIT] = pin()})
             test.eq(covered(tx, "pinned", {TRAIT, RUNTIME}), TRAIT .. "," .. RUNTIME)
+            tx:rollback()
+            db:release()
+        end)
+        test.it("covers an active application trait that listens to events the person saved with the installed version", function()
+            local db = open()
+            local tx = begin(db)
+            test.is_true(#assert(traits.load(LISTENING)).listens > 0)
+            saved(tx, "listening", {LISTENING}, {[LISTENING] = pin(nil, nil, LISTENING)})
+            test.eq(covered(tx, "listening", {LISTENING}), LISTENING)
+            saved(tx, "listening-older", {LISTENING}, {[LISTENING] = pin("0", nil, LISTENING)})
+            test.eq(covered(tx, "listening-older", {LISTENING}), "")
             tx:rollback()
             db:release()
         end)

@@ -2206,6 +2206,17 @@ entries:
   security:
     policies:
     - bee.threads.sessions.security:allowance_authority_policy
+- name: peer_access
+  kind: function.lua
+  source: 'local allowances = require("allowances")
+
+    return {handle = allowances.peer_access}'
+  method: handle
+  imports:
+    allowances: bee.threads.sessions.binding:allowances
+  security:
+    policies:
+    - bee.threads.sessions.security:allowance_authority_policy
 - name: peer_authorize
   kind: function.lua
   source: 'local allowances = require("allowances")

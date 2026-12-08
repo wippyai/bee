@@ -62,6 +62,22 @@ local function directory(): {[string]: unknown}
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
+local DESTINATION = string.rep("b", 32)
+local function outbound(operation: string, subject: string?): {[string]: unknown}
+    local raw, err = funcs.call("bee.threads.sessions.binding:peer_access", {workspace_id = WORKSPACE, subject = subject or "agent-out",
+        agent = "Pi agent", peer = "receiver-node", destination = DESTINATION, operation = operation})
+    assert(not err, tostring(err))
+    return assert(bounds.object(raw))
+end
+local function outbound_question(): {[string]: unknown}
+    local listed = authority("list", {workspace_id = WORKSPACE})
+    for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
+        local view = assert(bounds.object(raw))
+        local proposal = assert(bounds.object(view.proposal))
+        if proposal.ref == "bee.threads.sessions:peer_access" and view.state == "pending" then return view end
+    end
+    error("no outbound question")
+end
 local function define_tests()
     test.describe("Hive Sessions authorization", function()
         test.it("projects exact exposure and workspace authority from a trusted grant", function()
@@ -185,6 +201,24 @@ local function define_tests()
             test.eq(assert(bounds.object(read.value)).state, "withdrawn")
             test.eq(decide(view, view.revision).ok, false)
             test.is_nil(authorized(request("list"), "{peer-withdraw@workers|2}", "receiver"))
+        end)
+        test.it("holds one question for an agent that may not use sessions on another bee and grants it once answered", function()
+            local first = outbound("bee.threads.sessions:contract.send")
+            test.eq(first.ok, true)
+            test.eq(assert(bounds.object(first.value)).granted, false)
+            local view = outbound_question()
+            local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
+            test.eq(payload.scope, "message")
+            test.eq(payload.destination, DESTINATION)
+            test.is_nil((tostring(json.encode(view)):find("bee.workspaces", 1, true)))
+            test.eq(outbound("bee.threads.sessions:contract.send").ok, true)
+            test.eq(outbound_question().approval_id, view.approval_id)
+            test.eq(answer(view, view.revision, {scope = "message", duration_ms = 3600000}).ok, true)
+            test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.send").value)).granted, true)
+            test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.await").value)).granted, true)
+            test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.open").value)).granted, false)
+            test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.send", "other-agent").value)).granted, false)
+            test.eq(directory().ok, true)
         end)
         test.it("asks for the minimum level the requested operation needs", function()
             test.is_nil(authorized(request("send", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "min"}), "{peer-min@workers|1}", "receiver"))

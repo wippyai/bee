@@ -3,6 +3,7 @@ local bounds = require("bounds")
 local funcs = require("funcs")
 local driver_locate = require("driver_locate")
 local driver_types = require("driver_types")
+local seam = require("seam")
 local M = {}
 M.PROBE = "bee.harness.binding:locate_probe"
 
@@ -16,7 +17,8 @@ end
 function M.probe(binding_ref: string, profile_id: string, cache: Cache, placement_profile_ref: string?, policy_ref: string?): Probe
     local key = binding_ref .. "\n" .. profile_id .. "\n" .. (placement_profile_ref or "") .. "\n" .. (policy_ref or "")
     local existing = cache[key]
-    if existing and not placement_profile_ref then return existing end
+    if existing then return existing end
+    seam.call("bee.harness.launch.probed", {key = key})
     local raw, call_error = funcs.call(M.PROBE, {binding_ref = binding_ref, profile_id = profile_id, placement_profile_ref = placement_profile_ref, policy_ref = policy_ref})
     if call_error then
         local failed: Probe = {located = true, result = nil, error = tostring(call_error)}

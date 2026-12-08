@@ -25,6 +25,10 @@ return {
         controllers.notify("bee.test.catalog.measured", nil, payload)
         return nil
     end,
+    ["bee.harness.launch.probed"] = function(payload: unknown?): unknown
+        controllers.notify("bee.test.readiness.probed", nil, payload)
+        return nil
+    end,
     ["bee.contract.binding"] = function(payload: unknown?): unknown
         if type(payload) ~= "table" or type(payload.contract) ~= "string" then return nil end
         return answering(payload.contract)

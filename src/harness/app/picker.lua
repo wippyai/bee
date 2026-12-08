@@ -39,7 +39,7 @@ local function ask(target: string, request: {[string]: unknown}): caller.Reply
     if err then return caller.unknown() end
     return caller.decode(raw) or caller.unknown()
 end
-type Loaded = {drivers: {profile_view.Driver}?, serial: integer, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, error: string?}
+type Loaded = {drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, error: string?}
 type Opened = {serial: integer, conversation: agents.Conversation?, error: string?}
 type Progress = {conversation: agents.Conversation, error: string?}
 
@@ -86,6 +86,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local filtered = false
     local remembered: {[string]: agents.Conversation} = {}
     local listed = no_agents()
+    -- known_catalog is the last profile listing a load returned and the request
+    -- it answered; a later load for the same request shows it while the catalog
+    -- is read again.
+    local known_catalog: {request: string, listing: agents.Listing, drivers: {profile_view.Driver}}? = nil
     local driver_choices: {profile_view.Driver} = {}
     local selected: integer = 0
     local status = "Loading sessions…"
@@ -149,11 +153,16 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         local catalog_query, catalog_sort = query, sort
         local workspace_filter = filtered and launch.workspace_id or nil
         local closed_requested = show_closed
+        local catalog_key = tostring(include) .. "\n" .. catalog_query .. "\n" .. catalog_sort
+        if catalog_requested and known_catalog and known_catalog.request == catalog_key then
+            listed, driver_choices = known_catalog.listing, known_catalog.drivers
+            status = "Refreshing profiles…"
+        end
         coroutine.spawn(function()
             if catalog_requested then
                 local found, load_error = agents.list(sessions.client(), true, nil, catalog_sort)
                 if running and serial == load_serial then
-                    local sent: Loaded = {serial = serial, listing = found and agents.visible_profiles(found, include, catalog_query),
+                    local sent: Loaded = {serial = serial, request = catalog_key, listing = found and agents.visible_profiles(found, include, catalog_query),
                         drivers = found and agents.profile_drivers(found), error = load_error}
                     send_loads(sent)
                 end
@@ -473,10 +482,15 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             loads_pending[math.floor(serial)] = nil
             if result.serial == load_serial then
                 loading = false
+                local selected_ref = catalog_open and listed.items[selected] and listed.items[selected].ref or nil
                 listed = no_agents()
                 if result.listing then
                     driver_choices = result.drivers or {}
                     listed = result.listing
+                    if result.request and result.error == nil then known_catalog = {request = result.request, listing = listed, drivers = driver_choices} end
+                    for index, entry in ipairs(listed.items) do
+                        if entry.ref == selected_ref then selected = index end
+                    end
                 end
                 directory = result.directory or directory
                 if conversation and conversation.node then

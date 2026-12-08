@@ -158,6 +158,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         local invalid = profile_validation.check(pinned, selected.profile, descriptor)
         if invalid then return nil, M.fail("UNSUPPORTED_CAPABILITY", invalid) end
     end
+    local saved_name: string? = nil
     local requested, override_error = profiles.overrides(spawn_overrides)
     if not requested then return nil, M.fail("INVALID", override_error or "invalid spawn overrides") end
     local parent = bounds.ids(ctx.get("bee.agent.trait_ceiling"), true)
@@ -175,6 +176,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
             for _, id in ipairs(profile.requestable or {}) do if bounds.member(id, parent) then narrowed[#narrowed + 1] = id end end
             profile.requestable = narrowed
         end
+        saved_name = profile.name
         profile.name = requested.name or profile.name
         profile.role = requested.role or profile.role
         if requested.traits then profile.active_traits = requested.traits end
@@ -471,7 +473,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
     end
     return {trait_ceiling = parent, spawn_overrides = spawn_overrides, effective_profile = effective_profile,
         effective_profile_digest = canonical.digest(effective_profile),
-        title = titles.join({effective_profile.name, effective_profile.role}), definition_ref = definition_ref, definition_digest = launch.digest, launch_id = launch.launch_id, binding_ref = launch.binding_ref, binding_digest = binding_digest, driver_id = binding.driver_id,
+        title = titles.join({saved_name, effective_profile.name ~= saved_name and effective_profile.name or nil, effective_profile.role}), definition_ref = definition_ref, definition_digest = launch.digest, launch_id = launch.launch_id, binding_ref = launch.binding_ref, binding_digest = binding_digest, driver_id = binding.driver_id,
         profile_id = launch.profile_id, profile_digest = profile_digest, policy_ref = launch.policy_ref, policy_digest = launch_policy.digest, permission_answers = launch_policy.permission_answers,
         placement_profile_ref = resolved_profile and resolved_profile.ref or nil, placement_profile_digest = resolved_profile and resolved_profile.digest or nil,
         session_resource = launch.session_resource,

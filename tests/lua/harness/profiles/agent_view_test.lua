@@ -150,6 +150,8 @@ local function define_tests()
             test.eq(agents.label("", "fin2"), "fin2")
             local row = fixtures.fixture_snapshot("bs:n:w:unsafe", "unsafe agy", "idle", 0)
             row.provider = "agy"
+            local details = screen(directory_view.details(120, 20, appearance.defaults(), row, nil, "Profile: ink2-pi (revision 3)").rows)
+            test.is_true(details:find("Profile: ink2-pi (revision 3)", 1, true) ~= nil)
             local listed = screen(directory_view.draw(120, 20, appearance.defaults(), {row}, 1, "", false).rows)
             test.is_true(listed:find("agy · unsafe agy", 1, true) ~= nil)
             local conv = conversation("idle", {}, "bs:n:w:unsafe")

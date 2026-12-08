@@ -79,7 +79,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local function no_agents(): agents.Listing return {items = {}, unavailable = 0, notes = {}} end
     local directory: {sessions_protocol.SessionSnapshot} = {}
     local allowances: allowance_form.State? = nil
-    local listed_details: {entry: sessions_protocol.SessionSnapshot, access: {string}?}? = nil
+    local listed_details: {entry: sessions_protocol.SessionSnapshot, access: {string}?, profile: string?}? = nil
     local allowance_frame: allowance_form.Frame = {rows = {}, hits = {}}
     local workspace_names: {[string]: agents.Workspace} = {}
     local query = ""
@@ -232,7 +232,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         local current = conversation
         if not current then return end
         current.details = not current.details
-        if current.details and not current.node then current.access = allowance_form.agent_access(launch.workspace_id, current.session:ref()) end
+        if current.details and not current.node then
+            current.access = allowance_form.agent_access(launch.workspace_id, current.session:ref())
+            current.profile = forms.profile_line(launch.workspace_id, current.session.snapshot.saved_profile)
+        end
         dirty = true
     end
     local function leave_session()
@@ -371,7 +374,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         elseif kind == "rename_listed" then start_rename(entry, true)
         elseif kind == "details_listed" then
             if entry then
-                listed_details = {entry = entry, access = not entry.node and allowance_form.agent_access(launch.workspace_id, entry.session) or nil}
+                listed_details = {entry = entry, access = not entry.node and allowance_form.agent_access(launch.workspace_id, entry.session) or nil,
+                    profile = not entry.node and forms.profile_line(launch.workspace_id, entry.saved_profile) or nil}
                 dirty = true
             end
         else return false end
@@ -428,7 +432,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 frame.render(session_frame, menu, preferences)
                 rows = session_frame.rows
             elseif listed_details and not conversation and not catalog_open then
-                local shown = directory_view.details(width, height, preferences, listed_details.entry, listed_details.access)
+                local shown = directory_view.details(width, height, preferences, listed_details.entry, listed_details.access, listed_details.profile)
                 frame.render(shown, menu, preferences)
                 rows = shown.rows
             elseif not catalog_open then
@@ -805,7 +809,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         end
         if setup_open then open = true; setup_open = false end
         if open and not launch_options and catalog_open and not conversation then
-            spawning = spawn_form.new(); open = false; dirty = true
+            local chosen = listed.items[selected]
+            spawning = spawn_form.new(chosen and agents.label(chosen.driver, chosen.title) or ""); open = false; dirty = true
         end
         if open and catalog_open and not conversation and not loading and idle() and drawn.capacity > 0 then
             local entry = listed.items[selected]

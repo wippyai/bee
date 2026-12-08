@@ -77,7 +77,8 @@ local ctx = require("ctx")
 return {run = function(args)
     return {configuration = args.configuration, actor = security.actor():id(),
         registry = security.can("registry.get", "bee:db"), database = security.can("db.get", "bee:db"),
-        exposure = security.can("hive.expose.open", "unrelated.runner:run"), caller = ctx.get("bee.hive.caller")}
+        exposure = security.can("hive.expose.open", "unrelated.runner:run"), caller = ctx.get("bee.hive.caller"),
+        workspace = ctx.get("bee.workspace_id")}
 end}]]}}}
     if tooling then
         entries[#entries + 1] = {id = "other.runner:run", kind = "function.lua",
@@ -175,6 +176,7 @@ local function define_tests()
             test.eq(value.registry, false)
             test.eq(value.database, false)
             test.eq(value.exposure, false)
+            test.eq(value.workspace, WORKSPACE)
             local caller = assert(bounds.object(value.caller))
             test.eq(caller.node, assert(system.node.id()))
             test.not_nil(bounds.id(caller.pid))

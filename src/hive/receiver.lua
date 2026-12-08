@@ -199,8 +199,10 @@ function M.save(invocation: Invocation, reply: protocol.Reply): protocol.Reply
 end
 
 function M.start(invocation: Invocation): (funcs.Future?, string?)
+    local context: {[string]: unknown} = {["bee.hive.caller"] = invocation.caller}
+    if invocation.request.workspace_id ~= "" then context["bee.workspace_id"] = invocation.request.workspace_id end
     local executor = funcs.new():with_actor(invocation.actor):with_scope(invocation.scope)
-        :with_context({["bee.hive.caller"] = invocation.caller})
+        :with_context(context)
         :with_options({retry = {max_attempts = 1}})
     local future, err = executor:async(invocation.operation.ref, invocation.request.arguments)
     if not future then return nil, tostring(err) end

@@ -82,7 +82,7 @@ end
 
 -- Launch readers classify the selected driver and its competitors; the global
 -- count still detects truncation before certifying uniqueness.
-function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Snapshot?, string?)
+local function read_pinned(pinned: Pinned, limit: integer?, selected_binding: string?): (Snapshot?, string?)
     local current, generation_error = generation(pinned)
     if not current then return nil, generation_error end
     local cap = limit or M.MAX_BINDINGS
@@ -117,6 +117,22 @@ function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Sn
     end
     table.sort(snapshot.bindings, binding_order)
     classify.disambiguate(snapshot.bindings)
+    return snapshot, nil
+end
+-- A pinned registry is immutable, so one read per selection and limit serves
+-- every caller of that pin; the entry lives as long as the pin.
+local reads: {[Pinned]: {[string]: Snapshot}} = setmetatable({}, {__mode = "k"})
+function M.read(pinned: Pinned, limit: integer?, selected_binding: string?): (Snapshot?, string?)
+    local key = tostring(limit) .. "\n" .. (selected_binding or "")
+    local pinned_reads = reads[pinned]
+    if pinned_reads and pinned_reads[key] then return pinned_reads[key], nil end
+    local snapshot, read_error = read_pinned(pinned, limit, selected_binding)
+    if not snapshot then return nil, read_error end
+    if not pinned_reads then
+        pinned_reads = {}
+        reads[pinned] = pinned_reads
+    end
+    pinned_reads[key] = snapshot
     return snapshot, nil
 end
 -- Pins the current registry and reads it.

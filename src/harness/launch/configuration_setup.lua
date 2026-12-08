@@ -3,6 +3,7 @@ local registry = require("registry")
 local funcs = require("funcs")
 local env = require("env")
 local bounds = require("bounds")
+local canonical = require("canonical")
 local configuration = require("configuration")
 local resolver = require("resolver")
 local gateway_configuration = require("gateway_configuration")
@@ -13,8 +14,26 @@ local placement_profiles = require("placement_profiles")
 local configuration_check = require("configuration_check")
 local M = {}
 type Plan = {placement_profile_ref: string?, binding_ref: string, policy_ref: string, profile_id: string, mode: string, effective_profile: unknown}
+type Memo = {[string]: unknown}
 type Requirement = {provider: string, base_path: string, launch: configuration_check.Context}
-function M.requirements(plan: Plan): ({Requirement}?, string?)
+-- new_memo: the deliveries one listing reuses. A delivery depends only on the
+-- driver call's inputs and the registry version that holds the driver.
+function M.new_memo(): Memo
+    return {}
+end
+local function deliver(memo: Memo?, pinned: registry.Snapshot, binding_ref: string, target: unknown, request: configuration_types.Request): (unknown, string?)
+    local key: string? = nil
+    local version = pinned:version()
+    if memo and version then
+        key = canonical.digest({binding_ref = binding_ref, target = target, request = request, version = tostring(version:id())})
+        if key and memo[key] then return memo[key], nil end
+    end
+    local delivery, delivery_error = configuration.call(binding_ref, target, request)
+    if not delivery then return nil, tostring(delivery_error) end
+    if memo and key then memo[key] = delivery end
+    return delivery, nil
+end
+function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
     local pinned, pin_error = registry.snapshot()
     if not pinned then return nil, tostring(pin_error) end
     local target, target_error = resolver.configure(pinned, plan.binding_ref)
@@ -75,8 +94,8 @@ function M.requirements(plan: Plan): ({Requirement}?, string?)
             hook_command = command, token_environment = gateway_configuration.DESTINATION,
             hook_token_environment = #hooks > 0 and gateway_configuration.HOOK_DESTINATION or nil}
     end
-    local delivery, delivery_error = configuration.call(plan.binding_ref, target, request)
-    if not delivery then return nil, tostring(delivery_error) end
+    local delivery, delivery_error = deliver(memo, pinned, plan.binding_ref, target, request)
+    if not delivery then return nil, delivery_error end
     local launch: configuration_check.Context = {binding_ref = plan.binding_ref, policy_ref = plan.policy_ref, placement_profile_ref = plan.placement_profile_ref, options = options}
     local result: {Requirement} = {}
     local seen: {[string]: boolean} = {}
@@ -89,8 +108,8 @@ function M.requirements(plan: Plan): ({Requirement}?, string?)
     end
     return result, nil
 end
-function M.run(plan: Plan, workspace: string, operation: string): ({needs_setup: boolean, paths: {string}}?, string?)
-    local requirements, err = M.requirements(plan)
+function M.run(plan: Plan, workspace: string, operation: string, memo: Memo?): ({needs_setup: boolean, paths: {string}}?, string?)
+    local requirements, err = M.requirements(plan, memo)
     if not requirements then return nil, err end
     local result: {needs_setup: boolean, paths: {string}} = {needs_setup = false, paths = {}}
     for _, requirement in ipairs(requirements) do

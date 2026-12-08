@@ -34,6 +34,7 @@ entries:
   source: file://state.lua
   modules: [process, logger, machinename]
   imports:
+    machines: bee.node:machines
     protocol: bee.hive:protocol
     workspaces: bee.node.persist:workspaces
     settings: bee.node.persist:settings

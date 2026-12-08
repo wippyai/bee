@@ -84,6 +84,7 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
         if type(member.id) == "string" then actions.check(state, membership.member(state.hive, member.id)) end
     end
     local results, served = state.results, state.served
+    actions.refresh_machines(state)
 
     local upgrading = false
     actions.connect(state, state.desktop)
@@ -119,15 +120,15 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
                     -- Another node went away: show this display's own node again.
                     local lost = state.target
                     actions.retarget(state, state.origin, true)
-                    state.notice = "Node " .. lost:sub(1, 12) .. " stopped"
+                    state.notice = display_state.node_name(state, lost) .. " stopped"
                 elseif action == "stop" then
-                    state.stopped = state.target .. " stopped"
+                    state.stopped = display_state.node_name(state, state.target) .. " stopped"
                     return true
                 elseif action == "reconnect" then
                     if from == state.owner then state.owner = nil end
                     if from == state.supervisor then state.supervisor = nil end
                     display_state.detach(state)
-                    state.status = "Reconnecting to " .. state.target .. "…"
+                    state.status = "Reconnecting to " .. display_state.node_name(state, state.target) .. "…"
                     actions.connect(state, state.desktop)
                 end
             end
@@ -137,6 +138,7 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
         elseif chosen.channel == cluster then
             if not chosen.ok then return true end
             local probe, change = membership.observe(state.hive, chosen.value)
+            if type(chosen.value) == "table" and (chosen.value.kind == "node.updated" or chosen.value.kind == "node.joined" or chosen.value.kind == "node.left") then actions.refresh_machines(state) end
             actions.check(state, probe)
             if change then actions.follow_hive(state, change) end
         elseif chosen.channel == served then

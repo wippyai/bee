@@ -78,6 +78,25 @@ local function define_tests()
             test.contains(listed, "work / root/work")
             test.is_nil((listed:find("studio · work / ", 1, true)))
         end)
+        test.it("names the machine an install came from, never its node", function()
+            local state = new_state({"ws-1"})
+            state.machines = {["node-far"] = "studio"}
+            local item = request("install-far", "pending", "Install Notes")
+            item.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64),
+                input_digest = string.rep("a", 64), payload = {title = "Notes", version = "1.0.0", source_node = "node-far",
+                    maker = "made by Claude Code", source_workspace = "notes",
+                    resolved_capabilities = {"Use an isolated application database named notes"}, migrations = {}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, error = nil, value = {
+                changes = {{seq = 1, approval_id = "install-far", revision = 1, request = item}}, next_seq = 1, more = false}, replayed = false}))
+            model.select(state, "install-far")
+            model.apply_read(state, "install-far", reply({ok = true, error = nil, value = item, replayed = false}))
+            local text = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(text, "made by Claude Code · from studio")
+            test.is_nil((text:find("node-far", 1, true)))
+            state.machines = {}
+            local unnamed = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(unnamed, "from another machine")
+        end)
         test.it("uses proposal fields in list rows and offers Details on the opened card", function()
             local state = new_state({"ws-1"})
             local item = request("structured", "pending", "Let this agent session use Wrong? It asks: Wrong reason")
@@ -448,7 +467,7 @@ local function define_tests()
             local item = request("install-1", "pending", "Install Notes 1.0.0 (made by Claude Code · this bee)? It adds: ...")
             item.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64),
                 input_digest = string.rep("a", 64), payload = {title = "Notes", version = "1.0.0",
-                    maker = "made by Claude Code · this bee", source_workspace = "notes",
+                    maker = "made by Claude Code", source_workspace = "notes",
                     permission_changes = {"added: Use an isolated application database named notes"},
                     resolved_capabilities = {"Use an isolated application database named notes",
                         "Let agents you enable call notes_add, notes_list as this application, with this application's grants"},
@@ -493,7 +512,7 @@ local function define_tests()
             by_person(item)
             item.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64),
                 input_digest = string.rep("a", 64), payload = {title = "Tasks", version = "1.0.0",
-                    maker = "made by Claude Code · this bee", source_workspace = "tasks",
+                    maker = "made by Claude Code", source_workspace = "tasks",
                     permission_changes = {"added: Use an isolated application database named tasks"},
                     resolved_capabilities = {"Use an isolated application database named tasks"},
                     migrations = {{id = "app.tasks:create_tasks", target_db = "tasks"}}}}

@@ -126,9 +126,9 @@ local function main(saved: unknown)
         if op == "workspaces" then
             local listed, err = node_state.workspace_catalog(state)
             if not listed then return protocol.fail(err or "workspaces unavailable") end
-            return protocol.ok({node = node, home = home_id, machine = node_state.machine(), workspaces = listed.workspaces, desktops = listed.desktops})
+            return protocol.ok({node = node, home = home_id, workspaces = listed.workspaces, desktops = listed.desktops})
         end
-        if op == "machine_rename" then return node_state.rename_machine(state, args.name) end
+        if op == "machine_rename" then return node_state.rename_machine(args.name) end
         if op == "desktop_workspace" then return desktops.use_workspace(state, args.id, args.workspace) end
         if op == "workspace_add" then return desktops.add_workspace(state, args.path, args.label) end
         if op == "workspace_remove" then return desktops.remove_workspace(state, args.id) end

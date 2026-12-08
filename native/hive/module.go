@@ -82,15 +82,24 @@ func machineInfo(l *lua.LState) int {
 	return 1
 }
 
-// machineRename(name) renames the machine, or returns nil and the reason.
+// machineRename(name, live) renames the machine, or returns nil and the
+// reason; live lists the names the running hive reports for other machines.
 func machineRename(l *lua.LState) int {
 	name := l.CheckString(1)
+	var live []string
+	if names, ok := l.Get(2).(*lua.LTable); ok {
+		names.ForEach(func(_, value lua.LValue) {
+			if text, ok := value.(lua.LString); ok {
+				live = append(live, string(text))
+			}
+		})
+	}
 	if denied(l, RenameAction) {
 		return 2
 	}
 	dir, err := Dir()
 	if err == nil {
-		err = Rename(dir, name)
+		err = Rename(dir, name, live)
 	}
 	if err != nil {
 		l.Push(lua.LNil)
@@ -106,7 +115,7 @@ func machineModuleTypes() *io.Manifest {
 	info := typ.NewRecord().Field("id", typ.String).Field("name", typ.String).Field("hive", typ.Boolean).Build()
 	manifest.SetExport(typ.NewInterface("machinename", []typ.Method{
 		{Name: "info", Type: typ.Func().Returns(typ.NewOptional(info), typ.NewOptional(typ.LuaError)).Build()},
-		{Name: "rename", Type: typ.Func().Param("name", typ.String).Returns(typ.NewOptional(typ.Boolean), typ.NewOptional(typ.LuaError)).Build()},
+		{Name: "rename", Type: typ.Func().Param("name", typ.String).Param("live", typ.NewOptional(typ.NewArray(typ.String))).Returns(typ.NewOptional(typ.Boolean), typ.NewOptional(typ.LuaError)).Build()},
 	}))
 	return manifest
 }

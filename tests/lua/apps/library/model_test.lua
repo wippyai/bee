@@ -37,6 +37,7 @@ end
 
 local function fresh(): model.State
     local state = model.new(WORKSPACE)
+    state.machines = {["node-laptop"] = "laptop"}
     test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, workspace_id = WORKSPACE, plans = {}})))
     return state
 end
@@ -114,7 +115,7 @@ local function define_tests()
             test.eq(#rows, 1)
             test.eq(rows[1].status, "Update available")
             test.eq(rows[1].update, "1.0.1")
-            test.eq(rows[1].source, "from bee node-laptop")
+            test.eq(rows[1].source, "from laptop")
             test.eq(#model.rows(state, "shared"), 0)
         end)
 
@@ -149,7 +150,7 @@ local function define_tests()
             test.eq(rows[1].name, "Tally")
             test.eq(rows[1].version, "1.1.0")
             test.eq(rows[1].status, "Shared")
-            test.eq(rows[1].source, "from bee node-laptop")
+            test.eq(rows[1].source, "from laptop")
             test.eq(model.summary(state), "0 installed · 1 shared")
         end)
 
@@ -369,9 +370,11 @@ local function define_tests()
             local rows = model.rows(state, "installed")
             test.eq(rows[1].source, "made by Claude Code")
             test.eq(rows[2].source, "made on this bee")
-            test.eq(model.rows(state, "shared")[1].source, "from bee node-laptop")
-            test.is_true(governed.apply_names(state.governed, reply({names = {["node-laptop"] = "laptop"}})))
-            test.eq(model.rows(state, "shared")[1].source, "from bee laptop")
+            test.eq(model.rows(state, "shared")[1].source, "from laptop")
+            state.machines = {}
+            test.eq(model.rows(state, "shared")[1].source, "from another machine")
+            state.machines = {["node-laptop"] = "studio"}
+            test.eq(model.rows(state, "shared")[1].source, "from studio")
             test.eq(model.sources(state)[1], "node-laptop")
             test.eq(#model.sources(state), 1)
         end)
@@ -452,7 +455,7 @@ local function define_tests()
             local lines = model.version_lines(state, row)
             test.eq(lines[1].label, "Status")
             test.eq(lines[1].value, "⬡ Shared")
-            test.eq(lines[2].value, "from bee node-laptop")
+            test.eq(lines[2].value, "from laptop")
             for _, line in ipairs(lines) do
                 for _, word in ipairs({"overlay", "staged", "plan", "preflight", "activation", "destination", "artifact", "digest", "descriptor", "receipt"}) do
                     test.is_nil(((line.label .. " " .. line.value):lower():find(word, 1, true)))

@@ -9,6 +9,10 @@ entries:
     protocol: bee.hive:protocol
     bounds: bee.drivers.values:bounds
     appearance: bee.ui:appearance
+- name: machines
+  kind: library.lua
+  source: file://machines.lua
+  modules: [system]
 - name: route
   kind: registry.entry
   meta:

@@ -5,6 +5,7 @@
 -- copying and the workspace menu's node browsing start here.
 local process = require("process")
 local client = require("client")
+local machines = require("machines")
 local model = require("model")
 local dialog = require("dialog")
 local title_editor = require("title_editor")
@@ -40,6 +41,15 @@ function M.check(state: State, probe: membership.Check?)
     end)
 end
 
+-- refresh_machines reads the names of the hive's machines from the cluster,
+-- which advertises each machine's current name, and shows them on the bar and
+-- in an open Bees menu.
+function M.refresh_machines(state: State)
+    state.machines = machines.read()
+    local open = state.workspaces_open
+    if open then workspace_menu.name_machines(open, state.machines) end
+end
+
 -- label_node asks node for the folder it runs in, which names its tab.
 local function label_node(state: State, node: string)
     run(state, function(): Result
@@ -47,7 +57,7 @@ local function label_node(state: State, node: string)
         if not value then return {kind = "done"} end
         local home = value.home
         for _, workspace in ipairs(client.workspaces(value.workspaces)) do
-            if workspace.id == home then return {kind = "labelled", id = node, title = workspace.label, machine = client.machine_name(value.machine)} end
+            if workspace.id == home then return {kind = "labelled", id = node, title = workspace.label} end
         end
         return {kind = "done"}
     end)
@@ -137,7 +147,7 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     state.catalog_problem = nil
     state.desktop = ""
     state.target = node
-    state.status = "Connecting to " .. state.target .. "…"
+    state.status = "Connecting to " .. display_state.node_name(state, state.target) .. "…"
     connect(state, requested or "", left)
 end
 
@@ -294,9 +304,9 @@ function M.browse_node(state: State, node: string?)
     end
     run(state, function(): Result
         local value, err = client.call(node, "list", {})
-        if not value then return {kind = "failed", problem = "Cannot reach " .. node .. ": " .. tostring(err)} end
+        if not value then return {kind = "failed", problem = "Cannot reach " .. display_state.node_name(state, node) .. ": " .. tostring(err)} end
         local decoded = client.state(value)
-        if not decoded then return {kind = "failed", problem = "malformed state from " .. node} end
+        if not decoded then return {kind = "failed", problem = "malformed state from " .. display_state.node_name(state, node)} end
         return {kind = "browsed", node = node, state = decoded}
     end)
 end
@@ -332,6 +342,7 @@ function M.invoke(state: State, action: string, selected_target: string?)
     elseif action == "workspaces" then
         local nodes = membership.nodes(state.hive)
         state.workspaces_open = workspace_menu.new(state.desktop, state.desktops, state.workspaces, display_state.app_counts(state), nodes, state.target)
+        workspace_menu.name_machines(state.workspaces_open, state.machines)
         if #nodes > 1 then
             for _, node in ipairs(nodes) do label_node(state, node) end
         end

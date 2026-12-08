@@ -21,7 +21,7 @@ type App = {id: string, title: string, menus: {Menu}, drags: boolean}
 type Workspace = {id: string, path: string, label: string}
 type Desktop = {id: string, title: string, workspace: string, shown: boolean}
 -- An event: "opened" and "moved" carry the instance, "closed" carries id and, when an app failed, its problem, "appearance"
--- carries the node's appearance and "workspaces" its workspaces, desktops and machine name.
+-- carries the node's appearance and "workspaces" its workspaces and desktops.
 -- revision orders events after the snapshot a display applied.
 -- "catalog" carries the installed apps, "title" an app's new title with its
 -- id, "dialog" a dialog an app asks, "dialog_closed" the id of the app
@@ -31,15 +31,14 @@ type Desktop = {id: string, title: string, workspace: string, shown: boolean}
 -- display gives the keyboard.
 type Alert = {id: string, count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?, app: string?, desktop: string?, workspace: string?}
 type Event = {review: Review?, changed: boolean?, alert: Alert?, kind: string, revision: integer, instance: Instance?, id: string?, appearance: appearance.Preferences?,
-    workspaces: {Workspace}?, desktops: {Desktop}?, machine: string?, apps: {App}?, title: string?, dialog: Dialog?, attention: boolean?, problem: string?, focus: boolean?}
+    workspaces: {Workspace}?, desktops: {Desktop}?, apps: {App}?, title: string?, dialog: Dialog?, attention: boolean?, problem: string?, focus: boolean?}
 -- What a node reports to list and watch; owner is the PID of the node's
 -- owner process, which a watcher monitors to learn that the node stopped,
 -- supervisor is the node's Hive supervisor, whose exit means the node
 -- stopped; desktop is the desktop a watch chose for the display, and revision
--- is the last event the snapshot includes; machine is the name of the
--- machine the node runs on.
+-- is the last event the snapshot includes.
 type State = {alerts: {Alert}?, node: string, owner: string, supervisor: string, revision: integer, home: string, desktop: string?, appearance: appearance.Preferences,
-    apps: {App}, running: {Instance}, workspaces: {Workspace}, desktops: {Desktop}, dialogs: {Dialog}, machine: string?, problem: string?}
+    apps: {App}, running: {Instance}, workspaces: {Workspace}, desktops: {Desktop}, dialogs: {Dialog}, problem: string?}
 
 local M = {}
 M.EVENTS = "bee.node.event"
@@ -169,12 +168,6 @@ function M.alert(value: unknown): Alert?
         workspace = type(value.workspace) == "string" and value.workspace or nil}
 end
 
--- machine_name decodes the name of a machine, which is one short line.
-function M.machine_name(value: unknown): string?
-    if type(value) ~= "string" or value == "" or #value > 160 then return nil end
-    return (value:gsub("%c", " "))
-end
-
 -- state decodes a list or watch reply.
 function M.state(value: {[string]: unknown}): State?
     if type(value.node) ~= "string" or type(value.owner) ~= "string" or type(value.supervisor) ~= "string" or type(value.home) ~= "string"
@@ -210,14 +203,14 @@ function M.state(value: {[string]: unknown}): State?
     return {node = value.node, owner = value.owner, supervisor = value.supervisor, revision = math.floor(value.revision), home = value.home, desktop = desktop,
         appearance = preferences,
         apps = apps, running = running, workspaces = M.workspaces(value.workspaces), desktops = M.desktops(value.desktops),
-        dialogs = dialogs, alerts = alerts, machine = M.machine_name(value.machine), problem = type(value.problem) == "string" and value.problem or nil}
+        dialogs = dialogs, alerts = alerts, problem = type(value.problem) == "string" and value.problem or nil}
 end
 
 -- event decodes a message received on EVENTS.
 function M.event(data: unknown): Event?
     if type(data) ~= "table" or type(data.kind) ~= "string" or type(data.revision) ~= "number" then return nil end
     local event: Event = {kind = data.kind, revision = math.floor(data.revision), instance = nil, id = nil, appearance = nil,
-        workspaces = nil, desktops = nil, machine = nil, apps = nil, title = nil, dialog = nil}
+        workspaces = nil, desktops = nil, apps = nil, title = nil, dialog = nil}
     if data.kind == "opened" or data.kind == "moved" then
         event.instance = instance(data.instance)
         if not event.instance then return nil end
@@ -251,7 +244,6 @@ function M.event(data: unknown): Event?
     elseif data.kind == "workspaces" then
         if type(data.workspaces) ~= "table" or type(data.desktops) ~= "table" then return nil end
         event.workspaces, event.desktops = M.workspaces(data.workspaces), M.desktops(data.desktops)
-        event.machine = M.machine_name(data.machine)
     else
         return nil
     end

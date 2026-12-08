@@ -13,6 +13,8 @@ local frame = require("frame")
 local client = require("client")
 local confirmation = require("confirmation")
 local model = require("model")
+local machines = require("machines")
+local events = require("events")
 local governed = require("governed")
 local hub = require("hub")
 local view = require("view")
@@ -52,6 +54,7 @@ local function main(options: unknown)
     local changes = assert(process.listen(appearance.TOPIC, {message = true}))
     local committed_stream = governance_changes.activations()
     local committed = assert(committed_stream:channel())
+    local cluster = assert(events.subscribe("cluster")):channel()
     assert(tty.start())
     local output = assert(tty.surface())
     local width, height = tty.screen_size()
@@ -61,6 +64,7 @@ local function main(options: unknown)
     local review = confirmation.new({workspace_id = state.workspace_id, origin = {app_id = "bee.apps.library.app:app", instance_id = launch and launch.instance_id or "library", attempt_id = launch and launch.execution_id}})
     state.can_open = launch ~= nil
     local gov = state.governed
+    state.machines = machines.read()
     local hubs = state.hub
     local ui: view.Ui = {offset = 0, status = "", reading = false, editor = nil, content = contents.new()}
     local hits: {frame.Hit} = {}
@@ -107,7 +111,7 @@ local function main(options: unknown)
             assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
             ctx.dirty = false
         end
-        local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), updates:case_receive(), committed:case_receive()}
+        local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), updates:case_receive(), committed:case_receive(), cluster:case_receive()}
         if ctx.reading then cases[#cases + 1] = ctx.reading.response:case_receive() end
         for _, item in ipairs(ctx.pending) do cases[#cases + 1] = item.response:case_receive() end
         local event = channel.select(cases)
@@ -121,6 +125,9 @@ local function main(options: unknown)
                 refresh_pending = false
                 background(refresh_activations)
             end
+        elseif event.channel == cluster then
+            state.machines = machines.read()
+            ctx.dirty = true
         elseif event.channel == changes then
             preferences = appearance.chosen(event.value:payload():data())
             changed()

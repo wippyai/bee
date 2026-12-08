@@ -60,9 +60,10 @@ func uniqueName(base string, taken map[string]string) string {
 	return name
 }
 
-// Rename gives this machine's hive record a new name. Another machine of the
-// hive already holding the name refuses it.
-func Rename(dir, name string) error {
+// Rename gives this machine's hive record a new name. A machine of the hive
+// already holding the name refuses it: those the record knows from joining and
+// those in live, the names the running hive reports.
+func Rename(dir, name string, live []string) error {
 	if !ValidName(name) {
 		return fmt.Errorf("bee hive rename: %q is not a name; use one line of up to %d characters", name, maxNameRunes)
 	}
@@ -74,6 +75,11 @@ func Rename(dir, name string) error {
 		return errors.New("bee hive rename: this machine has no hive; run bee hive init first")
 	}
 	for _, other := range hive.Machines {
+		if strings.EqualFold(other, name) {
+			return fmt.Errorf("bee hive rename: %q already names another machine of the hive", name)
+		}
+	}
+	for _, other := range live {
 		if strings.EqualFold(other, name) {
 			return fmt.Errorf("bee hive rename: %q already names another machine of the hive", name)
 		}

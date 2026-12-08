@@ -34,6 +34,9 @@ type hiveWatch struct {
 	applied   *Hive
 	interval  time.Duration
 	interrupt func()
+	// renamed runs with the hive record whenever it changes without needing a
+	// restart.
+	renamed func(*Hive)
 
 	restart bool
 	mu      sync.Mutex
@@ -81,7 +84,13 @@ func (w *hiveWatch) run(ctx context.Context) {
 		}
 		seen = info
 		current, err := ReadHive(w.dir)
-		if err != nil || !networkChanged(w.applied, current) {
+		if err != nil {
+			continue
+		}
+		if !networkChanged(w.applied, current) {
+			if w.renamed != nil && current != nil {
+				w.renamed(current)
+			}
 			continue
 		}
 		w.mu.Lock()

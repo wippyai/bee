@@ -51,6 +51,7 @@ type Confirmation = {approval_id: string, revision: integer, proposal_digest: st
 type Display = {requester: string?, duration: string?, consequence: string?, lasting: boolean, subject: string?, approved: string?, form: string?,
     answered_where_asked: boolean, effect_field: string?, target_field: string?}
 type State = {
+    machines: {[string]: string},
     requester_names: {[string]: string}?,
     displays: {[string]: Display}?,
     resyncing: {[string]: boolean},
@@ -162,7 +163,7 @@ function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}): State
-    return {resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+    return {machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- inbox_intent: the next bounded page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent

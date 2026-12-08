@@ -62,6 +62,17 @@ entries:
     resources:
     - bee.node.binding:names
     effect: allow
+- name: machine_names
+  kind: security.policy
+  meta:
+    comment: The person operating the Library reads the names of the hive's machines and follows them changing
+  policy:
+    actions:
+    - events.subscribe
+    - system.read
+    resources:
+    - cluster
+    effect: allow
 - name: names_read
   kind: security.policy
   meta:

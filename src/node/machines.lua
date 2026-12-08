@@ -1,0 +1,83 @@
+-- MIT. The names of the machines of the hive as the gossip reports them: each
+-- node advertises the id of its machine and the name its person gave it, so a
+-- rename reaches every node through the cluster membership.
+local system = require("system")
+local M = {}
+M.ID = "bee.machine"
+M.NAME = "bee.machine_name"
+
+-- A member is a cluster node with the metadata it advertises.
+type Member = {id: string, meta: {[string]: string}?}
+
+-- suffixed is name, or name with the lowest suffix from -2 up that taken does
+-- not hold; names compare without regard to case.
+local function suffixed(name: string, taken: {[string]: boolean}): string
+    local found = name
+    local count = 2
+    while taken[found:lower()] do
+        found = name .. "-" .. tostring(count)
+        count = count + 1
+    end
+    return found
+end
+
+-- resolve names the machine of each node. Two machines advertising one name
+-- are told apart the same way on every node: the machine with the lowest id
+-- keeps the name and the others take -2, -3 in id order. Nodes that advertise
+-- no machine are left out.
+function M.resolve(members: {Member}): {[string]: string}
+    local named: {[string]: string} = {}
+    local ids: {string} = {}
+    for _, member in ipairs(members) do
+        local meta = member.meta
+        local machine, name = meta and meta[M.ID], meta and meta[M.NAME]
+        if machine and name and machine ~= "" and name ~= "" and named[machine] == nil then
+            named[machine] = name
+            ids[#ids + 1] = machine
+        end
+    end
+    table.sort(ids)
+    local taken: {[string]: boolean} = {}
+    local shown: {[string]: string} = {}
+    for _, machine in ipairs(ids) do
+        local name = suffixed(named[machine] or "", taken)
+        taken[name:lower()] = true
+        shown[machine] = name
+    end
+    local by_node: {[string]: string} = {}
+    for _, member in ipairs(members) do
+        local machine = member.meta and member.meta[M.ID]
+        if machine and shown[machine] then by_node[member.id] = shown[machine] end
+    end
+    return by_node
+end
+
+-- others lists the names the nodes of machines other than machine advertise.
+function M.others(members: {Member}, machine: string): {string}
+    local names: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, member in ipairs(members) do
+        local id, name = member.meta and member.meta[M.ID], member.meta and member.meta[M.NAME]
+        if id and name and id ~= machine and not seen[id] then
+            seen[id] = true
+            names[#names + 1] = name
+        end
+    end
+    return names
+end
+
+-- members reads the cluster's nodes with their advertised metadata.
+function M.members(): {Member}
+    local found: {Member} = {}
+    for _, member in ipairs(system.cluster.members() or {}) do
+        if type(member.id) == "string" then found[#found + 1] = {id = member.id, meta = member.meta} end
+    end
+    return found
+end
+
+-- read names the machine of each node of the cluster.
+function M.read(): {[string]: string}
+    return M.resolve(M.members())
+end
+
+return M

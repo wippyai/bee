@@ -226,8 +226,8 @@ local function require_desired(config: Config, intent: Object): Result?
     return nil
 end
 
--- What the person installs, as they know it: the application's own title, and
--- the node that shared it when another node made it.
+-- What the person installs, as they know it: the application's own title and
+-- who made it.
 local function presentation(config: Config, intent: Object, plan: Object): approval.Presentation
     local shown: approval.Presentation = {title = nil, maker = nil, tools = {}}
     local entries = artifact.decode(intent.artifact_bytes, intent.artifact_digest)
@@ -242,13 +242,10 @@ local function presentation(config: Config, intent: Object, plan: Object): appro
         if id and alias and shown.tools then shown.tools[id] = alias end
     end
     shown.title = artifact.title(entries or {})
-    -- The person reads who made the version and, when another bee sent it,
-    -- which one.
+    -- The person reads who made the version; the card names the machine it
+    -- came from from the request's source node.
     local author = bounds.line(plan.author, 80)
-    local source = bounds.id(intent.source_node)
-    local made = author and author ~= "" and ("made by " .. author) or nil
-    local place = source and source ~= config.activations.node and ("from bee " .. source) or "this bee"
-    shown.maker = made and (made .. " · " .. place) or place
+    shown.maker = author and author ~= "" and ("made by " .. author) or nil
     shown.requesting_session = config.requesting_session
     if config.super_edit then
         table.sort(replaces)

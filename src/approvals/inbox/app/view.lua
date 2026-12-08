@@ -149,7 +149,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
     local lines: {string} = {}
     local readable = width > 2 and detail.prompt.text ~= nil
     for _, item in ipairs(group) do
-        local card = review_lines.card(item)
+        local card = review_lines.card(item, state.machines)
         local source: {string} = {}
         if card then
             for _, line in ipairs(card_lines(card)) do source[#source + 1] = line end
@@ -280,7 +280,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     for slot = 1, window.capacity do
         local row = rows[window.offset + slot]
         if not row then break end
-        local card = review_lines.card(row.view)
+        local card = review_lines.card(row.view, state.machines)
         local review = model.review(row.view)
         local title = card and card.title or review.title
         local facts = review_lines.permission_lines(row.view)

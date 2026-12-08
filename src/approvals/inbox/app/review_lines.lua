@@ -133,10 +133,19 @@ local function short(id: string): string
     return id:match("([^:]+)$") or id
 end
 
+-- place says where the version came from: this bee, or the machine of the
+-- node that shared it.
+local function place(owner: string, payload: {[string]: unknown}, machines: {[string]: string}): string
+    local source = type(payload.source_node) == "string" and payload.source_node or nil
+    if not source or source == owner then return "this bee" end
+    return "from " .. (machines[source] or "another machine")
+end
+
 -- card reads an install question into the lines it shows, or nil for any
 -- other request. Each statement appears once; "Now also" appears only for an
 -- upgrade, where it is what the new version adds to the grant already held.
-function M.card(value: unknown): Card?
+-- machines names the machine of each node of the hive.
+function M.card(value: unknown, machines: {[string]: string}): Card?
     local view = wire.decode_view(value)
     if not view or view.proposal.ref ~= "bee.gov:establish-overlay" then return nil end
     local payload = view.proposal.payload
@@ -145,7 +154,8 @@ function M.card(value: unknown): Card?
     local kind = payload.subject == "driver"
     local self_edit = payload.subject == "self_edit"
     local title = (self_edit and "Change Bee's " or ("Install " .. (kind and "driver " or ""))) .. name .. " " .. wire.text(payload.version, 40)
-    local maker = type(payload.maker) == "string" and wire.text(payload.maker, 160) or nil
+    local made = type(payload.maker) == "string" and wire.text(payload.maker, 160) or nil
+    local maker = made and (made .. " · " .. place(view.owner_node, payload, machines)) or place(view.owner_node, payload, machines)
     local sections: {CardSection} = {}
     local can: {string} = {}
     local shown, review_error = review(payload)

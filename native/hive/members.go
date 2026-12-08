@@ -35,6 +35,24 @@ type Members struct {
 
 func (m *Members) bind(membership clusterapi.Membership) { m.membership.Store(&membership) }
 
+// Gossip metadata keys carrying the machine a node runs on and the name the
+// person gave it. Every node of the hive reads them from its members.
+const (
+	MetaMachine     = "bee.machine"
+	MetaMachineName = "bee.machine_name"
+)
+
+// advertise publishes the machine's id and name in this node's gossip
+// metadata, so every node of the hive sees the current name. A machine
+// without a hive advertises nothing.
+func (m *Members) advertise(hive *Hive) {
+	bound := m.membership.Load()
+	if bound == nil || hive == nil || hive.Machine == "" || hive.Name == "" {
+		return
+	}
+	(*bound).UpdateMeta(map[string]string{MetaMachine: hive.Machine, MetaMachineName: hive.Name})
+}
+
 // advertisedKey returns the identity key node advertises in gossip.
 func (m *Members) advertisedKey(node string) (ed25519.PublicKey, bool) {
 	bound := m.membership.Load()

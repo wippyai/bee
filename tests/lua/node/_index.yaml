@@ -62,6 +62,14 @@ entries:
   imports:
     appearance: bee.ui:appearance
     app: bee.app:client
+- name: machines_test
+  kind: function.lua
+  source: file://machines_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    machines: bee.node:machines
 - name: workspace_catalog_test
   kind: function.lua
   source: file://workspace_catalog_test.lua

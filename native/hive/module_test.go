@@ -65,6 +65,14 @@ assert(machinename.rename("desk")); assert(machinename.info().name == "desk"); r
 	require.Equal(t, "desk", read.Name)
 }
 
+func TestMachineModuleRefusesANameTheLiveHiveHolds(t *testing.T) {
+	dir := isolatedConfig(t)
+	_, err := Ensure(dir)
+	require.NoError(t, err)
+	script := `local done, err = machinename.rename("Lab", {"lab"}); assert(done == nil and tostring(err):find("already names another machine")); return true`
+	require.NoError(t, runMachineScript(t, script, ReadAction, RenameAction))
+}
+
 func TestMachineModuleRefusesWithoutPermissionAndInvalidNames(t *testing.T) {
 	dir := isolatedConfig(t)
 	_, err := Ensure(dir)

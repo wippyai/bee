@@ -1,5 +1,6 @@
 -- MIT. One open Agent session: its activity, the work given to it and each
 -- result, with a line to give it more work. Text is bounded to the display.
+local machines = require("machines")
 local tty = require("tty")
 local registry = require("registry")
 local descriptor = require("descriptor")
@@ -144,7 +145,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
     local theme = painter.theme
-    frame.header(painter, "SESSION", (conv.node and ("Bee " .. conv.node .. " · ") or "") .. text.bound(agents.label(conv.session.snapshot.provider, conv.title), 128))
+    frame.header(painter, "SESSION", (conv.node and (machines.read()[conv.node] or "another machine") .. " · " or "") .. text.bound(agents.label(conv.session.snapshot.provider, conv.title), 128))
     local badge = conv.activity .. (conv.queued > 0 and (" · " .. tostring(conv.queued) .. " queued") or "")
     if height >= 3 then
         frame.badge(painter, 2, 2, badge, ACTIVITY_ROLE[conv.activity])

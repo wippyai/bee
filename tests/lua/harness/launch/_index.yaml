@@ -10,6 +10,7 @@ entries:
     policies: [bee.tests.threads.sessions:probe_policy]
   imports:
     test: wippy.test:test
+    point_count: bee.tests.support:point_count
     setup: bee.harness.launch:configuration_setup
 - name: locate_test
   kind: function.lua

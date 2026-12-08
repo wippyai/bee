@@ -3122,6 +3122,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     measure_clock: bee.tests.harness:measure_clock
+    controllers: bee.tests.support:controllers
 - name: hook_signal_probe
   kind: function.lua
   source: file://hook_signal_probe.lua

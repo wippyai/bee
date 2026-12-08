@@ -3,8 +3,13 @@ local process = require("process")
 local ctx = require("ctx")
 local bounds = require("bounds")
 local measure_clock = require("measure_clock")
+local controllers = require("controllers")
 
 return {
+    ["bee.harness.launch.configuration.delivered"] = function(payload: unknown?): unknown
+        controllers.notify("bee.test.configuration.delivered", nil, payload)
+        return nil
+    end,
     ["bee.harness.service.carrier.step"] = function(payload: unknown?): unknown
         local point = bounds.object(payload)
         if point and type(point.controller) == "string" and ctx.get("bee.test.carrier.progress") == true then

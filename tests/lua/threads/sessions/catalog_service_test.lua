@@ -9,6 +9,7 @@ local machine = require("machine")
 local launch_checks = require("launch_checks")
 local json = require("json")
 local env = require("env")
+local point_count = require("point_count")
 
 type Object = {[string]: unknown}
 type Candidate = {ref: string, kind: string, status: string, reasons: {string}, features: {string},
@@ -278,9 +279,7 @@ local function define_tests()
             assert(restore:apply())
             if not ok then error(tostring(failure)) end
         end)
-        test.it("pages by encoded size so a catalog of many drivers stays under the value bound", function()
-            local bound = 65536
-            local source = assert(registry.get("bee.driver.claude.profiles:default_window"))
+        local function with_paging_definitions(body: ({string}) -> ())
             local added: {string} = {}
             local declared = assert(registry.snapshot()):changes()
             for index = 1, 36 do
@@ -292,7 +291,15 @@ local function define_tests()
                 added[#added + 1] = id
             end
             assert(declared:apply())
-            local ok, failure = pcall(function()
+            local ok, failure = pcall(body, added)
+            local restore = assert(registry.snapshot()):changes()
+            for _, id in ipairs(added) do restore:delete(id) end
+            assert(restore:apply())
+            if not ok then error(tostring(failure)) end
+        end
+        test.it("pages by encoded size so a catalog of many drivers stays under the value bound", function()
+            local bound = 65536
+            with_paging_definitions(function(added: {string})
                 local seen: {[string]: boolean} = {}
                 local cursor: string? = nil
                 local pages = 0
@@ -315,11 +322,43 @@ local function define_tests()
                 until cursor == nil or pages > 64
                 for _, id in ipairs(added) do test.is_true(seen[id] == true, id .. " is on no page") end
             end)
-            local restore = assert(registry.snapshot()):changes()
-            for _, id in ipairs(added) do restore:delete(id) end
-            assert(restore:apply())
-            if not ok then error(tostring(failure)) end
-            test.not_nil(source)
+        end)
+        test.it("measures only the candidates a page needs and visits every definition once across hidden rows", function()
+            with_paging_definitions(function(added: {string})
+                local measurements = point_count.open("bee.test.catalog.measured")
+                local function walk(include_unavailable: boolean): ({[string]: integer}, integer)
+                    measurements:count()
+                    local seen: {[string]: integer} = {}
+                    local cursor: string? = nil
+                    local pages = 0
+                    repeat
+                        local page, page_error = catalog.list({kind = "definition", include_unavailable = include_unavailable, cursor = cursor}, "catalog-test-workspace")
+                        if not page then error(page_error and page_error.message or "catalog page unavailable") end
+                        local measured = measurements:count()
+                        test.is_true(measured >= #page.items, "a page returned rows it did not measure")
+                        test.is_true(measured <= #page.items + 1 + (include_unavailable and 0 or page.unavailable_count),
+                            "a page measured candidates beyond its rows and the one that did not fit")
+                        for _, candidate in ipairs(page.items) do
+                            seen[candidate.ref] = (seen[candidate.ref] or 0) + 1
+                            if not include_unavailable then test.eq(candidate.status, "ready") end
+                        end
+                        pages = pages + 1
+                        cursor = page.next
+                    until cursor == nil or pages > 64
+                    return seen, pages
+                end
+                local everything, pages = walk(true)
+                test.is_true(pages > 1, "the catalog fits one page")
+                for ref, count in pairs(everything) do test.eq(count, 1, ref .. " is on more than one page") end
+                for _, id in ipairs(added) do test.eq(everything[id], 1, id .. " is not on exactly one page") end
+                local ready = walk(false)
+                for ref, count in pairs(ready) do
+                    test.eq(count, 1, ref .. " is on more than one page")
+                    test.not_nil(everything[ref])
+                end
+                for _, id in ipairs(added) do test.eq(ready[id], 1, id .. " is hidden or repeated") end
+                measurements:close()
+            end)
         end)
         test.it("hides unavailable definitions by default and explains them when requested", function()
             local ready = listed(nil)

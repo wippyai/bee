@@ -2141,6 +2141,7 @@ entries:
     machines: bee.node:machines
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
+    seam: bee.process:seam
     harness_catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
     resolution: bee.harness.launch:resolution

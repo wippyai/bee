@@ -56,6 +56,7 @@ entries:
     policies: [bee.tests.threads.sessions:catalog_service_test_policy, bee.harness.security:launch_locate_probe_policy, bee.harness.security:carrier_environment_policy, bee.tests.harness.profiles:test_read, bee.tests.harness.profiles:test_write]
   imports:
     principals: bee.tests.support.principals:bound
+    point_count: bee.tests.support:point_count
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     catalog: bee.threads.sessions.binding:catalog_service

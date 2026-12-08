@@ -18,6 +18,8 @@ local function define_tests()
             test.eq(titles.clean("pi · fin2"), "pi · fin2")
             test.eq(titles.clean("Worker"), "Worker")
             test.eq(titles.clean(" · "), "")
+            test.eq(titles.clean("pi · fin2 ·    on bee-fed-2"), "pi · fin2 on bee-fed-2")
+            test.eq(titles.clean("pi on bee-fed-2"), "pi on bee-fed-2")
         end)
     end)
 end

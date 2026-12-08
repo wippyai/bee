@@ -3,6 +3,7 @@
 -- approval, and the install card the person reads.
 local json = require("json")
 local bounds = require("bounds")
+local titles = require("titles")
 local glyphs = require("glyphs")
 local wire = require("wire")
 local M = {}
@@ -161,7 +162,7 @@ function M.allowance_text(value: unknown, machines: {[string]: string}): string?
         if asking then return "Allow agents from " .. machine .. " to use sessions here?" end
         return "Allow agents from " .. machine .. " to " .. (level or "use sessions here")
     end
-    local agent = type(payload.agent) == "string" and wire.text(payload.agent, 160) or "An agent"
+    local agent = type(payload.agent) == "string" and wire.text(titles.clean(payload.agent), 160) or "An agent"
     if asking then return agent .. " asks to " .. (level or "use sessions") .. " on " .. machine end
     return "Allow this agent to " .. (level or "use sessions") .. " on " .. machine
 end

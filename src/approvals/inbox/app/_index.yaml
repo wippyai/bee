@@ -106,6 +106,7 @@ entries:
     glyphs: bee.ui:glyphs
     bounds: bee.drivers.values:bounds
     wire: bee.approvals.inbox.app:wire
+    titles: bee.app:titles
 - name: leases
   kind: library.lua
   source: file://leases.lua

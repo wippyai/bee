@@ -23,7 +23,8 @@ function M.join(parts: {string?}): string
 end
 
 -- clean rebuilds a label that already holds separators, so one with a blank
--- part or a dangling separator reads as its parts alone.
+-- part or a dangling separator reads as its parts alone; a machine part
+-- ("on bee-a") continues the name before it.
 function M.clean(label: string): string
     local parts: {string} = {}
     local from = 1
@@ -34,7 +35,13 @@ function M.clean(label: string): string
         from = at + #DOT
     end
     parts[#parts + 1] = label:sub(from)
-    return M.join(parts)
+    local kept: {string} = {}
+    for _, part in ipairs(parts) do
+        local plain = trimmed(part)
+        if #kept > 0 and plain:sub(1, 3) == "on " then kept[#kept] = trimmed(kept[#kept]) .. " " .. plain
+        else kept[#kept + 1] = part end
+    end
+    return M.join(kept)
 end
 
 return M

@@ -151,7 +151,7 @@ function M.session_requester(profile: string?, title: string): string
 end
 function M.requester_name(view: ApprovalView, names: {[string]: string}?, displays: {[string]: Display}?): string
     local supplied = names and names[view.requester_id] or bounds.line(view.proposal.payload.requester_name, 160)
-    if supplied and supplied ~= "" then return wire.text(supplied, 160) end
+    if supplied and supplied ~= "" then return wire.text(titles.clean(supplied), 160) end
     if view.requesting_session then return "Agent session" end
     local display = M.display(view, displays)
     if display and display.requester then return display.requester end

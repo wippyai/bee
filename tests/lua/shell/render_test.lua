@@ -9,6 +9,7 @@ local menu = require("menu")
 local render = require("render")
 local workspace_menu = require("workspace_menu")
 local appearance = require("appearance")
+local machines = require("machines")
 
 local function plain(value: string): string return (string.gsub(value, "\27%[[0-9;]*m", "")) end
 
@@ -282,6 +283,20 @@ local function define_tests()
             test.contains(text, "laptop · work (1)")
             test.contains(text, "laptop · work (2)")
             test.is_nil((text:find("bee-a05c59e3", 1, true)))
+        end)
+
+        test.it("labels the nodes of an upgraded hive by the hostnames its machines advertise", function()
+            local ids = {"bee-fed-a", "bee-fed-b", "bee-fed-c"}
+            local members = {}
+            for index, node in ipairs(ids) do
+                members[index] = {id = node, meta = {[machines.ID] = "m" .. tostring(index), [machines.NAME] = "bee-fed-" .. tostring(index)}}
+            end
+            local opened = workspace_menu.new("d1", desktops, workspaces, {}, ids, ids[1])
+            for _, node in ipairs(ids) do workspace_menu.label(opened, node, "work") end
+            workspace_menu.name_machines(opened, machines.resolve(members))
+            local text = table.concat(draw(model.new(140, 30), {}, {workspaces = opened}), "\n")
+            for index = 1, 3 do test.contains(text, "bee-fed-" .. tostring(index) .. " · work") end
+            test.is_nil((text:find("work (1)", 1, true)))
         end)
 
         test.it("asks to rename the machine of the browsed node with M", function()

@@ -248,6 +248,11 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 	if err != nil {
 		return app.Plan{}, err
 	}
+	if hive != nil {
+		if hive, err = Ensure(dir); err != nil {
+			return app.Plan{}, err
+		}
+	}
 	explicit := len(launch.Args) == 1 && launch.Args[0] == clientCommand
 	headless := len(launch.Args) == 1 && launch.Args[0] == nodeCommand
 	owned := false

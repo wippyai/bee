@@ -68,6 +68,19 @@ func TestPlanWithoutAHiveJoinsNoClusterButWatchesForOne(t *testing.T) {
 	require.NotNil(t, host.watch, "the bee watches for the hive its machine joins")
 }
 
+func TestPlanNamesAnUnnamedHiveByTheHostnameAndKeepsIt(t *testing.T) {
+	dir := isolatedConfig(t)
+	require.NoError(t, WriteHive(dir, Hive{Secret: base64.StdEncoding.EncodeToString(make([]byte, 32)), Machine: "earlier", Port: 31000}))
+	plan, err := Component().Plan(context.Background(), app.Launch{Command: "bee", State: t.TempDir()})
+	require.NoError(t, err)
+	require.NotNil(t, plan.Prepare)
+	stored, err := ReadHive(dir)
+	require.NoError(t, err)
+	require.Equal(t, hostName(), stored.Name, "the record of an earlier release takes its hostname")
+	require.Equal(t, "earlier", stored.Machine)
+	require.Equal(t, 31000, stored.Port)
+}
+
 func TestPlanRoutesHiveCommands(t *testing.T) {
 	dir := isolatedConfig(t)
 	plan, err := Component().Plan(context.Background(), app.Launch{Command: "bee", Args: []string{"hive", "init"}})

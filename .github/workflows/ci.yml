@@ -154,6 +154,18 @@ jobs:
         target: linux/amd64
     - name: Drivers module suites
       run: make test-drivers
+  native:
+    name: Native Go tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+    - id: setup
+      uses: ./.github/actions/setup-bee
+      with:
+        target: linux/amd64
+    - name: Native Go tests
+      run: make test-native
   check:
     name: Check gate
     needs:
@@ -162,6 +174,7 @@ jobs:
     - boot
     - tests
     - drivers
+    - native
     - warm
     - plan
     - profiles

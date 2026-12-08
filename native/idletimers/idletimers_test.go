@@ -20,7 +20,6 @@ import (
 // nothing it shows changes.
 var tickers = []string{
 	"src/apps/processes/app/app.lua",
-	"src/harness/app/picker.lua",
 }
 
 var periodic = regexp.MustCompile(`time\.ticker\(|:ticker\(|\bevery\s*=|\btick_ms\b|\bpoll_ms\b|SWEEP_INTERVAL_MS`)

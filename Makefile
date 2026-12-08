@@ -164,7 +164,7 @@ test-python: .wippy/build/lua-parse
 
 test-prepare: $(if $(CI_TESTS),fixture-install,fixture-lint test-python) $(TEST_FIXTURES)/harness/bin/gateway-client
 
-test: boot-check test-drivers
+test: boot-check test-drivers test-native
 	python3 -m tests.runner.run --wippy $(abspath $(WIPPY)) --lua-cache $(LUA_CACHE) --lua-cache-mode $(TEST_CACHE_MODE) --shards $(SHARDS) --tests $(TESTS)
 
 RUNS ?= 5
@@ -178,6 +178,10 @@ budgets: boot-check
 # harness finds no cases.
 DRIVERS_TEST := $(abspath drivers/test)
 DRIVERS_STATE := $(DRIVERS_TEST)/.wippy
+
+# test-native runs the Go tests of the native host, including the idle-timer guard.
+test-native:
+	cd native && go test ./...
 
 test-drivers: tools
 	cd $(DRIVERS_TEST) && $(abspath $(WIPPY)) install
@@ -276,6 +280,6 @@ release-publish:
 release-package:
 	python3 build/ci.py package --target $(TARGET) --version $(VERSION)
 
-.PHONY: builder-version test-prepare test-shard test-drivers release-prepare release-compile ci-tools ci-tools-outputs ci-prepare ci-import ci-stamp ci-require ci-warm ci-gate ci-plan release-package release-rosetta release-verify release-publish
+.PHONY: builder-version test-prepare test-shard test-drivers test-native release-prepare release-compile ci-tools ci-tools-outputs ci-prepare ci-import ci-stamp ci-require ci-warm ci-gate ci-plan release-package release-rosetta release-verify release-publish
 
 .PHONY: hygiene fixture-install ci-profile ci-assemble ci-lint

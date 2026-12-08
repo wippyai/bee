@@ -401,6 +401,25 @@ function M.withdraw_intent(state: State, request_id: string): (Intent?, string?)
     state.pending = {kind = "withdraw", request_id = request_id, approval_id = selected, revision = detail.revision, decision = nil}
     return {target = "bee.approvals.binding:withdraw", request = {approval_id = selected, expected_revision = detail.revision, proposal_digest = detail.proposal_digest, reviewed_digest = detail.reviewed_digest}}, nil
 end
+-- answered_lifetime: how long the person's approved answer to a hive session
+-- allowance question lets the agent act; an answer without a duration lasts
+-- until the person revokes it.
+function M.answered_lifetime(view: ApprovalView): string?
+    if view.policy ~= "hive-session-agents" or view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
+    local answer = bounds.object(view.response)
+    if not answer or not bounds.member(answer.scope, {"list", "message", "open"}) then return nil end
+    local duration = answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
+    return duration and windows.duration(duration) or "until you revoke it"
+end
+-- declared_approver: the decider is one of the request's policy approvers
+-- named as a plain actor, a Bee component answering for the person.
+local function declared_approver(view: ApprovalView, actor_id: string): boolean
+    local approvers = view.contract and bounds.array(view.contract.approvers, 64)
+    for _, approver in ipairs(approvers or {}) do
+        if approver == actor_id then return true end
+    end
+    return false
+end
 -- Who decided, as the person reads it: a decision the owner recorded from
 -- an application principal is the person's own, "you"; any other approver
 -- is named by the last part of its identity.
@@ -411,7 +430,7 @@ function M.decider(view: ApprovalView, decider_id: string?): string
     local raw = record and bounds.text(record.decider_json, 4096)
     local principal = raw and bounds.object(json.decode(raw))
     if principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) then return "you" end
-    if principal and principal.actor_id == decider_id and principal.actor_kind == "bee_owner" then return "Bee on your answer" end
+    if principal and principal.actor_id == decider_id and (principal.actor_kind == "bee_owner" or (principal.actor_kind == nil and declared_approver(view, decider_id))) then return "Bee on your answer" end
     return wire.text(decider_id:match("([^:]+)$") or decider_id, 40)
 end
 -- The decision line of a request: what was decided and by whom, or why it is

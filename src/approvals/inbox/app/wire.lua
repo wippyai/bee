@@ -216,11 +216,24 @@ function M.decode_view(value: unknown): (ApprovalView?, string?)
         if not principal or not actor then return nil end
         return {actor_id = actor, definition_id = bounds.id(principal.definition_id)}
     end
+    -- declared_approvers: the policy's approvers named as plain actors, the
+    -- Bee components that decide for the person; selectors name applications
+    -- and peers.
+    local function declared_approvers(value: Object): {string}
+        local policy = bounds.object(value.policy_snapshot)
+        local listed = policy and bounds.array(policy.approvers, 64)
+        local actors: {string} = {}
+        for _, approver in ipairs(listed or {}) do
+            local actor = type(approver) == "string" and bounds.id(approver) or nil
+            if actor then actors[#actors + 1] = actor end
+        end
+        return actors
+    end
     local effect = bounds.object(view.effect)
     if view.effect ~= nil and (not effect or not bounds.member(effect.state, {"waiting", "authorized", "reserved", "admitted", "started", "succeeded", "failed", "canceled", "uncertain"})) then
         return nil, "approval effect state is invalid"
     end
-    local decoded_view: ApprovalView = {effect = effect and {state = effect.state, receipt = bounds.object(effect.receipt)}, contract = contract and {presentation = bounds.member(contract.presentation, {"inbox", "inline", "dialog"}), requester = requester_principal(contract)}, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = cap, reallow = view.reallow == true, requesting_session = requesting_session, approval_id = approval_id, owner_node = owner_node, owner_incarnation = owner_incarnation, workspace_id = workspace_id,
+    local decoded_view: ApprovalView = {effect = effect and {state = effect.state, receipt = bounds.object(effect.receipt)}, contract = contract and {presentation = bounds.member(contract.presentation, {"inbox", "inline", "dialog"}), requester = requester_principal(contract), approvers = declared_approvers(contract)}, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = cap, reallow = view.reallow == true, requesting_session = requesting_session, approval_id = approval_id, owner_node = owner_node, owner_incarnation = owner_incarnation, workspace_id = workspace_id,
         requester_id = requester_id, request_kind = request_kind_value, policy = policy, proposal = proposal, proposal_digest = proposal_digest, reviewed_digest = bounds.id(view.reviewed_digest),
         prompt = prompt, revision = revision, state = state, decision = approval_decision, decider_id = decider_id,
         expires_at = expires_at, created_at = created_at, response_schema = response_schema, thread_id = thread_id, binding = binding,

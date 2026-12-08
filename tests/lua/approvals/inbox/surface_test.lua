@@ -161,7 +161,7 @@ local function define_tests()
             test.is_nil(bob_state.pending)
             test.eq((assert(bounds.object(bob_state.detail))).decision, "approved")
             test.eq((assert(bounds.object(bob_state.detail))).decider_id, ALICE)
-            test.is_true(bob_state.notice:find("CONFLICT: approved by " .. ALICE, 1, true) ~= nil)
+            test.is_true(bob_state.notice:find("approved by " .. ALICE, 1, true) ~= nil)
             local _, refused = model.decision_intent(bob_state, key(), "denied")
             test.eq(refused, "the request is decided")
             local record = alice:call("bee.approvals.binding:read", {approval_id = approval_id})
@@ -175,7 +175,7 @@ local function define_tests()
             local owner = through(outsider)
             refresh(state, owner)
             test.eq(#model.rows(state), 0)
-            if not tostring(state.unavailable[workspace]):find("DENIED", 1, true) then
+            if not tostring(state.unavailable[workspace]):find("may not read the inbox", 1, true) then
                 local raw, err = outsider:call("bee.approvals.binding:inbox", {workspace_id = workspace})
                 error("outsider inbox: unavailable " .. tostring(state.unavailable[workspace]) .. "; raw " .. tostring(json.encode(raw)) .. "; err " .. tostring(err))
             end

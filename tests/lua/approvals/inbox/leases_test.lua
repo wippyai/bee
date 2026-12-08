@@ -204,7 +204,7 @@ local function define_tests()
             local decided = approval("b1", "decided", "bee.x:op", {}, {decision = "approved", decider_id = "bee.test.alice", revision = 2})
             local folded = 0
             local refused = leases.apply_batch(slice, {kind = "failure", code = "CONFLICT", message = "stale", replayed = false}, function(_view: model.ApprovalView) folded = folded + 1 end)
-            test.is_true(refused:find("CONFLICT", 1, true) ~= nil)
+            test.eq(refused, "stale")
             test.eq(#leases.marked(slice, rows), 1)
             local notice = leases.apply_batch(slice, {kind = "success", value = {decisions = {decided}}, replayed = false}, function(_view: model.ApprovalView) folded = folded + 1 end)
             test.eq(folded, 1)

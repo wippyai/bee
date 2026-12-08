@@ -324,7 +324,7 @@ function M.apply_batch(slice: Slice, reply: model.Reply?, fold: (model.ApprovalV
     if reply.kind ~= "success" then
         local code = reply.code
         local message = reply.message
-        return wire.text(code .. ": " .. message, wire.LINE_LIMIT)
+        return wire.text(message, wire.LINE_LIMIT)
     end
     local value = bounds.object(reply.value)
     local views = value and value.decisions

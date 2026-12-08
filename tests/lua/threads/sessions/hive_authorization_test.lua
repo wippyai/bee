@@ -120,6 +120,8 @@ local function define_tests()
                 if payload.peer == "peer-a" then
                     found = true
                     test.eq(payload.scope, "message")
+                    local decisions = assert(bounds.array(assert(bounds.object(view.lifecycle_records)).decisions, 8))
+                    test.contains(tostring(assert(bounds.object(decisions[#decisions])).decider_json), '"actor_kind":"bee_owner"')
                     authority("grant", {operation = "revoke", grant_id = grant.grant_id,expected_revision = grant.revision})
                 end
                 end

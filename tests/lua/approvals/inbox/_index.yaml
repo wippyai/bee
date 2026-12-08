@@ -58,6 +58,7 @@ entries:
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
+    review_lines: bee.approvals.inbox.app:review_lines
     appearance: bee.ui:appearance
 - name: surface_test
   kind: function.lua

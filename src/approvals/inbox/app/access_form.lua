@@ -101,8 +101,8 @@ function M.outcome(choice: string): string
     return "Allowed for this session"
 end
 
--- with_traits returns the saved profile with the traits added to the list the
--- choice names; an active trait leaves the requestable list.
+-- with_traits returns a copy of the saved profile with the traits in the list
+-- the choice names; a trait made active leaves the requestable list.
 function M.with_traits(profile: Object, choice: string, traits: {string}): (Object?, string?)
     local encoded = json.encode(profile)
     local copied = encoded and bounds.object((json.decode(encoded)))

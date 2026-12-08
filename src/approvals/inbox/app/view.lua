@@ -110,7 +110,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local duration = grant.until_ms and ("until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
         local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
-        if request then label = label .. " · " .. request.prompt end
+        if request then label = label .. " · " .. (review_lines.allowance_text(request.view, state.machines) or request.prompt) end
         frame.row(painter, 2 + slot, label, index == state.grant_selected, "window_row", index, grant.grant_id)
     end
     if height >= 4 then footer_buttons = {

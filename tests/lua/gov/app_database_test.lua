@@ -275,8 +275,8 @@ local function define_tests()
             test.eq(allowed.status, "granted")
             test.is_true(listed(narrowed).counter_list and listed(narrowed).counter_record)
             test.eq(counts(structured(tool_call(narrowed, "counter_list", {}))), "1,2")
-            -- A session launched from the saved profile, which now lists the
-            -- trait as requestable, asks the ordinary way: no unlisted card.
+            -- A session opened from the saved profile lists the trait as
+            -- requestable and its request carries no unlisted marker.
             local saved = sessions.open(workspace, "notesdb-saved", nil, {"bee.app:runtime", assert(app_trait)})
             local ordinary = structured(tool_call(saved, "session", {operation = "request_access",
                 idempotency_key = "listed-after-save", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))

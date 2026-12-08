@@ -142,7 +142,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         load_serial = load_serial + 1
         local serial = load_serial
         loading = true
-        status = catalog_open and "Loading profiles…" or "Loading sessions…"
+        status = applied ~= "" and applied or catalog_open and "Loading profiles…" or "Loading sessions…"
         dirty = true
         local include = show_unavailable
         local catalog_requested = catalog_open
@@ -493,7 +493,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 workspace_names = result.workspaces or workspace_names
                 local count = catalog_open and #listed.items or #directory
                 selected = math.floor(math.min(math.max(1, selected), count))
-                status = result.error or attachment_error or listed.notes[1] or applied
+                status = result.error or attachment_error or (applied ~= "" and applied or listed.notes[1]) or ""
                 dirty = true
                 if reload_pending then reload_pending = false; load() end
             end

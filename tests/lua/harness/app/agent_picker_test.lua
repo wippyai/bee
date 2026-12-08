@@ -154,8 +154,20 @@ local function define_tests()
                     key(viewport, "down")
                     key(viewport, "enter")
                     assert(viewport:send({type = "key", action = "press", key_type = "runes", key = "s", ctrl = true}))
-                    await(viewport, "another machine may no longer use sessions here")
-                    time.sleep("7s")
+                    local updates = assert(viewport:updates())
+                    local settled = time.after("4s")
+                    local listed = false
+                    while true do
+                        local shown = tty.text.plain(table.concat(assert(viewport:snapshot()).rows, "\n"))
+                        if shown:find("SESSIONS", 1, true) and not shown:find("AGENT ALLOWANCES", 1, true) then
+                            listed = true
+                            test.contains(shown, "another machine may no longer use sessions here")
+                        end
+                        local selected = channel.select({updates:case_receive(), settled:case_receive()})
+                        if selected.channel == settled then break end
+                    end
+                    test.is_true(listed)
+                    time.sleep("3s")
                     test.contains(tty.text.plain(table.concat(assert(viewport:snapshot()).rows, "\n")), "another machine may no longer use sessions here")
                     key(viewport, "down")
                     await(viewport, "SESSIONS", "may no longer use sessions here")

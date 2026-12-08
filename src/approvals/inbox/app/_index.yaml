@@ -72,6 +72,7 @@ entries:
     - bee.hive.security:messaging
     - bee.threads.sessions.security:person_allowance_policy
     - bee.harness.security:profile_workspace_policy
+    - bee.node.security:application_catalog_reader
 - name: model
   kind: library.lua
   source: file://model.lua

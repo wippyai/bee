@@ -52,6 +52,16 @@ function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace:
     if not expected or canonical.encode(expected) ~= canonical.encode(configuration) then return nil,fault("DENIED","surface exceeds legacy consent") end
     return grant,nil
 end
+-- pinned_trait reports whether the installed application trait is still the
+-- one the person saw when saving the profile: same application revision,
+-- declaration and tools, and no listeners or hooks.
+function M.pinned_trait(id: string, recorded: unknown): boolean
+    local pin = bounds.object(recorded)
+    local live = pin and trait_access.load(id)
+    return live ~= nil and #(live.listens or {}) == 0 and #(live.hooks or {}) == 0
+        and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
+        and pin.digest == live.digest and canonical.encode(pin.tools) == canonical.encode(live.tools)
+end
 function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): ({string}?, Fault?)
     if declaration.authority_grant_id == nil then return {}, nil end
     local record, err = M.profile_authority(tx, binding_id, workspace, declaration, now)
@@ -65,10 +75,13 @@ function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: str
     local offered = access and bounds.ids(access.traits, true) or {}
     local selectable = bounds.ids(declaration.selectable_traits, true) or {}
     local consent: {string} = {}
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do
-        if bounds.member(trait.id, saved or {}) and bounds.member(trait.id, active)
-            and bounds.member(trait.id, offered or {}) and bounds.member(trait.id, selectable) then
-            consent[#consent + 1] = trait.id
+    local builtin: {[string]: boolean} = {[mcp.APPLICATION_RUNTIME_TRAIT.id] = true}
+    for _, trait in ipairs(mcp.CONSENT_TRAITS) do builtin[trait.id] = true end
+    local pinned = bounds.object(parameters and parameters.trait_consents) or {}
+    for _, id in ipairs(saved) do
+        if bounds.member(id, active) and bounds.member(id, offered or {}) and bounds.member(id, selectable)
+            and (builtin[id] or M.pinned_trait(id, pinned[id])) then
+            consent[#consent + 1] = id
         end
     end
     return consent, nil

@@ -88,6 +88,11 @@ entries:
     tools: [thread_read]
     listens: [turn.completed]
 
+- name: tools_only
+  kind: registry.entry
+  meta: {type: agent.trait, title: Memory lookup, application_ref: 'bee.tests.memory:app'}
+  data: {prompt: Look facts up in memory., tools: [thread_read]}
+
 - name: review
   kind: registry.entry
   meta: {type: agent.trait, title: Review}

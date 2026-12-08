@@ -52,7 +52,7 @@ function M.open(state: State, action: string, target: Object, presentation: "inl
         idempotency_key = key, request_kind = "permission", policy = "local-confirmation", ttl_ms = 60000,
         origin = state.context.origin, presentation = presentation,
         proposal = {kind = "operation", ref = "bee.approvals:confirmation", revision = "1", payload = {action = action, target = target}},
-        scope = {type = "exact", parameters = target}, prompt = {text = title .. (message ~= "" and ("\n" .. message) or "")}})
+        scope = {type = "exact", parameters = target}, prompt = {text = title .. (message ~= "" and message ~= title and ("\n" .. message) or "")}})
     if not value then return false, err end
     if value.state ~= "pending" or not bounds.id(value.approval_id) or not bounds.integer(value.revision)
         or not bounds.text(value.proposal_digest, 64) or not bounds.text(value.reviewed_digest, 64) then

@@ -290,7 +290,9 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
                 for _, line in ipairs(section.lines) do facts[#facts + 1] = line end
             end
         end
-        local summary = #facts > 0 and table.concat(facts, " · ") or (row.effect ~= "operation" and row.effect ~= "attempt" and (glyphs.capability .. " Can use " .. row.effect) or "Open to read what this allows")
+        local display = model.display(row.view, state.displays)
+        local capability = row.effect ~= "operation" and row.effect ~= "attempt" and not (display and display.effect_field)
+        local summary = #facts > 0 and table.concat(facts, " · ") or (capability and (glyphs.capability .. " Can use " .. row.effect) or "Open to read what this allows")
         if review.access then summary = glyphs.capability .. " Can use " .. review.access end
         local workspace = locations[row.workspace_id]
         if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end
@@ -304,7 +306,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         scope = model.answered_lifetime(row.view) or scope
         if model.chosen_on_answer(row.view) then scope = "lifetime: you choose" end
         local separator = width < 60 and " " or " · "
-        local shown = model.display(row.view, state.displays)
+        local shown = display
         local lasting = shown and shown.lasting and model.duration(row.view, state.displays) or scope
         local label = row.state == "pending" and state_label(row, state.displays) or (row.view.allowed_by_grant and model.history(row.view, state.displays))
         local meta = (label and (label .. separator) or "") .. lasting .. separator .. timing(row.view, state.displays, state.owners, state.machines)

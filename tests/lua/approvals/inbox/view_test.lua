@@ -159,6 +159,17 @@ local function define_tests()
             test.eq(model.session_requester("  ", "fin2"), "fin2")
             test.eq(model.session_requester("fin2", "review notes"), "fin2 · review notes")
         end)
+        test.it("lists a settled confirmation without naming its action identifier as access", function()
+            local state = new_state({"ws-1"})
+            local item = request("settled-confirmation", "withdrawn", "Remove this profile?")
+            item.proposal = {kind = "operation", ref = "bee.approvals:confirmation", revision = "1",
+                payload = {action = "profile.remove", target = {profile_id = "p-1"}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Remove this profile?")
+            test.is_nil((listed:find("Can use profile.remove", 1, true)))
+            test.is_nil((listed:find("Remove this profile? Remove this profile?", 1, true)))
+        end)
         test.it("names a decision a hive peer's person made by that machine, never by an identifier", function()
             local state = new_state({"ws-1"})
             state.machines = {["node-a05c59e3"] = "bee-fed-1"}

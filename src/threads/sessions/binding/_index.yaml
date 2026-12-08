@@ -2195,6 +2195,8 @@ entries:
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
     windows: bee.approvals.types:windows
+    replies: bee.threads.sessions.binding:replies
+    machines: bee.node:machines
 - name: allowance
   kind: function.lua
   source: 'local allowances = require("allowances")

@@ -9,6 +9,8 @@ local uuid = require("uuid")
 local workspaces = require("workspaces")
 local bounds = require("bounds")
 local windows = require("windows")
+local replies = require("replies")
+local machines = require("machines")
 local M = {}
 M.APP = "bee.harness.app:app"
 M.INBOUND = "bee.threads.sessions:allowance"
@@ -182,17 +184,29 @@ local function ask_outbound(data: Object, workspace: string, scope: string): (Ob
             scope = {type = "string", enum = {"list", "message", "open"}},
             duration_ms = {type = "integer", minimum = 1, maximum = 2592000000}}}}, workspace)
 end
+-- agent_label names an agent as the person knows it: its driver and session
+-- title, then the machine it runs on.
+function M.agent_label(session: Object?, machine: string?): string
+    local title = session and bounds.line(session.title, 80)
+    local provider = session and bounds.line(session.provider, 40)
+    local name = title and (provider and (provider .. " · " .. title) or title) or "An agent"
+    return machine and (name .. " on " .. machine) or name
+end
+local function agent_of(subject: string): string
+    local session: Object? = nil
+    if subject:match("^bs:") then session = replies.describe(subject) end
+    return M.agent_label(session, machines.read()[system.node.id()])
+end
 -- peer_access: the gateway asks whether one agent may use sessions on another
 -- bee. A decided answer becomes a window here; a missing one opens the
 -- question in Needs you once per agent, bee and level.
 function M.peer_access(raw: unknown): Object
     local asked = bounds.object(raw)
-    if not asked or bounds.fields(asked, {"workspace_id", "subject", "agent", "peer", "destination", "operation"}) then return failure("invalid peer access request") end
+    if not asked or bounds.fields(asked, {"workspace_id", "subject", "peer", "destination", "operation"}) then return failure("invalid peer access request") end
     local workspace, subject, peer, destination = bounds.id(asked.workspace_id), bounds.id(asked.subject), bounds.id(asked.peer), bounds.id(asked.destination)
     local operation = type(asked.operation) == "string" and (asked.operation):match("([^.]+)$") or nil
-    local agent = bounds.line(asked.agent, 160)
     local scope = operation and minimum(operation)
-    if not workspace or not subject or not peer or not destination or not agent or not scope or peer:find("[^A-Za-z0-9_.-]") then return failure("invalid peer access request") end
+    if not workspace or not subject or not peer or not destination or not scope or peer:find("[^A-Za-z0-9_.-]") then return failure("invalid peer access request") end
     local listed, list_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)
     if not listed then return failure(tostring(list_error)) end
     for _, item in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
@@ -211,7 +225,7 @@ function M.peer_access(raw: unknown): Object
             return {ok = true, value = {granted = true, scope = item.scope}}
         end
     end
-    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, agent = agent}, workspace, scope)
+    local view, ask_error = ask_outbound({peer = peer, workspace_id = workspace, destination = destination, subject = subject, agent = agent_of(subject)}, workspace, scope)
     if not view then return failure(tostring(ask_error)) end
     return {ok = true, value = {granted = false, state = view.state, approval_id = view.approval_id}}
 end

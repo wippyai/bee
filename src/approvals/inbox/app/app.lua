@@ -395,7 +395,7 @@ local function main(value: unknown)
         perform(function()
             local who = state.requester_names and state.requester_names[grant.requester_id] or "App or agent"
             local lines = {"Access for " .. who, "State: " .. grant.state}
-            if grant.until_ms then lines[#lines + 1] = "Ends " .. clock.stamp(grant.until_ms) end
+            if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.stamp(grant.until_ms) end
             if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses" end
             if grant.approval_id then
                 local source = owner:invoke("bee.approvals.binding:read", {approval_id = grant.approval_id})

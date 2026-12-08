@@ -291,7 +291,7 @@ end
 
 local function candidate_for_definition(pinned: harness_catalog.Pinned, ref: string, entry: Object,
     kind: Kind, title: string, revision: integer?, profile_id: string?, workspace: string,
-    cache: locate.Cache, readiness_cache: readiness.Cache, generation: integer): (locate.Candidate?, string?)
+    cache: locate.Cache, readiness_cache: readiness.Cache, setup_memo: configuration_setup.Memo, generation: integer): (locate.Candidate?, string?)
     local candidate_ref = ref
     if kind == "profile" then
         if not profile_id then return nil, "saved profile identity is missing" end
@@ -318,7 +318,7 @@ local function candidate_for_definition(pinned: harness_catalog.Pinned, ref: str
         title = candidate.title, status = candidate.status, checked_at = candidate.checked_at,
         features = candidate.features, actions = candidate.actions, reasons = candidate.reasons, hook_capabilities = hook_capabilities.for_driver(driver)}
     if result.status == "ready" and plan then
-        local setup, setup_error = configuration_setup.run(plan, workspace, "status")
+        local setup, setup_error = configuration_setup.run(plan, workspace, "status", setup_memo)
         if setup and setup.needs_setup then
             result.features[#result.features + 1] = "configuration:needs_setup"
             local reasons: {string} = {"Needs setup: allow Bee to use " .. table.concat(setup.paths, ", ") .. ". Choose Setup; approve in Needs you to continue."}
@@ -373,6 +373,7 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
     local locate_cache, cache_error = locate.new(30000)
     if not locate_cache then return nil, fault("INTERNAL", cache_error or "Readiness cache could not be created.", "never") end
     local readiness_cache = readiness.new_cache()
+    local setup_memo = configuration_setup.new_memo()
     local candidates: {locate.Candidate} = {}
     local diagnostics: {Fault} = {}
     local unavailable = 0
@@ -388,7 +389,7 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
             if ref and entry and (not definition_filter or ref == definition_filter) then
                 local title = bounds.text((object(entry.data) or {}).title, 512) or ref
                 local candidate, candidate_error = candidate_for_definition(pinned, ref, entry, "definition", title,
-                    nil, nil, workspace, locate_cache, readiness_cache, generation)
+                    nil, nil, workspace, locate_cache, readiness_cache, setup_memo, generation)
                 if candidate then
                     if candidate.status == "ready" or show_unavailable then candidates[#candidates + 1] = candidate end
                     if candidate.status ~= "ready" then unavailable = unavailable + 1 end
@@ -429,7 +430,7 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
                 else
                     local candidate, candidate_error = candidate_for_definition(pinned, profile.definition_ref, entry,
                         "profile", profile.name .. (profile.role and (" · " .. profile.role) or ""), row.revision, row.profile_id, workspace, locate_cache,
-                        readiness_cache, generation)
+                        readiness_cache, setup_memo, generation)
                     if candidate then
                         if candidate.status == "ready" or show_unavailable then candidates[#candidates + 1] = candidate end
                         if candidate.status ~= "ready" then unavailable = unavailable + 1 end

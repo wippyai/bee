@@ -54,6 +54,13 @@ local function define_tests()
             assert(cleanup:apply())
             if not ok then error(tostring(failure)) end
         end)
+        test.it("decodes a descriptor once per pinned registry", function()
+            local ref = "bee.drivers.claude.descriptor:cli"
+            local pinned = assert(registry.snapshot())
+            local first = assert(descriptor.load_from(pinned, ref))
+            test.is_true(assert(descriptor.load_from(pinned, ref)) == first, "the same pin decodes the descriptor again")
+            test.is_false(assert(descriptor.load_from(assert(registry.snapshot()), ref)) == first)
+        end)
         test.it("declares the captured Muse permission response channel in every context", function()
             local cli = assert(descriptor.load("bee.drivers.muse.descriptor:cli"))
             local pinned = assert(registry.snapshot())

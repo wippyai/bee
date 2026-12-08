@@ -691,9 +691,15 @@ function M.find_provider(pinned: registry.Snapshot, provider: string): (Descript
     return match, nil
 end
 
+-- A pinned registry is immutable, so a descriptor decoded from it is decoded
+-- once for that pin; the entry lives as long as the pin.
+local loaded: {[registry.Snapshot]: {[string]: Descriptor}} = setmetatable({}, {__mode = "k"})
+
 function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, string?)
     local id = bounds.id(ref)
     if not id then return nil, "CLI descriptor reference is invalid" end
+    local pinned_loaded = loaded[pinned]
+    if pinned_loaded and pinned_loaded[id] then return pinned_loaded[id], nil end
     local raw, get_error = pinned:get(id)
     if get_error or not raw then return nil, "CLI descriptor " .. id .. " is unavailable" end
     local entry = bounds.object(raw)
@@ -706,6 +712,11 @@ function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, stri
         local _, codec_error = codec_registry.find(pinned, decoded.codec)
         if codec_error then return nil, id .. ": " .. codec_error end
     end
+    if not pinned_loaded then
+        pinned_loaded = {}
+        loaded[pinned] = pinned_loaded
+    end
+    pinned_loaded[id] = decoded
     return decoded, nil
 end
 

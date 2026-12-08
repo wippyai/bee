@@ -250,6 +250,7 @@ entries:
   - funcs
   - env
   imports:
+    canonical: bee.drivers.values:canonical
     bounds: bee.drivers.values:bounds
     configuration: bee.drivers.binding:configuration
     resolver: bee.drivers.binding:resolver

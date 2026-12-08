@@ -367,6 +367,17 @@ function M.manage(raw: unknown): Object
     if asked.subject ~= nil then
         local subject = bounds.id(asked.subject)
         if asked.operation ~= "list" or not subject then return failure("subject is accepted only by list") end
+        local answered, answered_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)
+        if not answered then return failure(tostring(answered_error)) end
+        for _, item in ipairs(bounds.dense_list(answered.requests, 64, "approval requests") or {}) do
+            local view = bounds.object(item)
+            local data, ref = nil, nil
+            if view then data, ref = payload(view) end
+            if view and data and ref == M.OUTBOUND and data.subject == subject then
+                local apply_error = resolved(view, workspace)
+                if apply_error then return failure(apply_error) end
+            end
+        end
         local granted, granted_error = active_windows(workspace, M.OUTBOUND)
         if not granted then return failure(tostring(granted_error)) end
         local mine: {Object} = {}

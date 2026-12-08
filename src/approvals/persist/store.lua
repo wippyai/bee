@@ -175,6 +175,28 @@ function M.retained(tx: sql.Transaction, horizon: integer, now: integer, limit: 
         {horizon, now, limit})
 end
 
+-- The earliest instant after the given one at which stored work becomes due without a
+-- write: a request or effect admission expiring, an outbox row reaching its
+-- attempt time or lease end, or a settled request or grant passing its
+-- retention horizon. Work already due is read by the pass that settles it.
+function M.next_deadline(db: sql.DB, now: integer, retention_ms: integer): (integer?, string?)
+    local rows, err = db:query([[SELECT MIN(at) AS at FROM (
+        SELECT MIN(expires_ms) AS at FROM bee_approval_requests WHERE state = 'pending' AND expires_ms > ?1
+        UNION ALL SELECT MIN(r.effect_admission_ms) FROM bee_approval_requests r JOIN bee_approval_effects e ON e.approval_id = r.approval_id
+            WHERE e.state IN ('authorized','reserved') AND r.effect_admission_ms > ?1
+        UNION ALL SELECT MIN(due) FROM (SELECT MAX(next_attempt_ms, COALESCE(lease_until_ms, 0)) AS due FROM bee_approval_outbox
+            WHERE acknowledged_at IS NULL AND exhausted_at IS NULL) WHERE due > ?1
+        UNION ALL SELECT MIN(expires_ms) + ?2 FROM bee_approval_requests WHERE state <> 'pending' AND expires_ms + ?2 > ?1
+        UNION ALL SELECT MIN(until_ms) + ?2 FROM bee_approval_grants WHERE domain IN ('decision','approval_window') AND until_ms IS NOT NULL AND until_ms + ?2 > ?1
+    )]], {now, retention_ms})
+    if err or not rows or #rows ~= 1 then return nil, "approval store deadline query failed: " .. tostring(err) end
+    local at = rows[1].at
+    if at == nil then return nil, nil end
+    local deadline = bounds.integer(at)
+    if not deadline then return nil, "approval store deadline is corrupt" end
+    return deadline, nil
+end
+
 function M.forget(tx: sql.Transaction, approval_id: string): string?
     for _, statement in ipairs({"DELETE FROM bee_approval_events WHERE approval_id = ?", "DELETE FROM bee_approval_effects WHERE approval_id = ?", "DELETE FROM bee_approval_grants WHERE domain = 'decision' AND approval_id = ? AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.window_grant_id = bee_approval_grants.grant_id AND r.approval_id <> bee_approval_grants.approval_id)", "DELETE FROM bee_approval_decisions WHERE approval_id = ?", "DELETE FROM bee_approval_outbox WHERE approval_id = ?", "DELETE FROM bee_approval_inbox WHERE approval_id = ?",
         "DELETE FROM bee_approval_history WHERE approval_id = ?", "DELETE FROM bee_approval_requests WHERE approval_id = ?"}) do

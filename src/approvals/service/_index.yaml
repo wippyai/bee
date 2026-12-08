@@ -10,6 +10,7 @@ entries:
   - logger
   imports:
     worker: bee.process:worker
+    bounds: bee.drivers.values:bounds
     service: bee.approvals.binding:service
     outbox: bee.approvals.persist:outbox
     dispatch: bee.approvals.persist:dispatch

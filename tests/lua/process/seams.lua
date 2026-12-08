@@ -91,6 +91,14 @@ M["bee.process.worker.ready"] = function(payload: any): unknown
     return controllers.registered("bee.test.access.start", "bee.test.access.release")
 end
 
+-- A worker's due wake is held for a test that registers
+-- bee.test.probe_due.armed, which fires it by sending
+-- bee.test.probe_due.fire to the worker.
+M["bee.process.worker.due"] = function(payload: any): unknown
+    if payload.name ~= "bee.test.probe_due_worker" then return nil end
+    return controllers.registered("bee.test.probe_due.armed", "bee.test.probe_due.fire")
+end
+
 -- The approval delivery worker skips its passes while a test holds the
 -- local name bee.test.approvals.delivery_paused.
 M["bee.process.worker.pass"] = function(payload: any): unknown

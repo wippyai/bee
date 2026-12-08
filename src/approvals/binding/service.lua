@@ -299,6 +299,11 @@ function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot
 function M.feed_read_after(value: unknown): Reply return run(value, "feed_read_after") end
 function M.list(value: unknown): Reply return run(value, "list") end
 function M.reconcile(value: unknown): Reply return run(value, "reconcile") end
+-- next_deadline: the instant the owner worker next has stored work due
+-- without a write, or nil when none waits.
+function M.next_deadline(db: sql.DB): (integer?, string?)
+    return store.next_deadline(db, now_ms(), part_model.RETENTION_MS)
+end
 function M.capabilities(): Reply
     return M.reply(success({
         contract_version = lifecycle.VERSION, effect_states = lifecycle.EFFECT_STATES, grant_states = lifecycle.GRANT_STATES, states = part_model.STATES, request_kinds = part_model.REQUEST_KINDS, decisions = part_model.DECISIONS, proposal_kinds = part_model.PROPOSAL_KINDS,

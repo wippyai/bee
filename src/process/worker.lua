@@ -1,7 +1,9 @@
 -- MIT. The loop every background worker runs: it optionally holds a wake
--- name, runs one pass at start and on every wake or tick, and retries a pass
--- that asked for it with doubling backoff, until the worker is cancelled.
--- Each worker keeps its own declared service, actor and policies.
+-- name, runs one pass at start and on every wake, and retries a pass that
+-- asked for it with doubling backoff, until the worker is cancelled. A worker
+-- whose work becomes due at a known instant names it, and the loop wakes it
+-- once at that instant. Each worker keeps its own declared service, actor and
+-- policies.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
@@ -18,8 +20,10 @@ type Options = {
     name: string?,
     -- wake is the message topic that triggers a pass.
     wake: string?,
-    -- every is a tick interval such as "5000ms" that triggers a pass.
-    every: string?,
+    -- due reads the next instant, in unix milliseconds, at which stored work
+    -- becomes due, or nil when none is; the loop arms one wake for it after
+    -- each pass.
+    due: (() -> integer?)?,
     pass: Pass,
     demand: boolean?,
     active: (() -> boolean)?,
@@ -41,7 +45,19 @@ function M.run(options: Options)
         if cancelled then return end
         demand.ready(options.name)
     end
-    local ticker = options.every and assert(time.ticker(options.every)) or nil
+    local due_wake: channel.Channel<any>? = nil
+    local armed: integer? = nil
+    local function arm()
+        if not options.due then return end
+        local at = options.due()
+        if at == armed then return end
+        armed = at
+        due_wake = nil
+        if at then
+            local wait = math.max(1, at - math.floor(time.now():unix_nano() / 1000000))
+            due_wake = seam.after("bee.process.worker.due", tostring(wait) .. "ms", {name = options.name})
+        end
+    end
     local generation = 0
     local retry_ms = M.RETRY_FIRST_MS
     local function pass(): boolean
@@ -49,6 +65,7 @@ function M.run(options: Options)
         return options.pass()
     end
     local retrying = not pass()
+    arm()
     while true do
         if demanded and options.name and generation > 0 and not retrying
             and (not options.active or not options.active()) then
@@ -57,7 +74,7 @@ function M.run(options: Options)
         local cases = {lifecycle:case_receive()}
         if wakes then cases[#cases + 1] = wakes:case_receive() end
         if demanded then cases[#cases + 1] = demanded:case_receive() end
-        if ticker then cases[#cases + 1] = ticker:channel():case_receive() end
+        if due_wake then cases[#cases + 1] = due_wake:case_receive() end
         if retrying then cases[#cases + 1] = time.after(tostring(retry_ms) .. "ms"):case_receive() end
         local selected = channel.select(cases)
         if not selected.ok then break end
@@ -66,6 +83,7 @@ function M.run(options: Options)
             if options.exits and selected.value.kind == process.event.EXIT then
                 retrying = not pass()
                 retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
+                arm()
             end
         else
             if selected.channel == demanded then
@@ -82,12 +100,13 @@ function M.run(options: Options)
                     if #value.requests > 0 then goto continue end
                 end
             end
+            if selected.channel == due_wake then armed = nil; due_wake = nil end
             retrying = not pass()
             retry_ms = retrying and math.min(retry_ms * 2, M.RETRY_LAST_MS) or M.RETRY_FIRST_MS
+            arm()
         end
         ::continue::
     end
-    if ticker then ticker:stop() end
     if wakes then process.unlisten(wakes) end
 end
 

@@ -50,7 +50,7 @@ local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, 
     end
     local grant_error = store.forget_grants(tx,horizon)
     if grant_error then return storage(grant_error) end
-    return success({expired = expired, expired_effects = expired_effects, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or expired_effects == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0 and expired_effects == 0)
+    return success({expired = expired, expired_effects = expired_effects, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or expired_effects == part_model.EXPIRE_BOUND or #stale == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0 and expired_effects == 0)
 end
 M.op_reconcile = op_reconcile
 return M

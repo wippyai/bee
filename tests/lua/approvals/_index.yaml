@@ -231,6 +231,7 @@ entries:
     service: bee.approvals.binding:service
     worker: bee.approvals.service:worker
     outbox: bee.approvals.persist:outbox
+    store: bee.approvals.persist:store
     thread_harness: bee.tests.threads:harness
     fixture: bee.tests.approvals:service_fixture
 - name: lease_flow_test_policy

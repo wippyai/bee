@@ -95,6 +95,14 @@ entries:
   modules: [process]
   imports:
     worker: bee.process:worker
+- name: probe_due_worker
+  kind: process.lua
+  source: file://probe_due_worker.lua
+  method: main
+  meta: {type: test_support}
+  modules: [process, time]
+  imports:
+    worker: bee.process:worker
 - name: worker_test
   kind: function.lua
   source: file://worker_test.lua
@@ -103,6 +111,7 @@ entries:
   modules: [process, channel, time]
   imports:
     test: wippy.test:test
+    point_count: bee.tests.support:point_count
 - name: demand_test
   kind: function.lua
   source: file://demand_test.lua

@@ -7,6 +7,7 @@ local process = require("process")
 local service = require("service")
 local worker = require("worker")
 local outbox = require("outbox")
+local store = require("store")
 local thread_harness = require("thread_harness")
 local fixture = require("fixture").new()
 local REQUESTER = fixture.REQUESTER
@@ -154,6 +155,21 @@ local function define_tests()
             test.eq(capabilities.expiry, "owner_reconcile")
             test.eq(capabilities.dedupe_horizon, "retention_after_expiry")
         end)
+        test.it("names the next instant stored work falls due and no instant that already passed", function()
+            local workspace = "ws-" .. key()
+            local db = open_test_store()
+            local created = executed(service.execute(db, REQUESTER, "request", request_of(workspace, {ttl_ms = 3600000}), nil, requester))
+            local rows = assert(db:query("SELECT expires_ms FROM bee_approval_requests WHERE approval_id = ?", {created.approval_id}))
+            local expires = assert(bounds.integer(rows[1].expires_ms))
+            test.eq(store.next_deadline(db, expires - 1, service.RETENTION_MS), expires)
+            local after, deadline_error = store.next_deadline(db, expires, service.RETENTION_MS)
+            test.eq(deadline_error, nil)
+            test.eq(after ~= expires, true)
+            local far, far_error = store.next_deadline(db, expires + service.RETENTION_MS * 1000, service.RETENTION_MS)
+            test.eq(far_error, nil)
+            test.eq(far, nil)
+            db:release()
+        end)
         test.it("keeps reconciliation and outbox drain failures diagnosable", function()
             local reconcile_error = worker.run_pass(function(): service.Reply
                 return {ok = false, error = {code = "STORAGE", message = "authority store is corrupt"}, value = nil, replayed = false}
@@ -161,6 +177,15 @@ local function define_tests()
                 error("drain must not run after reconciliation fails")
             end)
             test.eq(reconcile_error, "STORAGE: authority store is corrupt")
+            local batches = 0
+            local batched_error = worker.run_pass(function(): service.Reply
+                batches = batches + 1
+                return {ok = true, error = nil, value = {more = batches < 3}, replayed = false}
+            end, function(): string?
+                return nil
+            end)
+            test.eq(batched_error, nil)
+            test.eq(batches, 3)
             local drain_error = worker.run_pass(function(): service.Reply
                 return {ok = true, error = nil, value = nil, replayed = false}
             end, function(): string?

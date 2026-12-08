@@ -269,7 +269,16 @@ function M.manage(raw: unknown): Object
     local meta = actor and bounds.object(actor:meta())
     local workspace = asked and bounds.id(asked.workspace_id) or meta and bounds.id(meta.workspace_id)
     if not asked or not workspace or not security.can("bee.sessions.allowance.manage", workspace) then return failure("allowance management is denied") end
-    if bounds.fields(asked, {"operation", "workspace_id", "peer", "scope", "duration_ms"}) then return failure("unknown allowance field") end
+    if bounds.fields(asked, {"operation", "workspace_id", "peer", "scope", "duration_ms", "subject"}) then return failure("unknown allowance field") end
+    if asked.subject ~= nil then
+        local subject = bounds.id(asked.subject)
+        if asked.operation ~= "list" or not subject then return failure("subject is accepted only by list") end
+        local granted, granted_error = active_windows(workspace, M.OUTBOUND)
+        if not granted then return failure(tostring(granted_error)) end
+        local mine: {Object} = {}
+        for _, item in ipairs(granted) do if item.subject == subject then mine[#mine + 1] = item end end
+        return {ok = true, value = {items = mine}}
+    end
     local rows, directory_error = entries(workspace)
     if not rows then return failure(tostring(directory_error)) end
     if asked.operation == "list" then return {ok = true, value = {items = rows}} end

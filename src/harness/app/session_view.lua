@@ -168,6 +168,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         for _, row in ipairs(wrap(M.permission_status(conv.session.snapshot), width - 4)) do
             lines[#lines + 1] = {text = row, role = "muted"}
         end
+        for _, row in ipairs(conv.access or {}) do lines[#lines + 1] = {text = row} end
         for _, turn in ipairs(conv.turns) do
             lines[#lines + 1] = {text = "Work: " .. turn.work:ref()}
             for _, row in ipairs(wrap(turn.diagnostics or "", width - 4)) do

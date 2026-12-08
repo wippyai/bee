@@ -77,6 +77,29 @@ function M.new(workspace: string, approval: Object?, known: {string}?, machines:
     return {workspace = workspace, approval = approval, rows = rows, status = problem, machines = names,
         form = fields(choices, levels, requested, approval ~= nil)}
 end
+local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
+-- access_lines words the sessions an agent may use on other bees, one line per bee.
+function M.access_lines(items: {Object}, names: {[string]: string}): {string}
+    local lines: {string} = {}
+    for _, row in ipairs(items) do
+        local level = LEVELS[tostring(row.scope)] or tostring(row.scope)
+        lines[#lines + 1] = "Access on " .. (names[tostring(row.peer)] or UNKNOWN) .. ": " .. level
+            .. (type(row.expires_ms) == "number" and (" · until " .. clock.stamp(math.floor(row.expires_ms))) or " · until you revoke it")
+    end
+    return lines
+end
+-- agent_access reads the access one agent session holds on other bees.
+function M.agent_access(workspace: string, subject: string): {string}
+    local raw = funcs.call("bee.threads.sessions.binding:allowance", {operation = "list", workspace_id = workspace, subject = subject})
+    local reply = bounds.object(raw)
+    local value = reply and bounds.object(reply.value)
+    local items: {Object} = {}
+    for _, item in ipairs(value and bounds.dense_list(value.items, 64, "access") or {}) do
+        local row = bounds.object(item)
+        if row then items[#items + 1] = row end
+    end
+    return M.access_lines(items, machinelist.read())
+end
 function M.intent(state: State): (Intent?, string?)
     if not forms.validate(state.form) then return nil, "Fix the marked fields" end
     local peer = forms.value(state.form.fields[1])

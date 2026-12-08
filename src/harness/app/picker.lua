@@ -211,6 +211,13 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             progress:send({conversation = current, error = not ok and tostring(task_error) or nil})
         end)
     end
+    local function toggle_details()
+        local current = conversation
+        if not current then return end
+        current.details = not current.details
+        if current.details and not current.node then current.access = allowance_form.agent_access(launch.workspace_id, current.session:ref()) end
+        dirty = true
+    end
     local function leave_session()
         client.review(launch, nil)
         conversation, status, session_busy = nil, "", false
@@ -613,7 +620,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                         elseif conversation.lifecycle == "closed" then start_from_session()
                         elseif message_draft.open(draft) then dirty = true
                         else submit() end
-                    elseif data.type == "key" and data.action == "press" and data.ctrl and data.key == "d" then conversation.details = not conversation.details; dirty = true
+                    elseif data.type == "key" and data.action == "press" and data.ctrl and data.key == "d" then toggle_details()
                     elseif data.type == "key" and data.action == "press" and data.ctrl and data.key == "x" then ask_control("close", "Close session? Accepted work finishes; new work is refused. Enter confirms · Esc keeps it")
                     elseif data.type == "key" and data.action == "press" and data.ctrl and data.key == "r" then
                         ask_control("remove", agents.removal_message(conversation.title, conversation.lifecycle, conversation.session.snapshot.thread_shared == true))
@@ -629,7 +636,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                             selected, sidebar_mark = hit.index, nil; open_existing(selected)
                         elseif act_listed(kind) then
                         elseif kind == "back" then leave_session()
-                        elseif kind == "details" then conversation.details = not conversation.details; dirty = true
+                        elseif kind == "details" then toggle_details()
                         elseif kind == "new_from_session" then start_from_session()
                         elseif kind == "send" then submit()
                         elseif kind == "close_session" then ask_control("close", "Close session? Enter confirms · Esc keeps it")

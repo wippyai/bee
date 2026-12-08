@@ -58,21 +58,28 @@ function M.new(workspace: string, approval: Object?, known: {string}?, machines:
         choices[1] = {label = "Choose a machine", value = ""}
         local seen: {[string]: boolean} = {}
         local local_node = system.node.id()
-        local function offer(raw: unknown)
+        local own = names[local_node]
+        if own then seen[own:lower()] = true end
+        -- A machine is offered once under its name; a node that advertises
+        -- no machine is not live and is not offered, unless it already holds
+        -- an allowance.
+        local function offer(raw: unknown, held: boolean)
             local node = bounds.id(raw)
-            if node and node ~= local_node and not seen[node] then
-                seen[node] = true
-                choices[#choices + 1] = {label = names[node] or UNKNOWN, value = node}
-            end
+            local name = node and names[node]
+            if not node or node == local_node or (not name and not held) then return end
+            local key = name and name:lower() or node
+            if seen[key] then return end
+            seen[key] = true
+            choices[#choices + 1] = {label = name or UNKNOWN, value = node}
         end
         if known then
-            for index, node in ipairs(known) do if index <= 16 then offer(node) end end
+            for index, node in ipairs(known) do if index <= 16 then offer(node, false) end end
         else
             local members, members_error = system.cluster.members()
             if members_error then problem = "Machines unavailable: " .. tostring(members_error) end
-            for index, member in ipairs(members or {}) do if index <= 16 then offer(member.id) end end
+            for index, member in ipairs(members or {}) do if index <= 16 then offer(member.id, false) end end
         end
-        for _, row in ipairs(rows) do offer(row.peer) end
+        for _, row in ipairs(rows) do offer(row.peer, true) end
     end
     return {workspace = workspace, approval = approval, rows = rows, status = problem, machines = names,
         form = fields(choices, levels, requested, approval ~= nil)}

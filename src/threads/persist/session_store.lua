@@ -169,7 +169,7 @@ local function consumption(tx: sql.Transaction, session: string): (Row?, string?
 end
 
 -- shown_title is the session's explicit name, or else its automatic title:
--- the title it opened with and the first line of the first prompt its owner or its own window sent.
+-- the title it opened with and the first nonblank line of the first prompt its owner or its own window sent.
 local function shown_title(tx: sql.Transaction, session: Session): (string?, Result?)
     if session.name then return session.name, nil end
     local first, first_error = journal.first_work(tx, session.session_ref, session.owner_actor)
@@ -179,9 +179,13 @@ local function shown_title(tx: sql.Transaction, session: Session): (string?, Res
     if decode_error then return nil, failure("INTERNAL", "first session work is corrupt") end
     local input = object(decoded)
     local prompt = type(decoded) == "string" and decoded or input and text(input.text, 16384)
-    local line = prompt and prompt:match("[^\r\n]+")
+    local line = nil
+    for candidate in (prompt or ""):gmatch("[^\r\n]+") do
+        local plain = candidate:gsub("%c", " "):match("^%s*(.-)%s*$")
+        if plain ~= "" then line = plain:sub(1, 160); break end
+    end
     if not line then return session.title, nil end
-    return tostring(session.title) .. " · " .. line:gsub("%c", " "):sub(1, 160), nil
+    return tostring(session.title) .. " · " .. line, nil
 end
 
 -- The node's scheduler acts for every workspace: it describes and closes a

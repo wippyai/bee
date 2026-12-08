@@ -120,6 +120,13 @@ end
 function M.display(view: ApprovalView, displays: {[string]: Display}?): Display?
     return displays and displays[view.proposal.ref] or nil
 end
+-- session_requester: the agent session as its requester line names it, its
+-- profile and its title; a title that already begins with the profile name
+-- stands alone.
+function M.session_requester(profile: string?, title: string): string
+    if not profile or profile == "" or profile == title or title:find(profile .. " · ", 1, true) == 1 then return title end
+    return profile .. " · " .. title
+end
 function M.requester_name(view: ApprovalView, names: {[string]: string}?, displays: {[string]: Display}?): string
     local supplied = names and names[view.requester_id] or bounds.line(view.proposal.payload.requester_name, 160)
     if supplied and supplied ~= "" then return wire.text(supplied, 160) end

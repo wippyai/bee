@@ -236,7 +236,7 @@ local function main(value: unknown)
                 local title = snapshot and bounds.line(snapshot.title, 160)
                 local profile = snapshot and bounds.object(snapshot.effective_profile)
                 local requester = bounds.line(row.view.proposal.payload.requester_name, 160) or (profile and bounds.line(profile.name, 160))
-                if title and title ~= "" then state.requester_names[row.requester_id] = requester and requester ~= title and (requester .. " · " .. title) or title end
+                if title and title ~= "" then state.requester_names[row.requester_id] = model.session_requester(requester, title) end
             end
         end
         if answer_form then

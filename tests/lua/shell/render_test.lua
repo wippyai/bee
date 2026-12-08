@@ -311,6 +311,13 @@ local function define_tests()
             local folders: {workspace_menu.Workspace} = {{id = "w1", path = "/work", label = "work"}}
             test.eq(workspace_menu.describe(shown, folders, "d1"), "Desktop 1 · work")
             test.eq(workspace_menu.describe(shown, folders, "d1", "studio"), "Desktop 1 · studio · work")
+            local lone = {n1 = "studio"}
+            local hive = {n1 = "studio", n2 = "attic", n3 = "attic"}
+            test.is_nil(workspace_menu.bar_machine(lone, "n1", false))
+            test.eq(workspace_menu.bar_machine(lone, "n1", true), "studio")
+            test.eq(workspace_menu.bar_machine(hive, "n1", false), "studio")
+            test.eq(workspace_menu.bar_machine(hive, "n2", true), "attic")
+            test.is_nil(workspace_menu.bar_machine(hive, "client", false))
         end)
 
         test.it("refuses to show a peer's desktop another display shows and names the rule", function()

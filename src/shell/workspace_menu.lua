@@ -216,6 +216,19 @@ function M.machine_of(menu: Menu, node: string): string?
     return menu.machines[node]
 end
 
+-- bar_machine is the machine a desktop's bar label names for node: the node's
+-- machine whenever it is a remote node or its hive holds more than one
+-- machine, and nothing for a lone machine.
+function M.bar_machine(machines: {[string]: string}, node: string, remote: boolean): string?
+    local distinct: {[string]: boolean} = {}
+    local count = 0
+    for _, name in pairs(machines) do
+        if not distinct[name] then distinct[name] = true; count = count + 1 end
+    end
+    if remote or count > 1 then return machines[node] end
+    return nil
+end
+
 -- describe is the bar label of desktop id: its title, the machine when one is
 -- given and its folder.
 function M.describe(desktops: {Desktop}, workspaces: {Workspace}, id: string, machine: string?): string?

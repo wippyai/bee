@@ -153,6 +153,17 @@ local function define_tests()
             test.eq(model.summary(state), "0 installed · 1 shared")
         end)
 
+        test.it("names a shared version by the title its application declares, as Needs you does", function()
+            local state = fresh()
+            local tasks = version("hivetasks", "1.0.0", "node-laptop")
+            assert(tasks.manifest :: {[string]: unknown}).title = "Hive Tasks"
+            load(state, {tasks, version("tally", "1.0.0", "node-laptop")}, {})
+            local names: {string} = {}
+            for _, row in ipairs(model.rows(state, "shared")) do names[#names + 1] = row.name end
+            table.sort(names)
+            test.eq(table.concat(names, ","), "Hive Tasks,Tally")
+        end)
+
         test.it("returns a version that could not be installed to Shared", function()
             local state = fresh()
             load(state, {version("tally", "1.0.0", "node-laptop")}, {activation("i4", "tally", "1.0.0", "settled", "failed", nil, "node-laptop")})

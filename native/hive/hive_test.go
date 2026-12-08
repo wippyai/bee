@@ -78,6 +78,13 @@ func TestPlanRoutesHiveCommands(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, hive)
 
+	renamed, err := Component().Plan(context.Background(), app.Launch{Command: "bee", Args: []string{"hive", "rename", "Mac", "mini"}})
+	require.NoError(t, err)
+	require.NoError(t, renamed.Run(context.Background()))
+	hive, err = ReadHive(dir)
+	require.NoError(t, err)
+	require.Equal(t, "Mac mini", hive.Name)
+
 	_, err = Component().Plan(context.Background(), app.Launch{Command: "bee", Args: []string{"hive", "frobnicate"}})
 	require.ErrorContains(t, err, "unknown command")
 }

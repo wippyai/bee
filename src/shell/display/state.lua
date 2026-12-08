@@ -51,13 +51,13 @@ type Served = {check: membership.Check, serving: boolean}
 -- attaching holds the apps the display is attaching, so it attaches each app
 -- once however many reasons it has to.
 -- origin is the node the display started on; another node's desktops carry
--- its name on the bar.
+-- its machine on the bar, which machine names once the node reported it.
 type State = {
     target: string, origin: string, surface: tty.Surface, width: integer, height: integer,
     preferences: appearance.Preferences, themed: boolean,
     catalog: {menu.Descriptor}, catalog_problem: string?,
     workspaces: {client.Workspace}, desktops: {client.Desktop}, running: {client.Instance},
-    owner: string?, supervisor: string?, desktop: string,
+    machine: string?, owner: string?, supervisor: string?, desktop: string,
     scenes: {[string]: model.Scene}, orders: {[string]: {string}},
     views: {[string]: tty.Viewport}, updates: {[string]: channel.Channel}, contents: {[string]: render.Content},
     revisions: {[string]: integer}, presented_revisions: {[string]: integer}, presented_focus: string,
@@ -85,7 +85,7 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
     state = {
         target = target, origin = saved and saved.origin or target, surface = surface, width = width, height = height,
         preferences = saved and saved.appearance or appearance.defaults(), themed = saved ~= nil and saved.appearance ~= nil,
-        catalog = {}, workspaces = {}, desktops = {}, running = {},
+        catalog = {}, workspaces = {}, desktops = {}, running = {}, machine = nil,
         owner = saved and saved.owner or nil, supervisor = saved and saved.supervisor or nil,
         desktop = saved and saved.desktop or "",
         scenes = saved and saved.scenes or {}, orders = saved and saved.orders or {},
@@ -180,8 +180,9 @@ function M.current_alert(state: State): client.Alert?
 end
 
 function M.desktop_label(state: State): string
-    local label = workspace_menu.describe(state.desktops, state.workspaces, state.desktop) or state.target
-    if state.target ~= state.origin then label = label .. " @ " .. state.target end
+    local remote = state.target ~= state.origin
+    local label = workspace_menu.describe(state.desktops, state.workspaces, state.desktop, remote and state.machine or nil) or state.target
+    if remote and not state.machine then label = label .. " @ " .. state.target end
     return label
 end
 

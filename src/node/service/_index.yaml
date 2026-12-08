@@ -47,6 +47,7 @@ entries:
       - bee.node.security:owner_host
       - bee.node.security:owner_names
       - bee.node.security:owner_system
+      - bee.node.security:owner_machine
       - bee.node.security:owner_registry
       - bee.node.security:owner_attention
       - bee.security.approvals:confirmation_client

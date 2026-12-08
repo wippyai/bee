@@ -165,12 +165,26 @@ func (s *inviteSession) handle(ctx context.Context, peer ed25519.PublicKey, requ
 	} else {
 		fmt.Fprintf(s.notes, "This machine cannot dial %s back (%v); the hive works over the connections that machine opens.\n", request.Observed, reachErr)
 	}
+	known := map[string]string{hive.Machine: hive.Name}
+	for id, other := range hive.Machines {
+		known[id] = other
+	}
+	requested := request.Name
+	if !ValidName(requested) {
+		requested = request.Node
+	}
+	name := uniqueName(requested, known)
+	if hive.Machines == nil {
+		hive.Machines = map[string]string{}
+	}
+	hive.Machines[request.Node] = name
+	known[request.Node] = name
 	if err := WriteHive(s.dir, *hive); err != nil {
 		return refuse("UNAVAILABLE", err.Error())
 	}
-	s.joined = request.Node
+	s.joined = name
 	s.finished()
-	admission := invite.Admission{Node: hive.Machine, Secret: hive.Secret, Seeds: seeds}
+	admission := invite.Admission{Node: hive.Machine, Secret: hive.Secret, Seeds: seeds, Name: name, Machines: known}
 	if reachErr == nil {
 		admission.Reached = reached.String()
 	}

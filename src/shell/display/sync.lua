@@ -79,6 +79,7 @@ local function node_event(state: State, event: client.Event)
         state.preferences = event.appearance
     elseif event.kind == "workspaces" and event.workspaces and event.desktops then
         state.workspaces, state.desktops = event.workspaces, event.desktops
+        if event.machine then state.machine = event.machine end
         local present: {[string]: boolean} = {}
         for _, item in ipairs(state.desktops) do present[state.target .. "/" .. item.id] = true end
         local prefix = state.target .. "/"
@@ -127,6 +128,7 @@ local function watched(state: State, result: Result, node_state: client.State)
     state.themed = true
     state.workspaces = node_state.workspaces
     state.desktops = node_state.desktops
+    state.machine = node_state.machine
     state.running = node_state.running
     state.catalog = display_state.descriptors(node_state.apps)
     state.catalog_problem = node_state.problem
@@ -190,11 +192,12 @@ function M.apply(state: State, result: Result)
     elseif result.kind == "browsed" and result.node and result.state then
         local open = state.workspaces_open
         if open then
+            workspace_menu.label(open, result.node, nil, result.state.machine)
             workspace_menu.update(open, result.node, result.state.desktops, result.state.workspaces, display_state.counts_of(result.state.running))
         end
-    elseif result.kind == "labelled" and result.id and result.title then
+    elseif result.kind == "labelled" and result.id and (result.title or result.machine) then
         local open = state.workspaces_open
-        if open then workspace_menu.label(open, result.id, result.title) end
+        if open then workspace_menu.label(open, result.id, result.title, result.machine) end
     elseif result.kind == "shown" and result.desktop then
         actions.show(state, result.desktop)
         actions.show_app_dialog(state)

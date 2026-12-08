@@ -14,6 +14,7 @@ Usage:
   bee hive init         join every bee on this machine into one hive
   bee hive invite       print a token that joins another machine to this hive
   bee hive join TOKEN   join this machine to the hive the token names
+  bee hive rename NAME  name this machine in the hive; it starts as the host name
   bee gov revert OWNER  restore an installed application's previous version
   bee mcp connect [--name NAME]  pair an external MCP client through Needs you
   bee mcp serve --action ACTION  bridge an MCP client on stdio to this folder's node, token in BEE_MCP_TOKEN

@@ -293,7 +293,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local summary = #facts > 0 and table.concat(facts, " · ") or (row.effect ~= "operation" and row.effect ~= "attempt" and (glyphs.capability .. " Can use " .. row.effect) or "Open to read what this allows")
         if review.access then summary = glyphs.capability .. " Can use " .. review.access end
         local workspace = locations[row.workspace_id]
-        if workspace then summary = summary .. " · " .. workspace.label .. " / " .. workspace.folder end
+        if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end
         local one_time = row.view.proposal.ref == leases.ACTIVATION
         local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "once/30 min" or "once"
         if row.view.window_grant then

@@ -46,6 +46,8 @@ type Request struct {
 	Secret  string `json:"secret"`
 	// Node names the joining machine.
 	Node string `json:"node"`
+	// Name is what the person calls the joining machine.
+	Name string `json:"name,omitempty"`
 	// Addresses are the joiner's interface addresses; the hive node dials
 	// each on ProbePort to learn which of them it can reach.
 	Addresses []string `json:"addresses"`
@@ -68,6 +70,12 @@ type Admission struct {
 	Version int    `json:"version"`
 	Node    string `json:"node"`
 	Secret  string `json:"secret"`
+	// Name is the name the hive gives the joining machine, which differs from
+	// the requested one when another machine of the hive holds it.
+	Name string `json:"name,omitempty"`
+	// Machines are the names of the hive's machines by machine id, the hive
+	// node's own included.
+	Machines map[string]string `json:"machines,omitempty"`
 	// Seeds are gossip addresses of hive nodes, reachable from the joiner.
 	Seeds []string `json:"seeds"`
 	// Observed is the IP the hive node saw the joiner connect from.

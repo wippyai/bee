@@ -15,6 +15,15 @@ local function application(selected_version: string, author: string?): delivery.
     return result
 end
 
+local function titled(declared: string?): delivery.Delivery
+    local exact = assert(artifact.create({{id = "sample.app:definition", kind = "process.lua",
+        meta = {type = "bee.application", application = {title = declared, revision = "1", menus = {"bee.shell:apps_menu"}}},
+        data = {source = "return {main = function() end}", method = "main"}}}))
+    return assert(delivery.create({schema_revision = delivery.SCHEMA, source_node = "node-source",
+        source_workspace = "team/application", component = "sample/app", version = "v1",
+        artifact = {bytes = exact.bytes, digest = exact.digest}}))
+end
+
 local function define_tests()
     test.describe("Governance application delivery", function()
         test.it("publishes one destination-independent immutable version", function()
@@ -51,6 +60,32 @@ local function define_tests()
             local descriptor = assert(delivery.descriptor(named))
             test.not_nil(delivery.verify_descriptor(descriptor, decoded))
             test.eq(descriptor.manifest.author, "Claude Code")
+        end)
+
+        test.it("carries the title its application declares in the manifest, so a receiver names the version before it holds the artifact", function()
+            local item = titled("Hive Tasks")
+            test.eq(item.manifest.title, "Hive Tasks")
+            local descriptor = assert(delivery.descriptor(item))
+            test.eq(descriptor.manifest.title, "Hive Tasks")
+            test.is_nil(titled(nil).manifest.title)
+            test.is_nil(application("v1").manifest.title)
+        end)
+
+        test.it("verifies a descriptor made before manifests carried titles, and refuses one with another title", function()
+            local item = titled("Hive Tasks")
+            local older = assert(delivery.descriptor(item))
+            local manifest: {[string]: unknown} = {}
+            for key, value in pairs(older.manifest) do manifest[key] = value end
+            manifest.title = nil
+            local untitled = assert(delivery.descriptor(titled(nil)))
+            local rebuilt = assert(version.create(older.owner_id, older.feed, older.key, older.object_id, older.version_id,
+                older.content_digest, older.content_kind, older.total_bytes, manifest))
+            test.not_nil(delivery.verify_descriptor(rebuilt, item))
+            manifest.title = "Another"
+            local other = assert(version.create(older.owner_id, older.feed, older.key, older.object_id, older.version_id,
+                older.content_digest, older.content_kind, older.total_bytes, manifest))
+            test.is_nil(delivery.verify_descriptor(other, item))
+            test.is_nil(untitled.manifest.title)
         end)
 
         test.it("refuses an author that is not one short line", function()

@@ -159,6 +159,7 @@ local function main(value: unknown)
         end
         for _, peer in ipairs(peers) do
             local listed = peer ~= local_node and node_client.call(peer, "list", {}) or nil
+            local machine = listed and bounds.line(listed.machine, 160) or nil
             for _, raw in ipairs(listed and bounds.array(listed.workspaces, 64) or {}) do
                 local item = bounds.object(raw)
                 local workspace = item and bounds.id(item.id)
@@ -167,7 +168,7 @@ local function main(value: unknown)
                     if not source then status = tostring(add_error); dirty = true
                     else
                         local label, path = bounds.line(item.label, 240), bounds.line(item.path, 4096)
-                        workspace_names[source.id] = {label = label and label ~= "" and label or "Workspace", folder = path or ""}
+                        workspace_names[source.id] = {label = label and label ~= "" and label or "Workspace", folder = path or "", machine = machine}
                     end
                 end
             end

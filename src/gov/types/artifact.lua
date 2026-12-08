@@ -20,6 +20,7 @@ M.MAX_DEPTH = 16
 M.MAX_BYTES = 262144
 M.MAX_CONFIG_FIELDS = 32
 M.MAX_VALUES = 8192
+M.MAX_TITLE = 80
 
 type Entry = {[string]: unknown}
 type Artifact = {schema_revision: string, entries: {Entry}, bytes: string, digest: string}
@@ -194,6 +195,19 @@ function M.application_problem(value: unknown): string?
     local meta = entry and object(entry.meta) or nil
     if not meta or meta.type ~= "bee.application" then return nil end
     return descriptor.problem(meta.application)
+end
+
+-- The title the application among entries declares for itself, one short
+-- line; nil when it declares none.
+function M.title(items: {Entry}): string?
+    for _, raw in ipairs(items) do
+        local entry = object(raw)
+        local meta = entry and object(entry.meta) or nil
+        local declared = meta and meta.type == "bee.application" and object(meta.application) or nil
+        local title = declared and bounds.line(declared.title, M.MAX_TITLE) or nil
+        if title and title ~= "" then return title end
+    end
+    return nil
 end
 
 -- The desktop opens an application from the menus its declaration names, so

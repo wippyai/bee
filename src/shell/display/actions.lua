@@ -47,7 +47,7 @@ local function label_node(state: State, node: string)
         if not value then return {kind = "done"} end
         local home = value.home
         for _, workspace in ipairs(client.workspaces(value.workspaces)) do
-            if workspace.id == home then return {kind = "labelled", id = node, title = workspace.label} end
+            if workspace.id == home then return {kind = "labelled", id = node, title = workspace.label, machine = client.machine_name(value.machine)} end
         end
         return {kind = "done"}
     end)

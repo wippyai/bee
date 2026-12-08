@@ -162,6 +162,24 @@ local function define_tests()
             test.is_nil(s.credential_text.custom_api_key)
             test.eq(s.form.credential_set.custom_api_key, true)
         end)
+        test.it("moves past a text field on Enter without inserting text", function()
+            local s = state()
+            s.form.credentials = {"custom_api_key"}
+            s.form.credential_keys = {custom_api_key = true}
+            s.form.credential_set = {custom_api_key = false}
+            view.action(s, "advanced")
+            select_field(s, "API key custom_api_key")
+            local at = s.selected
+            local drawn = view.draw(120, 45, appearance.defaults(), s)
+            for _, char in ipairs({"a", "b"}) do
+                view.input(s, {type = "key", action = "press", key = char, key_type = "runes", ctrl = false, alt = false, shift = false}, drawn)
+            end
+            view.input(s, key("enter", "enter"), drawn)
+            test.eq(s.credential_text.custom_api_key, "ab")
+            test.neq(s.selected, at)
+            view.input(s, key("home", "home"), drawn)
+            test.eq(s.credential_text.custom_api_key, "ab")
+        end)
         test.it("shows whether an API key is set and clears it when saved empty", function()
             local s = state()
             s.form.credentials = {"custom_api_key"}

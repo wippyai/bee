@@ -211,6 +211,53 @@ function M.define(workspace: string, shipped_sources: registry.Entry)
         db:release()
         test.is_true(not assert(json.encode({definitions, projections})):find(secret, 1, true))
     end)
+    test.it("keeps a person-entered key encrypted at rest and readable from a reopened store", function()
+        local ws, attempt = fresh("entered-at-rest"), fresh("entered-at-rest-attempt")
+        local secret = "entered-at-rest-fixture-value-5c1e"
+        local ref = "bee.tests.credentials:custom_key"
+        value(call(manager, "define", {workspace_id = ws, name = "custom", provider = "local_endpoint", source = {kind = "env_variable", ref = ref}}))
+        test.is_true(call(manager, "set_value", {workspace_id = ws, name = "custom", value = secret}).ok)
+        local db = assert(store.open())
+        local rows = assert(db:query("SELECT * FROM bee_credential_values WHERE source_ref = ?", {ref}))
+        db:release()
+        test.eq(#rows, 1)
+        test.is_true(not assert(json.encode(rows)):find(secret, 1, true))
+        local reopened = assert(store.open())
+        local entered, read_error = store.entered_value(reopened, ref)
+        reopened:release()
+        test.is_nil(read_error)
+        test.eq(entered, secret)
+        local projected = issue(user, ws, "custom", attempt)
+        local materialized = value(call(runner, "materialize", {projection_id = projected.projection_id, subject = USER,
+            audience = USER, attempt_id = attempt, generation_key = "at-rest"}))
+        test.eq(materialized.value, secret)
+    end)
+    test.it("reports whether a person-entered key is set and clears it with an empty value", function()
+        local ws, attempt = fresh("entered-clear"), fresh("entered-clear-attempt")
+        local secret = "entered-clear-fixture-value-77ab"
+        local ref = "bee.tests.credentials:custom_key"
+        local function present(): unknown
+            for _, definition in ipairs(assert(bounds.array(value(call(manager, "list", {workspace_id = ws})).definitions))) do
+                local object = assert(bounds.object(definition))
+                if object.name == "custom" then return object.value_present end
+            end
+            return nil
+        end
+        value(call(manager, "define", {workspace_id = ws, name = "custom", provider = "local_endpoint", optional = true, source = {kind = "env_variable", ref = ref}}))
+        test.is_true(call(manager, "set_value", {workspace_id = ws, name = "custom", value = ""}).ok)
+        test.eq(present(), false)
+        test.is_true(call(manager, "set_value", {workspace_id = ws, name = "custom", value = secret}).ok)
+        test.eq(present(), true)
+        local listed = assert(json.encode(call(manager, "list", {workspace_id = ws})))
+        test.is_true(not listed:find(secret, 1, true))
+        test.eq(value(call(manager, "set_value", {workspace_id = ws, name = "custom", value = ""})).present, false)
+        test.eq(present(), false)
+        local projected = issue(user, ws, "custom", attempt)
+        local materialized = value(call(runner, "materialize", {projection_id = projected.projection_id, subject = USER,
+            audience = USER, attempt_id = attempt, generation_key = "cleared"}))
+        test.eq(materialized.present, false)
+        test.is_nil(materialized.value)
+    end)
     test.it("reserves unique monotonic materialization generations under concurrent calls", function()
         local attempt = fresh("parallel-materialization")
         local projection = issue(user, workspace, "anthropic", attempt)

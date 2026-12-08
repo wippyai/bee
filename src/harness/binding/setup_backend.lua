@@ -224,22 +224,36 @@ local function handle(raw: unknown): {[string]: unknown}
     end
     return {ok = true, resources = names, credentials = launch.credentials, workdir = workdir}
 end
+-- A request without a value reports whether the key is set and changes
+-- nothing; an empty value clears it.
 local function set_credential(raw: unknown): {[string]: unknown}
     local request = bounds.object(raw)
     if not request or bounds.fields(request, {"workspace_id", "definition_ref", "expected_definition_digest", "name", "value"}) then return fail("credential request is malformed") end
     local workspace, ref, name = bounds.id(request.workspace_id), bounds.id(request.definition_ref), bounds.id(request.name)
     if not workspace or not ref or not name then return fail("credential identity is invalid") end
+    if request.value ~= nil and type(request.value) ~= "string" then return fail("credential value must be text") end
     if not security.can("bee.credentials.manage", workspace) then return fail("credential management is not authorized") end
     local launch = definition.load(ref)
     if not launch or launch.digest ~= request.expected_definition_digest then return fail("launch definition changed") end
     local declared = bounds.member(name, launch.credentials) or bounds.member(name, launch.private_credentials or {}) or bounds.member(name, launch.docker_credentials or {})
     local chosen = declared and admitted_key(name)
     if not chosen then return fail("launch definition does not admit an entered credential") end
+    if request.value == nil then
+        local raw_list, list_error = funcs.call("bee.credentials.binding:list", {workspace_id = workspace})
+        local listed = bounds.object(raw_list)
+        local data = listed and listed.ok == true and bounds.object(listed.value)
+        if list_error or not data then return fail("credential state could not be read") end
+        for _, item in ipairs(bounds.array(data.definitions) or {}) do
+            local existing = bounds.object(item)
+            if existing and existing.name == name then return {ok = true, value = {name = name, present = existing.value_present == true}} end
+        end
+        return {ok = true, value = {name = name, present = false}}
+    end
     local ensured = ensure_credential(workspace, name, chosen)
     if not ensured then return fail("credential definition could not be set") end
     local raw_reply, call_error = funcs.call("bee.credentials.binding:set_value", {workspace_id = workspace, name = name, value = request.value})
     local reply = bounds.object(raw_reply)
     if call_error or not reply or reply.ok ~= true then return fail("credential value could not be set") end
-    return {ok = true, value = {name = name, present = true}}
+    return {ok = true, value = {name = name, present = request.value ~= ""}}
 end
 return {handle = handle, set_credential = set_credential}

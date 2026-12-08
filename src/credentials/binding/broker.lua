@@ -223,8 +223,12 @@ function M.set_value(value: unknown): credential_protocol.Reply
     local admitted, admission_error = sources.host_sources()
     if not admitted then return fail("UNAVAILABLE", admission_error or "credential admission unavailable") end
     if not sources.admits(admitted, ref, workspace, provider, "environment") then return fail("DENIED", "credential source is no longer admitted") end
-    local set, set_error = env.set(ref, secret)
-    if not set or set_error then return fail("UNAVAILABLE", "credential value could not be set") end
+    local held, held_error = open()
+    if not held then return held_error or fail("STORAGE", "credential store unavailable") end
+    local stored_error: string? = nil
+    if secret == "" then stored_error = store.clear_entered_value(held, ref) else stored_error = store.put_entered_value(held, ref, secret, clock.stamp(milliseconds())) end
+    held:release()
+    if stored_error then return fail("UNAVAILABLE", "credential value could not be set") end
     return succeed({workspace_id = workspace, name = name, present = secret ~= ""})
 end
 function M.issue_projection(value: unknown): credential_protocol.Reply
@@ -391,14 +395,19 @@ function M.list(value: unknown): credential_protocol.Reply
     if not db then return open_failure end
     local definitions, definitions_error = store.definitions(db, workspace_id, M.MAX_LIST)
     local projections, projections_error = store.active_projections(db, workspace_id, clock.stamp(milliseconds()), M.MAX_LIST)
-    db:release()
-    if definitions_error or not definitions or projections_error or not projections then return fail("STORAGE", "read workspace credentials") end
+    if definitions_error or not definitions or projections_error or not projections then db:release(); return fail("STORAGE", "read workspace credentials") end
     local definition_views: {{[string]: unknown}} = {}
     for index, row in ipairs(definitions) do
         local view, view_error = definition_view(row)
-        if not view then return fail("STORAGE", view_error or "credential definition is corrupt") end
+        if not view then db:release(); return fail("STORAGE", view_error or "credential definition is corrupt") end
+        if view.source_kind == "env_variable" and sources.accepts_value(tostring(view.source_ref)) then
+            local present, present_error = store.entered_present(db, tostring(view.source_ref))
+            if present == nil then db:release(); return fail("STORAGE", present_error or "read entered value") end
+            view.value_present = present
+        end
         definition_views[index] = view
     end
+    db:release()
     local projection_views: {{[string]: unknown}} = {}
     for index, row in ipairs(projections) do
         local view, view_error = projection_view(row)

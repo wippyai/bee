@@ -95,6 +95,17 @@ local function define_tests()
             test.is_nil(call_error)
             local entered_reply = assert(bounds.object(raw))
             assert(entered_reply.ok == true, assert(json.encode(entered_reply)))
+            local function key_state(value: string?): {[string]: unknown}
+                local state_raw, state_error = funcs.new():with_actor(principals.actor(REQUESTER, target)):with_scope(scope())
+                    :call("bee.harness.binding:set_credential", {workspace_id = target, definition_ref = ref,
+                        expected_definition_digest = decoded.digest, name = "opencode_api_key", value = value})
+                test.is_nil(state_error)
+                return assert(bounds.object(assert(bounds.object(state_raw)).value))
+            end
+            test.eq(key_state(nil).present, true)
+            test.eq(key_state("").present, false)
+            test.eq(key_state(nil).present, false)
+            test.eq(key_state(secret).present, true)
             local profile = {schema_revision = "bee.agent-profile@3", name = "Local models", definition_ref = ref,
                 driver_binding_ref = "bee.drivers.opencode.binding:binding", provider = {model = "local_model/gemma", options = {
                     enabled_providers = {"local_model"}, providers = {local_model = {npm = "@ai-sdk/openai-compatible", name = "Local",

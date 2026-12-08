@@ -14,6 +14,7 @@ local POLICY = fixture.POLICY
 local ROOT = fixture.ROOT
 local SECOND_ROOT = fixture.SECOND_ROOT
 local ALTERNATE_SOURCE = fixture.ALTERNATE_SOURCE
+local ENTERED_SOURCE = fixture.ENTERED_SOURCE
 local fresh = fixture.fresh
 local workspace_id = fixture.workspace_id
 local call = fixture.call
@@ -266,6 +267,43 @@ local function define_tests()
                 local unchanged = principals.objects(retained.definitions)
                 test.eq(unchanged[1].optional, false)
                 test.eq(unchanged[1].revision, 1)
+            end)
+            entry.data = original
+            apply(entry)
+            if not ok then error(tostring(failure)) end
+        end)
+        test.it("refuses a launch whose selected API key has no entered value and names the key", function()
+            local entry = assert(registry.get("bee.harness.launch:harness_setup"))
+            local original = entry.data
+            local changed: {[string]: unknown} = {}
+            for key, item in pairs(assert(bounds.object(original))) do changed[key] = item end
+            changed.credentials = {anthropic = {provider = "claude", source = {kind = "env_variable", ref = ENTERED_SOURCE}, optional = true}}
+            local secret = "entered-launch-fixture-value-41d0"
+            local ok, failure = pcall(function()
+                entry.data = changed
+                apply(entry)
+                local target = fresh("entered-key-launch")
+                test.is_true(setup(target, DEFINITION).ok == true)
+                test.is_true(call("bee.credentials.binding:set_value", {workspace_id = target, name = "anthropic", value = ""}).ok == true)
+                local saved_id = fresh("entered-key-profile")
+                value(call("bee.harness.binding:call", {operation = "put", workspace_id = target, profile_id = saved_id,
+                    expected_revision = 0, idempotency_key = fresh("save"), profile = {schema_revision = "bee.agent-profile@3", name = "Entered key " .. saved_id,
+                        definition_ref = DEFINITION, driver_binding_ref = "bee.drivers.claude.binding:binding", provider = {}, bee = {mcp = {}, credential_refs = {"anthropic"}}}}))
+                local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION, workspace_id = target, saved_profile_id = saved_id, saved_profile_revision = 1}))
+                local function admit(): resolution.Reply
+                    return call("bee.tests.harness.launch:admit", {request_id = fresh("entered-key-admit"), definition_ref = DEFINITION,
+                        workspace_id = target, brief = "Fixture", saved_profile_id = saved_id, saved_profile_revision = 1, expected_plan_digest = plan.plan_digest})
+                end
+                local refused = admit()
+                test.eq(code(refused), "UNAVAILABLE")
+                local message = tostring(refused.error and refused.error.message)
+                test.is_true(message:find("anthropic", 1, true) ~= nil)
+                test.is_true(message:find("API key", 1, true) ~= nil)
+                test.is_true(call("bee.credentials.binding:set_value", {workspace_id = target, name = "anthropic", value = secret}).ok == true)
+                local admitted = admit()
+                test.is_true(admitted.ok == true)
+                test.is_true(not assert(json.encode(admitted)):find(secret, 1, true))
+                call("bee.credentials.binding:set_value", {workspace_id = target, name = "anthropic", value = ""})
             end)
             entry.data = original
             apply(entry)

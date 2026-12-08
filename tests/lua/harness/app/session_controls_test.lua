@@ -12,6 +12,7 @@ local client = require("client")
 local registry = require("registry")
 local process = require("process")
 local funcs = require("funcs")
+local events = require("events")
 local bounds = require("bounds")
 local owner = require("owner")
 
@@ -167,12 +168,13 @@ local function define_tests()
                     await(viewport, "Doomed agent")
                     key(viewport, "runes", "d")
                     await(viewport, "Delete Doomed agent and its history?")
-                    -- The second list after the prompt starts only once the
-                    -- first reload's result has been shown.
-                    for _ = 1, 2 do
-                        local reloaded = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
-                        assert(reloaded.channel == listed, "the session list did not reload")
-                    end
+                    -- A session change announced while the prompt shows
+                    -- reloads the list; the first list is the window's own.
+                    local first = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
+                    assert(first.channel == listed, "the session list did not load")
+                    assert(events.send("bee.sessions.peers", "local", "node"))
+                    local reloaded = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
+                    assert(reloaded.channel == listed, "the session list did not reload")
                     test.contains(await(viewport, "Doomed agent"), "Delete Doomed agent and its history?")
                     key(viewport, "esc")
                 end)

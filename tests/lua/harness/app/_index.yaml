@@ -61,7 +61,7 @@ entries:
   source: file://agent_picker_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: "120s"}
-  modules: [tty, system, time, channel, registry, process, funcs]
+  modules: [tty, system, time, channel, registry, process, funcs, events]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -71,7 +71,7 @@ entries:
   source: file://session_controls_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: "120s"}
-  modules: [tty, system, time, channel, registry, process, funcs]
+  modules: [tty, system, time, channel, registry, process, funcs, events]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test

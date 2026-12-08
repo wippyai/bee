@@ -66,7 +66,7 @@ local function define_tests()
                 local state = view.new("workspace", nil, {}, names)
                 state.rows = {{peer = "fixture-peer", allowed = true, scope = "message"}, {peer = "gone-peer", allowed = false}}
                 local text = plain(state)
-                test.contains(text, "studio · message")
+                test.contains(text, "studio · message · until you revoke it")
                 test.contains(text, "another machine · not allowed")
                 test.is_nil((text:find("fixture-peer", 1, true)))
                 test.is_nil((text:find("gone-peer", 1, true)))

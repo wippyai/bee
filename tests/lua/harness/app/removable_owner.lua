@@ -7,6 +7,7 @@ local M = {}
 M.WAITER = "bee.tests.harness.app.remover"
 M.MARKER = "bee.tests.harness.app.removed"
 M.LISTENER = "bee.tests.harness.app.lister"
+M.READER = "bee.tests.harness.app.reader"
 M.RENAMED = "bee.tests.harness.app.renamed"
 M.NAME = "Release Checks"
 M.KEPT, M.DOOMED = "bs:n:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:kept", "bs:n:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:doomed"
@@ -34,6 +35,17 @@ function M.list(_request: unknown): {[string]: unknown}
     items[#items + 1] = snapshot(M.KEPT, "Kept agent", "2026-09-29T09:00:00.000Z")
     items[#items + 1] = snapshot(M.SHARED, "Shared agent", "2026-09-29T08:00:00.000Z", true)
     return {ok = true, value = {items = items}}
+end
+-- get answers the session read of an open conversation and reports it.
+function M.get(request: unknown): {[string]: unknown}
+    local reader = process.registry.lookup(M.READER)
+    if reader then process.send(tostring(reader), "bee.tests.harness.app.read", {}) end
+    local input = type(request) == "table" and request or {}
+    local ref = type(input.session) == "string" and input.session or M.KEPT
+    return {ok = true, value = {kind = "session", value = snapshot(ref, "Kept agent", "2026-09-29T09:00:00.000Z")}}
+end
+function M.history(_request: unknown): {[string]: unknown}
+    return {ok = true, value = {items = {}}}
 end
 function M.remove(request: unknown): {[string]: unknown}
     local input = type(request) == "table" and request or {}

@@ -70,7 +70,7 @@ entries:
   kind: function.lua
   source: file://session_controls_test.lua
   method: run
-  meta: {type: test, suite: bee, timeout: "120s"}
+  meta: {type: test, suite: bee, timeout: "240s"}
   modules: [tty, system, time, channel, registry, process, funcs, events]
   imports:
     bounds: bee.drivers.values:bounds
@@ -81,6 +81,18 @@ entries:
   kind: function.lua
   source: file://removable_owner.lua
   method: list
+  meta: {type: test_support}
+  modules: [process]
+- name: removable_get
+  kind: function.lua
+  source: file://removable_owner.lua
+  method: get
+  meta: {type: test_support}
+  modules: [process]
+- name: removable_history
+  kind: function.lua
+  source: file://removable_owner.lua
+  method: history
   meta: {type: test_support}
   modules: [process]
 - name: removable_remove

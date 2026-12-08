@@ -448,6 +448,14 @@ end
 -- Who decided, as the person reads it: a decision the owner recorded from
 -- an application principal is the person's own, "you"; any other approver
 -- is named by the last part of its identity.
+-- peer_machine: the machine of the bee whose person decided through a hive
+-- peer; nil for any other decider.
+function M.peer_machine(decider_id: string, machines: {[string]: string}?): string?
+    local prefix = "bee.approvals.peer."
+    if decider_id:sub(1, #prefix) ~= prefix then return nil end
+    local node = decider_id:sub(#prefix + 1)
+    return wire.text(machines and machines[node] or "another machine", 160)
+end
 function M.decider(view: ApprovalView, decider_id: string?, owners: {[string]: boolean}?): string
     if not decider_id then return "unknown" end
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)
@@ -468,21 +476,26 @@ function M.assurance(view: ApprovalView): string?
     if not assurance or assurance.kind ~= "explicit_gesture" then return nil end
     return wire.text(assurance.gesture, 32) .. " · " .. wire.text(assurance.presentation, 32)
 end
-function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, owners: {[string]: boolean}?): string
+function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, owners: {[string]: boolean}?, machines: {[string]: string}?): string
     local effect = bounds.object(view.effect)
     local display = M.display(view, displays)
     local label = display and display.subject or "Action"
     if effect and effect.state == "failed" then return label .. " failed" end
     if effect and effect.state == "uncertain" then return label .. " outcome uncertain" end
     if view.state == "decided" and view.decision then
-        return (view.decision == "approved" and (display and display.approved or "Approved") or "Denied") .. " by " .. M.decider(view, view.decider_id, owners)
+        local verb = view.decision == "approved" and (display and display.approved or "Approved") or "Denied"
+        local peer = view.decider_id and M.peer_machine(view.decider_id, machines)
+        if peer then return verb .. " on " .. peer .. " by its person" end
+        return verb .. " by " .. M.decider(view, view.decider_id, owners)
     end
     if view.state == "pending" then return "Waiting for your decision" end
     if view.state == "withdrawn" then return "Withdrawn" end
     return "Expired"
 end
-local function outcome_text(view: ApprovalView): string
-    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id, owners) end
+local function outcome_text(state: State, view: ApprovalView): string
+    local peer = view.decider_id and M.peer_machine(view.decider_id, state.machines)
+    if view.state == "decided" and view.decision and peer then return wire.text(view.decision, 40) .. " on " .. peer .. " by its person" end
+    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id, state.owners) end
     return view.state
 end
 -- apply_answer: the owner's answer to the in-flight request. A conflict or
@@ -535,9 +548,9 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
         state.pending = nil
         keep(state, view, seq)
         if state.selected == pending.approval_id then state.detail = view end
-        if pending.kind == "withdraw" and value and value.withdrawn == false then state.notice = "Not withdrawn: the request is " .. outcome_text(view)
-        elseif reply.replayed then state.notice = "Already " .. outcome_text(view)
-        else state.notice = pending.kind == "withdraw" and "Withdrawn" or ("Recorded: " .. outcome_text(view)) end
+        if pending.kind == "withdraw" and value and value.withdrawn == false then state.notice = "Not withdrawn: the request is " .. outcome_text(state, view)
+        elseif reply.replayed then state.notice = "Already " .. outcome_text(state, view)
+        else state.notice = pending.kind == "withdraw" and "Withdrawn" or ("Recorded: " .. outcome_text(state, view)) end
         return
     end
     state.pending = nil
@@ -545,10 +558,10 @@ function M.apply_answer(state: State, request_id: string, reply: Reply?)
     local notice: string? = nil
     if reply.kind == "conflict" then
         committed = reply.request
-        notice = outcome_text(reply.request) .. " at revision " .. tostring(reply.request.revision)
+        notice = outcome_text(state, reply.request) .. " at revision " .. tostring(reply.request.revision)
     elseif reply.kind == "settled" then
         committed = reply.request
-        notice = reply.message .. " (" .. outcome_text(reply.request) .. ")"
+        notice = reply.message .. " (" .. outcome_text(state, reply.request) .. ")"
     end
     if committed and committed.approval_id == pending.approval_id then
         keep(state, committed, seq)
@@ -582,7 +595,7 @@ function M.apply_recovery(state: State, reply: Reply)
             state.notice = "Still pending at the owner; the earlier decision may remain in flight"
         else
             state.pending = nil
-            state.notice = "Recovered: " .. outcome_text(view)
+            state.notice = "Recovered: " .. outcome_text(state, view)
         end
         return
     end

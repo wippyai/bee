@@ -365,7 +365,7 @@ local function main(value: unknown)
         dirty = true
     end
     local function reviewed(): boolean
-        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state.owners); dirty = true; return false end
+        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state.owners, state.machines); dirty = true; return false end
         if not shown_review or not model.confirmation_matches(state, shown_review) or state.technical or state.grants_view then
             status = state.detail and "Read every line before deciding · ↓ scroll" or "Open a pending request before deciding"
             dirty = true; return false

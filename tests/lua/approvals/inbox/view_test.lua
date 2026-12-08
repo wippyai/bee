@@ -159,6 +159,25 @@ local function define_tests()
             test.eq(model.session_requester("  ", "fin2"), "fin2")
             test.eq(model.session_requester("fin2", "review notes"), "fin2 · review notes")
         end)
+        test.it("names a decision a hive peer's person made by that machine, never by an identifier", function()
+            local state = new_state({"ws-1"})
+            state.machines = {["node-a05c59e3"] = "bee-fed-1"}
+            local item = request("decided-by-peer", "decided", "Allow this agent to list sessions")
+            item.decision = "denied"
+            item.decider_id = "bee.approvals.peer.node-a05c59e3"
+            item.decided_at = "2026-09-09T09:30:00.000Z"
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Denied on bee-fed-1 by its person")
+            test.is_nil((listed:find("bee.approvals.peer", 1, true)))
+            model.select(state, "decided-by-peer")
+            model.apply_read(state, "decided-by-peer", reply({ok = true, value = item}))
+            local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(opened, "Denied on bee-fed-1 by its person")
+            test.is_nil((opened:find("bee.approvals.peer", 1, true)))
+            state.machines = {}
+            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.owners, state.machines), "Denied on another machine by its person")
+        end)
         test.it("names a decision Bee recorded on the person's answer as Bee's, never by a service identity", function()
             local state = new_state({"ws-1"})
             local item = request("decided-by-bee", "decided", "Allow this agent to message and await sessions on bee remote-box")

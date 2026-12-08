@@ -33,6 +33,18 @@ end
 
 local function define_tests()
     test.describe("Sessions catalog route readiness", function()
+        test.it("marks a definition whose window driver cannot receive delivered work", function()
+            local page, failure = catalog.list({kind = "definition", include_unavailable = true}, "receive-workspace")
+            if not page then error(failure and failure.message or "catalog unavailable") end
+            local marked: {[string]: boolean} = {}
+            for _, candidate in ipairs(page.items) do
+                for _, feature in ipairs(candidate.features) do
+                    if feature == catalog.RECEIVES_NONE then marked[candidate.ref] = true end
+                end
+            end
+            test.is_true(marked["bee.driver.pi.profiles:default_window"] == true)
+            test.is_true(marked["bee.driver.claude.profiles:default_window"] ~= true)
+        end)
         test.it("keeps the host's registry wording out of a diagnostic refusal", function()
             local workspace = "diagnostic-workspace"
             local saved = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", {

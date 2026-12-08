@@ -169,6 +169,34 @@ local function define_tests()
                 test.is_true(valid, tostring(failure))
             end
         end)
+        test.it("refuses work for a window session whose driver declares no turn-end hook and queues it for one that does", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local function send(definition: string, provider: string): ({[string]: unknown}?, string?)
+                local opened = harness.value(journal:call("session_create", {operation_key = harness.key(),
+                    route = {delivery = "hook", provider = provider, definition = definition}}))
+                local raw, err = owner_caller():call("bee.threads.sessions.binding:send", {session = opened.session, input = "work", operation_key = harness.key()})
+                if err then error(tostring(err)) end
+                local reply = assert(bounds.object(raw))
+                if reply.ok == true then return assert(bounds.object(reply.value)), nil end
+                return nil, tostring((assert(bounds.object(reply.error))).message)
+            end
+            local receipt, refusal = send("bee.driver.pi.profiles:default_window", "pi")
+            test.is_nil(receipt)
+            test.contains(tostring(refusal), "This Pi session")
+            test.contains(tostring(refusal), "can't receive work; choose an agent that can (")
+            test.contains(tostring(refusal), "Claude")
+            test.is_nil((tostring(refusal):find("Pi,", 1, true)))
+            local queued = harness.value(journal:call("session_create", {operation_key = harness.key(),
+                route = {delivery = "hook", provider = "pi", definition = "bee.driver.pi.profiles:default_window"}}))
+            local work = harness.value(journal:call("work_send", {session = queued.session, input = "work", operation_key = harness.key()}))
+            local raw, err = owner_caller():call("bee.threads.sessions.binding:await", {subject = work.work, timeout_ms = 0})
+            if err then error(tostring(err)) end
+            local awaited = assert(bounds.object(raw))
+            test.eq(awaited.ok, false)
+            test.contains(tostring((assert(bounds.object(awaited.error))).message), "can't receive work")
+            local accepted, claude_refusal = send("bee.driver.claude.profiles:default_window", "claude")
+            test.not_nil(accepted, tostring(claude_refusal))
+        end)
         test.it("resumes the terminal of a session whose typed message waits after a restart", function()
             local journal = harness.session_owner(WORKSPACE)
             local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))

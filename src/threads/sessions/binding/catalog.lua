@@ -12,6 +12,11 @@ local readiness = require("readiness")
 local locate_driver = require("locate_driver")
 local configuration_setup = require("configuration_setup")
 local hook_capabilities = require("hook_capabilities")
+local machines = require("machines")
+local system = require("system")
+local driver_resolver = require("driver_resolver")
+local profile_codec = require("profile_codec")
+local driver_types = require("driver_types")
 local M = {}
 
 M.PAGE_SIZE = 64
@@ -58,6 +63,48 @@ local function failure_status(raw: unknown): (Status, string, boolean)
     if code == "UNSUPPORTED_CAPABILITY" then return "incompatible", message or "The route is not compatible with this host.", false end
     if code == "INVALID" then return "incompatible", message or "The route is not compatible with this host.", true end
     return "unknown", message or "The route could not be admitted on this host.", true
+end
+
+-- A window profile receives delivered work through the hook events it
+-- declares: they mark the end of each turn, when Bee types the next message.
+local function receives_work(profile: driver_types.Profile): boolean
+    return profile.mode ~= "window" or #profile.hooks.events > 0
+end
+M.RECEIVES_NONE = "receives_work:no"
+
+-- window_drivers names the drivers whose window profile receives work.
+local function window_drivers(pinned: harness_catalog.Pinned): {string}
+    local names: {string} = {}
+    local bindings = driver_resolver.drivers(pinned)
+    for _, binding in ipairs(bindings or {}) do
+        local declared = driver_resolver.declaration(pinned, binding)
+        local data = declared and bounds.object(declared.data)
+        local decoded = data and profile_codec.decode(data.driver)
+        for _, profile in ipairs(decoded and decoded.profiles or {}) do
+            if profile.mode == "window" and receives_work(profile) then names[#names + 1] = decoded.title; break end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+-- delivery_refusal is why work sent to a session of the launch definition
+-- cannot be delivered, or nil when its driver receives work in that mode.
+-- It names the machine this bee runs on.
+function M.delivery_refusal(definition_ref: string): string?
+    local pinned = harness_catalog.pin()
+    local entry = pinned and harness_catalog.entry(pinned, definition_ref)
+    local decoded = entry and definition.decode(definition_ref, entry)
+    local profile = decoded and driver_resolver.profile(pinned, decoded.binding_ref, decoded.profile_id)
+    if not pinned or not decoded or not profile or receives_work(profile) then return nil end
+    local binding = harness_catalog.binding(pinned, decoded.binding_ref)
+    local declared = binding and driver_resolver.declaration(pinned, binding)
+    local data = declared and bounds.object(declared.data)
+    local described = data and profile_codec.decode(data.driver)
+    local title = described and described.title or "agent"
+    local machine = machines.read()[system.node.id()]
+    return "This " .. title .. " session" .. (machine and (" on " .. machine) or "") .. " can't receive work; choose an agent that can ("
+        .. table.concat(window_drivers(pinned), ", ") .. ")."
 end
 
 local function dense_rows(value: unknown): {unknown}?
@@ -283,6 +330,8 @@ local function candidate_for_definition(pinned: harness_catalog.Pinned, ref: str
             result.features[#result.features + 1] = M.REASON_DIAGNOSTIC
         end
     end
+    local selected_profile = driver_resolver.profile(pinned, decoded.binding_ref, decoded.profile_id)
+    if selected_profile and not receives_work(selected_profile) then result.features[#result.features + 1] = M.RECEIVES_NONE end
     if decoded.presentation.start_menu then result.features[#result.features + 1] = "presentation:start_menu" end
     return result, candidate_error
 end

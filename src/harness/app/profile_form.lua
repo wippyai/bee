@@ -28,7 +28,7 @@ type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?
     credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
     save_key: string, remove_key: string, pending: string?, submitted: protocol.Profile?,
     fields: {[string]: {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: {[string]: unknown}?}}?, unsupported: {string}?,
-    migration_diagnostic: {[string]: unknown}?, repair_json: string?}
+    migration_diagnostic: {[string]: unknown}?, repair_json: string?, driver_note: string?}
 
 function M.permission_summary(form: Form): string?
     local profile = form.draft
@@ -382,14 +382,55 @@ function M.option_errors(form: Form): ({[string]: string}, string?)
     return preferences.option_errors(descriptor, policy_data, selected.options, option_placement)
 end
 
+-- change_driver opens the chosen driver's form with what the person set that
+-- does not depend on a driver: name, role, instructions, context, folder, thread
+-- and the traits the new driver offers. Its model and provider options start
+-- from the new driver's defaults; driver_note says what did not carry over.
 function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     if form.pending then return nil, "Finish the pending profile operation first" end
     local selected, err = M.load(form.workspace_id, choice, true)
     if not selected then return nil, err end
     selected.profile_id, selected.revision = form.profile_id, form.revision
     selected.save_key, selected.remove_key = form.save_key, form.remove_key
-    local named, name_error = editor.set_title(selected.draft, form.draft.name)
+    local previous, next_draft = form.draft, selected.draft
+    local named, name_error = editor.set_title(next_draft, previous.name)
     if not named then return nil, name_error end
+    local carried_role, role_error = editor.set_role(next_draft, previous.role or "")
+    if not carried_role then return nil, role_error end
+    if previous.context then
+        local rows: {{key: string, value: string}} = {}
+        for key, value in pairs(previous.context) do rows[#rows + 1] = {key = key, value = canonical.encode(value) or ""} end
+        local carried_context, context_error = editor.set_context(next_draft, rows)
+        if not carried_context then return nil, context_error end
+    end
+    local guidance = previous.provider.system_prompt_append
+    if guidance and guidance ~= "" and next_draft._allowed.instructions then
+        local carried_guidance, guidance_error = editor.set_guidance(next_draft, guidance)
+        if not carried_guidance then return nil, guidance_error end
+    end
+    if previous.workdir and next_draft._allowed.workdir then editor.set_workdir(next_draft, previous.workdir.root_ref, previous.workdir.path) end
+    if previous.thread and next_draft._allowed.thread then editor.set_thread(next_draft, previous.thread.thread_id) end
+    local offered: {[string]: boolean} = {}
+    for _, trait in ipairs(selected.traits or {}) do offered[trait.id] = true end
+    local lost: {string} = {}
+    local function carry(ids: {string}?): {string}
+        local kept: {string} = {}
+        for _, id in ipairs(ids or {}) do
+            if offered[id] then kept[#kept + 1] = id else lost[#lost + 1] = id end
+        end
+        return kept
+    end
+    next_draft.active_traits = carry(previous.active_traits)
+    next_draft.requestable = carry(previous.requestable)
+    local titles: {[string]: string} = {}
+    for _, trait in ipairs(form.traits or {}) do titles[trait.id] = trait.title end
+    local note = "Driver changed to " .. (selected.driver_name or choice.title) .. ". Its model and provider options start from its defaults."
+    if #lost > 0 then
+        local names: {string} = {}
+        for _, id in ipairs(lost) do names[#names + 1] = titles[id] or id end
+        note = note .. " Not offered by this driver: " .. table.concat(names, ", ") .. "."
+    end
+    selected.driver_note = note
     return selected, nil
 end
 

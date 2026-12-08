@@ -52,7 +52,7 @@ function M.new(form: forms.Form, ask: Ask, drivers: {Driver}?, origin: {[string]
         end
     end
     local state: State = {structured = structured, structured_text = {}, structured_errors = {}, role = form.draft.role or "", context_rows = {}, drivers = drivers, settings = settings.read(form.draft), form = form, title = form.draft.name, guidance = (form.draft.provider.system_prompt_append or ""),
-        option_text = option_text, credential_text = {}, selected = 1, status = form.migration_diagnostic and "Migration needs repair before launch. Original values are retained." or "", confirmation = confirmation.new({workspace_id = form.workspace_id, origin = origin or {app_id = "bee.harness.app:app", instance_id = form.profile_id}}, ask), ask = ask,
+        option_text = option_text, credential_text = {}, selected = 1, status = form.migration_diagnostic and "Migration needs repair before launch. Original values are retained." or form.driver_note or "", confirmation = confirmation.new({workspace_id = form.workspace_id, origin = origin or {app_id = "bee.harness.app:app", instance_id = form.profile_id}}, ask), ask = ask,
         browsing = nil, threads = nil, thread_titles = {}, list_offset = 0, advanced = false}
     local keys: {string} = {}
     for key in pairs(form.draft.context or {}) do keys[#keys + 1] = key end
@@ -258,6 +258,21 @@ local function confirm_target(state: State, action: string): {[string]: unknown}
     return {profile_id = state.form.profile_id, revision = state.form.revision,
         placement_profile_ref = action == "docker.revoke" and editor.placement_ref(state.form.draft) or nil}
 end
+-- commit writes the typed name, role, context and instructions into the
+-- draft, which holds them only once they are valid; it returns what refused.
+function M.commit(state: State): string?
+    local named, name_error = editor.set_title(state.form.draft, state.title)
+    if not named then return name_error or "Invalid name" end
+    local assigned, role_error = editor.set_role(state.form.draft, state.role)
+    if not assigned then return role_error or "Invalid role" end
+    local contextual, context_error = editor.set_context(state.form.draft, state.context_rows)
+    if not contextual then return context_error or "Invalid context" end
+    if state.form.draft._allowed.instructions then
+        local guided, guidance_error = editor.set_guidance(state.form.draft, state.guidance)
+        if not guided then return guidance_error or "Invalid instructions" end
+    end
+    return nil
+end
 function M.action(state: State, action: string, gesture: "enter" | "space" | "click" | "shortcut"?): string?
     if action == "advanced" and not state.form.pending then
         state.advanced = not state.advanced; state.selected = 1; return nil
@@ -309,16 +324,8 @@ function M.action(state: State, action: string, gesture: "enter" | "space" | "cl
         if confirmation.matches(state.confirmation, "profile.remove") then return nil end
         if state.form.pending then return state.form.pending end
         for _, err in pairs(state.structured_errors) do state.status = err; return nil end
-        local named, name_error = editor.set_title(state.form.draft, state.title)
-        if not named then state.status = name_error or "Invalid name"; return nil end
-        local assigned, role_error = editor.set_role(state.form.draft, state.role)
-        if not assigned then state.status = role_error or "Invalid role"; return nil end
-        local contextual, context_error = editor.set_context(state.form.draft, state.context_rows)
-        if not contextual then state.status = context_error or "Invalid context"; return nil end
-        if state.form.draft._allowed.instructions then
-            local guided, guidance_error = editor.set_guidance(state.form.draft, state.guidance)
-            if not guided then state.status = guidance_error or "Invalid instructions"; return nil end
-        end
+        local committed = M.commit(state)
+        if committed then state.status = committed; return nil end
         for name, value in pairs(state.option_text) do
             local changed, option_error = editor.set_text_option(state.form.draft, name, value)
             if not changed then state.status = option_error or "Invalid option"; return nil end
@@ -548,7 +555,9 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
             local current = 0
             for index, item in ipairs(drivers) do if item.definition_ref == state.form.draft.definition_ref then current = index end end
             local delta = event.key_type == "left" and -1 or 1
-            state.driver_choice = drivers[((current - 1 + delta) % #drivers) + 1]
+            local chosen = drivers[((current - 1 + delta) % #drivers) + 1]
+            if chosen.definition_ref == state.form.draft.definition_ref then state.status = "No other driver is installed"; return nil end
+            state.driver_choice = chosen
             return "driver"
         end
         return nil

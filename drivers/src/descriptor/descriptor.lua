@@ -2,6 +2,7 @@
 local login_evidence_types = require("login_evidence_types")
 local bounds = require("bounds")
 local registry = require("registry")
+local pin = require("pin")
 local login_evidence = require("login_evidence")
 local schema_values = require("schema_values")
 local codec_registry = require("codec_registry")
@@ -721,8 +722,8 @@ function M.load_from(pinned: registry.Snapshot, ref: string): (Descriptor?, stri
 end
 
 function M.load(ref: string): (Descriptor?, string?)
-    local pinned, pin_error = registry.snapshot()
-    if pin_error or not pinned then return nil, "CLI descriptor registry is unavailable" end
+    local pinned = pin.current()
+    if not pinned then return nil, "CLI descriptor registry is unavailable" end
     return M.load_from(pinned, ref)
 end
 

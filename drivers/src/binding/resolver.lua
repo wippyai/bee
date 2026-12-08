@@ -7,6 +7,7 @@ local funcs = require("funcs")
 local bounds = require("bounds")
 local profile_codec = require("profile")
 local descriptor = require("descriptor")
+local pin = require("pin")
 local driver_types = require("types")
 local writable_roots = require("writable_roots")
 local M = {}
@@ -42,8 +43,8 @@ function M.decode_activation(ref: string, entry: Entry): (Activation?, string?)
     return {bindings = bindings, admission = admission}, nil
 end
 function M.pin(): (registry.Snapshot?, string?)
-    local pinned, err = registry.snapshot()
-    if err or not pinned then return nil, "pin registry" end
+    local pinned = pin.current()
+    if not pinned then return nil, "pin registry" end
     return pinned, nil
 end
 -- A missing entry is (nil, nil); any other lookup failure is returned.

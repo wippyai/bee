@@ -26,6 +26,7 @@ entries:
     bounds: bee.drivers.values:bounds
     profile: bee.drivers.profiles:profile
     descriptor: bee.drivers.descriptor:descriptor
+    pin: bee.drivers.descriptor:pin
     types: bee.drivers:types
     writable_roots: bee.drivers.descriptor:writable_roots
 - name: quote

@@ -18,12 +18,18 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     shape: bee.drivers.descriptor:shape
+- name: pin
+  kind: library.lua
+  source: file://pin.lua
+  modules:
+  - registry
 - name: descriptor
   kind: library.lua
   source: file://descriptor.lua
   modules:
   - registry
   imports:
+    pin: bee.drivers.descriptor:pin
     codec_registry: bee.drivers.codec:codec_registry
     writable_roots: bee.drivers.descriptor:writable_roots
     shape: bee.drivers.descriptor:shape

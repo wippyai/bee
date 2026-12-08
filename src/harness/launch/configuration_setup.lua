@@ -36,7 +36,7 @@ local function deliver(memo: Memo?, pinned: registry.Snapshot, binding_ref: stri
     return delivery, nil
 end
 function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
-    local pinned, pin_error = registry.snapshot()
+    local pinned, pin_error = resolver.pin()
     if not pinned then return nil, tostring(pin_error) end
     local target, target_error = resolver.configure(pinned, plan.binding_ref)
     if not target then return nil, target_error end

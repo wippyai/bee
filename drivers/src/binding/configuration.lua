@@ -519,7 +519,7 @@ function M.digest(binding_ref: string?, request_value: unknown, target: string, 
     local configure_renderer: string? = nil
     local descriptor_digest: string? = nil
     local pinned, pin_error = selection and selection.snapshot, nil
-    if not pinned then pinned, pin_error = registry.snapshot() end
+    if not pinned then pinned, pin_error = driver_resolver.pin() end
     if binding_ref then
         if not pinned or pin_error then return nil, "configuration registry snapshot is unavailable" end
         local resolved, resolve_error, declaration = driver_resolver.configure_renderer(pinned, binding_ref, selected, selection and selection.descriptor)
@@ -560,7 +560,7 @@ function M.execute(binding_ref: string?, target: string, request_value: unknown)
     local configure_renderer: string? = nil
     local option_fields: vocabulary.Object? = nil
     local declaration: vocabulary.Object? = nil
-    local pinned, pin_error = registry.snapshot()
+    local pinned, pin_error = driver_resolver.pin()
     if binding_ref then
         if not pinned or pin_error then return nil, "configuration registry snapshot is unavailable" end
         local resolved, resolve_error, selected, declared = driver_resolver.configure_renderer(pinned, binding_ref, target)

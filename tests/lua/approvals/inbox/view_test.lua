@@ -138,6 +138,40 @@ local function define_tests()
             test.contains(listed, "Approved by Bee on your answer")
             test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
         end)
+        test.it("names an older decision of a declared Bee approver as Bee's when its record holds no actor kind", function()
+            local state = new_state({"ws-1"})
+            local item = request("decided-old", "decided", "Allow this agent to message and await sessions on bee remote-box")
+            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {}}
+            item.decision = "approved"
+            item.decider_id = "bee.sessions.allowance.owner"
+            item.decided_at = "2026-09-09T09:30:00.000Z"
+            item.contract.policy_snapshot = {name = "hive-session-agents", approvers = {"bee.sessions.allowance.owner", {definition_id = "bee.approvals.inbox.app:app"}, {hive_peers = true}}}
+            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner","provenance":"authenticated_local_actor"}'}}, grants = {}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Approved by Bee on your answer")
+            test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
+        end)
+        test.it("shows the lifetime the person chose on an approved allowance answer", function()
+            local function answered(id: string, response: Object): string
+                local state = new_state({"ws-1"})
+                local item = request(id, "decided", "An agent asks to message and await sessions on bee remote-box")
+                item.request_kind = "question"
+                item.policy = "hive-session-agents"
+                item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {agent = "pi · fin2 on home-box", peer = "remote-box", scope = "message"}}
+                item.decision = "approved"
+                item.decider_id = "bee.application:01a06e56ba587c5aa2ab9b0b63c0f001:inbox-instance"
+                item.decided_at = "2026-09-09T09:30:00.000Z"
+                item.response = response
+                by_person(item)
+                model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+                return tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            end
+            local forever = answered("answered-forever", {scope = "message"})
+            test.contains(forever, "until you revoke it · Approved by you")
+            test.is_nil((forever:find("once", 1, true)))
+            test.contains(answered("answered-hour", {scope = "message", duration_ms = 3600000}), "1 hour · Approved by you")
+        end)
         test.it("keeps the name of a decider that is not a Bee owner", function()
             local state = new_state({"ws-1"})
             local item = request("decided-by-alice", "decided", "Let this agent session use Hub and Library?")

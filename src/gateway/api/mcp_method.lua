@@ -14,6 +14,7 @@ local mcp = require("mcp")
 local catalog = require("catalog")
 local context = require("context")
 local session_tools = require("session_tools")
+local machines = require("machines")
 local bounds = require("bounds")
 local app_tools = require("app_tools")
 local profile_scope = require("profile_scope")
@@ -426,6 +427,10 @@ local function handle(): nil
     elseif tool.name == "tests" then arguments, argument_error = mcp.tests_arguments(parameters)
     elseif tool.name == "app_tools" then arguments, argument_error = mcp.app_tools_arguments(parameters)
     else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
+    if arguments and session_tools.is_session_tool(tool.name) then
+        argument_error = session_tools.resolve_node(arguments, machines.read())
+        if argument_error then arguments = nil end
+    end
     if arguments and (tool.name == "delivery" or tool.name == "publish") then
         argument_error = mcp.bound_workspace(arguments, binding.workspace_id)
         if argument_error then arguments = nil end

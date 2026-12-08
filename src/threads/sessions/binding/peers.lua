@@ -4,11 +4,13 @@ local protocol = require("protocol")
 local nodes = require("nodes")
 local system = require("system")
 local bounds = require("bounds")
+local machines = require("machines")
 local M = {}
 type Object = {[string]: unknown}
 function M.list(_raw: unknown): Object
     local found: {Object} = {}
     local local_node = system.node.id()
+    local names = machines.read()
     local members = nodes.nodes()
     if #members > 16 then return {ok = false, error = "peer directory exceeds sixteen bees"} end
     for _, node in ipairs(members) do
@@ -27,7 +29,7 @@ function M.list(_raw: unknown): Object
                     opening = opening or tool.operation == "open"
                 end
             end
-            if listed and workspace then found[#found + 1] = {node = node, workspace_id = workspace, scope = opening and "open" or messaging and "message" or "list"} end
+            if listed and workspace then found[#found + 1] = {node = node, machine = names[node], workspace_id = workspace, scope = opening and "open" or messaging and "message" or "list"} end
         end
     end
     table.sort(found, function(a: Object, b: Object): boolean return tostring(a.node) < tostring(b.node) end)

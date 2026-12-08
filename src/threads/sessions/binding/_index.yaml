@@ -2248,6 +2248,7 @@ entries:
     protocol: bee.hive:protocol
     nodes: bee.node:client
     bounds: bee.drivers.values:bounds
+    machines: bee.node:machines
   security:
     policies:
     - bee.hive.security:caller

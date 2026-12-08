@@ -4,7 +4,6 @@ local security = require("security")
 local hash = require("hash")
 local funcs = require("funcs")
 local ctx = require("ctx")
-local json = require("json")
 local system = require("system")
 local uuid = require("uuid")
 local workspaces = require("workspaces")
@@ -38,7 +37,9 @@ local function ask(peer: string, workspace: string): (Object?, string?)
         request_kind = "question", policy = "hive-session-agents",
         proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace}},
         prompt = {text = "Allow agents from bee " .. peer .. " to see / message agents here. Choose list only, message and await, or open new sessions and control sessions; choose a duration or permanent. You can revoke in Needs you > Grants or Agents."},
-        response_schema = {type = "object", required = {"text"}, properties = {text = {type = "string"}}}}, workspace)
+        response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
+            scope = {type = "string", enum = {"list", "message", "open"}, description = "list: see agents; message: also message and await; open: also open and control sessions"},
+            duration_ms = {type = "integer", minimum = 1, maximum = 2592000000, description = "Milliseconds the allowance lasts; leave empty for permanent"}}}}, workspace)
 end
 local function payload(view: Object): Object?
     local proposal = bounds.object(view.proposal)
@@ -62,29 +63,9 @@ local function grant(peer: string, workspace: string, scope: string, duration: i
     if not view then return nil, err end
     return window_decide(view, workspace, duration)
 end
-local function resolved(view: Object, workspace: string): string?
-    local data = payload(view)
-    if not data or view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
-    local response = bounds.object(view.response)
-    local answer = response and type(response.text) == "string" and bounds.object((json.decode(response.text))) or nil
-    local scope = answer and bounds.member(answer.scope, {"list", "message", "open"}) or nil
-    local duration = answer and answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
-    if not answer or not scope or bounds.fields(answer, {"scope", "duration_ms"})
-        or (answer.duration_ms ~= nil and (not duration or duration < 1 or duration > 2592000000)) then return "invalid allowance answer" end
-    if view.consumed_effect ~= nil then
-        local existing, read_error, refusal = approval("read", {approval_id = view.consumed_effect}, workspace)
-        local fault = refusal and bounds.object(refusal.error)
-        if not existing and fault and fault.code == "NOT_FOUND" then return nil end
-        if not existing then return read_error end
-        if existing.state ~= "pending" then return nil end
-        local created, create_error = window_decide(existing, workspace, duration)
-        return created and nil or create_error
-    end
-    local permission, permission_error = window_request(tostring(data.peer), workspace, scope,
-        tostring(view.approval_id) .. ".window", tostring(view.approval_id))
-    if not permission then return permission_error end
+local function claim(view: Object, workspace: string, key: string): string?
     local effect: Object = {approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-        effect_key = permission.approval_id, owner_incarnation = view.owner_incarnation}
+        effect_key = key, owner_incarnation = view.owner_incarnation}
     local consumed, consume_error, refusal = approval("consume", effect, workspace)
     local fault = refusal and bounds.object(refusal.error)
     if not consumed and fault and fault.code == "REVALIDATE" then
@@ -98,6 +79,41 @@ local function resolved(view: Object, workspace: string): string?
         consumed, consume_error = approval("consume", effect, workspace)
     end
     if not consumed then return consume_error end
+    return nil
+end
+local function refuse(view: Object, workspace: string, reason: string): string?
+    if view.consumed_effect ~= nil then return nil end
+    local key = tostring(view.approval_id) .. ".refused"
+    local claim_error = claim(view, workspace, key)
+    if claim_error then return claim_error end
+    local _, complete_error = approval("effect", {operation = "complete", approval_id = view.approval_id, proposal_digest = view.proposal_digest,
+        effect_key = key, state = "failed", result = {ok = false, error = reason}}, workspace)
+    return complete_error
+end
+local function resolved(view: Object, workspace: string): string?
+    local data = payload(view)
+    if not data or view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
+    local answer = bounds.object(view.response)
+    local scope = answer and bounds.member(answer.scope, {"list", "message", "open"}) or nil
+    local duration = answer and answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
+    if not answer or not scope or bounds.fields(answer, {"scope", "duration_ms"})
+        or (answer.duration_ms ~= nil and (not duration or duration < 1 or duration > 2592000000)) then
+        return refuse(view, workspace, "invalid allowance answer: expected a scope of list, message or open and an optional duration")
+    end
+    if view.consumed_effect ~= nil then
+        local existing, read_error, refusal = approval("read", {approval_id = view.consumed_effect}, workspace)
+        local fault = refusal and bounds.object(refusal.error)
+        if not existing and fault and fault.code == "NOT_FOUND" then return nil end
+        if not existing then return read_error end
+        if existing.state ~= "pending" then return nil end
+        local created, create_error = window_decide(existing, workspace, duration)
+        return created and nil or create_error
+    end
+    local permission, permission_error = window_request(tostring(data.peer), workspace, scope,
+        tostring(view.approval_id) .. ".window", tostring(view.approval_id))
+    if not permission then return permission_error end
+    local claim_error = claim(view, workspace, tostring(permission.approval_id))
+    if claim_error then return claim_error end
     local created, create_error = window_decide(permission, workspace, duration)
     if not created then return create_error end
     return nil

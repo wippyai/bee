@@ -5,6 +5,7 @@ local bounds = require("bounds")
 local funcs = require("funcs")
 local registry = require("registry")
 local json = require("json")
+local hash = require("hash")
 local WORKSPACE = string.rep("a", 32)
 local APP = "bee.harness.app:app"
 local function request(operation: string, arguments: {[string]: unknown}?): {[string]: unknown}
@@ -45,11 +46,19 @@ local function needs(peer: string): {[string]: unknown}
     end
     error("peer has no Needs you request")
 end
-local function decide(view: {[string]: unknown}, revision: unknown): {[string]: unknown}
+local function answer(view: {[string]: unknown}, revision: unknown, response: unknown): {[string]: unknown}
     local caller = funcs.new():with_actor(assert(security.new_actor("bee.application:" .. WORKSPACE .. ":needs-you",
         {workspace_id = WORKSPACE, definition_id = "bee.approvals.inbox.app:app"})))
     local raw, err = caller:call("bee.approvals.binding:decide", {approval_id = view.approval_id, expected_revision = revision,
-        proposal_digest = view.proposal_digest, decision = "approved", response = {text = assert(json.encode({scope = "message", duration_ms = 3600000}))}})
+        proposal_digest = view.proposal_digest, decision = "approved", response = response})
+    assert(not err, tostring(err))
+    return assert(bounds.object(raw))
+end
+local function decide(view: {[string]: unknown}, revision: unknown): {[string]: unknown}
+    return answer(view, revision, {scope = "message", duration_ms = 3600000})
+end
+local function directory(): {[string]: unknown}
+    local raw, err = funcs.call("bee.threads.sessions.binding:allowance", {operation = "list", workspace_id = WORKSPACE})
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
@@ -176,6 +185,42 @@ local function define_tests()
             test.eq(assert(bounds.object(read.value)).state, "withdrawn")
             test.eq(decide(view, view.revision).ok, false)
             test.is_nil(authorized(request("list"), "{peer-withdraw@workers|2}", "receiver"))
+        end)
+        test.it("refuses a malformed answer at submission and keeps the question open", function()
+            test.is_nil(authorized(request("list"), "{peer-bad@workers|1}", "receiver"))
+            local view = needs("peer-bad")
+            for _, response in ipairs({{text = "scope message"}, {scope = "root"}, {scope = "list", duration_ms = 0},
+                {scope = "list", duration_ms = 2592000001}, {scope = "list", extra = true}, {duration_ms = 1000}}) do
+                local reply = answer(view, view.revision, response)
+                test.eq(reply.ok, false)
+                test.contains(json.encode(reply), "answer does not match its response schema")
+            end
+            local open = needs("peer-bad")
+            test.eq(open.state, "pending")
+            test.eq(open.revision, view.revision)
+            test.eq(directory().ok, true)
+            test.eq(consent("list").ok, true)
+            revoke()
+            local raw = funcs.call("bee.threads.sessions.binding:allowance", {operation = "revoke", peer = "peer-bad", workspace_id = WORKSPACE})
+            test.eq(assert(bounds.object(raw)).ok, true)
+        end)
+        test.it("records a stored malformed answer as a refused effect with its reason", function()
+            local forged = authority("request", {workspace_id = WORKSPACE, request_kind = "question", policy = "hive-session-agents",
+                idempotency_key = "bee.threads.sessions.allowances:" .. assert(hash.sha256("peer-stored\n" .. WORKSPACE)),
+                proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1",
+                    payload = {peer = "peer-stored", workspace_id = WORKSPACE}},
+                prompt = {text = "Allow agents from bee peer-stored"},
+                response_schema = {type = "object", required = {"text"}, properties = {text = {type = "string"}}}})
+            test.eq(answer(forged, forged.revision, {text = "scope message"}).ok, true)
+            local listed = directory()
+            test.eq(listed.ok, true)
+            local read = authority("read", {approval_id = forged.approval_id})
+            local effect = assert(bounds.object(read.effect))
+            test.eq(effect.state, "failed")
+            test.contains(assert(json.encode(read)), "invalid allowance answer")
+            test.eq(directory().ok, true)
+            test.eq(consent("list").ok, true)
+            revoke()
         end)
         test.it("limits list-only allowance and rejects forged peer fields", function()
             test.eq(consent("list").ok, true)

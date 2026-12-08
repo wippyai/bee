@@ -485,6 +485,7 @@ entries:
   - registry
   - security
   - json
+  - hash
   imports:
     test: wippy.test:test
     receiver: bee.hive:receiver

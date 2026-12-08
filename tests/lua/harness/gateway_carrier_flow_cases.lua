@@ -473,6 +473,35 @@ local function define_tests()
             for _, item in ipairs(principals.objects(queue.hooks)) do test.eq(item.status, "committed") end
             no_token_in({text})
         end)
+        test.it("drains each queued hook once and wakes on no timer", function()
+            local thread_id = thread()
+            local attempt_id = fresh("attempt")
+            local wakes = assert(process.listen("bee.test.carrier.wake", {message = true}))
+            local paused = assert(process.listen("bee.carrier.paused", {message = true}))
+            -- The carrier is held once it subscribed to its binding's hook signal and before it drains,
+            -- so each hook the child submits meanwhile is one signal on the subscription.
+            local pid = spawn_carrier(request(thread_id, attempt_id, {BEE_FIXTURE_HOOKS = "1", BEE_FIXTURE_RESULT_DELAY = "2"}), "open", nil, "hooks_subscribed")
+            await_paused(paused, pid, "hooks_subscribed", false)
+            support.await_queued_hooks(attempt_id, 1, 5)
+            continue_carrier(pid)
+            local outcome = await_exit(pid, "hook carrier")
+            if not outcome.value then error("carrier failed: " .. tostring(outcome.error)) end
+            -- Messages to one process arrive in order: the marker follows every wake the carrier reported.
+            assert(process.send(tostring(process.pid()), "bee.test.carrier.wake", "marker"))
+            local counts: {[string]: integer} = {}
+            while true do
+                local reason = tostring(assert((wakes:receive())):payload():data())
+                if reason == "marker" then break end
+                counts[reason] = (counts[reason] or 0) + 1
+            end
+            process.unlisten(wakes); process.unlisten(paused)
+            -- A drain claims every queued hook, so a signal may find its hook already drained; no signal wakes the carrier twice.
+            test.eq((counts.hook or 0) <= 5, true)
+            test.eq(counts.deadline, nil)
+            local committed: {[string]: integer} = {}
+            for _, payload in ipairs(hook_records(thread_id)) do committed[tostring(payload.event)] = (committed[tostring(payload.event)] or 0) + 1 end
+            for _, event in ipairs({"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"}) do test.eq(committed[event], 1) end
+        end)
         test.it("recovers a crash between the hook commit and its acknowledgment without a duplicate record", function()
             local thread_id = thread()
             local attempt_id = fresh("attempt")

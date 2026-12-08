@@ -572,6 +572,14 @@ function M.stop_revoked(value: unknown): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
     local attempt, read_error = store.attempt(db, id)
+    local row = attempt and store.row(db, id)
+    if row and row.placement_kind == "docker" then
+        -- The Docker supervision owner checks the grants and stops the container.
+        local woke = M.wake_supervision(db, id, "docker")
+        db:release()
+        if not woke then return fail("UNAVAILABLE", "Docker supervision could not be woken") end
+        return succeed(attempt)
+    end
     db:release()
     if read_error then return fail("STORAGE", read_error) end
     if not attempt then return fail("NOT_FOUND", "attempt is not recorded") end

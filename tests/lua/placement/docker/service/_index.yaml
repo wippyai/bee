@@ -9,6 +9,10 @@ entries:
   kind: library.lua
   source: file://sweep_fixture.lua
   modules: [process]
+- name: daemon_fixture
+  kind: library.lua
+  source: file://daemon_fixture.lua
+  modules: [process, channel]
 - name: environment_fixture
   kind: library.lua
   source: file://environment_fixture.lua
@@ -24,9 +28,11 @@ entries:
   kind: process.lua
   source: file://image_owner.lua
   method: main
-  modules: [process, channel]
+  modules: [process, channel, time, logger]
   meta: {type: test_support}
   imports:
+    daemon: bee.tests.placement.docker.service:daemon_fixture
+    clock: bee.drivers.values:clock
     image: bee.tests.placement.docker.service:image_fixture
     environment: bee.tests.placement.docker.service:environment_fixture
     service: bee.tests.placement.docker.service:sweep_fixture

@@ -79,6 +79,47 @@ function M.request(method: string, endpoint: string, cancel: Channel<boolean>?):
     if not output then return nil, err end
     return M.decode_response(output)
 end
+-- events streams the container die, stop and oom events of the Docker daemon.
+-- Each event sends its container id to sink, and the empty string is sent
+-- once the stream has ended. The returned function stops the stream.
+function M.events(sink: Channel<string>): ((() -> ())?, string?)
+    local ref, ref_error = resources.executor()
+    local executor = ref and exec.get(ref) or nil
+    if not executor then return nil, ref_error or "host executor unavailable" end
+    local filters = assert(json.encode({type = {"container"}, event = {"die", "stop", "oom"}}))
+    local escaped = filters:gsub("([^A-Za-z0-9_.~-])", function(value) return string.format("%%%02X", assert(value:byte())) end)
+    local child, child_error = executor:exec(quote.line({"curl", "--disable", "--noproxy", "*", "--silent", "--show-error", "--no-buffer",
+        "--unix-socket", "/var/run/docker.sock", "http://docker/events?filters=" .. escaped}), {process_group = true})
+    if not child then executor:release(); return nil, tostring(child_error) end
+    local stdout, stdout_error = child:stdout_stream()
+    if not stdout then child:close(true); executor:release(); return nil, tostring(stdout_error) end
+    local started, start_error = child:start()
+    if not started then child:close(true); executor:release(); return nil, tostring(start_error) end
+    coroutine.spawn(function()
+        local buffer = ""
+        while #buffer <= 65536 do
+            local chunk = stdout:read(4096)
+            if type(chunk) ~= "string" or chunk == "" then break end
+            buffer = buffer .. chunk
+            while true do
+                local line, rest = buffer:match("^([^\n]*)\n(.*)$")
+                if not line or not rest then break end
+                buffer = rest
+                local decoded = json.decode(line)
+                local event = bounds.object(decoded)
+                local actor = event and bounds.object(event.Actor)
+                local id = actor and bounds.id(actor.ID) or (event and bounds.id(event.id))
+                if id then sink:send(id) end
+            end
+        end
+        sink:send("")
+    end)
+    return function()
+        child:close(true)
+        stdout:close()
+        executor:release()
+    end, nil
+end
 function M.inspect(kind: string, ref: string, cancel: Channel<boolean>?): ({[string]: unknown}?, string?)
     local suffix = kind == "network" and "" or "/json"
     local result, err, absent = M.request("GET", "/" .. kind .. "s/" .. ref .. suffix, cancel)

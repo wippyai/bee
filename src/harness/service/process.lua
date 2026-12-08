@@ -115,6 +115,8 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     -- holds decides anything.
     local hooking = plan.gateway ~= nil and #(plan.gateway).hooks > 0 and session.checkpoint.gateway_binding ~= nil
     local hook_signals = hooking and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
+    local hook_queue = hook_signals and hook_signals:channel() or nil
+    if hook_signals and io.after then io.after("hooks_subscribed") end
     local function drain_hooks()
         if not hooking then return end
         local drained = part_gateway.DRAIN_BOUND
@@ -169,15 +171,17 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         local cases = {states:case_receive(), outputs:case_receive(), exits:case_receive(), acks:case_receive(), inputs:case_receive(), attached:case_receive(), statuses:case_receive(), events:case_receive(), permission_hooks:case_receive(), extension_hooks:case_receive()}
         if close_grace then cases[#cases + 1] = close_grace:case_receive() end
         local wake: time.Timer? = nil
+        local wake_channel: channel.Channel<time.Time>? = nil
         if hints then
             local due = exchange_due()
             if due then
                 wake = assert(time.timer(tostring(math.max(1, due - now_ms())) .. "ms"))
-                cases[#cases + 1] = wake:channel():case_receive()
+                wake_channel = wake:channel()
+                cases[#cases + 1] = wake_channel:case_receive()
             end
             cases[#cases + 1] = hints:channel():case_receive()
         end
-        if hook_signals then cases[#cases + 1] = hook_signals:channel():case_receive() end
+        if hook_queue then cases[#cases + 1] = hook_queue:case_receive() end
         -- A supervised EXIT seals delivery; consume its queued messages before settlement.
         local selected
         if session.runner_ended or session.settled or (session.exit and not session.runner) then
@@ -196,9 +200,9 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         if wake then wake:stop() end
         if not selected.ok and not selected.default then break end
         local woken = "event"
-        if wake and selected.channel == wake:channel() then woken = "deadline"
+        if wake_channel and selected.channel == wake_channel then woken = "deadline"
         elseif hints and selected.channel == hints:channel() then woken = "hint"
-        elseif hook_signals and selected.channel == hook_signals:channel() then woken = "hook" end
+        elseif hook_queue and selected.channel == hook_queue then woken = "hook" end
         seam.call("bee.harness.service.carrier.wake", {controller = controller, reason = woken})
         if selected.channel == states then
             local message = selected.value
@@ -289,7 +293,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
                 local _, stop_error = machine.stop_session(io, session)
                 if stop_error then error("stdin-close grace elapsed before exit: " .. tostring(stop_error)) end
             end
-        elseif wake and selected.channel == wake:channel() then
+        elseif wake_channel and selected.channel == wake_channel then
             refresh(true)
             reopen_ms = session.checkpoint.hint_subscription and REOPEN_FIRST_MS or math.min(reopen_ms * 2, REOPEN_LAST_MS)
         elseif hints and selected.channel == hints:channel() then
@@ -301,7 +305,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
             if selected.value.kind == process.event.CANCEL then break end
             if selected.value.kind == process.event.EXIT then machine.on_runner_exit(session, tostring(selected.value.from)) end
         end
-        if not (wake and selected.channel == wake:channel()) and not (hints and selected.channel == hints:channel()) then advance(false) end
+        if not (wake_channel and selected.channel == wake_channel) and not (hints and selected.channel == hints:channel()) then advance(false) end
         drain_hooks()
         answer_held()
         if not ended and not session.terminal then

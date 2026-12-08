@@ -237,9 +237,12 @@ end
 function M.reconcile(value: unknown): Reply
     local loaded, load_error = M.load(value)
     if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return M.reconcile_loaded(loaded)
+    local reconciled = M.reconcile_loaded(loaded)
+    return reconciled
 end
-function M.reconcile_loaded(loaded: Loaded): Reply
+-- The reconciled attempt, the instant its leases next need renewing, and
+-- whether a renewal failed and must be tried again.
+function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
     if loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "intended" then return succeed(loaded.attempt) end
     if loaded.attempt.execution_state == "starting" then return succeed(loaded.attempt) end
     local found, find_error, absent = M.find(loaded)
@@ -268,13 +271,14 @@ function M.reconcile_loaded(loaded: Loaded): Reply
         if not noted.ok then return noted end
         return M.stop_loaded(loaded, {mode = "forced"})
     end
-    local unrenewed = local_attempts.renew_leases(loaded.row, loaded.request)
+    local unrenewed, next_renewal = local_attempts.renew_leases(loaded.row, loaded.request)
     if unrenewed then
         local noted = M.change(loaded.attempt.attempt_id, {evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
         if not noted.ok then return noted end
+        return noted, nil, true
     end
     -- A live realization is retained after owner restart; it is never invoked again.
-    return M.change(loaded.attempt.attempt_id, {fields = fields, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}})
+    return M.change(loaded.attempt.attempt_id, {fields = fields, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}}), next_renewal, false
 end
 function M.status(value: unknown): Reply
     local loaded, load_error = M.load(value)
@@ -318,7 +322,7 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
         if absent and loaded.attempt.execution_state == "starting" then return requested end
         return fail("UNAVAILABLE", "container outcome is unknown")
     end
-    if found.state == "exited" then return M.reconcile_loaded(loaded) end
+    if found.state == "exited" then local reconciled = M.reconcile_loaded(loaded); return reconciled end
     local object = bounds.object(value) or {}
     local grace = object.mode == "forced" and 0 or math.floor(loaded.request.timeouts.stop_grace_ms / 1000)
     local stopped_ok, stop_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "stop", "--time", tostring(grace), found.backend_ref})
@@ -409,7 +413,6 @@ function M.cleanup_loaded(loaded: Loaded): Reply
     end
     return M.change(loaded.attempt.attempt_id, {cleanup = "complete", evidence = {kind = "cleanup.complete", detail = "container absent; attempt scratch removed; provider session home retained"}})
 end
-M.SWEEP_INTERVAL_MS = 30000
 function M.pending(): boolean
     local db, problem = store.open()
     if not db then error(problem or "open placement backlog") end
@@ -426,6 +429,8 @@ function M.sweep(): Reply
     if not rows or read_error then return fail("STORAGE", "read Docker attempts") end
     local count = 0
     local failure: Reply? = nil
+    local next_renewal: integer? = nil
+    local renewal_failed = false
     for _, row in ipairs(rows) do
         local loaded = M.load({attempt_id = row.attempt_id}, true)
         if loaded then
@@ -438,7 +443,13 @@ function M.sweep(): Reply
                 if not requests or request_error then return fail("STORAGE", tostring(request_error or "cleanup intent unavailable")) end
                 if present == false or (requests and requests[1]) then result = M.cleanup_loaded(loaded)
                 else result = succeed(loaded.attempt) end
-            else result = M.reconcile_loaded(loaded) end
+            else
+                local renew_at: integer? = nil
+                local failed: boolean? = nil
+                result, renew_at, failed = M.reconcile_loaded(loaded)
+                if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
+                renewal_failed = renewal_failed or failed == true
+            end
             if result.ok then count = count + 1
             elseif loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed" then
                 local cause = assert(result.error)
@@ -449,7 +460,7 @@ function M.sweep(): Reply
             end
         end
     end
-    return failure or succeed({reconciled = count})
+    return failure or succeed({reconciled = count, next_renewal_ms = next_renewal, renewal_failed = renewal_failed})
 end
 function M.attach(value: unknown): Reply
     local loaded, load_error = M.load(value)

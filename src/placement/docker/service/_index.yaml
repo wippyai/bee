@@ -77,7 +77,11 @@ entries:
   modules:
   - process
   - channel
+  - time
+  - logger
   imports:
+    daemon: bee.placement.docker.service:daemon
+    clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds
     image: bee.placement.docker.service:image
     environment: bee.placement.docker.service:environment

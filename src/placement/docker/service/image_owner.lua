@@ -7,6 +7,10 @@ local environment = require("environment")
 local service = require("service")
 local demand = require("demand")
 local task = require("task")
+local daemon = require("daemon")
+local clock = require("clock")
+local time = require("time")
+local logger = require("logger")
 local M = {}
 type Request = {sender: string, id: string}
 function M.main()
@@ -38,7 +42,33 @@ function M.main()
         return true
     end)
     build.pending = false
-    local sweep = task.new("Docker supervision", function(): boolean return service.sweep().ok end)
+    local renew_at: integer? = nil
+    local sweep = task.new("Docker supervision", function(): boolean
+        local swept = service.sweep()
+        local value = swept.ok and bounds.object(swept.value) or nil
+        renew_at = value and bounds.count(value.next_renewal_ms) or nil
+        return swept.ok and not (value and value.renewal_failed == true)
+    end)
+    -- A live container's exit arrives from the Docker daemon's event stream;
+    -- the stream is open while attempts are live and reopened, at a doubling
+    -- delay, when it ends.
+    local container_events: channel.Channel<string> = channel.new(64)
+    local close_events: (() -> ())? = nil
+    local reopen_ms = 1000
+    local reopen_at: integer? = nil
+    local live = false
+    local function watch()
+        if not live and close_events then close_events(); close_events = nil end
+        if not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end
+        local closer, watch_error = daemon.events(container_events)
+        if closer then
+            close_events, reopen_at = closer, nil
+            task.wake(sweep)
+        else
+            logger:warn("Docker event stream unavailable", {cause = tostring(watch_error)})
+            reopen_at, reopen_ms = clock.milliseconds() + reopen_ms, math.min(reopen_ms * 2, 30000)
+        end
+    end
     demand.ready(image.OWNER)
     local function enqueue(sender: string, raw: unknown)
         local value = bounds.object(raw)
@@ -50,13 +80,16 @@ function M.main()
         end
     end
     while true do
-        if not stopping then task.advance(build); task.advance(sweep) end
+        if not stopping then task.advance(build); task.advance(sweep); watch() end
         if stopping and not build.active then break end
-        if not stopping and generation > 0 and #queue == 0 and task.quiet(build) and task.quiet(sweep) then
+        if not stopping and generation > 0 and not live and #queue == 0 and task.quiet(build) and task.quiet(sweep) then
             demand.quiet(image.OWNER, generation)
         end
         local cases = {requests:case_receive(), demanded:case_receive(), events:case_receive(),
-            build.completed:case_receive(), sweep.completed:case_receive()}
+            build.completed:case_receive(), sweep.completed:case_receive(), container_events:case_receive()}
+        if live and not close_events and reopen_at then
+            cases[#cases + 1] = time.after(tostring(math.max(1, reopen_at - clock.milliseconds())) .. "ms"):case_receive()
+        end
         local build_retry, sweep_retry = task.deadline(build), task.deadline(sweep)
         if build_retry then cases[#cases + 1] = build_retry:case_receive() end
         if sweep_retry then cases[#cases + 1] = sweep_retry:case_receive() end
@@ -67,9 +100,20 @@ function M.main()
         elseif selected.channel == build.completed then
             task.finish(build, selected.value == true)
             if #queue > 0 then task.wake(build) end
+        elseif selected.channel == container_events then
+            if selected.value == "" then
+                if close_events then close_events(); close_events = nil end
+                reopen_at, reopen_ms = clock.milliseconds() + reopen_ms, math.min(reopen_ms * 2, 30000)
+            else
+                reopen_ms = 1000
+            end
+            task.wake(sweep)
         elseif selected.channel == sweep.completed then
             task.finish(sweep, selected.value == true)
-            if selected.value == true and not sweep.pending and service.pending() then task.defer(sweep, service.SWEEP_INTERVAL_MS) end
+            if selected.value == true then
+                live = service.pending()
+                if live and renew_at and not sweep.pending then task.defer(sweep, math.max(1, renew_at - clock.milliseconds())) end
+            end
         elseif selected.channel == requests then
             enqueue(tostring(selected.value:from()), selected.value:payload():data())
         elseif selected.channel == demanded then
@@ -78,6 +122,7 @@ function M.main()
             local value = bounds.object(message:payload():data())
             if supervisor and tostring(message:from()) == tostring(supervisor) and value and type(value.generation) == "number" then
                 generation = math.floor(value.generation)
+                live = true
                 task.wake(sweep)
                 for _, raw in ipairs(bounds.array(value.requests, 64) or {}) do
                     local request = bounds.object(raw)
@@ -86,6 +131,7 @@ function M.main()
             end
         end
     end
+    if close_events then close_events() end
     process.registry.unregister(image.OWNER)
     process.unlisten(requests)
     process.unlisten(demanded)

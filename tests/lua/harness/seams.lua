@@ -23,7 +23,7 @@ return {
     end,
     ["bee.harness.service.carrier.wake"] = function(payload: unknown?): unknown
         local point = bounds.object(payload)
-        if point and type(point.controller) == "string" and ctx.get("bee.test.carrier.progress") == true then
+        if point and type(point.controller) == "string" and (ctx.get("bee.test.carrier.wakes") == true or ctx.get("bee.test.carrier.progress") == true) then
             assert(process.send(point.controller, "bee.test.carrier.wake", point.reason))
         end
         return nil

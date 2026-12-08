@@ -382,6 +382,7 @@ func (h *Host) clientPlan(dir, state string, hive *Hive, owned bool, command []s
 				return nil, nil, err
 			}
 			h.node, h.ephemeral = node, true
+			h.members.client = true
 			h.watchHive(dir, hive)
 			return config, h.finish, nil
 		},

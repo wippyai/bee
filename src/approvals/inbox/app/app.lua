@@ -166,9 +166,7 @@ local function main(value: unknown)
         local peers: {string} = {}
         if node then peers[1] = node
         else
-            for _, member in ipairs(system.cluster.members() or {}) do
-                if type(member.id) == "string" then peers[#peers + 1] = member.id end
-            end
+            peers = machines.nodes()
         end
         for _, peer in ipairs(peers) do
             local listed = peer ~= local_node and node_client.call(peer, "list", {}) or nil

@@ -225,6 +225,7 @@ func TestAnOwnedFolderInAHiveStartsAnInMemoryClient(t *testing.T) {
 	config, release, err := plan.Prepare(context.Background())
 	require.NoError(t, err)
 	require.NoError(t, release())
+	require.True(t, host.members.client, "the client advertises its role in gossip")
 	require.Equal(t, ClientRole, os.Getenv(RoleVariable), "the client tells the application it is a display only")
 	after, err := os.ReadDir(state)
 	require.NoError(t, err)

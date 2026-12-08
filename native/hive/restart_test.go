@@ -157,3 +157,11 @@ func TestMembersAdvertiseTheMachineNameInGossip(t *testing.T) {
 	members.advertise(nil)
 	require.Empty(t, updates, "a machine without a hive advertises nothing")
 }
+
+func TestAClientAdvertisesItsRoleInGossip(t *testing.T) {
+	members := &Members{client: true}
+	updates := make(chan map[string]string, 1)
+	members.bind(metaMembership{updates: updates})
+	members.advertise(&Hive{Machine: "m1", Name: "studio"})
+	require.Equal(t, map[string]string{MetaMachine: "m1", MetaMachineName: "studio", MetaRole: ClientRole}, <-updates)
+}

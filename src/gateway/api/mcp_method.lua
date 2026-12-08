@@ -444,7 +444,7 @@ local function handle(): nil
     local function peer_access(host: string, destination: string, operation: string): (boolean, string?)
         if host == system.node.id() then return false, nil end
         local raw, err = funcs.call("bee.threads.sessions.binding:peer_access", {workspace_id = binding.workspace_id, subject = binding.subject,
-            agent = "An agent in " .. binding.workspace_name .. " on this bee", peer = host, destination = destination, operation = operation})
+            peer = host, destination = destination, operation = operation})
         local reply = not err and bounds.object(raw)
         local value = reply and reply.ok == true and bounds.object(reply.value)
         if value and value.granted == true then return true, nil end

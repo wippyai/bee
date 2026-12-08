@@ -6,6 +6,7 @@ local funcs = require("funcs")
 local registry = require("registry")
 local json = require("json")
 local hash = require("hash")
+local allowances = require("allowances")
 local WORKSPACE = string.rep("a", 32)
 local APP = "bee.harness.app:app"
 local function request(operation: string, arguments: {[string]: unknown}?): {[string]: unknown}
@@ -65,7 +66,7 @@ end
 local DESTINATION = string.rep("b", 32)
 local function outbound(operation: string, subject: string?): {[string]: unknown}
     local raw, err = funcs.call("bee.threads.sessions.binding:peer_access", {workspace_id = WORKSPACE, subject = subject or "agent-out",
-        agent = "Pi agent", peer = "receiver-node", destination = DESTINATION, operation = operation})
+        peer = "receiver-node", destination = DESTINATION, operation = operation})
     assert(not err, tostring(err))
     return assert(bounds.object(raw))
 end
@@ -245,6 +246,15 @@ local function define_tests()
             test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.open").value)).granted, false)
             test.eq(assert(bounds.object(outbound("bee.threads.sessions:contract.send", "other-agent").value)).granted, false)
             test.eq(directory().ok, true)
+        end)
+        test.it("names the asking agent by its driver, title and machine and never by an identifier", function()
+            test.eq(allowances.agent_label({provider = "pi", title = "agentB"}, "bee-fed-3"), "pi · agentB on bee-fed-3")
+            test.eq(allowances.agent_label({title = "agentB"}, nil), "agentB")
+            test.eq(allowances.agent_label(nil, "bee-fed-3"), "An agent on bee-fed-3")
+            outbound("bee.threads.sessions:contract.send", "action:" .. string.rep("e", 64))
+            local view = outbound_question()
+            local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
+            test.is_true(type(payload.agent) == "string" and payload.agent:find("action:", 1, true) == nil)
         end)
         test.it("asks for the minimum level the requested operation needs", function()
             test.is_nil(authorized(request("send", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "min"}), "{peer-min@workers|1}", "receiver"))

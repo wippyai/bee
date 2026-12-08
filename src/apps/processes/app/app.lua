@@ -48,8 +48,8 @@ local function main(value: unknown)
     local results: channel.Channel<Result> = channel.new(4)
     assert(tty.start())
     local output = assert(tty.surface())
-    local ticker = assert(time.ticker("1s"))
-    local ticks = ticker:channel()
+    -- The sampling clock runs while samples are taken; a paused view holds none.
+    local ticker: time.Ticker? = assert(time.ticker("1s"))
     local width, height = tty.screen_size()
     local preferences = appearance.chosen(value)
     local history = history_values.new_history()
@@ -125,6 +125,12 @@ local function main(value: unknown)
     end
     local function toggle_pause()
         paused = not paused
+        if paused then
+            if ticker then ticker:stop() end
+            ticker = nil
+        else
+            ticker = assert(time.ticker("1s"))
+        end
         -- A resumed series starts a fresh rate interval, rather than pretending
         -- a paused minute was a one-second sample.
         if not paused then
@@ -164,15 +170,15 @@ local function main(value: unknown)
             assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
             dirty = false
         end
-        local event = channel.select({input:case_receive(), lifecycle:case_receive(), ticks:case_receive(), changes:case_receive(),
-            results:case_receive()})
+        local cases = {input:case_receive(), lifecycle:case_receive(), changes:case_receive(), results:case_receive()}
+        local ticks = ticker and ticker:channel() or nil
+        if ticks then cases[#cases + 1] = ticks:case_receive() end
+        local event = channel.select(cases)
         if not event.ok then break end
         if event.channel == lifecycle then
             if event.value.kind == process.event.CANCEL then break end
-        elseif event.channel == ticks then
-            if not paused then
-                if mode == "hive" then hive_round() else sample() end
-            end
+        elseif ticks and event.channel == ticks then
+            if mode == "hive" then hive_round() else sample() end
         elseif event.channel == changes then
             preferences = appearance.chosen(event.value:payload():data())
             dirty = true
@@ -246,7 +252,7 @@ local function main(value: unknown)
         end
     end
     confirmation.cancel(review)
-    ticker:stop()
+    if ticker then ticker:stop() end
     process.unlisten(changes)
     output:close(); tty.stop()
 end

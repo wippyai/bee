@@ -631,6 +631,14 @@ entries:
     expression: (action == "funcs.call" && resource == "bee.gateway.binding:external_call")
       || (action == "bee.gateway.external.view" && resource != "")
     effect: allow
+- name: external_view_changes
+  kind: security.policy
+  meta:
+    comment: The MCP clients view follows commits to the client and binding tables
+  policy:
+    actions: [cdc.subscribe]
+    resources: [bee:changes]
+    effect: allow
 - name: external_facade_policy
   kind: security.policy.expr
   policy:

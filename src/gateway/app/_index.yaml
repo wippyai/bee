@@ -12,7 +12,7 @@ entries:
   kind: process.lua
   source: file://app.lua
   method: main
-  modules: [tty, process, channel, funcs, time]
+  modules: [tty, process, channel, funcs, time, cdc]
   imports:
     view: bee.gateway.app:view
     frame: bee.ui:frame
@@ -31,4 +31,4 @@ entries:
       instance_policy: singleton
       menus: [bee.shell:desktop_menu]
   security:
-    policies: [bee.security.docs:docs_policy, bee.gateway.security:external_view_policy, bee.security.approvals:confirmation_client, bee.security.approvals:confirmation_authority]
+    policies: [bee.security.docs:docs_policy, bee.gateway.security:external_view_policy, bee.gateway.security:external_view_changes, bee.security.approvals:confirmation_client, bee.security.approvals:confirmation_authority]

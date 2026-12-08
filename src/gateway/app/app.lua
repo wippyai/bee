@@ -4,6 +4,7 @@ local process = require("process")
 local channel = require("channel")
 local funcs = require("funcs")
 local time = require("time")
+local cdc = require("cdc")
 local view = require("view")
 local frame = require("frame")
 local appearance = require("appearance")
@@ -12,6 +13,7 @@ local bounds = require("bounds")
 local confirmation = require("confirmation")
 local manuals = require("manuals")
 type Object = {[string]: unknown}
+local EXPIRY_FORMAT = "2006-01-02T15:04:05Z07:00"
 local function value(raw: unknown, err: unknown): (Object?, string?)
     local reply = bounds.object(raw)
     if err or not reply or reply.ok ~= true then
@@ -26,8 +28,8 @@ local function main(options: unknown)
     local lifecycle = assert(process.events())
     local closes = assert(process.listen("bee.app.close_request", {message = true}))
     local preferences = appearance.chosen(options)
-    local ticker = assert(time.ticker("2s"))
-    local ticks = ticker:channel()
+    local changed = assert(cdc.stream("bee:changes", {tables = {"bee_gateway_external_clients", "bee_gateway_bindings"}}))
+    local commits = assert(changed:channel())
     local clients: {view.Client} = {}
     local selected = 1
     local status = ""
@@ -42,6 +44,7 @@ local function main(options: unknown)
         guide = content
         if err then status = err end
     end
+    local expiry_due: integer? = nil
     local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
     local function load()
         local listing, err = value(funcs.call("bee.gateway.binding:external_call", {operation = "list"}))
@@ -58,6 +61,14 @@ local function main(options: unknown)
         end
         clients = next_clients
         selected = math.floor(math.max(1, math.min(selected, #clients)))
+        expiry_due = nil
+        for _, item in ipairs(clients) do
+            local at = item.status ~= "revoked" and item.status ~= "expired" and time.parse(EXPIRY_FORMAT, item.expires_at) or nil
+            if at then
+                local ms = math.floor(at:unix_nano() / 1000000)
+                if not expiry_due or ms < expiry_due then expiry_due = ms end
+            end
+        end
     end
     local function act(kind: string, gesture: "enter" | "space" | "click" | "shortcut"?)
         local chosen = clients[selected]
@@ -104,7 +115,14 @@ local function main(options: unknown)
         offset = drawn.offset
         frame.render(drawn, menu, preferences)
         assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
-        local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive(), ticks:case_receive(), changes:case_receive()})
+        local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), commits:case_receive(), changes:case_receive()}
+        local expiry: time.Timer? = nil
+        if expiry_due then
+            expiry = assert(time.timer(tostring(math.max(1, expiry_due - math.floor(time.now():unix_nano() / 1000000))) .. "ms"))
+            cases[#cases + 1] = expiry:channel():case_receive()
+        end
+        local event = channel.select(cases)
+        if expiry then expiry:stop() end
         if not event.ok then break end
         if event.channel == lifecycle then
             if event.value.kind == process.event.CANCEL then break end
@@ -113,7 +131,7 @@ local function main(options: unknown)
             local closing = client.close_request(launch, tostring(message:from()), message:payload():data())
             if closing then client.close_reply(launch, closing.request_id, {action = "accept"}); break end
         elseif event.channel == changes then preferences = appearance.chosen(event.value:payload():data())
-        elseif event.channel == ticks then load()
+        elseif event.channel == commits or (expiry and event.channel == expiry:channel()) then load()
         else
             local data = frame.route(menu, event.value, false)
             local reading = not records and (connecting or #clients == 0)
@@ -142,7 +160,7 @@ local function main(options: unknown)
         end
     end
     confirmation.cancel(review)
-    ticker:stop()
+    changed:close()
     process.unlisten(changes)
     output:close()
     tty.stop()

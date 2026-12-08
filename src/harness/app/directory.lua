@@ -8,7 +8,22 @@ type IO = {
     peers: () -> (unknown, unknown),
     workspace: (string) -> agents.Workspace?,
 }
-function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_requested: boolean): ({sessions_protocol.SessionSnapshot}, {[string]: agents.Workspace}, string?)
+type Names = {[string]: agents.Workspace}
+-- names reads the workspaces the local rows live in, with the caller's own.
+local function names_of(io: IO, workspace_id: string, own: agents.Workspace?, rows: {sessions_protocol.SessionSnapshot}): Names
+    local names: Names = {}
+    if own then names[workspace_id] = own end
+    for _, row in ipairs(rows) do
+        local id = agents.home(row.session)
+        if id and not row.node and not names[id] then names[id] = io.workspace(id) end
+    end
+    return names
+end
+-- load reads the sessions of this bee and of every peer bee. When on_local is
+-- given, it receives this bee's rows and their workspaces as soon as they are
+-- read, while the peer bees are still being read.
+function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_requested: boolean,
+    on_local: (({sessions_protocol.SessionSnapshot}, Names) -> ())?): ({sessions_protocol.SessionSnapshot}, Names, string?)
     local completed = channel.new(3)
     local local_rows: {sessions_protocol.SessionSnapshot}? = nil
     local load_error: string? = nil
@@ -17,17 +32,27 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
     local own: agents.Workspace? = nil
     coroutine.spawn(function()
         local_rows, load_error = io.directory(nil, workspace_filter, closed_requested)
-        completed:send(true)
+        completed:send("local")
     end)
     coroutine.spawn(function()
         peer_raw, peer_error = io.peers()
-        completed:send(true)
+        completed:send("peers")
     end)
     coroutine.spawn(function()
         own = io.workspace(workspace_id)
-        completed:send(true)
+        completed:send("own")
     end)
-    for _ = 1, 3 do completed:receive() end
+    local arrived: {[string]: boolean} = {}
+    local local_names: Names? = nil
+    for _ = 1, 3 do
+        arrived[completed:receive()] = true
+        if on_local and not local_names and arrived["local"] and arrived["own"] and not arrived["peers"] then
+            local shown: {sessions_protocol.SessionSnapshot} = {}
+            for _, row in ipairs(local_rows or {}) do shown[#shown + 1] = row end
+            local_names = names_of(io, workspace_id, own, shown)
+            on_local(shown, local_names)
+        end
+    end
     local peer_reply = bounds.object(peer_raw)
     local peer_value = peer_reply and bounds.object(peer_reply.value)
     local peers = peer_value and bounds.dense_list(peer_value.items, 16, "peer bees")
@@ -56,12 +81,7 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
         if a.node ~= b.node then return (a.node or "") < (b.node or "") end
         return a.execution.evidence_at > b.execution.evidence_at
     end)
-    local names: {[string]: agents.Workspace} = {}
-    if own then names[workspace_id] = own end
-    for _, row in ipairs(rows or {}) do
-        local id = agents.home(row.session)
-        if id and not row.node and not names[id] then names[id] = io.workspace(id) end
-    end
+    local names = local_names or names_of(io, workspace_id, own, rows)
     return rows, names, load_error
 end
 return M

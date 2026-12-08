@@ -39,7 +39,7 @@ local function ask(target: string, request: {[string]: unknown}): caller.Reply
     if err then return caller.unknown() end
     return caller.decode(raw) or caller.unknown()
 end
-type Loaded = {drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, error: string?}
+type Loaded = {partial: boolean?, drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, error: string?}
 type Opened = {serial: integer, conversation: agents.Conversation?, error: string?}
 type Progress = {conversation: agents.Conversation, error: string?}
 
@@ -56,9 +56,12 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local load_serial = 0
     local loads = channel.new(1)
     local loads_pending: {[integer]: Loaded} = {}
+    local loads_sent = 0
     local function send_loads(value: Loaded)
-        loads_pending[value.serial] = value
-        loads:send(value.serial)
+        loads_sent = loads_sent + 1
+        local key = loads_sent
+        loads_pending[key] = value
+        loads:send(key)
     end
     local ticker: time.Ticker? = time.ticker("1s")
     local function finish(admitted: nil, err: string?): (nil, string?)
@@ -138,7 +141,11 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             end,
             peers = function() return funcs.call("bee.threads.sessions.binding:peers", {}) end,
             workspace = function(id: string) return agents.workspace(id, ask) end,
-        }, launch.workspace_id, workspace_filter, closed_requested)
+        }, launch.workspace_id, workspace_filter, closed_requested, function(local_rows, local_names)
+            if running and serial == load_serial then
+                send_loads({serial = serial, partial = true, directory = local_rows, workspaces = local_names})
+            end
+        end)
         return {serial = serial, directory = rows, workspaces = names, error = load_error}
     end
     local function load()
@@ -480,7 +487,15 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             if type(serial) ~= "number" then error("invalid completion identity") end
             local result = assert(loads_pending[math.floor(serial)], "missing completion")
             loads_pending[math.floor(serial)] = nil
-            if result.serial == load_serial then
+            if result.partial then
+                if result.serial == load_serial and not catalog_open then
+                    directory = result.directory or directory
+                    workspace_names = result.workspaces or workspace_names
+                    selected = math.floor(math.min(math.max(1, selected), #directory))
+                    status = "Reading other bees…"
+                    dirty = true
+                end
+            elseif result.serial == load_serial then
                 loading = false
                 local selected_ref = catalog_open and listed.items[selected] and listed.items[selected].ref or nil
                 listed = no_agents()

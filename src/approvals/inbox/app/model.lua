@@ -387,7 +387,7 @@ function M.history(view: ApprovalView, displays: {[string]: Display}?): string?
     local display = M.display(view, displays)
     if display and display.approved and view.decision == "approved" then return display.approved:lower() end
     local grant = view.window_grant
-    if view.allowed_by_grant and grant then return "allowed by your " .. windows.duration(grant.until_ms - grant.granted_ms) .. " grant" end
+    if view.allowed_by_grant and grant then return windows.permanent(grant.until_ms) and "allowed until you revoke it" or "allowed by your " .. windows.duration(grant.until_ms - grant.granted_ms) .. " grant" end
     return nil
 end
 -- withdraw_intent: the pending request whose detail is loaded; the owner

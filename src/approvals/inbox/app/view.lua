@@ -107,7 +107,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", governance_lease = "App updates", runtime_lease = "App access", follow = "Shared app updates", docker = "Container access"}
         local request = state.rows[grant.approval_id or ""]
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
-        local duration = grant.until_ms and ("until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
+        local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
         local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
         if request then label = label .. " · " .. (review_lines.allowance_text(request.view, state.machines) or request.prompt) end
@@ -298,7 +298,8 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "once/30 min" or "once"
         if row.view.window_grant then
             local grant = row.view.window_grant
-            scope = windows.duration(grant.until_ms - grant.granted_ms) .. " · ends " .. clock.local_deadline(grant.until_at)
+            scope = windows.permanent(grant.until_ms) and windows.lasting(grant.granted_ms, grant.until_ms)
+                or windows.duration(grant.until_ms - grant.granted_ms) .. " · ends " .. clock.local_deadline(grant.until_at)
         end
         local separator = width < 60 and " " or " · "
         local shown = model.display(row.view, state.displays)

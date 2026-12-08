@@ -53,6 +53,13 @@ function M.duration(ttl_ms: integer): string
     if ttl_ms % 60000 == 0 then return tostring(ttl_ms // 60000) .. " min" end
     return tostring(ttl_ms // 1000) .. " sec"
 end
+function M.permanent(until_ms: integer): boolean
+    return until_ms == M.PERMANENT_UNTIL_MS
+end
+function M.lasting(granted_ms: integer, until_ms: integer): string
+    if M.permanent(until_ms) then return "until you revoke it" end
+    return M.duration(until_ms - granted_ms)
+end
 function M.choices(cap: integer, now: integer): {Choice}
     local choices: {Choice} = {}
     local end_day = 86400000 - now % 86400000

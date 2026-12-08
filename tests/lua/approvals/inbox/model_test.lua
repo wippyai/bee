@@ -10,6 +10,7 @@ local json = require("json")
 local model = require("model")
 local review_lines = require("review_lines")
 local wire = require("wire")
+local windows = require("windows")
 local inbox = require("inbox")
 local caller = require("caller")
 local question_form = require("question_form")
@@ -340,6 +341,17 @@ local function define_tests()
             test.is_nil(state.pending)
             test.eq(state.notice, "Recovered: approved by bee.test.alice")
             test.not_nil(model.decision_intent(state, "q4", "approved") == nil)
+        end)
+        test.it("words a permanent window grant as lasting until revoked", function()
+            local grant = {grant_id = "g-1", owner_node = "node-1", workspace_id = "ws-1", requester_id = "bee.test.requester", policy = "inbox-test",
+                scope_digest = "", granted_by = "bee.test.alice", granted_ms = 1790942400000, granted_at = "2026-10-02T12:00:00.000Z",
+                until_ms = 253402300799000, until_at = "9999-12-31T23:59:59.000Z"}
+            local record = view("forever", 2, "decided", {decision = "approved", decider_id = "bee.test.alice", window_grant = grant, allowed_by_grant = "g-1"})
+            grant.scope_digest = assert(windows.scope_digest(record.proposal :: Object))
+            local decoded = assert(wire.decode_view(record))
+            test.eq(model.history(decoded, {}), "allowed until you revoke it")
+            grant.until_ms, grant.until_at = grant.granted_ms + 3600000, "2026-10-02T13:00:00.000Z"
+            test.eq(model.history(assert(wire.decode_view(record)), {}), "allowed by your 1 hour grant")
         end)
         test.it("lists confirmations with the authenticated decider and recorded gesture", function()
             local record = view("confirmed", 2, "decided", {decision = "approved", decider_id = "bee.node",

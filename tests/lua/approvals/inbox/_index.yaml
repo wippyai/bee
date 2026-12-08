@@ -26,6 +26,7 @@ entries:
     test: wippy.test:test
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
+    windows: bee.approvals.types:windows
     review_lines: bee.approvals.inbox.app:review_lines
     caller: bee.app:caller
     inbox: bee.approvals.inbox.app:client

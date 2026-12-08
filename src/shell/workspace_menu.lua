@@ -69,9 +69,14 @@ end
 local function node_name(menu: Menu, node: string): string
     local name = place(menu.machines[node], menu.labels[node])
     if not name then return node end
+    local rank, shared = 0, false
     for _, other in ipairs(menu.nodes) do
-        if other ~= node and place(menu.machines[other], menu.labels[other]) == name then return name .. " (" .. node:sub(1, 12) .. ")" end
+        if place(menu.machines[other], menu.labels[other]) == name then
+            rank = rank + 1
+            if other == node then shared = rank end
+        end
     end
+    if rank > 1 and shared then return name .. " (" .. tostring(shared) .. ")" end
     return name
 end
 
@@ -196,10 +201,14 @@ function M.leave(menu: Menu, node: string): boolean
     return false
 end
 
--- label records the folder node runs in and the machine it runs on.
-function M.label(menu: Menu, node: string, label: string?, machine: string?)
-    if label then menu.labels[node] = label end
-    if machine then menu.machines[node] = machine end
+-- label records the folder node runs in.
+function M.label(menu: Menu, node: string, label: string)
+    menu.labels[node] = label
+end
+
+-- name_machines records the name of the machine each node runs on.
+function M.name_machines(menu: Menu, machines: {[string]: string})
+    menu.machines = machines
 end
 
 -- machine_of is the name of the machine node runs on, once known.

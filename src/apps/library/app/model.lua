@@ -40,7 +40,7 @@ type Screen = "list" | "version" | "platform"
 type RemovalKind = "remove" | "back"
 type Removal = {kind: RemovalKind, app: string, name: string, version: string, baseline: string?, intent_id: string?}
 type State = {workspace_id: string, tab: Tab, screen: Screen, selected: Selection, governed: governed.State, hub: hub.State,
-    notice: string, can_open: boolean, removal: Removal?, hub_open: boolean}
+    notice: string, can_open: boolean, removal: Removal?, hub_open: boolean, machines: {[string]: string}}
 
 M.STATUS_SHARED = "Shared"
 M.STATUS_WAITING = "Waiting for your approval"
@@ -54,7 +54,7 @@ M.STATUS_REMOVED = "Removed"
 function M.new(workspace_id: string): State
     return {workspace_id = workspace_id, tab = "installed", screen = "list",
         selected = {installed = nil, shared = nil, history = nil, platform = nil},
-        governed = governed.new(workspace_id), hub = hub.new(), notice = "", can_open = false, removal = nil, hub_open = false}
+        governed = governed.new(workspace_id), hub = hub.new(), notice = "", can_open = false, removal = nil, hub_open = false, machines = {}}
 end
 
 -- The application a name stands for: its words capitalized, underscores spoken
@@ -93,9 +93,10 @@ function M.author(state: State, node: string, name: string, release: string): st
     return nil
 end
 
--- What a bee is called: the name it reports, else the start of its identity.
+-- What a bee is called: the name of its machine, which the hive's gossip
+-- keeps current.
 function M.bee(state: State, node: string): string
-    return state.governed.names[node] or node:sub(1, 16)
+    return state.machines[node] or "another machine"
 end
 
 -- Where a version came from: this bee's own work, naming its agent when it is
@@ -105,7 +106,7 @@ function M.source(state: State, node: string, author: string?, source_workspace:
     if node == governed.own_node(state.governed) then
         return author and ("made by " .. author) or "made on this bee"
     end
-    return "from bee " .. M.bee(state, node)
+    return "from " .. M.bee(state, node)
 end
 
 -- The bees other than this one that versions came from, which the Library

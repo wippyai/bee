@@ -20,6 +20,7 @@ entries:
     frame: bee.ui:frame
     client: bee.app:client
     node_client: bee.node:client
+    machines: bee.node:machines
     confirmation_ui: bee.approvals.app:confirmation
     appearance: bee.ui:appearance
     windows: bee.approvals.types:windows

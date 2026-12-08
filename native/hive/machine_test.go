@@ -51,19 +51,21 @@ func TestRenameWritesTheNameAndRefusesATakenOne(t *testing.T) {
 	hive.Machines = map[string]string{"other": "studio"}
 	require.NoError(t, WriteHive(dir, *hive))
 
-	require.NoError(t, Rename(dir, "desk"))
+	require.NoError(t, Rename(dir, "desk", nil))
 	read, err := ReadHive(dir)
 	require.NoError(t, err)
 	require.Equal(t, "desk", read.Name)
 	require.Equal(t, "studio", read.Machines["other"])
 
-	require.ErrorContains(t, Rename(dir, "Studio"), "already names another machine")
-	require.ErrorContains(t, Rename(dir, " "), "name")
-	require.NoError(t, Rename(dir, "desk"), "a machine keeps its own name")
+	require.NoError(t, Rename(dir, "desk", nil))
+	require.ErrorContains(t, Rename(dir, "Studio", nil), "already names another machine")
+	require.ErrorContains(t, Rename(dir, "Lab", []string{"lab"}), "already names another machine", "a name the live hive reports is taken too")
+	require.ErrorContains(t, Rename(dir, " ", nil), "name")
+	require.NoError(t, Rename(dir, "desk", nil), "a machine keeps its own name")
 }
 
 func TestRenameNeedsAHive(t *testing.T) {
-	require.ErrorContains(t, Rename(t.TempDir(), "desk"), "bee hive init")
+	require.ErrorContains(t, Rename(t.TempDir(), "desk", nil), "bee hive init")
 }
 
 func TestJoinNamesTheMachinesOfOneHiveApart(t *testing.T) {

@@ -36,6 +36,7 @@ end
 
 local function fresh(): model.State
     local state = model.new(WORKSPACE)
+    state.machines = {["node-laptop"] = "laptop"}
     test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, workspace_id = WORKSPACE, plans = {}})))
     return state
 end
@@ -180,7 +181,7 @@ local function define_tests()
             test.is_true(rendered:find("Tally", 1, true) ~= nil)
             test.is_true(rendered:find("2.0.0", 1, true) ~= nil)
             test.is_true(rendered:find("Shared", 1, true) ~= nil)
-            test.is_true(rendered:find("from bee node-laptop", 1, true) ~= nil)
+            test.is_true(rendered:find("from laptop", 1, true) ~= nil)
             test.is_true(rendered:find("Installed  ", 1, true) == nil)
             test.is_true(rendered:find("staged", 1, true) == nil)
         end)
@@ -219,7 +220,7 @@ local function define_tests()
             local installed = view.draw(90, 18, appearance.defaults(), state, ui())
             local rendered = table.concat(plain(installed.rows), "\n")
             test.is_true(rendered:find("Update available 1.0.1", 1, true) ~= nil)
-            test.is_true(rendered:find("from bee node-laptop", 1, true) ~= nil)
+            test.is_true(rendered:find("from laptop", 1, true) ~= nil)
             test.is_true(kinds(installed.hits).update)
             test.is_false(kinds(installed.hits).install == true)
         end)
@@ -229,7 +230,7 @@ local function define_tests()
             local rendered = table.concat(plain(view.draw(100, 24, appearance.defaults(), state, ui()).rows), "\n")
             test.is_true(rendered:find("LIBRARY  TALLY", 1, true) ~= nil)
             test.is_true(rendered:find("Status   ⬡ Shared", 1, true) ~= nil)
-            test.is_true(rendered:find("Source   from bee node-laptop", 1, true) ~= nil)
+            test.is_true(rendered:find("Source   from laptop", 1, true) ~= nil)
             test.is_true(rendered:find("Checks   Passed", 1, true) ~= nil)
             for _, word in ipairs({"overlay", "staged", "preflight", "activation", "destination", "artifact", "digest", "descriptor", "receipt"}) do
                 test.is_true(rendered:lower():find(word, 1, true) == nil, word)

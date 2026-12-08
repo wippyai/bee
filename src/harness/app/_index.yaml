@@ -169,6 +169,7 @@ entries:
   - tty
   - registry
   imports:
+    machines: bee.node:machines
     message_draft: bee.harness.app:message_draft
     directory_view: bee.harness.app:directory_view
     descriptor: bee.drivers.descriptor:descriptor

@@ -41,7 +41,7 @@ local function answer(state: State, spec_id: string, value: string, gesture: str
         run(state, function(): Result
             local renamed, err = client.call(node, "machine_rename", {name = value})
             if not renamed then return {kind = "failed", problem = err} end
-            return {kind = "labelled", id = node, machine = client.machine_name(renamed.machine)}
+            return {kind = "done"}
         end)
     elseif spec_id:sub(1, 15) == "desktop_rename:" then
         actions.call(state, "desktop_rename", {id = spec_id:sub(16), title = value})

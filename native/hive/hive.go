@@ -130,6 +130,11 @@ func (h *Host) Load(ctx context.Context) (context.Context, error) {
 // Start records this node's membership address so other nodes can join it.
 func (h *Host) Start(ctx context.Context) error {
 	if h.watch != nil {
+		current, err := ReadHive(h.dir)
+		if err != nil {
+			return err
+		}
+		h.members.advertise(current)
 		h.watch.start()
 	}
 	if h.publishState != "" && h.gateway == nil {
@@ -230,7 +235,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		case len(launch.Args) >= 3 && launch.Args[1] == "rename":
 			name := strings.Join(launch.Args[2:], " ")
 			return app.Plan{Run: func(context.Context) error {
-				if err := Rename(dir, name); err != nil {
+				if err := Rename(dir, name, nil); err != nil {
 					return err
 				}
 				fmt.Printf("This machine is now named %s.\n", name)
@@ -325,7 +330,7 @@ func relaySection(node Node) boot.ConfigOption {
 
 // watchHive makes this bee restart when the machine's hive differs from applied.
 func (h *Host) watchHive(dir string, applied *Hive) {
-	h.watch = &hiveWatch{dir: dir, applied: applied, interval: pollInterval, interrupt: interruptSelf}
+	h.watch = &hiveWatch{dir: dir, applied: applied, interval: pollInterval, interrupt: interruptSelf, renamed: h.members.advertise}
 }
 
 // finish runs after the bee stopped: a bee that stopped to adopt a changed hive

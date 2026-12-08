@@ -45,6 +45,7 @@ entries:
   source: file://actions.lua
   modules: [process]
   imports:
+    machines: bee.node:machines
     client: bee.node:client
     model: bee.shell:model
     dialog: bee.approvals.app:dialog

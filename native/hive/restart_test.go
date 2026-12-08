@@ -116,3 +116,44 @@ func TestABeeRestartsAsTheSameCommandWhenItStopsForAJoinedHive(t *testing.T) {
 	require.NoError(t, release())
 	require.Equal(t, int32(1), relaunched.Load())
 }
+
+func TestARunningBeeReportsARenamedMachineWithoutRestarting(t *testing.T) {
+	dir := isolatedConfig(t)
+	hive, err := Ensure(dir)
+	require.NoError(t, err)
+	interrupted := make(chan struct{}, 1)
+	renamed := make(chan string, 4)
+	watch := &hiveWatch{dir: dir, applied: hive, interval: 10 * time.Millisecond, interrupt: func() { interrupted <- struct{}{} },
+		renamed: func(current *Hive) { renamed <- current.Name }}
+	watch.start()
+	defer watch.close()
+	require.NoError(t, Rename(dir, "studio", nil))
+	select {
+	case name := <-renamed:
+		require.Equal(t, "studio", name)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rename was not reported")
+	}
+	select {
+	case <-interrupted:
+		t.Fatal("a rename stopped the bee")
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+type metaMembership struct {
+	fakeMembership
+	updates chan map[string]string
+}
+
+func (m metaMembership) UpdateMeta(updates map[string]string) { m.updates <- updates }
+
+func TestMembersAdvertiseTheMachineNameInGossip(t *testing.T) {
+	members := &Members{}
+	updates := make(chan map[string]string, 1)
+	members.bind(metaMembership{updates: updates})
+	members.advertise(&Hive{Machine: "m1", Name: "studio"})
+	require.Equal(t, map[string]string{MetaMachine: "m1", MetaMachineName: "studio"}, <-updates)
+	members.advertise(nil)
+	require.Empty(t, updates, "a machine without a hive advertises nothing")
+}

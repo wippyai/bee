@@ -201,7 +201,7 @@ local function activation_prompt(item: Object, changes: {string}?, migrations: {
         subject = "agent driver " .. tostring(item.source_workspace)
         login = " Its sessions may use your machine login for its own provider."
     end
-    local maker = shown and shown.maker and shown.maker ~= "this bee" and (" (" .. shown.maker .. ")") or ""
+    local maker = shown and shown.maker and (" (" .. shown.maker .. ")") or ""
     local replaces = shown and shown.replaces
     if replaces then
         local named: {string} = {}

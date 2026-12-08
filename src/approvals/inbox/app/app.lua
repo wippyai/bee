@@ -6,6 +6,7 @@
 local tty = require("tty")
 local client = require("client")
 local node_client = require("node_client")
+local machines = require("machines")
 local confirmation_ui = require("confirmation_ui")
 local channel = require("channel")
 local process = require("process")
@@ -145,6 +146,18 @@ local function main(value: unknown)
     local remote_changes = assert(process.listen(CHANGED, {message = true}))
     local joins = assert(events.subscribe("cluster", "node.joined"))
     local joined = joins:channel()
+    -- A machine's name reaches every node through the cluster's gossip: the
+    -- rows of its workspaces carry the current name.
+    local renames = assert(events.subscribe("cluster", "node.updated"))
+    local renamed = renames:channel()
+    local function name_machines()
+        local named = machines.read()
+        state.machines = named
+        for id, workspace in pairs(workspace_names) do
+            local source = configured.sources[id]
+            workspace.machine = source and not source.local_owner and named[source.node_id] or nil
+        end
+    end
     local owners: {[string]: string} = {}
     local refresh_pending = false
     -- The latest navigation still to follow; it waits for a sync in flight.
@@ -159,7 +172,6 @@ local function main(value: unknown)
         end
         for _, peer in ipairs(peers) do
             local listed = peer ~= local_node and node_client.call(peer, "list", {}) or nil
-            local machine = listed and bounds.line(listed.machine, 160) or nil
             for _, raw in ipairs(listed and bounds.array(listed.workspaces, 64) or {}) do
                 local item = bounds.object(raw)
                 local workspace = item and bounds.id(item.id)
@@ -168,7 +180,7 @@ local function main(value: unknown)
                     if not source then status = tostring(add_error); dirty = true
                     else
                         local label, path = bounds.line(item.label, 240), bounds.line(item.path, 4096)
-                        workspace_names[source.id] = {label = label and label ~= "" and label or "Workspace", folder = path or "", machine = machine}
+                        workspace_names[source.id] = {label = label and label ~= "" and label or "Workspace", folder = path or "", machine = nil}
                     end
                 end
             end
@@ -181,6 +193,7 @@ local function main(value: unknown)
                 if owner and not owners[owner] and process.monitor(owner) then owners[owner] = source.node_id end
             end
         end
+        name_machines()
         refresh_pending = true
         updates:send(true)
     end
@@ -549,6 +562,7 @@ local function main(value: unknown)
             navigations:case_receive(), committed:case_receive(), updates:case_receive()}
         cases[#cases + 1] = remote_changes:case_receive()
         cases[#cases + 1] = joined:case_receive()
+        cases[#cases + 1] = renamed:case_receive()
         local event = channel.select(cases)
         if not event.ok then break end
         if event.channel == lifecycle then
@@ -568,6 +582,9 @@ local function main(value: unknown)
                     perform(function() if state.pending then recover() else refresh() end end)
                 end
             end
+        elseif event.channel == renamed then
+            name_machines()
+            dirty = true
         elseif event.channel == joined then
             local node = node_client.member(event.value)
             if node then coroutine.spawn(function() discover(node) end) end

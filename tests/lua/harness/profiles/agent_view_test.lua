@@ -45,7 +45,8 @@ local function define_tests()
             local conv = conversation("idle", {})
             conv.node, conv.read_only = "bee-peer", true
             local drawn = session_view.draw(100, 25, appearance.defaults(), conv, typed("hello"), "")
-            test.contains(screen(drawn.rows), "bee-peer")
+            test.contains(screen(drawn.rows), "another machine")
+            test.is_nil((screen(drawn.rows):find("bee-peer", 1, true)))
             test.contains(screen(drawn.rows), "Read-only")
             for _, hit in ipairs(drawn.hits) do test.is_true(hit.kind ~= "send") end
         end)

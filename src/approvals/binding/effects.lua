@@ -167,7 +167,7 @@ local function op_effect(tx: sql.Transaction, actor: string, object: Object, now
     if not receiver and (not security.can(part_model.CONSUME, row.workspace_id) or (row.requester_id ~= actor and row.consumer_id ~= actor)) then return failure("DENIED", "caller does not own this effect") end
     if object.proposal_digest ~= row.proposal_digest or (object.reviewed_digest ~= nil and object.reviewed_digest ~= row.reviewed_digest) then return failure("CONFLICT", "effect review differs", part_records.view(row)) end
     local effect = row.effect
-    if object.operation == "read" then return success(part_records.view(row), true) end
+    if object.operation == "read" then return success(part_records.view(row), false) end
     if object.operation == "complete" then
         local receipt = bounds.object(object.result)
         local encoded, encode_error = canonical.encode(receipt, 8192)
@@ -234,7 +234,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
             record.state = grants.state(record,now)
             records[#records + 1] = record
         end
-        return success({grants = records,more = more,next_id = more and rows[#rows].grant_id or nil},true)
+        return success({grants = records,more = more,next_id = more and rows[#rows].grant_id or nil},false)
     end
     local id = bounds.id(object.grant_id)
     if not id then return failure("INVALID_ARGUMENT", "grant_id is required") end
@@ -257,7 +257,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
         local more = #history > 64
         if more then history[65] = nil end
         record.state = grants.state(record,now)
-        return success({grant = record,history = history,more = more,next_revision = more and history[#history].revision or nil},true)
+        return success({grant = record,history = history,more = more,next_revision = more and history[#history].revision or nil},false)
     end
     if object.operation == "revoke" then
         if not owns and record.approval_id then
@@ -292,7 +292,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
         if object.operation == "check" then
             local state = grants.state(record,now)
             if state ~= "active" then return failure("INVALID_STATE","grant is " .. state,record) end
-            return success(record,true)
+            return success(record,false)
         end
         local effect_key, expected = bounds.id(object.effect_key),bounds.integer(object.expected_revision)
         if not effect_key or not expected then return failure("INVALID_ARGUMENT","effect_key and expected_revision are required") end
@@ -319,7 +319,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
             effect_key = object.effect_key, owner_incarnation = object.owner_incarnation, reviewed_digest = object.reviewed_digest}, now, nil)
     end
     if grant.state ~= "active" then return failure("INVALID_STATE", "grant is " .. tostring(grant.state), grant) end
-    if object.operation == "check" then return success(grant, true) end
+    if object.operation == "check" then return success(grant, false) end
     if object.expected_revision ~= grant.revision then return failure("CONFLICT", "grant revision differs", grant) end
     local state: string? = nil
     local effect_state = row.effect.state

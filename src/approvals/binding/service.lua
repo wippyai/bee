@@ -84,6 +84,17 @@ function M.reply(result: Result): Reply
     if result.ok then return {ok = true, error = nil, value = result.value, replayed = result.replayed} end
     return {ok = false, error = {code = result.code or "INTERNAL", message = result.message or "approval operation failed"}, value = result.value, replayed = false}
 end
+-- reads_only: the operation of a mutating-class method that commits nothing.
+local READS: {[string]: {[string]: boolean}} = {grant = {list = true, read = true, history = true, check = true}, effect = {read = true}}
+local function reads_only(name: string, request: unknown): boolean
+    local object = bounds.object(request)
+    if name == "events" then
+        local acknowledge = object and object.acknowledge
+        return acknowledge == nil or (type(acknowledge) == "table" and #acknowledge == 0)
+    end
+    local operations = READS[name]
+    return operations ~= nil and object ~= nil and type(object.operation) == "string" and operations[object.operation] == true
+end
 local operations: {[string]: Operation} = {consumed_decision = part_queries.op_consumed_decision}
 local preparations: {[string]: Preparation} = {}
 local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, withdraw_origin = true, forget_session = true, consume = true, revalidate = true,
@@ -223,7 +234,7 @@ local function run(request: unknown, name: string): Reply
     local db, open_error = M.open()
     if not db then return M.reply(storage(open_error or "open approval store")) end
     local result = M.execute(db, actor, name, request, nil, nil)
-    if mutating[name] and result.ok and not result.replayed then wake(db) end
+    if mutating[name] and result.ok and not result.replayed and not reads_only(name, request) then wake(db) end
     db:release()
     return M.reply(result)
 end
@@ -297,6 +308,7 @@ function M.capabilities(): Reply
         events = "durable_cursor_at_least_once_until_acknowledged", notifications = "durable_without_thread", effect_routing = "registry_meta", consumption = "effect_owner_single_effect_key", authority = "incarnation_per_authority_start", revalidation = "effect_owner_under_current_incarnation",
     }, false))
 end
+M.reads_only = reads_only
 M.LABEL = part_model.LABEL
 M.REQUEST = part_model.REQUEST
 M.DECIDE = part_model.DECIDE

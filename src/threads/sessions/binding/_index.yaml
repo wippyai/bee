@@ -2136,7 +2136,9 @@ entries:
   source: file://catalog.lua
   modules:
   - funcs
+  - system
   imports:
+    machines: bee.node:machines
     bounds: bee.drivers.values:bounds
     harness_catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
@@ -2148,6 +2150,9 @@ entries:
     readiness: bee.harness.launch:readiness
     hook_capabilities: bee.threads.hooks:capabilities
     protocol: bee.threads.sessions.types:protocol
+    driver_resolver: bee.drivers.binding:resolver
+    profile_codec: bee.drivers.profiles:profile
+    driver_types: bee.drivers:types
 - name: cancellation
   kind: library.lua
   source: file://cancellation.lua
@@ -2327,6 +2332,7 @@ entries:
     record_values: bee.drivers.records:values
     removal: bee.threads.sessions.binding:removal
     resolution: bee.harness.launch:resolution
+    catalog_service: bee.threads.sessions.binding:catalog_service
 - name: removal
   kind: library.lua
   source: file://removal.lua

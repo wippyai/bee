@@ -10,6 +10,7 @@ local removal = require("removal")
 local snapshot = require("snapshot").decode
 local resolution = require("resolution")
 local replies = require("replies")
+local catalog_service = require("catalog_service")
 
 local M = {}
 type Object = replies.Object
@@ -266,6 +267,10 @@ function M.await(raw_request: unknown): Reply
     local timeout = timeout_of(request)
     if not timeout then return fail("INVALID", "timeout_ms is outside its bound") end
     if subject:sub(1, 3) == "bw:" then
+        local waiting = object(select(1, journal.invoke("work_describe", {work = subject})))
+        local owner = waiting and waiting.phase == "queued" and ref(waiting.session) and describe(tostring(waiting.session))
+        local undeliverable = owner and type(owner.definition) == "string" and catalog_service.delivery_refusal(owner.definition)
+        if undeliverable then return fail("CONFLICT", undeliverable) end
         local observations, err = awaited({subject}, timeout)
         if not observations then return unavailable(err or "work is unavailable", nil) end
         return succeed(observations[subject])

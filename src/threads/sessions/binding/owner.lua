@@ -330,6 +330,8 @@ function M.send(raw_request: unknown): Reply
     if current.terminal ~= true then
         return fail("CONFLICT", "this session predates terminal sessions and cannot run; close it and open a new one", operation_key)
     end
+    local undeliverable = type(current.definition) == "string" and catalog_service.delivery_refusal(current.definition) or nil
+    if undeliverable then return fail("CONFLICT", undeliverable, operation_key) end
     local receipt, send_error = journal.invoke("work_send", {session = session, operation_key = operation_key,
         input = request.input, output_schema = "bee:Text@1"})
     if send_error or not receipt then return unavailable(send_error or "Threads returned no work receipt", operation_key) end

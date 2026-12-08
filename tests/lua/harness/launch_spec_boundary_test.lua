@@ -37,8 +37,8 @@ local function copy_rows(from: sql.DB, to: sql.DB, name: string, where: string, 
     end
 end
 -- migrate_consent runs the saved consent traits migration over a private copy
--- of one profile's rows and writes the result back, so it never reads another
--- suite's profiles.
+-- of one profile's rows and writes the result back; other suites' profiles stay
+-- outside its reach.
 local function migrate_consent(db: sql.DB, profile_id: string)
     local private = schema.open(MIGRATION_DATABASE, "bee.approvals.migrations")
     private:release()
@@ -106,10 +106,10 @@ local function define_tests()
                     end
                     if scenario == "legacy" then
                         local db = assert(sql.get("bee:db"))
-                        local unversioned = "UPDATE bee_approval_grants SET scope_json = json_remove(scope_json, '$.parameters.configuration.active_traits', '$.parameters.configuration.requestable'), provenance_json = json_set(provenance_json, '$.kind', 'legacy') WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?"
+                        local legacy_consent = "UPDATE bee_approval_grants SET scope_json = json_remove(scope_json, '$.parameters.configuration.active_traits', '$.parameters.configuration.requestable'), provenance_json = json_set(provenance_json, '$.kind', 'legacy') WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?"
                         for _, id in ipairs({parent_id, sibling_id}) do
                             assert(db:execute("UPDATE bee_sync_projections SET value_json = json_remove(value_json, '$.active_traits', '$.requestable') WHERE projection_key = ?", {id}))
-                            assert(db:execute(unversioned, {id}))
+                            assert(db:execute(legacy_consent, {id}))
                         end
                         local function grant_scope(id: string): string
                             return tostring(assert(db:query("SELECT scope_json FROM bee_approval_grants WHERE domain = 'profile_choices' AND json_extract(metadata_json, '$.profile_id') = ?", {id}))[1].scope_json)

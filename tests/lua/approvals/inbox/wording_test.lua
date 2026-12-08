@@ -1,0 +1,105 @@
+-- MIT. How the inbox words who asks, who decided and how long an approval lasts.
+local test = require("test")
+local registry = require("registry")
+local bounds = require("bounds")
+local tty = require("tty")
+local model = require("model")
+local wire = require("wire")
+local leases = require("leases")
+local view = require("view")
+local appearance = require("appearance")
+type Object = {[string]: unknown}
+local function reply(raw: Object): model.Reply
+    local decoded = wire.decode_reply(raw)
+    if not decoded then error("invalid approval reply fixture") end
+    return decoded
+end
+local function request(id: string, state: string, prompt: string): Object
+    return {approval_id = id, workspace_id = "ws-1", requester_id = "bee.test.requester", request_kind = "permission", policy = "inbox-test",
+        proposal = {kind = "attempt", ref = "attempt-" .. id, revision = "r1", action_id = "action-" .. id, payload = {tool_name = "Bash", correlation_id = "c-1"}},
+        proposal_digest = string.rep("b", 64), prompt = {text = prompt}, revision = 1, state = state, owner_node = "node-1", owner_incarnation = 2,
+        expires_at = "2026-09-09T10:00:00.000Z", created_at = "2026-09-09T09:00:00.000Z",
+        contract = {requester = {actor_id = "bee.test.requester", definition_id = "bee.tests.approvals:requester_app"}}}
+end
+-- new_state: an inbox state wording requests by the shipped operation displays.
+local function new_state(workspaces: {string}): model.State
+    local state = model.new(workspaces)
+    state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
+    state.owners = model.owners(registry.find({["meta.type"] = model.OWNER_ACTOR}))
+    return state
+end
+local function define_tests()
+    test.describe("Inbox card wording", function()
+        test.it("names the asking agent on a question card and quotes the agent's own words", function()
+            local state = new_state({"ws-1"})
+            local item = request("agent-question", "pending", "You asked me to list sessions on bee-fed-1. Please approve the request.")
+            item.request_kind = "question"
+            item.requesting_session = "bs:n:w:s"
+            item.proposal = {kind = "operation", ref = "bee.approvals:question", revision = "1",
+                payload = {binding_id = "b-1", attempt_id = "a-1", requester_name = "pi · fin2 · rel on bee-fed-2"}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.is_nil((listed:find("From: Agent session", 1, true)))
+            model.select(state, "agent-question")
+            model.apply_read(state, "agent-question", reply({ok = true, value = item}))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(opened, "From: pi · fin2 · rel on bee-fed-2")
+            test.contains(opened, "Reason: \"You asked me to list sessions on bee-fed-1. Please approve the request.\"")
+            test.is_nil((opened:find("│›You asked me", 1, true)))
+            test.contains(opened, "An agent asks you a question")
+        end)
+        test.it("reads a requester label stored with a blank part as its parts alone", function()
+            local state = new_state({"ws-1"})
+            local item = request("old-label", "pending", "pi · fin2 ·    on bee-fed-2 asks to list sessions on bee remote-box.")
+            item.request_kind, item.policy = "question", "hive-session-agents"
+            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1",
+                payload = {agent = "pi · fin2 ·    on bee-fed-2", requester_name = "pi · fin2 ·    on bee-fed-2", peer = "remote-box", scope = "list"}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            model.select(state, "old-label")
+            model.apply_read(state, "old-label", reply({ok = true, value = item}))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(opened, "From: pi · fin2 on bee-fed-2")
+            test.is_nil((opened:find("·    on", 1, true)))
+            test.contains(opened, "pi · fin2 on bee-fed-2 asks to list sessions on another machine")
+        end)
+        test.it("lists a settled confirmation without naming its action identifier as access", function()
+            local state = new_state({"ws-1"})
+            local item = request("settled-confirmation", "withdrawn", "Remove this profile?")
+            item.proposal = {kind = "operation", ref = "bee.approvals:confirmation", revision = "1",
+                payload = {action = "profile.remove", target = {profile_id = "p-1"}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Remove this profile?")
+            test.is_nil((listed:find("Can use profile.remove", 1, true)))
+            test.is_nil((listed:find("Remove this profile? Remove this profile?", 1, true)))
+        end)
+        test.it("words a single action's approval as for this action", function()
+            local state = new_state({"ws-1"})
+            local item = request("single-action", "pending", "Run the API")
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "pending · for this action ·")
+            test.is_nil((listed:find("once", 1, true)))
+        end)
+        test.it("names a decision a hive peer's person made by that machine, never by an identifier", function()
+            local state = new_state({"ws-1"})
+            state.machines = {["node-a05c59e3"] = "bee-fed-1"}
+            local item = request("decided-by-peer", "decided", "Allow this agent to list sessions")
+            item.decision = "denied"
+            item.decider_id = "bee.approvals.peer.node-a05c59e3"
+            item.decided_at = "2026-09-09T09:30:00.000Z"
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(listed, "Denied on bee-fed-1 by its person")
+            test.is_nil((listed:find("bee.approvals.peer", 1, true)))
+            model.select(state, "decided-by-peer")
+            model.apply_read(state, "decided-by-peer", reply({ok = true, value = item}))
+            local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            test.contains(opened, "Denied on bee-fed-1 by its person")
+            test.is_nil((opened:find("bee.approvals.peer", 1, true)))
+            state.machines = {}
+            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.owners, state.machines), "Denied on another machine by its person")
+        end)
+    end)
+end
+return test.run_cases(define_tests)

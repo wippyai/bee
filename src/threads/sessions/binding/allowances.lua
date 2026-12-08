@@ -44,10 +44,10 @@ local function minimum(operation: string): string?
     end
     return nil
 end
-local function ask(peer: string, workspace: string, operation: string, round: integer): (Object?, string?)
+local function ask(peer: string, workspace: string, operation: string, round: integer, source: string?): (Object?, string?)
     return approval("request", {workspace_id = workspace, idempotency_key = id(peer, workspace, round),
         request_kind = "question", policy = "hive-session-agents",
-        proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace, scope = minimum(operation)}},
+        proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace, scope = minimum(operation), session = source}},
         prompt = {text = "Allow agents from bee " .. peer .. " to use sessions here. Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
         response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
             scope = {type = "string", enum = {"list", "message", "open"}, description = "list: see agents; message: also message and await; open: also open and control sessions"},
@@ -272,7 +272,8 @@ local function entries(workspace: string): ({Object}?, string?)
             local earlier = by_peer[peer]
             local asked = (earlier and bounds.integer(earlier.asked) or 0) + 1
             if not earlier or earlier.state ~= "pending" or view.state == "pending" then
-                by_peer[peer] = {peer = peer, workspace_id = workspace, approval_id = view.approval_id, allowed = false, state = view.state, asked = asked}
+                by_peer[peer] = {peer = peer, workspace_id = workspace, approval_id = view.approval_id, allowed = false, state = view.state, asked = asked,
+                    declined = view.state == "decided" and view.decision == "denied", source = bounds.id(data.session)}
             else
                 earlier.asked = asked
             end
@@ -400,9 +401,13 @@ function M.authorize(raw: unknown): Object
         end
     end
     if not allowance then
+        local source = origin and bounds.id(origin.session) or nil
+        if previous and previous.declined == true and previous.source == source then
+            return failure("the person declined agents from bee " .. peer .. " on this bee; another agent's request asks again")
+        end
         local request_error: string? = nil
         if not previous or previous.state ~= "pending" then
-            _, request_error = ask(peer, workspace, operation, previous and bounds.integer(previous.asked) or 0)
+            _, request_error = ask(peer, workspace, operation, previous and bounds.integer(previous.asked) or 0, source)
         end
         return failure("peer has no live allowance on this bee" .. (request_error and (": " .. request_error) or "; Needs you holds the request"))
     end

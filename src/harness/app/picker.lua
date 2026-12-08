@@ -584,9 +584,13 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     local action = profile_view.input(editing, data, edit_frame)
                     if action == "cancel" then editing = nil
                     elseif action == "driver" and editing.driver_choice then
-                        editing.form.draft.name = editing.title
-                        local form, err = forms.change_driver(editing.form, editing.driver_choice)
-                        if form then editing = profile_view.new(form, ask, driver_choices, review.context.origin)
+                        local invalid = profile_view.commit(editing)
+                        local form, err = nil, invalid
+                        if not invalid then form, err = forms.change_driver(editing.form, editing.driver_choice) end
+                        if form then
+                            local advanced, row = editing.advanced, editing.selected
+                            editing = profile_view.new(form, ask, driver_choices, review.context.origin)
+                            editing.advanced, editing.selected = advanced, row
                         else editing.status = err or "Driver could not be selected" end
                     elseif action == "copy" then
                         local ok, err = forms.copy(editing.form)

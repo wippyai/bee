@@ -32,11 +32,17 @@ local function approval(method: string, request: Object, workspace: string): (Ob
     end
     return bounds.object(reply.value), nil
 end
-local function ask(peer: string, workspace: string): (Object?, string?)
+local function minimum(operation: string): string?
+    for _, scope in ipairs({"list", "message", "open"}) do
+        if permitted(scope, operation) then return scope end
+    end
+    return nil
+end
+local function ask(peer: string, workspace: string, operation: string): (Object?, string?)
     return approval("request", {workspace_id = workspace, idempotency_key = id(peer, workspace),
         request_kind = "question", policy = "hive-session-agents",
-        proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace}},
-        prompt = {text = "Allow agents from bee " .. peer .. " to see / message agents here. Choose list only, message and await, or open new sessions and control sessions; choose a duration or permanent. You can revoke in Needs you > Grants or Agents."},
+        proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace, scope = minimum(operation)}},
+        prompt = {text = "Allow agents from bee " .. peer .. " to use sessions here. Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
         response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
             scope = {type = "string", enum = {"list", "message", "open"}, description = "list: see agents; message: also message and await; open: also open and control sessions"},
             duration_ms = {type = "integer", minimum = 1, maximum = 2592000000, description = "Milliseconds the allowance lasts; leave empty for permanent"}}}}, workspace)
@@ -276,7 +282,7 @@ function M.authorize(raw: unknown): Object
     end
     if not allowance then
         local request_error: string? = nil
-        if asked.inspection ~= true and not previous then _, request_error = ask(peer, workspace) end
+        if asked.inspection ~= true and not previous then _, request_error = ask(peer, workspace, operation) end
         return failure("peer has no live allowance on this bee" .. (request_error and (": " .. request_error) or "; Needs you holds the request"))
     end
     if not permitted(tostring(allowance.scope), operation) then return failure("allowance does not include this operation") end

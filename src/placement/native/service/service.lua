@@ -48,7 +48,6 @@ M.check_grants = part_preparation.check_grants
 M.authorize_materialization = part_preparation.authorize_materialization
 M.prepare_local = part_preparation.prepare_local
 M.prepare = part_preparation.prepare
-M.SWEEP_INTERVAL_MS = 30000
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
 M.SWEEPER_NAME = "bee.placement.sweeper"
@@ -131,8 +130,9 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
 end
 -- renew_leases extends the leases a live attempt holds: its resource grants,
 -- credential projections and gateway binding, each renewed by its authority
--- for the term it was issued with. The first refusal is returned.
-function M.renew_leases(row: store.Row, request: types.LaunchRequest): Reply?
+-- for the term it was issued with. The first refusal is returned; otherwise
+-- the instant the earliest of those leases next needs renewing, when any.
+function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, integer?)
     local renewals: {{target: string, input: {[string]: unknown}}} = {}
     if #request.resources > 0 then
         renewals[#renewals + 1] = {target = resources.RENEW, input = {attempt_id = request.attempt_id, subject = request.owner_id, audience = request.owner_id}}
@@ -144,14 +144,18 @@ function M.renew_leases(row: store.Row, request: types.LaunchRequest): Reply?
     if request.gateway and carrier_epoch and carrier_epoch > 0 then
         renewals[#renewals + 1] = {target = resources.GATEWAY_RENEW, input = {attempt_id = request.attempt_id, carrier_epoch = carrier_epoch}}
     end
+    local next_renewal: integer? = nil
     for _, renewal in ipairs(renewals) do
         local raw, call_error = funcs.call(renewal.target, renewal.input)
         if call_error then return fail("UNAVAILABLE", renewal.target .. " did not answer: " .. tostring(call_error)) end
         local reply, reply_error = decode_reply(raw)
         if not reply then return fail("UNAVAILABLE", renewal.target .. " returned an invalid reply: " .. tostring(reply_error)) end
         if reply.ok == false then return fail(reply.error.code, renewal.target .. ": " .. reply.error.message) end
+        local value = bounds.object(reply.value)
+        local renew_at = value and bounds.count(value.next_renewal_ms)
+        if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
     end
-    return nil
+    return nil, next_renewal
 end
 -- Start admission ends when a durable attempt is monitored, before execution.
 function M.start_local(value: unknown, runner_ref: string?): Reply
@@ -483,6 +487,8 @@ function M.sweep(): Reply
     db:release()
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
     local watched: {string} = {}
+    local next_renewal: integer? = nil
+    local renewal_failed = false
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = window_owners[attempt.attempt_id]
@@ -511,13 +517,16 @@ function M.sweep(): Reply
                 end
             end
         else
-            result = M.supervise_grants(attempt) or transition(attempt.attempt_id, {
+            local enforcement, renew_at, failed = M.supervise_grants(attempt)
+            result = enforcement or transition(attempt.attempt_id, {
                 evidence = {kind = "reconcile.supervised", detail = "resource grants checked; child lifecycle belongs to its runtime owner"}})
+            if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
+            renewal_failed = renewal_failed or failed
             if owner then watched[#watched + 1] = owner end
         end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
-    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched})
+    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched, next_renewal_ms = next_renewal, renewal_failed = renewal_failed})
 end
 
 local function completion_observed(attempt: types.Attempt, row: store.Row): (boolean, string)
@@ -530,26 +539,29 @@ local function completion_observed(attempt: types.Attempt, row: store.Row): (boo
 end
 -- A live attempt keeps the authority it still holds: its leases are renewed.
 -- One whose grant does not resolve is stopped; enforcement stays pending
--- until the exit is proven.
-function M.supervise_grants(attempt: types.Attempt): Reply?
+-- until the exit is proven. Besides the enforcement, it reports the instant
+-- the attempt's leases next need renewing, and whether a renewal failed and
+-- must be tried again.
+function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     local db = store.open()
-    if not db then return nil end
+    if not db then return nil, nil, false end
     local row = store.row(db, attempt.attempt_id)
     local request = row and store.request(row) or nil
     db:release()
-    if not row or not request then return nil end
+    if not row or not request then return nil, nil, false end
     local refused, subject = M.check_grants(row, request)
     if not refused then
-        local unrenewed = M.renew_leases(row, request)
+        local unrenewed, next_renewal = M.renew_leases(row, request)
         if unrenewed then
             local noted = transition(attempt.attempt_id, {evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
-            if not noted.ok then return noted end
+            if not noted.ok then return noted, nil, true end
+            return nil, nil, true
         end
-        return nil
+        return nil, next_renewal, false
     end
     local noted = transition(attempt.attempt_id, {evidence = {kind = tostring(subject) .. ".revoked", detail = tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"}})
-    if not noted.ok then return noted end
-    return M.stop_attempt(attempt, "cooperative")
+    if not noted.ok then return noted, nil, false end
+    return M.stop_attempt(attempt, "cooperative"), nil, false
 end
 -- A resource epoch advance reports attempts whose grants it fenced. The
 -- resource owner alone may call this entry; recheck the recorded launch so
@@ -630,7 +642,7 @@ function M.capabilities(): Reply
     return succeed({capability = measured.capability, exit_observation = measured.exit_observation, stdin_close = measured.stdin_close, detail = measured.detail,
         executable_measurement = {streaming = measurement.streaming, read_only_volume = measurement.read_only_volume, detail = measurement.detail},
         resource_authority = mode, delegated_resource_grants = mode == "granted",
-        revocation_enforcement = {mode = "stop_on_reconcile", scheduling_delay_ms = M.SWEEP_INTERVAL_MS, reconcile_timeout_ms = M.RECONCILE_TIMEOUT_MS, stop_grace_ms = "per attempt", sweep_bound = M.SWEEP_BOUND},
+        revocation_enforcement = {mode = "stop_on_reconcile", reconcile_timeout_ms = M.RECONCILE_TIMEOUT_MS, stop_grace_ms = "per attempt", sweep_bound = M.SWEEP_BOUND},
         credential_broker = true, credential_projections = {"environment", "file"}, max_chunk_bytes = protocol.MAX_CHUNK_BYTES,
         gateway = {materialization = "placement_authorized_key", token_projection = "environment", takeover_grace_ms = protocol.TAKEOVER_GRACE_MS, seal_on = {"child_exit"}, revocation_on = {"refused_start", "carrier_loss_without_takeover", "reconcile_end", "carrier_close"},
             hook_events = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}, shutdown_events_not_admitted = {"SessionEnd", "StopFailure"}},

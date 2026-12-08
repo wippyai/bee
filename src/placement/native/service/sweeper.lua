@@ -14,12 +14,18 @@ local function watch(swept: service.Reply): boolean
     end
     return true
 end
+-- A sweep reports the instant its attempts' leases next need renewing; the
+-- worker wakes then, and for an exit of a watched owner, and otherwise stays
+-- asleep.
 local function main()
+    local renew_at: integer? = nil
     worker.run({name = service.SWEEPER_NAME, demand = true, active = service.pending, exits = true,
-        every = tostring(service.SWEEP_INTERVAL_MS) .. "ms", pass = function(): boolean
+        due = function(): integer? return renew_at end, pass = function(): boolean
             local swept = service.sweep()
             if swept.ok and not watch(swept) then swept = service.sweep() end
-            return swept.ok
+            local value = swept.ok and bounds.object(swept.value) or nil
+            renew_at = value and bounds.count(value.next_renewal_ms) or nil
+            return swept.ok and not (value and value.renewal_failed == true)
         end})
 end
 return {main = main}

@@ -558,6 +558,7 @@ function M.renew_attempt(value: unknown): Reply
         "WHERE attempt_id = ? AND subject = ? AND audience = ? AND revoked_at IS NULL AND expires_at > ?", {attempt_id, subject, audience, clock.stamp(now)})
     if read_error or not rows then db:release(); return fail("STORAGE", "read attempt grants") end
     local renewed = 0
+    local next_renewal: integer? = nil
     for _, row in ipairs(rows) do
         local workspace_id = text(row.workspace_id) or ""
         if not security.can(M.RESOLVE, workspace_id) then db:release(); return fail("DENIED", "caller is not a placement admitted to renew in workspace " .. workspace_id) end
@@ -565,14 +566,23 @@ function M.renew_attempt(value: unknown): Reply
         if not epoch then db:release(); return fail("STORAGE", epoch_error or "epoch") end
         local lease, grant_epoch = integer(row.lease_ms), integer(row.authorization_epoch)
         if not lease or lease < 1 or not grant_epoch then db:release(); return fail("STORAGE", "grant lease is corrupt") end
-        if grant_epoch >= epoch and tostring(row.expires_at) <= clock.stamp(now + lease // 2) then
-            local _, update_error = db:execute("UPDATE bee_resource_grants SET expires_at = ? WHERE grant_id = ? AND revoked_at IS NULL", {clock.stamp(now + lease), row.grant_id})
-            if update_error then db:release(); return fail("STORAGE", "renew grant") end
-            renewed = renewed + 1
+        local renew_at: integer? = nil
+        if grant_epoch >= epoch then
+            if tostring(row.expires_at) <= clock.stamp(now + lease // 2) then
+                local _, update_error = db:execute("UPDATE bee_resource_grants SET expires_at = ? WHERE grant_id = ? AND revoked_at IS NULL", {clock.stamp(now + lease), row.grant_id})
+                if update_error then db:release(); return fail("STORAGE", "renew grant") end
+                renewed = renewed + 1
+                renew_at = now + lease - lease // 2
+            else
+                local expires = clock.parse(tostring(row.expires_at))
+                if not expires then db:release(); return fail("STORAGE", "grant expiry is corrupt") end
+                renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2
+            end
         end
+        if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
     end
     db:release()
-    return succeed({attempt_id = attempt_id, renewed = renewed})
+    return succeed({attempt_id = attempt_id, renewed = renewed, next_renewal_ms = next_renewal})
 end
 -- list: a manager's view of a workspace's associations and live grants.
 function M.list(value: unknown): Reply

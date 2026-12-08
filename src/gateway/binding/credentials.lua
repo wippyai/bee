@@ -428,17 +428,25 @@ function M.renew_attempt(value: unknown): Reply
     local rows, read_error = binding_store.attempt_leases(db, attempt_id, carrier_epoch, generation.epoch, stamp(now))
     if read_error or not rows then db:release(); return fail("STORAGE", "read attempt bindings") end
     local renewed = 0
+    local next_renewal: integer? = nil
     for _, row in ipairs(rows) do
         local lease = integer(row.lease_ms)
         if not lease or lease < 1 then db:release(); return fail("STORAGE", "binding lease length is corrupt") end
+        local renew_at: integer
         if tostring(row.expires_at) <= stamp(now + lease // 2) then
             local _, extend_error = binding_store.extend(db, tostring(row.binding_id), stamp(now + lease))
             if extend_error then db:release(); return fail("STORAGE", "renew binding") end
             renewed = renewed + 1
+            renew_at = now + lease - lease // 2
+        else
+            local expires = time.parse(FORMAT, tostring(row.expires_at))
+            if not expires then db:release(); return fail("STORAGE", "binding expiry is corrupt") end
+            renew_at = math.floor(expires:unix_nano() / 1000000) - lease // 2
         end
+        if not next_renewal or renew_at < next_renewal then next_renewal = renew_at end
     end
     db:release()
-    return succeed({attempt_id = attempt_id, carrier_epoch = carrier_epoch, renewed = renewed})
+    return succeed({attempt_id = attempt_id, carrier_epoch = carrier_epoch, renewed = renewed, next_renewal_ms = next_renewal})
 end
 -- check: a binding in its current state, named by id or by attempt and carrier
 -- epoch, for placement's recheck of what an attempt still holds. Bindings,

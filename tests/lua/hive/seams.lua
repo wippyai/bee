@@ -61,4 +61,9 @@ M["bee.hive.remote.overlay_fault"] = function(): unknown
     return registered("bee.test.hive.overlay_failure") and "injected overlay failure" or nil
 end
 
+M["bee.hive.receiver.authorizer_called"] = function(): unknown
+    controllers.notify("bee.test.hive.authorizer_called")
+    return nil
+end
+
 return M

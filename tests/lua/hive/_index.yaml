@@ -94,13 +94,15 @@ entries:
   kind: function.lua
   source: file://remote_discovery_test.lua
   method: run
-  modules: [registry, system, process]
+  modules: [registry, system, process, funcs]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     grants: bee.gov.types:capability_grants
     protocol: bee.hive:protocol
+    workspaces: bee.node.persist:workspaces
+    point_count: bee.tests.support:point_count
 - name: seams
   kind: library.lua
   source: file://seams.lua

@@ -105,6 +105,8 @@ entries:
     path: .imports.seam
   - entry: bee.hive:remote
     path: .imports.seam
+  - entry: bee.hive:receiver
+    path: .imports.seam
   - entry: bee.approvals.persist:dispatch
     path: .imports.seam
   - entry: bee.gov.service:backlog

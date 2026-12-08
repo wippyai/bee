@@ -468,7 +468,8 @@ function M.authorize(raw: unknown): Object
         end
     end
     local operation = bounds.id(asked.operation)
-    if not operation then return failure("unknown session operation") end
+    local inspected = asked.inspection == true and asked.operation == nil
+    if not operation and not inspected then return failure("unknown session operation") end
     for _, field in ipairs({"session", "work", "subject", "operation"}) do
         local ref = arguments[field]
         if type(ref) == "string" then
@@ -502,11 +503,11 @@ function M.authorize(raw: unknown): Object
         end
         local request_error: string? = nil
         if not previous or previous.state ~= "pending" then
-            _, request_error = ask(peer, workspace, operation, previous and bounds.integer(previous.asked) or 0, source)
+            _, request_error = ask(peer, workspace, tostring(operation), previous and bounds.integer(previous.asked) or 0, source)
         end
         return failure("peer has no live allowance on this bee" .. (request_error and (": " .. request_error) or "; Needs you holds the request"))
     end
-    if not permitted(tostring(allowance.scope), operation) then return failure("allowance does not include this operation") end
+    if operation and not permitted(tostring(allowance.scope), operation) then return failure("allowance does not include this operation") end
     local refs: {string} = {}
     local actions: {string} = {}
     for _, name in ipairs(M.SCOPES[tostring(allowance.scope)]) do actions[#actions + 1] = "bee.sessions.workspace." .. name end

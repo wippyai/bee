@@ -11,6 +11,7 @@ local schemas = require("schemas")
 local protocol = require("protocol")
 local canonical = require("canonical")
 local receipts = require("receipts")
+local seam = require("seam")
 
 local M = {}
 M.CALL = "application.call"
@@ -43,19 +44,65 @@ local function request(raw: unknown): (Request?, string?)
         arguments = arguments, idempotency_key = key, origin = bounds.object(value.origin), address = resolved}, nil
 end
 
-local function host_exposure(asked: Request, caller: string, node: string, inspection: boolean?): (boolean, Invocation?, string?)
+local function host_selection(app: string): (Object?, string?)
     local selected: Object? = nil
     for _, entry in ipairs(application.host_entries("bee.hive.host_exposure")) do
         local data = bounds.object(entry.data)
-        if data and data.application_ref == asked.application then
-            if selected then return true, nil, "duplicate host exposure" end
+        if data and data.application_ref == app then
+            if selected then return nil, "duplicate host exposure" end
             selected = data
         end
     end
-    if not selected then return false, nil, nil end
+    return selected, nil
+end
+
+type Subject = {actor: security.Actor, exposure: security.Scope, scope: security.Scope, peer: string, workspace: string, mapped: Object}
+
+-- subject asks the exposure's authorizer once for the caller and builds the
+-- security context every operation of the exposure is evaluated in. An
+-- inspection without an operation maps the caller for the whole exposure.
+local function subject(selected: Object, asked: Request, operation: string?, caller: string, node: string, inspection: boolean): (Subject?, string?)
     local authorizer = bounds.id(selected.authorizer)
+    if not authorizer then return nil, "invalid host exposure" end
+    local peer = protocol.node_of(caller, node)
+    local executor = funcs.new():with_context({["bee.hive.caller"] = {node = peer, pid = caller}})
+    seam.call("bee.hive.receiver.authorizer_called")
+    local raw, err = executor:call(authorizer, {workspace_id = asked.workspace_id, operation = operation, arguments = asked.arguments, origin = asked.origin, inspection = inspection})
+    local reply = bounds.object(raw)
+    local mapped = reply and reply.ok == true and bounds.object(reply.value) or nil
+    if err or not mapped then return nil, reply and tostring(reply.error) or tostring(err) end
+    local workspace, name = bounds.id(mapped.workspace_id), bounds.id(mapped.subject)
+    local policies = bounds.ids(mapped.policies, true)
+    if not workspace or not name or not policies then return nil, "host subject mapping is malformed" end
+    local binding, _, admission_error = application.admission(asked.application, workspace)
+    if not binding then return nil, admission_error or "application admission is absent or revoked" end
+    local actor = assert(security.new_actor(name, {node = peer, workspace_id = workspace,
+        session_operations = bounds.ids(mapped.session_operations, true), workspace_permissions = bounds.ids(mapped.workspace_permissions, true)}))
+    local loaded: {security.Policy} = {}
+    for _, policy in ipairs(policies) do loaded[#loaded + 1] = assert(security.policy(policy)) end
+    return {actor = actor, exposure = assert(security.named_scope("bee.security.hive:hive_exposure_scope")),
+        scope = assert(security.new_scope(loaded)), peer = peer, workspace = workspace, mapped = mapped}, nil
+end
+
+local function invocation_of(selected: Object, held: Subject, operation: operations.Operation, asked: Request, caller: string): (Invocation?, string?)
+    asked.workspace_id = held.workspace
+    if held.exposure:evaluate(held.actor, "hive.expose." .. operation.mode, operation.ref) ~= "allow" then
+        return nil, "operation exposure is revoked: " .. held.peer .. " / " .. held.workspace .. " / " .. operation.ref
+    end
+    if held.scope:evaluate(held.actor, tostring(selected.permission_action) .. "." .. asked.operation, held.workspace) ~= "allow" then
+        return nil, "receiving workspace session permission is denied"
+    end
+    return {request = asked, operation = operation, actor = held.actor, scope = held.scope,
+        caller = {node = held.peer, pid = caller, origin = bounds.object(held.mapped.origin), allowance_revision = bounds.integer(held.mapped.allowance_revision)},
+        owner_receipts = selected.owner_receipts == true}, nil
+end
+
+local function host_exposure(asked: Request, caller: string, node: string, inspection: boolean?): (boolean, Invocation?, string?)
+    local selected, selected_error = host_selection(asked.application)
+    if selected_error then return true, nil, selected_error end
+    if not selected then return false, nil, nil end
     local refs = bounds.ids(selected.operations, true)
-    if not authorizer or not refs then return true, nil, "invalid host exposure" end
+    if not bounds.id(selected.authorizer) or not refs then return true, nil, "invalid host exposure" end
     local operation: operations.Operation? = nil
     for _, ref in ipairs(refs) do
         local raw = registry.get(ref)
@@ -72,33 +119,40 @@ local function host_exposure(asked: Request, caller: string, node: string, inspe
     end
     local input_error = schemas.validate(operation.input, asked.arguments)
     if not inspection and input_error then return true, nil, input_error end
-    local peer = protocol.node_of(caller, node)
-    local origin = asked.origin
-    local executor = funcs.new():with_context({["bee.hive.caller"] = {node = peer, pid = caller}})
-    local raw, err = executor:call(authorizer, {workspace_id = asked.workspace_id, operation = asked.operation, arguments = asked.arguments, origin = origin, inspection = inspection == true})
-    local reply = bounds.object(raw)
-    local mapped = reply and reply.ok == true and bounds.object(reply.value) or nil
-    if err or not mapped then return true, nil, reply and tostring(reply.error) or tostring(err) end
-    local workspace, subject = bounds.id(mapped.workspace_id), bounds.id(mapped.subject)
-    local policies = bounds.ids(mapped.policies, true)
-    if not workspace or not subject or not policies then return true, nil, "host subject mapping is malformed" end
-    asked.workspace_id = workspace
-    local binding, _, admission_error = application.admission(asked.application, workspace)
-    if not binding then return true, nil, admission_error or "application admission is absent or revoked" end
-    local actor = assert(security.new_actor(subject, {node = peer, workspace_id = workspace,
-        session_operations = bounds.ids(mapped.session_operations, true), workspace_permissions = bounds.ids(mapped.workspace_permissions, true)}))
-    local exposure = assert(security.named_scope("bee.security.hive:hive_exposure_scope"))
-    if exposure:evaluate(actor, "hive.expose." .. operation.mode, operation.ref) ~= "allow" then
-        return true, nil, "operation exposure is revoked: " .. peer .. " / " .. workspace .. " / " .. operation.ref
+    local held, held_error = subject(selected, asked, asked.operation, caller, node, inspection == true)
+    if not held then return true, nil, held_error end
+    local invocation, refusal = invocation_of(selected, held, operation, asked, caller)
+    return true, invocation, refusal
+end
+
+local function inspected(app: string, workspace: string, service: string, operation: string): Request
+    return {application = app, workspace_id = workspace, service = service, operation = operation, arguments = {},
+        idempotency_key = nil, origin = nil, address = nil}
+end
+
+-- exposed authorizes caller once for a host exposure and returns the
+-- invocation of each of its operations the caller may inspect, with the
+-- aliases the operations declare.
+function M.exposed(selected: Object, caller: string, node: string): ({{alias: string, invocation: Invocation}}?, string?)
+    local app = bounds.id(selected.application_ref)
+    local refs = bounds.ids(selected.operations, true)
+    if not app or not bounds.id(selected.authorizer) or not refs then return nil, "invalid host exposure" end
+    local asked = inspected(app, "", "", "")
+    local held = subject(selected, asked, nil, caller, node, true)
+    if not held then return {}, nil end
+    local found: {{alias: string, invocation: Invocation}} = {}
+    for _, ref in ipairs(refs) do
+        local raw = registry.get(ref)
+        local meta = raw and bounds.object(raw.meta)
+        local alias = meta and bounds.line(meta.hive_alias, 64)
+        local decoded = operations.decode(raw, true)
+        if decoded and alias and decoded.application_ref == app then
+            local operation = inspected(app, held.workspace, decoded.service, decoded.name)
+            local invocation = invocation_of(selected, held, decoded, operation, caller)
+            if invocation then found[#found + 1] = {alias = alias, invocation = invocation} end
+        end
     end
-    local loaded: {security.Policy} = {}
-    for _, name in ipairs(policies) do loaded[#loaded + 1] = assert(security.policy(name)) end
-    local scope = assert(security.new_scope(loaded))
-    if scope:evaluate(actor, tostring(selected.permission_action) .. "." .. asked.operation, workspace) ~= "allow" then
-        return true, nil, "receiving workspace session permission is denied"
-    end
-    return true, {request = asked, operation = operation, actor = actor, scope = scope,
-        caller = {node = peer, pid = caller, origin = bounds.object(mapped.origin), allowance_revision = bounds.integer(mapped.allowance_revision)}, owner_receipts = selected.owner_receipts == true}, nil
+    return found, nil
 end
 
 function M.authorize(raw: unknown, caller: string, node: string, inspection: boolean?): (Invocation?, string?)

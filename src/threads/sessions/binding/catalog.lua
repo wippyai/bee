@@ -1,6 +1,7 @@
 -- MIT. Build the public sessions catalog from launch definitions and saved
 -- profiles, measuring each route with the host-selected driver locator.
 local bounds = require("bounds")
+local seam = require("seam")
 local canonical = require("canonical")
 local funcs = require("funcs")
 local protocol = require("protocol")
@@ -31,7 +32,7 @@ type Status = locate.Status
 type Fault = {code: string, message: string, retry: "never" | "same_key" | "refresh" | "reconcile"}
 type ProfileRow = {workspace_id: string, profile_id: string, revision: integer, tombstone: boolean, profile: profile_protocol.Profile?, migration_diagnostic: Object?}
 type ProfilePage = {workspace_id: string, items: {ProfileRow}, cursor: integer, next_key: string?, complete: boolean}
-type CandidateSortKey = {ref: string, kind: string, title: string, features: {string}}
+type Slot = {kind: string, ref: string, title: string, driver: string, measure: () -> (locate.Candidate?, Fault?)}
 
 local function object(value: unknown): Object?
     return bounds.object(value)
@@ -374,10 +375,18 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
     if not locate_cache then return nil, fault("INTERNAL", cache_error or "Readiness cache could not be created.", "never") end
     local readiness_cache = readiness.new_cache()
     local setup_memo = configuration_setup.new_memo()
-    local candidates: {locate.Candidate} = {}
+    local slots: {Slot} = {}
     local diagnostics: {Fault} = {}
     local unavailable = 0
     local show_unavailable = request.include_unavailable == true
+
+    local function driver_of(definition_ref: string, entry: Object): string
+        if sort ~= "driver" then return "" end
+        local decoded = definition.decode(definition_ref, entry)
+        local binding = decoded and harness_catalog.binding(pinned, decoded.binding_ref)
+        local meta = binding and bounds.object(binding.meta)
+        return meta and bounds.id(meta.driver_id) or ""
+    end
 
     if kind == nil or kind == "definition" then
         local found, find_error = pinned:find({["meta.type"] = definition.TYPE})
@@ -388,14 +397,13 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
             local ref = entry and bounds.id(entry.id) or nil
             if ref and entry and (not definition_filter or ref == definition_filter) then
                 local title = bounds.text((object(entry.data) or {}).title, 512) or ref
-                local candidate, candidate_error = candidate_for_definition(pinned, ref, entry, "definition", title,
-                    nil, nil, workspace, locate_cache, readiness_cache, setup_memo, generation)
-                if candidate then
-                    if candidate.status == "ready" or show_unavailable then candidates[#candidates + 1] = candidate end
-                    if candidate.status ~= "ready" then unavailable = unavailable + 1 end
-                else
-                    diagnostics[#diagnostics + 1] = fault("UNAVAILABLE", candidate_error or "A launch definition could not be measured.", "refresh")
-                end
+                slots[#slots + 1] = {kind = "definition", ref = ref, title = title, driver = driver_of(ref, entry),
+                    measure = function(): (locate.Candidate?, Fault?)
+                        local candidate, candidate_error = candidate_for_definition(pinned, ref, entry, "definition", title,
+                            nil, nil, workspace, locate_cache, readiness_cache, setup_memo, generation)
+                        if candidate then return candidate, nil end
+                        return nil, fault("UNAVAILABLE", candidate_error or "A launch definition could not be measured.", "refresh")
+                    end}
             end
         end
     end
@@ -410,88 +418,102 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
         for _, row in ipairs(rows or {}) do
             if row.migration_diagnostic then
                 local draft = bounds.object(row.migration_diagnostic.draft) or {}
-                local candidate = unavailable_candidate(locate_cache, "profile", row.profile_id,
-                    bounds.line(draft.name, 80) or "Profile needs migration repair", row.revision,
-                    "unknown", "Migration diagnostic: edit this profile before launching", generation)
-                if candidate then
-                    if show_unavailable then candidates[#candidates + 1] = candidate end
-                    unavailable = unavailable + 1
-                end
+                local title = bounds.line(draft.name, 80) or "Profile needs migration repair"
+                slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = "",
+                    measure = function(): (locate.Candidate?, Fault?)
+                        return (unavailable_candidate(locate_cache, "profile", row.profile_id, title, row.revision,
+                            "unknown", "Migration diagnostic: edit this profile before launching", generation)), nil
+                    end}
             elseif not row.tombstone and row.profile then
                 local profile = row.profile
+                local title = profile.name .. (profile.role and (" · " .. profile.role) or "")
                 local entry = harness_catalog.entry(pinned, profile.definition_ref)
                 if not entry then
-                    local candidate = unavailable_candidate(locate_cache, "profile", row.profile_id, profile.name .. (profile.role and (" · " .. profile.role) or ""),
-                        row.revision, "missing", "The profile's launch definition is not installed.", generation)
-                    if candidate then
-                        if show_unavailable then candidates[#candidates + 1] = candidate end
-                        unavailable = unavailable + 1
-                    end
+                    slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = "",
+                        measure = function(): (locate.Candidate?, Fault?)
+                            return (unavailable_candidate(locate_cache, "profile", row.profile_id, title,
+                                row.revision, "missing", "The profile's launch definition is not installed.", generation)), nil
+                        end}
                 else
-                    local candidate, candidate_error = candidate_for_definition(pinned, profile.definition_ref, entry,
-                        "profile", profile.name .. (profile.role and (" · " .. profile.role) or ""), row.revision, row.profile_id, workspace, locate_cache,
-                        readiness_cache, setup_memo, generation)
-                    if candidate then
-                        if candidate.status == "ready" or show_unavailable then candidates[#candidates + 1] = candidate end
-                        if candidate.status ~= "ready" then unavailable = unavailable + 1 end
-                    else
-                        diagnostics[#diagnostics + 1] = fault("UNAVAILABLE", candidate_error or "A saved profile could not be measured.", "refresh")
-                    end
+                    slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = driver_of(profile.definition_ref, entry),
+                        measure = function(): (locate.Candidate?, Fault?)
+                            local candidate, candidate_error = candidate_for_definition(pinned, profile.definition_ref, entry,
+                                "profile", title, row.revision, row.profile_id, workspace, locate_cache,
+                                readiness_cache, setup_memo, generation)
+                            if candidate then return candidate, nil end
+                            return nil, fault("UNAVAILABLE", candidate_error or "A saved profile could not be measured.", "refresh")
+                        end}
                 end
             end
         end
     end
 
     if query and query ~= "" then
-        local filtered: {locate.Candidate} = {}
-        for _, candidate in ipairs(candidates) do
-            if candidate.title:lower():find(query:lower(), 1, true) or candidate.ref:lower():find(query:lower(), 1, true) then filtered[#filtered + 1] = candidate end
+        local needle = query:lower()
+        local filtered: {Slot} = {}
+        for _, slot in ipairs(slots) do
+            if slot.title:lower():find(needle, 1, true) or slot.ref:lower():find(needle, 1, true) then filtered[#filtered + 1] = slot end
         end
-        candidates = filtered
+        slots = filtered
     end
-    local function driver(candidate: CandidateSortKey): string
-        for _, feature in ipairs(candidate.features) do
-            local name = feature:match("^driver:(.+)$")
-            if name then return name end
-        end
-        return ""
-    end
-    table.sort(candidates, function(left: CandidateSortKey, right: CandidateSortKey): boolean
-        if sort == "driver" and driver(left) ~= driver(right) then return driver(left) < driver(right) end
+    table.sort(slots, function(left: Slot, right: Slot): boolean
+        if sort == "driver" and left.driver ~= right.driver then return left.driver < right.driver end
         if left.title ~= right.title then return left.title < right.title end
         if left.kind ~= right.kind then return left.kind < right.kind end
         return left.ref < right.ref
     end)
-    local function built(rows: {locate.Candidate}, last: integer): (locate.Page?, Fault?)
+    local function built(rows: {locate.Candidate}, position: integer): (locate.Page?, Fault?)
         local next_cursor: string? = nil
-        if last < #candidates then next_cursor = "catalog:" .. tostring(last) end
-        local page, page_error = locate.page(rows, last >= #candidates and not profiles_incomplete, diagnostics, next_cursor)
+        if position < #slots then next_cursor = "catalog:" .. tostring(position) end
+        local page, page_error = locate.page(rows, position >= #slots and not profiles_incomplete, diagnostics, next_cursor)
         if not page then return nil, fault("INTERNAL", page_error or "Catalog page could not be built.", "never") end
         local result: locate.Page = page
         result.unavailable_count = unavailable
         return result, nil
     end
-    -- A page is the longest run of rows whose finished reply stays inside the
-    -- value bound; the cursor continues where the bound stopped it. The running
-    -- size is the page envelope plus each row's encoding and a separator.
-    local envelope_page, envelope_fault = built({}, #candidates)
+    -- A page measures candidates in slot order from the cursor until the
+    -- finished reply reaches the value bound or the page holds PAGE_SIZE rows;
+    -- the cursor is the slot position after the last one the page consumed.
+    -- The running size is the page envelope plus each row's encoding and a
+    -- separator.
+    unavailable = #slots
+    local envelope_page, envelope_fault = built({}, #slots)
     if not envelope_page then return nil, envelope_fault end
+    unavailable = 0
     envelope_page.complete = false
     local envelope = canonical.encode(envelope_page, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
     if not envelope then return nil, fault("INTERNAL", "Catalog page envelope exceeds the value bound.", "never") end
     local size = #envelope - #"[]"
     local rows: {locate.Candidate} = {}
-    local last = offset
-    while last < math.min(#candidates, offset + M.PAGE_SIZE) do
-        local row = candidates[last + 1]
-        local encoded = canonical.encode(row, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
-        if not encoded then return nil, fault("INTERNAL", "A catalog row exceeds the value bound.", "never") end
-        local grown = size + #encoded + (#rows > 0 and 1 or 0)
-        if #rows > 0 and grown > protocol.MAX_VALUE_BYTES then break end
-        rows[#rows + 1] = row
-        size, last = grown, last + 1
+    local position = offset
+    local added_diagnostics = 0
+    while position < #slots and #rows < M.PAGE_SIZE do
+        local slot = slots[position + 1]
+        local candidate, measure_fault = slot.measure()
+        seam.call("bee.threads.sessions.catalog.measured", {ref = slot.ref})
+        local diagnostic_size = 0
+        if measure_fault then
+            local encoded = canonical.encode(measure_fault, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
+            if not encoded then return nil, fault("INTERNAL", "A catalog diagnostic exceeds the value bound.", "never") end
+            diagnostic_size = #encoded + ((#diagnostics + added_diagnostics > 0) and 1 or 0)
+        end
+        if candidate and (candidate.status == "ready" or show_unavailable) then
+            local encoded = canonical.encode(candidate, protocol.MAX_VALUE_BYTES, protocol.MAX_VALUE_DEPTH)
+            if not encoded then return nil, fault("INTERNAL", "A catalog row exceeds the value bound.", "never") end
+            local grown = size + #encoded + (#rows > 0 and 1 or 0)
+            if #rows > 0 and grown > protocol.MAX_VALUE_BYTES then break end
+            rows[#rows + 1] = candidate
+            size = grown
+        end
+        if candidate and candidate.status ~= "ready" then unavailable = unavailable + 1 end
+        if measure_fault then
+            diagnostics[#diagnostics + 1] = measure_fault
+            added_diagnostics = added_diagnostics + 1
+            size = size + diagnostic_size
+        end
+        position = position + 1
     end
-    local page, page_fault = built(rows, last)
+    local page, page_fault = built(rows, position)
     if not page then return nil, page_fault end
     if #rows > 1 and not protocol.json(page) then
         return nil, fault("INTERNAL", "Catalog page exceeds the value bound.", "never")

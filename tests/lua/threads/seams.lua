@@ -21,6 +21,10 @@ local function answering(contract: string): string?
     return nil
 end
 return {
+    ["bee.threads.sessions.catalog.measured"] = function(payload: unknown?): unknown
+        controllers.notify("bee.test.catalog.measured", nil, payload)
+        return nil
+    end,
     ["bee.contract.binding"] = function(payload: unknown?): unknown
         if type(payload) ~= "table" or type(payload.contract) ~= "string" then return nil end
         return answering(payload.contract)

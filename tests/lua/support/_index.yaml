@@ -119,6 +119,11 @@ entries:
   source: file://controllers.lua
   meta: {type: test_support, comment: Hold specifications for seam points whose controller registers a local process name}
   modules: [process]
+- name: point_count
+  kind: library.lua
+  source: file://point_count.lua
+  meta: {type: test_support, comment: Counts the notifications a seam area sends to a registered local name}
+  modules: [process]
 - name: seam
   kind: library.lua
   source: file://seam.lua

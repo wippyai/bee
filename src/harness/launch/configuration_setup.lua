@@ -4,6 +4,7 @@ local funcs = require("funcs")
 local env = require("env")
 local bounds = require("bounds")
 local canonical = require("canonical")
+local seam = require("seam")
 local configuration = require("configuration")
 local resolver = require("resolver")
 local gateway_configuration = require("gateway_configuration")
@@ -28,6 +29,7 @@ local function deliver(memo: Memo?, pinned: registry.Snapshot, binding_ref: stri
         key = canonical.digest({binding_ref = binding_ref, target = target, request = request, version = tostring(version:id())})
         if key and memo[key] then return memo[key], nil end
     end
+    seam.call("bee.harness.launch.configuration.delivered", {binding_ref = binding_ref})
     local delivery, delivery_error = configuration.call(binding_ref, target, request)
     if not delivery then return nil, tostring(delivery_error) end
     if memo and key then memo[key] = delivery end

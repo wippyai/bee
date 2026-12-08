@@ -251,6 +251,7 @@ entries:
   - env
   imports:
     canonical: bee.drivers.values:canonical
+    seam: bee.process:seam
     bounds: bee.drivers.values:bounds
     configuration: bee.drivers.binding:configuration
     resolver: bee.drivers.binding:resolver

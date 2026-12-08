@@ -5,7 +5,6 @@ local appearance = require("appearance")
 local tty = require("tty")
 local funcs = require("funcs")
 local bounds = require("bounds")
-local json = require("json")
 local clock = require("clock")
 local system = require("system")
 local M = {}
@@ -78,7 +77,7 @@ function M.intent(state: State): (Intent?, string?)
         if not payload or peer ~= payload.peer then return nil, "The request belongs to another bee" end
         return {target = "bee.approvals.binding:decide", request = {approval_id = approved.approval_id, expected_revision = approved.revision,
             proposal_digest = approved.proposal_digest, decision = action == "revoke" and "denied" or "approved",
-            response = action == "grant" and {text = assert(json.encode({scope = scope, duration_ms = milliseconds}))} or nil}}, nil
+            response = action == "grant" and {scope = scope, duration_ms = milliseconds} or nil}}, nil
     end
     return {target = "bee.threads.sessions.binding:allowance", request = {operation = action, peer = peer, workspace_id = state.workspace,
         scope = scope, duration_ms = milliseconds}}, nil

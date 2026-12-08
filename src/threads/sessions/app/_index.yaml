@@ -4,7 +4,7 @@ entries:
 - name: allowance_form
   kind: library.lua
   source: file://allowance_form.lua
-  modules: [tty, funcs, json, system]
+  modules: [tty, funcs, system]
   imports:
     forms: bee.ui.forms:forms
     frame: bee.ui:frame

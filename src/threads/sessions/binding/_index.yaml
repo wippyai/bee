@@ -2190,7 +2190,6 @@ entries:
   - funcs
   - ctx
   - system
-  - json
   - uuid
   imports:
     bounds: bee.drivers.values:bounds

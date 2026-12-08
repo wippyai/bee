@@ -113,7 +113,8 @@ local function key_rows(state: State): {Field}
             elseif entered == nil and held == true then shown = "set; type a new key to replace it, Enter keeps, Ctrl+S saves"
             elseif entered == nil and held == false then shown = "key not set; type it, Enter keeps, Ctrl+S saves"
             elseif entered == nil then shown = "key state unavailable; type it, Enter keeps, Ctrl+S saves" end
-            rows[#rows + 1] = {kind = "credential_value", name = ref, label = "API key " .. (#refs > 1 and (ref .. " ") or "") .. "(stored encrypted): " .. shown}
+            local provider = #refs > 1 and ref:match("^[^_]+_(.+)_key$") or nil
+            rows[#rows + 1] = {kind = "credential_value", name = ref, label = "API key (stored encrypted)" .. (provider and (" · " .. provider) or "") .. ": " .. shown}
         end
     end
     return rows

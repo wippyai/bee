@@ -82,6 +82,7 @@ local function snapshot(): Snapshot
         subscriptions = "SELECT subscription_id AS id FROM bee_thread_subscriptions WHERE closed_at IS NULL",
         intervals = "SELECT session_ref || '/' || trait_id || '/' || generation AS id FROM bee_session_trait_intervals WHERE end_sequence IS NULL",
         hooks = "SELECT invocation_id AS id FROM bee_session_hook_invocations WHERE state='pending'",
+        approvals = "SELECT approval_id AS id FROM bee_approval_requests WHERE state='pending' AND workspace_id IN (SELECT id FROM bee_node_workspaces)",
     }
     for name, query in pairs(queries) do
         for _, row in ipairs(assert(db:query(query))) do value.pending[name .. ":" .. tostring(row.id)] = true end

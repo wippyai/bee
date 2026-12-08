@@ -29,6 +29,8 @@ local function define_tests()
             test.eq(result.pending_migrations, 0)
             test.eq(result.activation_phase, "approval_bound", assert(json.encode(result)))
             test.not_nil(bounds.id(result.approval_id))
+            harness.answer(workspace, result.approval_id, "denied")
+            harness.drain()
         end)
     end)
 end

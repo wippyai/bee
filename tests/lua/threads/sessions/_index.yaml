@@ -57,6 +57,7 @@ entries:
   imports:
     principals: bee.tests.support.principals:bound
     point_count: bee.tests.support:point_count
+    readiness: bee.harness.launch:readiness
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     catalog: bee.threads.sessions.binding:catalog_service

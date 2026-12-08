@@ -10,6 +10,7 @@ local launch_checks = require("launch_checks")
 local json = require("json")
 local env = require("env")
 local point_count = require("point_count")
+local readiness = require("readiness")
 
 type Object = {[string]: unknown}
 type Candidate = {ref: string, kind: string, status: string, reasons: {string}, features: {string},
@@ -113,32 +114,16 @@ local function define_tests()
             test.is_true(capability.supported)
             test.eq(table.concat(capability.allowed_results, ","), "pass,add_context,change,deny")
         end)
-        test.it("probes each driver readiness once per catalog read however many saved profiles share it", function()
-            local workspace = "shared-probe-workspace"
-            for index = 1, 3 do
-                local id = "shared-probe-" .. tostring(index)
-                local saved = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", {
-                    operation = "put", workspace_id = workspace, profile_id = id, expected_revision = 0, idempotency_key = id,
-                    profile = {schema_revision = "bee.agent-profile@3", name = "Shared " .. tostring(index),
-                        definition_ref = "bee.driver.claude.profiles:default_window",
-                        driver_binding_ref = "bee.drivers.claude.binding:binding",
-                        provider = {model = "sonnet", effort = "high"},
-                        bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}},
-                }))))
-                test.eq(saved.ok, true, assert(json.encode(saved)))
-            end
+        test.it("probes one driver readiness once for a cache however many routes share its placement", function()
             local probes = point_count.open("bee.test.readiness.probed")
             probes:count()
-            local page, failure = catalog.list({include_unavailable = true}, workspace)
-            if not page then error(failure and failure.message or "catalog unavailable") end
-            local probed = probes:count()
-            probes:close()
-            local claude = 0
-            for _, candidate in ipairs(page.items) do
-                for _, feature in ipairs(candidate.features) do if feature == "driver:claude" then claude = claude + 1 end end
+            local cache = readiness.new_cache()
+            for _ = 1, 3 do
+                readiness.probe("bee.drivers.claude.binding:binding", "window", cache, "bee.placement.native.profiles:default", nil)
             end
-            test.is_true(claude >= 4, "the definition and the three saved profiles are listed")
-            test.is_true(probed < claude, "each listed claude route probed the driver again: " .. tostring(probed) .. " probes for " .. tostring(claude) .. " routes")
+            readiness.probe("bee.drivers.claude.binding:binding", "window", cache, nil, nil)
+            test.eq(probes:count(), 2)
+            probes:close()
         end)
         test.it("retains a saved profile's identity and title beside its definition", function()
             local saved = assert(funcs.call("bee.harness.binding:call", {operation = "put", workspace_id = "saved-profile-workspace",

@@ -16,8 +16,10 @@ M.OUTBOUND = "bee.threads.sessions:peer_access"
 M.SCOPES = {list = {"list", "get", "history", "catalog"}, message = {"list", "get", "history", "catalog", "send", "await", "join"},
     open = {"list", "get", "history", "catalog", "send", "await", "join", "open", "run", "cancel", "close", "remove"}}
 type Object = {[string]: unknown}
-local function id(peer: string, workspace: string): string
-    return "bee.threads.sessions.allowances:" .. assert(hash.sha256(peer .. "\n" .. workspace))
+local function id(peer: string, workspace: string, round: integer?): string
+    local seed = peer .. "\n" .. workspace
+    if round and round > 0 then seed = seed .. "\n" .. tostring(round) end
+    return "bee.threads.sessions.allowances:" .. assert(hash.sha256(seed))
 end
 local function permitted(scope: string, operation: string): boolean
     for _, name in ipairs(M.SCOPES[scope] or {}) do if name == operation then return true end end
@@ -40,8 +42,8 @@ local function minimum(operation: string): string?
     end
     return nil
 end
-local function ask(peer: string, workspace: string, operation: string): (Object?, string?)
-    return approval("request", {workspace_id = workspace, idempotency_key = id(peer, workspace),
+local function ask(peer: string, workspace: string, operation: string, round: integer): (Object?, string?)
+    return approval("request", {workspace_id = workspace, idempotency_key = id(peer, workspace, round),
         request_kind = "question", policy = "hive-session-agents",
         proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = peer, workspace_id = workspace, scope = minimum(operation)}},
         prompt = {text = "Allow agents from bee " .. peer .. " to use sessions here. Choose List sessions, Message and await, or Open sessions, and how long. You can revoke in Agents."},
@@ -226,7 +228,13 @@ local function entries(workspace: string): ({Object}?, string?)
             local err = resolved(view, workspace)
             if err then return nil, err end
             local peer = tostring(data.peer)
-            by_peer[peer] = {peer = peer, workspace_id = workspace, approval_id = view.approval_id, allowed = false, state = view.state}
+            local earlier = by_peer[peer]
+            local asked = (earlier and bounds.integer(earlier.asked) or 0) + 1
+            if not earlier or earlier.state ~= "pending" or view.state == "pending" then
+                by_peer[peer] = {peer = peer, workspace_id = workspace, approval_id = view.approval_id, allowed = false, state = view.state, asked = asked}
+            else
+                earlier.asked = asked
+            end
         end
     end
     local active, active_error = active_windows(workspace, M.INBOUND)
@@ -343,7 +351,9 @@ function M.authorize(raw: unknown): Object
     end
     if not allowance then
         local request_error: string? = nil
-        if asked.inspection ~= true and not previous then _, request_error = ask(peer, workspace, operation) end
+        if not previous or previous.state ~= "pending" then
+            _, request_error = ask(peer, workspace, operation, previous and bounds.integer(previous.asked) or 0)
+        end
         return failure("peer has no live allowance on this bee" .. (request_error and (": " .. request_error) or "; Needs you holds the request"))
     end
     if not permitted(tostring(allowance.scope), operation) then return failure("allowance does not include this operation") end

@@ -62,7 +62,7 @@ local function op_events(tx: sql.Transaction, actor: string, object: Object, now
         events[#events + 1] = {event_id = row.event_id, sequence = sequence, kind = row.kind, body = body, acknowledged_at = row.acknowledged_at}
         cursor = sequence
     end
-    return success({events = events, cursor = cursor}, false)
+    return success({events = events, cursor = cursor}, #acknowledged == 0)
 end
 local function op_effect_queue(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local extra = bounds.fields(object, {"destination", "limit", "phase"})

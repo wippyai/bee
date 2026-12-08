@@ -79,6 +79,7 @@ local function define_tests()
             value(call(requester, "effect", {operation = "complete", approval_id = created.approval_id,
                 proposal_digest = created.proposal_digest, effect_key = effect_id, result = {ok = true}}))
             test.is_nil(listed()[tostring(created.approval_id)])
+            test.eq(call(requester, "effect", {operation = "read", approval_id = created.approval_id, proposal_digest = created.proposal_digest}).replayed, true)
             test.eq(code(call(outsider, "effect_queue", {destination = "gov.activation", phase = "ready"})), "DENIED")
         end)
         test.it("lists an activation that ended without approval until its requester closes it", function()

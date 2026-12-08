@@ -95,6 +95,29 @@ local function define_tests()
             test.eq(service.execute(db,"subject","grant",input,now + 101).ok,false)
             db:release()
         end)
+        test.it("reports a grant read as a result that committed nothing",function()
+            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            local lease = record(workspace,"governance_lease",now)
+            local tx = assert(db:begin())
+            assert(not grants.create(tx,lease)); assert(tx:commit())
+            local before = assert(db:query("SELECT COUNT(*) AS n FROM bee_approval_grant_history"))[1].n
+            local reads: {Object} = {
+                {operation = "list",workspace_id = workspace},
+                {operation = "read",grant_id = lease.grant_id},
+                {operation = "history",grant_id = lease.grant_id},
+                {operation = "check",grant_id = lease.grant_id,subject = lease.subject,scope = lease.scope},
+            }
+            for _,read in ipairs(reads) do
+                local result = service.execute(db,"person","grant",read,now)
+                assert(result.ok,tostring(read.operation) .. ": " .. tostring(result.code) .. " " .. tostring(result.message))
+                test.eq(result.replayed,true)
+            end
+            test.eq(assert(db:query("SELECT COUNT(*) AS n FROM bee_approval_grant_history"))[1].n,before)
+            test.eq(service.execute(db,"subject","events",{},now).replayed,true)
+            test.eq(service.execute(db,"subject","events",{acknowledge = {"absent"}},now).replayed,false)
+            db:release()
+        end)
         test.it("lists all workspace domains in one place with legacy provenance and revocation history",function()
             local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
             local now, workspace = clock.milliseconds(),assert(uuid.v4())

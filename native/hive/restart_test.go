@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/require"
 	clusterapi "github.com/wippyai/runtime/api/cluster"
 	app "github.com/wippyai/runtime/cmd/app"
@@ -163,4 +164,32 @@ func TestAClientAdvertisesItsRoleInGossip(t *testing.T) {
 	members.bind(metaMembership{updates: updates})
 	members.advertise(&Hive{Machine: "m1", Name: "studio"})
 	require.Equal(t, map[string]string{MetaMachine: "m1", MetaMachineName: "studio", MetaRole: ClientRole}, <-updates)
+}
+
+func TestTheWatchReportsARenameThatKeepsTheFileSizeAndTime(t *testing.T) {
+	dir := isolatedConfig(t)
+	hive, err := Ensure(dir)
+	require.NoError(t, err)
+	require.NoError(t, Rename(dir, "aaaaaa", nil))
+	path := filepath.Join(dir, hiveFile)
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+	renamed := make(chan string, 4)
+	watch := &hiveWatch{dir: dir, applied: hive, interrupt: func() {},
+		renamed: func(current *Hive) { renamed <- current.Name }}
+	events := make(chan fsnotify.Event)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { watch.run(ctx, events); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
+	events <- fsnotify.Event{Name: "other"}
+	require.NoError(t, Rename(dir, "bbbbbb", nil))
+	require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size())
+	events <- fsnotify.Event{Name: path, Op: fsnotify.Write}
+	events <- fsnotify.Event{Name: "other"}
+	require.Len(t, renamed, 1, "the rename was not reported")
+	require.Equal(t, "bbbbbb", <-renamed)
 }

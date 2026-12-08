@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 
 	"github.com/fsnotify/fsnotify"
@@ -80,43 +81,39 @@ func (w *hiveWatch) restartRequested() bool {
 }
 
 // run reads the hive file once for a restart it may have missed before the
-// watch began, then again for every event on it.
+// watch began, then again for every event on it, acting when its content
+// differs from the last hive read.
 func (w *hiveWatch) run(ctx context.Context, events <-chan fsnotify.Event) {
-	var seen os.FileInfo
-	announce := false
+	seen, _ := ReadHive(w.dir)
+	if w.apply(seen, false) {
+		return
+	}
 	for {
-		info, err := os.Stat(filepath.Join(w.dir, hiveFile))
-		if err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size()) {
-			seen = info
-			if w.apply(announce) {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-events:
+			if !ok {
 				return
+			}
+			if filepath.Base(event.Name) != hiveFile {
+				continue
 			}
 		}
-		announce = true
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case event, ok := <-events:
-				if !ok {
-					return
-				}
-				if filepath.Base(event.Name) != hiveFile {
-					continue
-				}
-			}
-			break
+		current, err := ReadHive(w.dir)
+		if err != nil || reflect.DeepEqual(current, seen) {
+			continue
+		}
+		seen = current
+		if w.apply(current, true) {
+			return
 		}
 	}
 }
 
-// apply reports whether the hive on disk asked the bee to restart, and tells
-// the renamed hook about a change that needs none when announce is set.
-func (w *hiveWatch) apply(announce bool) bool {
-	current, err := ReadHive(w.dir)
-	if err != nil {
-		return false
-	}
+// apply reports whether current asks the bee to restart, and tells the
+// renamed hook about a change that needs none when announce is set.
+func (w *hiveWatch) apply(current *Hive, announce bool) bool {
 	if !networkChanged(w.applied, current) {
 		if announce && w.renamed != nil && current != nil {
 			w.renamed(current)

@@ -94,10 +94,10 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
 end
 -- details draws one listed session: what it is, where it runs and the
 -- access its agent holds on other bees.
-function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?): Frame
+function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?, profile: string?): Frame
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "SESSION DETAILS", agents.label(item.provider, item.title))
-    local lines: {string} = {"Session: " .. item.session, "Bee: " .. (item.node or "This bee"), "Definition: " .. (item.definition or "Unavailable"),
+    local lines: {string} = {"Session: " .. item.session, "Bee: " .. (item.node or "This bee"), profile or "Profile: none", "Definition: " .. (item.definition or "Unavailable"),
         "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, false)}
     for _, row in ipairs(access or {}) do lines[#lines + 1] = row end
     if access and #access == 0 then lines[#lines + 1] = "Access on other bees: none" end

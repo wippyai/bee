@@ -146,6 +146,15 @@ function M.saved(workspace: string, id: string, revision: integer): (protocol.Pr
     return protocol.profile(saved.profile)
 end
 
+-- profile_line words the saved profile a session started from, by the name
+-- the profile holds now.
+function M.profile_line(workspace: string, saved: {id: string, revision: integer}?): string
+    if not saved then return "Profile: none" end
+    local stored = call({operation = "get", workspace_id = workspace, profile_id = saved.id})
+    local profile = stored and stored.tombstone == false and protocol.profile(stored.profile) or nil
+    return "Profile: " .. (profile and profile.name or "removed") .. " (revision " .. tostring(saved.revision) .. ")"
+end
+
 function M.load(workspace: string, choice: Subject, duplicate: boolean, initial: protocol.Profile?): (Form?, string?)
     local id, revision = choice.saved_profile_id or "", choice.saved_profile_revision or 0
     local profile: protocol.Profile? = initial

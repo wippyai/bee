@@ -163,7 +163,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if height >= 7 then frame.line(painter, 3, message_draft.describe(shown) .. " · read-only", theme.muted) end
     elseif height >= 7 then frame.line(painter, 3, "Conversation · " .. (conv.session.snapshot.provider or "Agent"), theme.muted) end
     if conv.details and not shown then
-        lines = {{text = "Session: " .. conv.session:ref()}, {text = "Definition: " .. (conv.session.snapshot.definition or "Unavailable")},
+        lines = {{text = "Session: " .. conv.session:ref()}, {text = conv.profile or "Profile: none"}, {text = "Definition: " .. (conv.session.snapshot.definition or "Unavailable")},
             {text = "Workspace: " .. (conv.session.snapshot.workspace or "Unavailable")}}
         for _, row in ipairs(wrap(M.permission_status(conv.session.snapshot), width - 4)) do
             lines[#lines + 1] = {text = row, role = "muted"}

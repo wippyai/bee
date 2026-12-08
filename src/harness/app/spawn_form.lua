@@ -5,11 +5,12 @@ local frame = require("frame")
 local appearance = require("appearance")
 local profiles = require("profiles")
 local M = {}
-type State = {fields: {forms.TextField}, selected: integer, status: string}
+type State = {fields: {forms.TextField}, selected: integer, status: string, subject: string}
 local labels = {"Name (optional)", "Role (optional)", "Folder root (optional)", "Folder path (optional)"}
-function M.new(): State
+-- subject names the profile or driver the agent starts from.
+function M.new(subject: string): State
     return {fields = {forms.text_new("", "", 80, false), forms.text_new("", "", 256, false),
-        forms.text_new("", "", 512, false), forms.text_new("", "", 512, false)}, selected = 1, status = ""}
+        forms.text_new("", "", 512, false), forms.text_new("", "", 512, false)}, selected = 1, status = "", subject = subject}
 end
 function M.value(state: State): (profiles.Overrides?, string?)
     local raw: {[string]: unknown} = {}
@@ -43,7 +44,7 @@ function M.input(state: State, event: {[string]: unknown}, drawn: frame.View?): 
 end
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): frame.View
     local painter = frame.new(width, height, preferences)
-    frame.header(painter, "START AGENT")
+    frame.header(painter, "START AGENT", state.subject)
     for index, label in ipairs(labels) do
         frame.line(painter, index + 2, (state.selected == index and "› " or "  ") .. label .. ": " .. state.fields[index].value, painter.theme.text)
     end

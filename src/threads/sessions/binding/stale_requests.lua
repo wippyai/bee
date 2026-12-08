@@ -11,8 +11,8 @@ local worker = require("worker")
 local WITHDRAW = "bee.threads.sessions.binding:withdraw_stale"
 local CHANGES = "bee:changes"
 
-local function pass()
-    local raw, call_error = funcs.call(WITHDRAW, {})
+local function pass(unattributed: boolean)
+    local raw, call_error = funcs.call(WITHDRAW, {unattributed = unattributed})
     local reply = type(raw) == "table" and raw or nil
     if call_error or not reply or reply.ok ~= true then
         local fault = reply and reply.error
@@ -34,14 +34,14 @@ local function main()
     local lifecycle = assert(process.events())
     local stream = assert(cdc.stream(CHANGES, {tables = {"bee_sessions"}, ops = {"update", "delete"}}))
     local changes = assert(stream:channel())
-    pass()
+    pass(true)
     while true do
         local selected = channel.select({lifecycle:case_receive(), changes:case_receive()})
         if not selected.ok then break end
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
         elseif type(selected.value) == "table" and ended(selected.value) then
-            pass()
+            pass(false)
         end
     end
     stream:close()

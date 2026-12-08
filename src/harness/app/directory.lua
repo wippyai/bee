@@ -19,11 +19,21 @@ local function names_of(io: IO, workspace_id: string, own: agents.Workspace?, ro
     end
     return names
 end
--- load reads the sessions of this bee and of every peer bee. When on_local is
--- given, it receives this bee's rows and their workspaces as soon as they are
--- read, while the peer bees are still being read.
+local function ordered(rows: {sessions_protocol.SessionSnapshot}): {sessions_protocol.SessionSnapshot}
+    local sorted: {sessions_protocol.SessionSnapshot} = {}
+    for _, row in ipairs(rows) do sorted[#sorted + 1] = row end
+    table.sort(sorted, function(a: sessions_protocol.SessionSnapshot, b: sessions_protocol.SessionSnapshot): boolean
+        if a.node ~= b.node then return (a.node or "") < (b.node or "") end
+        return a.execution.evidence_at > b.execution.evidence_at
+    end)
+    return sorted
+end
+-- load reads the sessions of this bee and of every peer bee. When on_rows is
+-- given, it receives the rows read so far and their workspaces as soon as
+-- this bee's rows are read and again as each peer bee's rows arrive, while
+-- the other peer bees are still being read.
 function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_requested: boolean,
-    on_local: (({sessions_protocol.SessionSnapshot}, Names) -> ())?): ({sessions_protocol.SessionSnapshot}, Names, string?)
+    on_rows: (({sessions_protocol.SessionSnapshot}, Names) -> ())?): ({sessions_protocol.SessionSnapshot}, Names, string?)
     local completed = channel.new(3)
     local local_rows: {sessions_protocol.SessionSnapshot}? = nil
     local load_error: string? = nil
@@ -46,11 +56,11 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
     local local_names: Names? = nil
     for _ = 1, 3 do
         arrived[completed:receive()] = true
-        if on_local and not local_names and arrived["local"] and arrived["own"] and not arrived["peers"] then
+        if on_rows and not local_names and arrived["local"] and arrived["own"] then
             local shown: {sessions_protocol.SessionSnapshot} = {}
             for _, row in ipairs(local_rows or {}) do shown[#shown + 1] = row end
             local_names = names_of(io, workspace_id, own, shown)
-            on_local(shown, local_names)
+            on_rows(shown, local_names)
         end
     end
     local peer_reply = bounds.object(peer_raw)
@@ -65,23 +75,20 @@ function M.load(io: IO, workspace_id: string, workspace_filter: string?, closed_
         if node and scope then reads[#reads + 1] = {node = node, scope = scope} end
     end
     local read_done = channel.new(math.max(1, #reads))
-    for _, read in ipairs(reads) do
+    for index, read in ipairs(reads) do
         coroutine.spawn(function()
             read.rows, read.error = io.directory(read.node, nil, closed_requested)
-            read_done:send(true)
+            read_done:send(index)
         end)
     end
-    for _ = 1, #reads do read_done:receive() end
-    for _, read in ipairs(reads) do
+    for received = 1, #reads do
+        local read = reads[read_done:receive()]
         if read.rows then
             for _, row in ipairs(read.rows) do row.node, row.peer_scope = read.node, read.scope; rows[#rows + 1] = row end
         else load_error = read.error end
+        if on_rows and received < #reads then on_rows(ordered(rows), local_names or names_of(io, workspace_id, own, rows)) end
     end
-    table.sort(rows, function(a: sessions_protocol.SessionSnapshot, b: sessions_protocol.SessionSnapshot): boolean
-        if a.node ~= b.node then return (a.node or "") < (b.node or "") end
-        return a.execution.evidence_at > b.execution.evidence_at
-    end)
     local names = local_names or names_of(io, workspace_id, own, rows)
-    return rows, names, load_error
+    return ordered(rows), names, load_error
 end
 return M

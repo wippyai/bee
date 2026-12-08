@@ -141,9 +141,9 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             end,
             peers = function() return funcs.call("bee.threads.sessions.binding:peers", {}) end,
             workspace = function(id: string) return agents.workspace(id, ask) end,
-        }, launch.workspace_id, workspace_filter, closed_requested, function(local_rows, local_names)
+        }, launch.workspace_id, workspace_filter, closed_requested, function(read_rows, read_names)
             if running and serial == load_serial then
-                send_loads({serial = serial, partial = true, directory = local_rows, workspaces = local_names})
+                send_loads({serial = serial, partial = true, directory = read_rows, workspaces = read_names})
             end
         end)
         return {serial = serial, directory = rows, workspaces = names, error = load_error}
@@ -496,7 +496,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     directory = result.directory or directory
                     workspace_names = result.workspaces or workspace_names
                     selected = math.floor(math.min(math.max(1, selected), #directory))
-                    status = "Reading other bees…"
+                    status = applied ~= "" and applied or "Reading other bees…"
                     dirty = true
                 end
             elseif result.serial == load_serial then

@@ -95,5 +95,44 @@ return test.run_cases(function()
             release:send(true)
             test.eq(finished:receive(), 2)
         end)
+        test.it("delivers this bee's rows even when the peer bees were found first", function()
+            local seen = channel.new(4)
+            local function snapshot(session: string): any
+                return {session = session, lifecycle = "active", execution = {evidence_at = "2026-01-01T00:00:00Z"}}
+            end
+            local rows = directory.load({
+                directory = function(node: string?)
+                    if node == nil then return {snapshot("bs:n0:home:s")}, nil end
+                    return {snapshot("bs:n1:ws:s")}, nil
+                end,
+                peers = function() return {ok = true, value = {items = {{node = "n1", scope = "open"}}}}, nil end,
+                workspace = function() return {label = "Home", folder = "/"} end,
+            }, "home", nil, false, function(early: any) seen:send(#early) end)
+            test.eq(#rows, 2)
+            test.eq(seen:receive(), 1)
+        end)
+        test.it("delivers each peer bee's rows as they arrive while a slower peer is still read", function()
+            local seen = channel.new(4)
+            local release = channel.new(1)
+            local finished = channel.new(1)
+            local function snapshot(session: string): any
+                return {session = session, lifecycle = "active", execution = {evidence_at = "2026-01-01T00:00:00Z"}}
+            end
+            coroutine.spawn(function()
+                local rows = directory.load({
+                    directory = function(node: string?)
+                        if node == "slow" then release:receive() end
+                        return {snapshot("bs:" .. tostring(node or "n0") .. ":ws:s")}, nil
+                    end,
+                    peers = function() return {ok = true, value = {items = {{node = "fast", scope = "open"}, {node = "slow", scope = "list"}}}}, nil end,
+                    workspace = function() return {label = "Home", folder = "/"} end,
+                }, "home", nil, false, function(early: any) seen:send(#early) end)
+                finished:send(#rows)
+            end)
+            test.eq(seen:receive(), 1)
+            test.eq(seen:receive(), 2)
+            release:send(true)
+            test.eq(finished:receive(), 3)
+        end)
     end)
 end)

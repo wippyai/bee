@@ -89,6 +89,18 @@ local function human(name: string): string
     local words = name:gsub("_", " ")
     return words:sub(1, 1):upper() .. words:sub(2)
 end
+local function short_id(id: string): string
+    return #id > 12 and id:sub(1, 8) or id
+end
+local function session_level(operations: {string}): string
+    local level = "list sessions"
+    for _, operation in ipairs(operations) do
+        local method = operation:match("([^.:]+)$")
+        if method == "open" or method == "run" or method == "cancel" or method == "close" or method == "remove" then return "open and control sessions" end
+        if method == "send" or method == "await" or method == "join" then level = "message and await" end
+    end
+    return level
+end
 local function fields(state: State): {Field}
     local result: {Field} = {{kind = "title", name = "", label = "Name"},
         {kind = "driver", name = "", label = "Driver: " .. (state.form.driver_name or state.form.draft.driver_binding_ref)}}
@@ -103,6 +115,9 @@ local function fields(state: State): {Field}
         local selection = bounds.member(trait.id, state.form.draft.active_traits or {}) and "active"
             or bounds.member(trait.id, state.form.draft.requestable or {}) and "requestable" or "off"
         result[#result + 1] = {kind = "trait", name = trait.id, label = "Traits: [" .. selection .. "] " .. trait.title .. (trait.gated and " · asks you" or "")}
+    end
+    for index, grant in ipairs(state.form.draft.bee.workspaces or {}) do
+        result[#result + 1] = {kind = "workspace_grant", name = tostring(index), label = "Sessions on another bee " .. short_id(grant.workspace_id) .. ": " .. session_level(grant.operations) .. " (Space removes)"}
     end
     for index, row in ipairs(state.context_rows) do
         result[#result + 1] = {kind = "context_key", name = tostring(index), label = "Context key: " .. row.key}
@@ -197,7 +212,7 @@ local function fields(state: State): {Field}
         for _, field in ipairs(result) do
             if field.kind == "title" or field.kind == "role" or field.kind == "workdir"
                 or field.kind == "option" and (field.name == "model" or field.name == "model_provider")
-                or field.kind == "unsupported" or field.kind == "repair" or field.kind == "permission_summary" then
+                or field.kind == "unsupported" or field.kind == "repair" or field.kind == "permission_summary" or field.kind == "workspace_grant" then
                 basic[#basic + 1] = field
             end
         end
@@ -514,7 +529,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
         end
         return nil
     end
-    if field.kind == "trait" or field.kind == "context_add" or field.kind == "home" or field.kind == "answers" or field.kind == "placement" or field.kind == "credential" or field.kind == "lease" or field.kind == "refresh" or field.kind == "tool" or (field.kind == "option" and field.option_kind == "enum") then
+    if field.kind == "trait" or field.kind == "context_add" or field.kind == "home" or field.kind == "answers" or field.kind == "placement" or field.kind == "credential" or field.kind == "workspace_grant" or field.kind == "lease" or field.kind == "refresh" or field.kind == "tool" or (field.kind == "option" and field.option_kind == "enum") then
         if event.type == "key" and event.action == "press" and
             (event.key_type == "enter" or event.key_type == "space" or event.key == " " or event.key_type == "left" or event.key_type == "right") then
             local ok: boolean = false
@@ -550,6 +565,12 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
                 end
                 if not chosen then refs[#refs + 1] = field.name end
                 state.form.draft.bee.approval_leases = refs; ok = true
+            elseif field.kind == "workspace_grant" then
+                local kept: {{workspace_id: string, operations: {string}}} = {}
+                for index, grant in ipairs(state.form.draft.bee.workspaces or {}) do
+                    if tostring(index) ~= field.name then kept[#kept + 1] = grant end
+                end
+                state.form.draft.bee.workspaces = #kept > 0 and kept or nil; ok = true
             elseif field.kind == "credential" then
                 local refs: {string} = {}
                 for _, ref in ipairs(state.form.draft.bee.credential_refs or forms.credential_names(state.form)) do refs[#refs + 1] = ref end

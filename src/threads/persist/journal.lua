@@ -187,9 +187,11 @@ function M.last_result(tx: sql.Transaction, session_ref: string): ({Row}?, strin
     return tx:query("SELECT work_ref, result_json, created_at FROM bee_session_work WHERE session_ref = ? AND phase = 'settled' ORDER BY sequence DESC LIMIT 1", {session_ref})
 end
 
--- first_work is the first work the session's owner sent.
+-- first_work is the first work the session's owner sent, or the session
+-- recorded for a prompt typed into its own window.
 function M.first_work(tx: sql.Transaction, session_ref: string, owner_actor: string): (Row?, string?)
-    return query_one(tx, "SELECT input_json FROM bee_session_work WHERE session_ref = ? AND sender_kind = 'principal' AND sender_id = ? ORDER BY sequence LIMIT 1", {session_ref, owner_actor}, "first session work")
+    return query_one(tx, "SELECT input_json FROM bee_session_work WHERE session_ref = ? AND ((sender_kind = 'principal' AND sender_id = ?) OR (sender_kind = 'session' AND sender_id = ?)) ORDER BY sequence LIMIT 1",
+        {session_ref, owner_actor, session_ref}, "first session work")
 end
 
 function M.session_activity(tx: sql.Transaction, session_ref: string): (Row?, string?)

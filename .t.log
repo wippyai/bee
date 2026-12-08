@@ -1,413 +1,0 @@
-python3 build/tools.py --manifest wippy.build.json --builder 0c58e22a3f242b183298872e770e406d111d3242 --bin .wippy/bin
-tools: 728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 (/home/wolfy-j/.cache/bee-tools/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1)
-python3 build/binary_identity.py --manifest wippy.build.json --toolchain .wippy/bin/wippy --version 0.2.0-dev 
-bee.binary_identity: runtime v0.1.14-0.20261202182707-6aaa97ed2949, native v0.0.0-20261205163649-fb7dd121e544
-python3 -m tests.runner.compose
-python3 -m tests.runner.locked --cwd tests exclusive tests/.wippy/composition.lock /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy install
-2026-12-07 19:34:34	INFO	install	installing dependencies	{"lock_file": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/wippy.lock"}
-2026-12-07 19:34:34	INFO	install	module is replaced by local source; skipping install	{"module": "bee/bee", "replacement": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/.wippy/composition"}
-2026-12-07 19:34:34	INFO	install	module is replaced by local source; skipping install	{"module": "bee/drivers", "replacement": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/.wippy/composition-drivers"}
-2026-12-07 19:34:34	INFO	install	remote modules to install	{"count": 5, "skipped_replaced": 2}
-2026-12-07 19:34:34	INFO	install	installation complete	{"installed": 0, "cached": 5, "skipped_replaced": 2, "total": 5}
-2026-12-07 19:34:34	INFO	install	all modules were loaded from cache; use --refresh to re-download
-python3 -m tests.runner.locked --cwd tests shared tests/.wippy/composition.lock /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy lint --memory-limit 1G --set lua.cache.dir=/home/wolfy-j/.cache/bee-lua/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 --set lua.cache.max_bytes=4294967296
-Linting... 10%Linting... 20%Linting... 30%Linting... 40%Linting... 50%Linting... 60%Linting... 70%Linting... 80%Linting... 90%Linting... 100%                    No issues found
-Checked 1819 entries
-python3 -m unittest discover -s tests/python -t .
-...................................Docker fixture node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pulling
-....Docker fixture node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: pulling
-Docker fixture preparation: 0.000s
-Docker fixture node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: cached
-Docker fixture preparation: 0.000s
-......................................Running 1 suites in 1 isolated shards from the 1-shard plan; load 6.2
-PASSED
-1 passed  0.0s
-.......Shard 01: 1 passed, 0 failed, 0.0s (shard-01/output.log)
-..........
-----------------------------------------------------------------------
-Ran 94 tests in 11.421s
-
-OK
-python3 -m tests.runner.boot_lifecycle /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy
-PASS: boot_lifecycle_test holds Threads, Node and Hive until recovery completes
-Proof: tests/.wippy/boot-lifecycle/cb0385a341b6434baf09640037dcdcb6/output.log
-PASS: failing_completion fails boot before the test command runs
-Proof: tests/.wippy/boot-lifecycle/590a9bed4618465e86cb80a87853edf5/output.log
-python3 -m tests.runner.boot /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy /home/wolfy-j/.cache/bee-lua/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 readwrite
-PASS: fresh strict boot retains resident names, serves a display desktop and dispatches Gateway effects
-PASS: display attaches after its first watched owner exits on a restarted node
-PASS: dev-labelled older state opens on alpha.5; five saved app definitions migrate and reopen
-PASS: future writer prints its refusal before clean non-zero shutdown
-PASS: failing probe retries without restarting Hive or losing its display
-cd /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test && /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy install
-2026-12-07 19:35:17	INFO	install	installing dependencies	{"lock_file": "/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/wippy.lock"}
-2026-12-07 19:35:17	INFO	install	module is replaced by local source; skipping install	{"module": "bee/drivers", "replacement": "/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/src"}
-2026-12-07 19:35:17	INFO	install	remote modules to install	{"count": 2, "skipped_replaced": 1}
-2026-12-07 19:35:17	INFO	install	installation complete	{"installed": 0, "cached": 2, "skipped_replaced": 1, "total": 2}
-2026-12-07 19:35:17	INFO	install	all modules were loaded from cache; use --refresh to re-download
-cd /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test && /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy lint --memory-limit 1G
-Linting... 10%Linting... 20%Linting... 30%Linting... 40%Linting... 50%Linting... 60%Linting... 70%Linting... 80%Linting... 80%Linting... 90%Linting... 100%                    No issues found
-Checked 157 entries
-rm -rf /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/home /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/shell /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/tmp /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/host-environment.env /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/entered-values.env
-mkdir -p /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/home /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/tmp
-cd /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test && env -i PATH=/usr/bin:/bin LANG=C.UTF-8 NO_COLOR= HOME=/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/home \
-	TMPDIR=/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/tmp ANTHROPIC_API_KEY=fixture-shell-value-not-a-key \
-	CLAUDE_CONFIG_DIR=/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/shell/claude CODEX_HOME=/home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/shell/codex \
-	/home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy test --memory-limit 1G | tee /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/test.log
-[?25l
-[1m[36m  Running Tests[0m[0m
-
-[2m  35 tests in 1 suites[0m
-[2m  [0m
-[2K  [36m⠋[0m [1mbee[0m [2m(1/35)[0m [2magy_test[0m  [36m[0m[2m░░░░░░░░░░░░░░░[0m [2m  2%[0m[2K    [32mo[0m [2mrenders the documented Gemini provider setting in every launch context[0m [2m25ms[0m
-[2K    [32mo[0m [2mvalidates the agy binding and profiles against the driver profile decoder[0m [2m<1ms[0m
-[2K    [32mo[0m [2mproduces structured stream-json print launches without a work timeout[0m [2m9ms[0m
-[2K    [32mo[0m [2mprepares the hidden Gemini batch profile and delivers its admitted HTTP MCP configuration[0m [2m7ms[0m
-[2K    [32mo[0m [2mselects the native sandbox for the shipped batch worker without skipping permissions[0m [2m6ms[0m
-[2K    [32mo[0m [2mdoes not hardcode a model when omitted in production[0m [2m6ms[0m
-[2K    [32mo[0m [2mrefuses foreign permission modes and unsupported turn limits[0m [2m11ms[0m
-[2K    [32mo[0m [2mhandles continuation turns with conversation resume reference[0m [2m14ms[0m
-[2K    [32mo[0m [2mproduces native terminal interactive window specifications[0m [2m14ms[0m
-[2K    [32mo[0m [2mstrictly rejects malformed options and invalid shapes[0m [2m33ms[0m
-[2K    [32mo[0m [2mvalidates eof and resumed boolean flags[0m [2m4ms[0m
-[2K    [32mo[0m [2mstructurally validates incoming state against malformed shapes and bounds[0m [2m3ms[0m
-[2K    [32mo[0m [2mpins conversation identity on init and claims readiness[0m [2m2ms[0m
-[2K    [32mo[0m [2mrefuses malformed init and does not claim readiness[0m [2m5ms[0m
-[2K    [32mo[0m [2mrefuses conflicting later conversation IDs and fails conflicting result[0m [2m13ms[0m
-[2K    [32mo[0m [2muses the pinned session when a terminal result repeats its conversation ID as empty[0m [2m5ms[0m
-[2K    [32mo[0m [2menforces that malformed results must not succeed[0m [2m8ms[0m
-[2K    [32mo[0m [2mbounds retained answer using thread observation limits and removes unused tools map[0m [2m33ms[0m
-[2K    [32mo[0m [2mnormalizes actual observed wire schema without speculative aliases[0m [2m16ms[0m
-[2K    [32mo[0m [2mhandles cancellation, terminal failure, and unexpected EOF[0m [2m13ms[0m
-[2K    [32mo[0m [2mfeeds real captured live wire frames through stream_json transport and normalizer[0m [2m10ms[0m
-[2K    [32mo[0m [2mrefuses provider configurations and hooks without a host command[0m [2m5ms[0m
-[2K    [32mo[0m [2mrenders gateway MCP with an admitted private credential field[0m [2m5ms[0m
-[2K    [32mo[0m [2mruns every profile in a private HOME[0m [2m<1ms[0m
-[2K  [36m⠙[0m [1mbee[0m [2m(2/35)[0m [2mconfig_test[0m  [36m█[0m[2m░░░░░░░░░░░░░░[0m [2m  8%[0m[2K    [32mo[0m [2muses the same bounded model identifiers for providers and launch options[0m [2m<1ms[0m
-[2K    [32mo[0m [2madds scoped session MCP and trusted hooks without selecting a replacement user profile[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders only the reviewed fields for a host provider and measures them[0m [2m<1ms[0m
-[2K    [32mo[0m [2mescapes strings and refuses arbitrary fields, bad names and non-loopback http[0m [2m2ms[0m
-[2K    [32mo[0m [2mselects built-in ChatGPT login without a custom API-key endpoint[0m [2m<1ms[0m
-[2K    [32mo[0m [2mlets builtin account login use Codex's model default without relaxing custom providers[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders gateway and path-bound hook trust without token bytes[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders a real permission request with a decision timeout and no invented tool identity[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects gateway hooks Codex cannot deliver[0m [2m<1ms[0m
-[2K  [36m⠹[0m [1mbee[0m [2m(3/35)[0m [2mlaunch_test[0m  [36m██[0m[2m░░░░░░░░░░░░░[0m [2m 14%[0m[2K    [32mo[0m [2mplaces --profile before the window argv and declares the required file[0m [2m22ms[0m
-[2K    [32mo[0m [2mplaces --profile before exec and before a resume subcommand[0m [2m44ms[0m
-[2K    [32mo[0m [2madmits the registered named_batch profile[0m [2m25ms[0m
-[2K    [32mo[0m [2mkeeps effort and the named profile in one stable order[0m [2m22ms[0m
-[2K    [32mo[0m [2mcarries no required file and no --profile when none is named[0m [2m22ms[0m
-[2K    [32mo[0m [2mrefuses a profile name that could escape the Codex home[0m [2m91ms[0m
-[2K  [36m⠸[0m [1mbee[0m [2m(4/35)[0m [2mdrivers_test[0m  [36m███[0m[2m░░░░░░░░░░░░[0m [2m 20%[0m[2K    [32mo[0m [2mprepares every MCP driver with 128 tools without growing its configuration[0m [2m282ms[0m
-[2K    [32mo[0m [2mlists the activated drivers with their options, profiles and credentials[0m [2m87ms[0m
-[2K    [32mo[0m [2mdeclares the supported headless API-key variables[0m [2m18ms[0m
-[2K    [32mo[0m [2mselects Gemini API-key authentication explicitly for agy[0m [2m27ms[0m
-[2K    [32mo[0m [2mrenders provider-prefixed and variant Codex endpoint models[0m [2m94ms[0m
-[2K    [32mo[0m [2maccepts a brief up to its own bound, beyond the general text bound[0m [2m45ms[0m
-[2K    [32mo[0m [2mnames an unknown driver as not found[0m [2m<1ms[0m
-[2K    [32mo[0m [2mlaunches an unattended Claude run in a container with the driver's MCP configuration[0m [2m45ms[0m
-[2K    [32mo[0m [2mpasses Claude's schema on first and resumed turns[0m [2m116ms[0m
-[2K    [32mo[0m [2mkeeps the host API key out of the Claude child environment[0m [2m44ms[0m
-[2K    [32mo[0m [2mrenders the host gateway as the CLI's only MCP server[0m [2m47ms[0m
-[2K    [32mo[0m [2mlaunches an unattended Codex run with the brief on stdin[0m [2m43ms[0m
-[2K    [32mo[0m [2mdoes not route Claude subscription traffic to a custom endpoint[0m [2m25ms[0m
-[2K    [32mo[0m [2mpoints Codex at a host endpoint through a model provider in its configuration[0m [2m60ms[0m
-[2K    [32mo[0m [2mrefuses endpoints a driver does not declare or cannot point at[0m [2m55ms[0m
-[2K    [32mo[0m [2mrefuses unattended runs a placement does not allow to bypass permissions[0m [2m21ms[0m
-[2K    [32mo[0m [2mrefuses an explicit option the unattended mode sets differently[0m [2m10ms[0m
-[2K    [32mo[0m [2mrefuses protocol fields as options and an invalid placement[0m [2m46ms[0m
-[2K    [32mo[0m [2mruns Claude unattended where the placement allows only bypass[0m [2m43ms[0m
-[2K    [32mo[0m [2mkeeps a rendered stdin that is larger than the brief[0m [2m13ms[0m
-[2K    [32mo[0m [2mdelivers Claude instructions given as the instructions option[0m [2m57ms[0m
-[2K    [32mo[0m [2mdelivers Codex instructions into its own home without composing another configuration[0m [2m42ms[0m
-[2K    [32mo[0m [2mrenders every home variable a driver declares[0m [2m10ms[0m
-[2K    [32mo[0m [2mbounds Codex network and write reach by the placement's capabilities[0m [2m91ms[0m
-[2K    [32mo[0m [2mbounds configuration-bearing and sandbox-disabling options by their capabilities[0m [2m28ms[0m
-[2K    [32mo[0m [2mlaunches with exactly the grant a host gives the library[0m [2m150ms[0m
-[2K    [32mo[0m [2mapplies a placement's per-option ceilings before its allowances and names the placement[0m [2m65ms[0m
-[2K    [32mo[0m [2mreads a recorded Claude stream fed in chunks into records and one terminal report[0m [2m14ms[0m
-[2K    [32mo[0m [2mreturns a Claude result's native data from the public reader[0m [2m14ms[0m
-[2K    [32mo[0m [2mkeeps Codex exec JSON output in the answer when the protocol reports text[0m [2m11ms[0m
-[2K    [32mo[0m [2mreads a recorded Codex stream with provider notices[0m [2m12ms[0m
-[2K    [32mo[0m [2mreads real API-key Codex captures from OpenAI and OpenRouter[0m [2m22ms[0m
-[2K    [32mo[0m [2mreads a real Gemini API-key agy capture[0m [2m4ms[0m
-[2K    [32mo[0m [2mreports frames that are not JSON as problems[0m [2m10ms[0m
-[2K  [36m⠼[0m [1mbee[0m [2m(5/35)[0m [2macp_test[0m  [36m███[0m[2m░░░░░░░░░░░░[0m [2m 25%[0m[2K    [32mo[0m [2mdelivers instructions through the native home rules path without print-only flags[0m [2m2ms[0m
-[2K    [32mo[0m [2mhandshakes, asks once, returns an answer and requires a terminal response[0m [2m4ms[0m
-[2K  [36m⠴[0m [1mbee[0m [2m(6/35)[0m [2mconfiguration_test[0m  [36m████[0m[2m░░░░░░░░░░░[0m [2m 31%[0m[2K    [32mo[0m [2mpublishes admitted private login config without gateway tools[0m [2m2ms[0m
-[2K    [32mo[0m [2mrenders only the scoped MCP subtree[0m [2m<1ms[0m
-[2K    [32mo[0m [2mproduces a valid, deterministic projection[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects oversized configuration exceeding MAX_CONFIGURATION_BYTES[0m [2m1ms[0m
-[2K    [32mo[0m [2mconfigure method delivers projected files and rejects provider configuration[0m [2m12ms[0m
-[2K    [32mo[0m [2mleaves MCP permission to the launch specification and appends instructions[0m [2m2ms[0m
-[2K    [32mo[0m [2mdelivers command hooks without enabling an unused MCP server[0m [2m2ms[0m
-[2K  [36m⠦[0m [1mbee[0m [2m(7/35)[0m [2mlaunch_test[0m  [36m█████[0m[2m░░░░░░░░░░[0m [2m 37%[0m[2K    [32mo[0m [2maccepts the carrier's admitted window hooks without extra argv[0m [2m12ms[0m
-[2K    [32mo[0m [2mdecodes minimal session and batch requests[0m [2m4ms[0m
-[2K    [32mo[0m [2mruns the shipped batch worker in the default permission mode with no sandbox flag[0m [2m4ms[0m
-[2K    [32mo[0m [2muses --single= when brief begins with a dash[0m [2m10ms[0m
-[2K    [32mo[0m [2mconstructs window launch specifications with positional prompt[0m [2m9ms[0m
-[2K    [32mo[0m [2mapplies model, effort, resume_ref, and gateway tools[0m [2m12ms[0m
-[2K    [32mo[0m [2mrejects invalid options and out-of-bounds parameters[0m [2m21ms[0m
-[2K    [32mo[0m [2mhandles prepare and dispatch methods[0m [2m12ms[0m
-[2K  [36m⠧[0m [1mbee[0m [2m(8/35)[0m [2mprotocol_test[0m  [36m██████[0m[2m░░░░░░░░░[0m [2m 42%[0m[2K    [32mo[0m [2minitializes state and auto-starts session and turn on first envelope[0m [2m4ms[0m
-[2K    [32mo[0m [2mhandles resumed session state phase[0m [2m2ms[0m
-[2K    [32mo[0m [2maccumulates text into state.answer across multiple chunks[0m [2m6ms[0m
-[2K    [32mo[0m [2mnormalizes tool_call and tool_call_update events[0m [2m8ms[0m
-[2K    [32mo[0m [2mnormalizes usage, available_commands, plan, and error envelopes[0m [2m8ms[0m
-[2K    [32mo[0m [2mterminates turn on end event with succeeded outcome and usage[0m [2m6ms[0m
-[2K    [32mo[0m [2mhandles end event with cancelled and failed outcomes[0m [2m4ms[0m
-[2K    [32mo[0m [2mtreats exhausted max turns as a typed failure[0m [2m2ms[0m
-[2K    [32mo[0m [2mhandles finish on unterminated stream as uncertain[0m [2m2ms[0m
-[2K    [32mo[0m [2mdoes not accept malformed end events as successful[0m [2m2ms[0m
-[2K    [32mo[0m [2mkeeps the first session identity and bounds retained state[0m [2m11ms[0m
-[2K    [32mo[0m [2mrejects untrusted persisted state instead of casting it[0m [2m3ms[0m
-[2K    [32mo[0m [2mrequires boolean eof and resumed request flags[0m [2m<1ms[0m
-[2K    [32mo[0m [2mintegrates through normalize method handler[0m [2m<1ms[0m
-[2K  [36m⠇[0m [1mbee[0m [2m(9/35)[0m [2mdelivery_test[0m  [36m███████[0m[2m░░░░░░░░[0m [2m 48%[0m[2K    [32mo[0m [2mrelays the existing allow and deny decisions to the permission API[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrecords delivery and permission API failures with their reasons without throwing or poisoning later events[0m [2m<1ms[0m
-[2K  [36m⠏[0m [1mbee[0m [2m(10/35)[0m [2mlaunch_test[0m  [36m████████[0m[2m░░░░░░░[0m [2m 54%[0m[2K    [32mo[0m [2mbuilds the headless run argv with the brief after a dash separator[0m [2m4ms[0m
-[2K    [32mo[0m [2mcloses empty batch stdin on first and resumed turns while keeping the TUI interactive[0m [2m13ms[0m
-[2K    [32mo[0m [2mresumes a batch turn through --session[0m [2m4ms[0m
-[2K    [32mo[0m [2mstarts the window with no argv and prompts through --prompt[0m [2m7ms[0m
-[2K    [32mo[0m [2maccepts window hooks and refuses unknown profiles and option-like resume refs[0m [2m23ms[0m
-[2K    [32mo[0m [2mhandles prepare and dispatch methods[0m [2m7ms[0m
-[2K  [36m⠋[0m [1mbee[0m [2m(11/35)[0m [2mobserver_declaration_test[0m  [36m█████████[0m[2m░░░░░░[0m [2m 60%[0m[2K    [32mo[0m [2madmits observer HTTP requests only to the declared loopback host[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpins observer declaration and process data in the profile digest[0m [2m<1ms[0m
-[2K  [36m⠙[0m [1mbee[0m [2m(12/35)[0m [2mobserver_test[0m  [36m█████████[0m[2m░░░░░░[0m [2m 65%[0m[2K    [32mo[0m [2mdeduplicates running tools and settles only the completed stop message at idle[0m [2m1ms[0m
-[2K    [32mo[0m [2mrecovers a completed reply from messages after a stream gap without repeating settled hooks[0m [2m<1ms[0m
-[2K    [32mo[0m [2mkeeps a reconciled terminal tool state when an older running event is queued[0m [2m1ms[0m
-[2K    [32mo[0m [2muses the running tool input for a permission request with partial metadata[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdoes not settle an intermediate or incomplete assistant[0m [2m<1ms[0m
-[2K  [36m⠹[0m [1mbee[0m [2m(13/35)[0m [2mprotocol_test[0m  [36m██████████[0m[2m░░░░░[0m [2m 71%[0m[2K    [32mo[0m [2msettles a plain text turn with the accumulated answer[0m [2m7ms[0m
-[2K    [32mo[0m [2mreports tool frames as call/result pairs across steps[0m [2m11ms[0m
-[2K    [32mo[0m [2mfails the turn on an error frame[0m [2m2ms[0m
-[2K    [32mo[0m [2mleaves started streams uncertain without a final stop step[0m [2m15ms[0m
-[2K    [32mo[0m [2mrequires completion again when a new step follows a final step[0m [2m3ms[0m
-[2K    [32mo[0m [2mretains final completion across persisted normalizer state[0m [2m2ms[0m
-[2K    [32mo[0m [2mleaves an empty stream uncertain and guards envelopes after the terminal[0m [2m3ms[0m
-[2K    [32mo[0m [2mkeeps unknown envelope types as extension evidence[0m [2m1ms[0m
-[2K    [32mo[0m [2mdecodes persisted states and refuses malformed ones[0m [2m3ms[0m
-[2K  [36m⠸[0m [1mbee[0m [2m(14/35)[0m [2msubscriber_test[0m  [36m███████████[0m[2m░░░░[0m [2m 77%[0m[2K    [32mo[0m [2mrecords the failed startup operation without exposing the HTTP payload[0m [2m43ms[0m
-[2K    [32mo[0m [2msubscribes before the prompt, delivers captured hooks and permissions, and stops with its window[0m [2m174ms[0m
-[2K  [36m⠼[0m [1mbee[0m [2m(15/35)[0m [2mpi_test[0m  [36m████████████[0m[2m░░░[0m [2m 82%[0m[2K    [32mo[0m [2mdeclares the frozen descriptor and eight exact credential variables[0m [2m2ms[0m
-[2K    [32mo[0m [2mopens the interactive terminal with the same provider, MCP and tool selection[0m [2m23ms[0m
-[2K    [32mo[0m [2mdelivers an OpenAI-compatible endpoint key in the variable its provider reads[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders unattended batch argv and preserves a literal stdin prompt[0m [2m9ms[0m
-[2K    [32mo[0m [2mrenders tool subsets and an empty allowlist[0m [2m4ms[0m
-[2K    [32mo[0m [2mvalidates provider, model, thinking, tools, profiles and unsupported protocols[0m [2m19ms[0m
-[2K    [32mo[0m [2mbounds unconfined tool capabilities through the placement[0m [2m4ms[0m
-[2K    [32mo[0m [2mprojects an Anthropic endpoint through the existing provider template[0m [2m35ms[0m
-[2K    [32mo[0m [2mrejects malformed provider configuration and gateway delivery[0m [2m<1ms[0m
-[2K    [32mo[0m [2mresumes a session by id and keeps the batch stdin closed after the brief[0m [2m21ms[0m
-[2K    [32mo[0m [2mdelivers the Bee gateway as an MCP file and exposes its tools directly[0m [2m26ms[0m
-[2K    [32mo[0m [2mprojects an OpenAI-compatible endpoint as a custom provider whose key stays in the environment[0m [2m40ms[0m
-[2K    [32mo[0m [2mrenders custom providers from the profile into models.json and counts a configured models file as login evidence[0m [2m24ms[0m
-[2K    [32mo[0m [2mreads the Pi 1.8 captures: system messages, settle markers and a 401[0m [2m15ms[0m
-[2K    [32mo[0m [2mtreats an agent_end that will retry as unfinished[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreads the real plain capture through the activated library in tiny chunks[0m [2m31ms[0m
-[2K    [32mo[0m [2mreads the real tool capture through the activated library in tiny chunks[0m [2m61ms[0m
-[2K    [32mo[0m [2mreads the real error capture through the activated library in tiny chunks[0m [2m19ms[0m
-[2K    [32mo[0m [2mreads the real stdin capture through the activated library in tiny chunks[0m [2m28ms[0m
-[2K    [32mo[0m [2mkeeps missing, truncated and intermediate terminals uncertain[0m [2m3ms[0m
-[2K    [32mo[0m [2mwaits for internal retries and uses the final agent loop[0m [2m<1ms[0m
-[2K    [32mo[0m [2mretries only rate limits and server errors[0m [2m2ms[0m
-[2K    [32mo[0m [2mreports output limits and cancellation without a successful answer[0m [2m<1ms[0m
-[2K    [32mo[0m [2mbounds retained answers and keeps all text observations[0m [2m6ms[0m
-[2K    [32mo[0m [2mreports failed tool results and preserves provider extensions[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects malformed persisted state through the binding boundary[0m [2m5ms[0m
-[2K    [32mo[0m [2memits one terminal and rejects terminal smuggling[0m [2m<1ms[0m
-[2K  [36m⠴[0m [1mbee[0m [2m(16/35)[0m [2mbounds_test[0m  [36m█████████████[0m[2m░░[0m [2m 88%[0m[2K    [32mo[0m [2mapplies an optional upper bound to nonnegative integer counts[0m [2m<1ms[0m
-[2K    [32mo[0m [2mretains the safe integer default when no upper bound is supplied[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreturns a string only when it belongs to the supplied choices[0m [2m<1ms[0m
-[2K    [32mo[0m [2maccepts a timestamp only when the clock parses it[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreads a list of identifiers, optionally distinct[0m [2m<1ms[0m
-[2K    [32mo[0m [2muses explicit identifier list bounds while keeping the 64-item default[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreads distinct bounded single-line strings under the caller's limits[0m [2m<1ms[0m
-[2K    [32mo[0m [2mseparates an absent field from an invalid identifier[0m [2m<1ms[0m
-[2K  [36m⠦[0m [1mbee[0m [2m(17/35)[0m [2mcanonical_test[0m  [36m██████████████[0m[2m░[0m [2m 94%[0m[2K    [32mo[0m [2mpreserves the measured nested empty collection shape[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves sorted object keys and digest[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves ordered arrays and digest[0m [2m<1ms[0m
-[2K    [32mo[0m [2maccepts the exact byte bound and rejects one byte less[0m [2m<1ms[0m
-[2K    [32mo[0m [2mapplies the explicit nesting bound[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves escaped control bytes and their digest[0m [2m<1ms[0m
-[2K    [32mo[0m [2mbounds mixed escaping exactly, including DEL and UTF-8[0m [2m<1ms[0m
-[2K    [32mo[0m [2mmeasures a large mostly plain source without changing its bytes[0m [2m40ms[0m
-[2K    [32mo[0m [2mpreserves the canonical spelling of every byte[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects non-finite numbers[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves canonical number spellings at integer and floating point boundaries[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves adjacent escapes, literal escape text and Unicode in nested keys and values[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects mixed-key and sparse tables[0m [2m<1ms[0m
-[2K    [32mo[0m [2mpreserves empty table shape when creating a replacement[0m [2m<1ms[0m
-[2K  [36m⠧[0m [1mbee[0m [2m(18/35)[0m [2mclaude_stream_test[0m  [36m███████████████[0m[2m[0m [2m100%[0m[2K    [32mo[0m [2mretains structured output in the decoded terminal and codec state[0m [2m26ms[0m
-[2K    [32mo[0m [2mretains a scalar false structured output[0m [2m<1ms[0m
-[2K    [32mo[0m [2mcompletes the streamed answer under the same segment id[0m [2m47ms[0m
-[2K    [32mo[0m [2mleaves a non-streamed answer on its assistant segment[0m [2m5ms[0m
-[2K    [32mo[0m [2mtracks zero-based block indices and resets them at message_start[0m [2m5ms[0m
-[2K  [36m⠇[0m [1mbee[0m [2m(19/35)[0m [2mcodec_contract_test[0m  [36m███████████████[0m[2m[0m [2m105%[0m[2K    [32mo[0m [2mencodes empty usage and model maps as objects[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreplays every harness into exactly one complete answer segment[0m [2m149ms[0m
-[2K    [32mo[0m [2mkeeps full-message-only streams complete[0m [2m31ms[0m
-[2K    [32mo[0m [2mkeeps distinct messages with identical content separate[0m [2m12ms[0m
-[2K    [32mo[0m [2mretains reported Claude counters, cost and per-model usage[0m [2m5ms[0m
-[2K    [32mo[0m [2muses cumulative Codex token counts once and retains reasoning omitted by the final event[0m [2m13ms[0m
-[2K    [32mo[0m [2mpreserves Agy thinking counts and reported model identity[0m [2m3ms[0m
-[2K    [32mo[0m [2mpreserves OpenCode step cost, reasoning and cache writes[0m [2m2ms[0m
-[2K    [32mo[0m [2mmaps Grok usage details and leaves unreported Muse fields absent[0m [2m22ms[0m
-[2K    [32mo[0m [2madds Pi messages and models while retaining reported zeros[0m [2m4ms[0m
-[2K    [32mo[0m [2mnormalizes rate windows, overage and allowed_warning[0m [2m24ms[0m
-[2K    [32mo[0m [2mretains retryable rate-limit failures for rejected windows[0m [2m7ms[0m
-[2K    [32mo[0m [2mkeeps sparse usage sparse while adding disjoint reports[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects malformed portable usage and rate limits at typed boundaries[0m [2m<1ms[0m
-[2K    [32mo[0m [2mfolds bounded long snapshots without losing text or changing segment identity[0m [2m8ms[0m
-[2K  [36m⠏[0m [1mbee[0m [2m(20/35)[0m [2mconfiguration_test[0m  [36m████████████████[0m[2m[0m [2m111%[0m[2K    [32mo[0m [2madmits product bundles and the complete 128-tool surface in order[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects 129 tools and malformed identifier lists[0m [2m<1ms[0m
-[2K    [32mo[0m [2mkeeps the independent 32-hook bound[0m [2m<1ms[0m
-[2K    [32mo[0m [2mkeeps generated file and aggregate delivery byte bounds[0m [2m<1ms[0m
-[2K  [36m⠋[0m [1mbee[0m [2m(21/35)[0m [2mdescriptor_test[0m  [36m█████████████████[0m[2m[0m [2m117%[0m[2K    [32mo[0m [2mdoes not treat OPENAI_API_KEY alone as Codex login evidence[0m [2m10ms[0m
-[2K    [32mo[0m [2mkeeps option schemas at the selected registry snapshot when a binding changes[0m [2m31ms[0m
-[2K    [32mo[0m [2mdeclares the captured Muse permission response channel in every context[0m [2m4ms[0m
-[2K    [32mo[0m [2mallows agent model mapping when Codex declares a model option[0m [2m10ms[0m
-[2K    [32mo[0m [2mreads a missing registry entry as NOT_FOUND, which the activation lookup takes as empty[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreports a failed activation read instead of an empty activation[0m [2m<1ms[0m
-[2K    [32mo[0m [2mfollows the declared configure target across unrelated namespaces[0m [2m15ms[0m
-[2K    [32mo[0m [2mresolves an admitted binding's renderer after its configure target is replaced[0m [2m12ms[0m
-[2K    [32mo[0m [2mresolves configuration renderers from the selected binding metadata[0m [2m32ms[0m
-[2K    [32mo[0m [2muses descriptor metadata after an authorized cross-namespace configure update[0m [2m14ms[0m
-[2K    [32mo[0m [2mdeclares permission answer transports for the launch context without provider dispatch[0m [2m31ms[0m
-[2K    [32mo[0m [2mdecodes bounded any-of login evidence and rejects malformed alternatives[0m [2m20ms[0m
-[2K    [32mo[0m [2mdeclares real login sources for all six CLIs[0m [2m28ms[0m
-[2K    [32mo[0m [2mdoes not count an Anthropic API key as Claude login evidence[0m [2m12ms[0m
-[2K    [32mo[0m [2mdoes not treat Grok configuration alone as a signed-in login[0m [2m2ms[0m
-[2K    [32mo[0m [2mprobes file alternatives, environment names and bounded status without values[0m [2m<1ms[0m
-[2K    [32mo[0m [2mstops at the first alternative that proves the login and runs no status command after it[0m [2m<1ms[0m
-[2K    [32mo[0m [2mloads each harness descriptor and rejects unknown top-level and nested fields[0m [2m31ms[0m
-[2K    [32mo[0m [2mloads a descriptor only while a driver package registers its codec[0m [2m23ms[0m
-[2K    [32mo[0m [2mrejects invalid defaults, undeclared template fields and cyclic flag dependencies[0m [2m38ms[0m
-[2K    [32mo[0m [2mdecodes a window-only CLI from its name, command and options[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects inert option metadata and reserved request fields[0m [2m21ms[0m
-[2K  [36m⠙[0m [1mbee[0m [2m(22/35)[0m [2mdriver_declaration_test[0m  [36m██████████████████[0m[2m[0m [2m122%[0m[2K    [32mo[0m [2mreads a descriptor no binding names as its own driver with the shared methods[0m [2m1ms[0m
-[2K    [32mo[0m [2mdeclares one window profile on a PTY for a descriptor driver[0m [2m1ms[0m
-[2K    [32mo[0m [2mkeeps a descriptor a binding names out of the drivers[0m [2m2ms[0m
-[2K    [32mo[0m [2mrenders the launch of the descriptor a request names[0m [2m1ms[0m
-[2K  [36m⠹[0m [1mbee[0m [2m(23/35)[0m [2meffective_test[0m  [36m███████████████████[0m[2m[0m [2m128%[0m[2K    [32mo[0m [2minherits or narrows gateway surfaces up to 128 tools[0m [2m12ms[0m
-[2K    [32mo[0m [2mpreserves host gateway tools for absent preferences and narrows explicit empty selections[0m [2m12ms[0m
-[2K    [32mo[0m [2mrequires explicit person selection when policy excludes the safe bypass default[0m [2m13ms[0m
-[2K    [32mo[0m [2mintersects imported config with placement and host ceilings[0m [2m24ms[0m
-[2K    [32mo[0m [2mrenders a person-selected Codex bypass inside the registry container placement[0m [2m39ms[0m
-[2K    [32mo[0m [2mrenders the same person-selected Codex bypass on native placement[0m [2m14ms[0m
-[2K    [32mo[0m [2mreviews person-approved permissions with the placement's reach[0m [2m11ms[0m
-[2K    [32mo[0m [2mlaunches an omitted permission mode with the policy default[0m [2m27ms[0m
-[2K    [32mo[0m [2mrefuses an excluded default without a declared least-capability replacement[0m [2m12ms[0m
-[2K    [32mo[0m [2mrecognizes authority by whole words of a key and admits words that only contain a namespace[0m [2m66ms[0m
-[2K    [32mo[0m [2mrefuses unmapped authority in every imported config namespace[0m [2m19ms[0m
-[2K    [32mo[0m [2mdeclares typed security metadata on every editable option[0m [2m32ms[0m
-[2K    [32mo[0m [2mrejects malformed security metadata, defaults and dependency references[0m [2m21ms[0m
-[2K    [32mo[0m [2mlocks options without installed CLI capability evidence[0m [2m12ms[0m
-[2K    [32mo[0m [2mrefuses permission bypass from defaults and delegated values[0m [2m11ms[0m
-[2K    [32mo[0m [2mrefuses delegated folder trust even with an admitted value[0m [2m12ms[0m
-[2K    [32mo[0m [2mintersects rights, unions denies and takes minimum limits[0m [2m12ms[0m
-[2K    [32mo[0m [2mcompiles gateway subsets and appended instruction constraints[0m [2m12ms[0m
-[2K    [32mo[0m [2mapplies instruction option locks through saved profile admission[0m [2m14ms[0m
-[2K    [32mo[0m [2mvalidates constrained limits and reports their effective default source[0m [2m12ms[0m
-[2K    [32mo[0m [2menforces ceilings on imported config and resume values[0m [2m37ms[0m
-[2K    [32mo[0m [2madmits each driver's realistic person configuration under a host that declares every option[0m [2m55ms[0m
-[2K    [32mo[0m [2mbounds the Muse backend provider in the person's settings to the values Muse accepts[0m [2m10ms[0m
-[2K    [32mo[0m [2madmits the empty base a person without a configuration file starts from[0m [2m18ms[0m
-[2K    [32mo[0m [2muses installed Claude modes and the full Muse effort set[0m [2m16ms[0m
-[2K  [36m⠸[0m [1mbee[0m [2m(24/35)[0m [2mformat_test[0m  [36m████████████████████[0m[2m[0m [2m134%[0m[2K    [32mo[0m [2mkeeps environment and nested opaque login formats declarative[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrefuses ambiguous, escaping and unbounded destinations[0m [2m<1ms[0m
-[2K    [32mo[0m [2mbounds initialization and refuses collisions and sparse lists[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrefuses file and directory collisions in either declaration order[0m [2m<1ms[0m
-[2K  [36m⠼[0m [1mbee[0m [2m(25/35)[0m [2mhost_values_test[0m  [36m█████████████████████[0m[2m[0m [2m140%[0m[2K    [32mo[0m [2mdefaults entered credentials to empty Bee-owned memory[0m [2m<1ms[0m
-[2K    [32mo[0m [2mhas a valid empty activation for consumers without selected drivers[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdefaults CLI overrides to an empty static store[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdeclares no Claude API key environment variable[0m [2m<1ms[0m
-[2K    [32mo[0m [2mleaves provider variables of the starting shell out of the driver overrides[0m [2m<1ms[0m
-[2K  [36m⠴[0m [1mbee[0m [2m(26/35)[0m [2mkit_test[0m  [36m█████████████████████[0m[2m[0m [2m145%[0m[2K    [32mo[0m [2mreassembles fragmented lines and reports a trailing partial[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrefuses a frame beyond the byte bound and stays poisoned[0m [2m1ms[0m
-[2K    [32mo[0m [2mquotes argv for display without changing plain arguments[0m [2m<1ms[0m
-[2K    [32mo[0m [2mbuilds observations the records decoder accepts and splits long text[0m [2m10ms[0m
-[2K    [32mo[0m [2mbudgets escaped text and preserves Unicode across segments[0m [2m5ms[0m
-[2K    [32mo[0m [2mdecodes stream-json envelopes and reports undecodable frames[0m [2m<1ms[0m
-[2K  [36m⠦[0m [1mbee[0m [2m(27/35)[0m [2mlocate_test[0m  [36m██████████████████████[0m[2m[0m [2m151%[0m[2K    [32mo[0m [2mdecodes all readiness states and retains safe evidence[0m [2m<1ms[0m
-[2K    [32mo[0m [2mevaluates every declared kind for each installed provider descriptor[0m [2m150ms[0m
-[2K    [32mo[0m [2mrequires observed exit codes and preserves uncertainty in any-of evidence[0m [2m69ms[0m
-[2K    [32mo[0m [2mretains bounded login refusal reasons and clears them for accepted alternatives[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdoes not turn provider metadata into a runtime login claim[0m [2m30ms[0m
-[2K    [32mo[0m [2mrefuses malformed and credential-bearing probe data[0m [2m<1ms[0m
-[2K  [36m⠧[0m [1mbee[0m [2m(28/35)[0m [2mmuse_config_test[0m  [36m███████████████████████[0m[2m[0m [2m157%[0m[2K    [32mo[0m [2mkeeps PermissionRequest open for the person while observation hooks remain bounded[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders one settings file with scoped MCP and command hooks[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders tools-only and hooks-only settings without empty sections[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects gateway hooks Muse cannot deliver and unbound hook commands[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders one attempt-qualified private hook credential file[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdelivers scoped settings and private prompt instructions[0m [2m9ms[0m
-[2K  [36m⠇[0m [1mbee[0m [2m(29/35)[0m [2moption_cleanup_test[0m  [36m████████████████████████[0m[2m[0m [2m162%[0m[2K    [32mo[0m [2muses generic value forms and unconditional capability rights[0m [2m38ms[0m
-[2K  [36m⠏[0m [1mbee[0m [2m(30/35)[0m [2moption_render_test[0m  [36m█████████████████████████[0m[2m[0m [2m168%[0m[2K    [32mo[0m [2mcaptures the same person-selected Codex configuration in Docker and native[0m [2m46ms[0m
-[2K    [32mo[0m [2mrenders installed custom-provider schemas with environment references only[0m [2m12ms[0m
-[2K    [32mo[0m [2mmeasures omitted and empty option selections as the same configuration[0m [2m42ms[0m
-[2K    [32mo[0m [2mdecodes bounded structured values and rejects undeclared children[0m [2m<1ms[0m
-[2K    [32mo[0m [2mvalidates bounded provider maps using their declared value schemas[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders nested JSON and TOML through the same declaration[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrenders environment scalars and literal tokens without stringifying structures[0m [2m<1ms[0m
-[2K    [32mo[0m [2mfences environment replies to selected declarations and defaults[0m [2m<1ms[0m
-[2K    [32mo[0m [2mfences structured replies to selected subtrees and composition operations[0m [2m1ms[0m
-[2K    [32mo[0m [2mlaunches and configures newly declared options without changing templates[0m [2m90ms[0m
-[2K    [32mo[0m [2mdelivers every built-in prompt through descriptor file renders[0m [2m30ms[0m
-[2K  [36m⠋[0m [1mbee[0m [2m(31/35)[0m [2mpermission_hook_test[0m  [36m██████████████████████████[0m[2m[0m [2m174%[0m[2K    [32mo[0m [2moutlives a host's ten-minute permission answer[0m [2m<1ms[0m
-[2K    [32mo[0m [2mkeeps every driver's PermissionRequest hook open for the permission window[0m [2m17ms[0m
-[2K  [36m⠙[0m [1mbee[0m [2m(32/35)[0m [2mprofile_test[0m  [36m███████████████████████████[0m[2m[0m [2m180%[0m[2K    [32mo[0m [2mapplies conservative defaults to a minimal profile[0m [2m<1ms[0m
-[2K    [32mo[0m [2mdeclares a PTY window without inventing structured answers[0m [2m<1ms[0m
-[2K    [32mo[0m [2menables a permission exchange only with a pinned adapter reference and digest[0m [2m<1ms[0m
-[2K    [32mo[0m [2madmits Git writable roots only by a boolean opt-in[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrejects unknown fields, unsupported values and inconsistent declarations[0m [2m<1ms[0m
-[2K    [32mo[0m [2mvalidates the shipped Claude, Codex and Muse bindings[0m [2m1ms[0m
-[2K  [36m⠹[0m [1mbee[0m [2m(33/35)[0m [2mproviders_test[0m  [36m███████████████████████████[0m[2m[0m [2m185%[0m[2K    [32mo[0m [2mkeeps every codec terminal decodable at and beyond its answer bound[0m [2m175ms[0m
-[2K    [32mo[0m [2msucceeds without retaining a result beyond the answer bound[0m [2m2ms[0m
-[2K    [32mo[0m [2mretains a result at the answer byte bound[0m [2m<1ms[0m
-[2K    [32mo[0m [2mextracts the answer from the result and streams deltas as answer text[0m [2m456ms[0m
-[2K    [32mo[0m [2mrecords tool calls, results and failures as evidence[0m [2m215ms[0m
-[2K    [32mo[0m [2mkeeps denials and api errors honest[0m [2m203ms[0m
-[2K    [32mo[0m [2mreports a refused credential as a fault repeating cannot fix[0m [2m36ms[0m
-[2K    [32mo[0m [2mkeeps rate limits and server faults retryable[0m [2m4ms[0m
-[2K    [32mo[0m [2mnames a retryable API fault by the kind its error message reports[0m [2m2ms[0m
-[2K    [32mo[0m [2mdecodes saved Claude state with and without an API error kind[0m [2m4ms[0m
-[2K    [32mo[0m [2mkeeps a provider turn-limit report as a typed failure[0m [2m<1ms[0m
-[2K    [32mo[0m [2mreports a stream that ends before the result as uncertain[0m [2m139ms[0m
-[2K    [32mo[0m [2mproduces declarative launch specifications only[0m [2m260ms[0m
-[2K    [32mo[0m [2mrenders Muse model, provider, effort and approval selections for first and resumed windows[0m [2m11ms[0m
-[2K    [32mo[0m [2mopens native UIs without a prompt and preserves scoped flags on resume[0m [2m82ms[0m
-[2K    [32mo[0m [2mrefuses structured-only options for a native window and empty structured turns[0m [2m47ms[0m
-[2K    [32mo[0m [2mtakes the answer from the last agent message and usage from turn.completed[0m [2m231ms[0m
-[2K    [32mo[0m [2mreports a stream without turn.completed as uncertain and builds argv[0m [2m92ms[0m
-[2K    [32mo[0m [2mdecodes exact Claude and Codex saved state before normalization and EOF[0m [2m6ms[0m
-[2K    [32mo[0m [2maccumulates answer deltas and reports the terminal run only[0m [2m187ms[0m
-[2K    [32mo[0m [2mnormalizes explicit tool calls and results without guessing lifecycle tasks[0m [2m8ms[0m
-[2K    [32mo[0m [2mkeeps an untyped failed task opaque and fails the terminal run[0m [2m60ms[0m
-[2K    [32mo[0m [2mwarns on envelopes after the terminal and ends a cut stream uncertain[0m [2m89ms[0m
-[2K    [32mo[0m [2mkeeps startup and session identity honest[0m [2m26ms[0m
-[2K    [32mo[0m [2mbounds retained answers and rejects untrusted persisted state[0m [2m13ms[0m
-[2K    [32mo[0m [2mproduces declarative launch specifications only[0m [2m65ms[0m
-[2K  [36m⠸[0m [1mbee[0m [2m(34/35)[0m [2muniversal_test[0m  [36m████████████████████████████[0m[2m[0m [2m191%[0m[2K    [32mo[0m [2mresolves each streaming codec once per unchanged declaration and rejects replacements[0m [2m35ms[0m
-[2K    [32mo[0m [2mrechecks descriptor read permission for a reused normalizer[0m [2m2ms[0m
-[2K    [32mo[0m [2minvalidates codec selection when an overlay changes without a history version[0m [2m31ms[0m
-[2K    [32mo[0m [2mdecodes configure input once before selecting its CLI renderer[0m [2m12ms[0m
-[2K    [32mo[0m [2mrefuses malformed configuration objects and renderer selectors[0m [2m<1ms[0m
-[2K    [32mo[0m [2mselects the shared normalizer from the registry descriptor codec[0m [2m3ms[0m
-[2K    [32mo[0m [2msettles Muse failure and cancellation terminal envelopes[0m [2m3ms[0m
-[2K    [32mo[0m [2mreturns decoded common fields with typed descriptor option values[0m [2m22ms[0m
-[2K    [32mo[0m [2muses descriptor JSON paths to extract protocol fields[0m [2m<1ms[0m
-[2K    [32mo[0m [2mrefuses recursive flag rendering and oversized argv expansion[0m [2m10ms[0m
-[2K  [36m⠼[0m [1mbee[0m [2m(35/35)[0m [2mwritable_roots_test[0m  [36m█████████████████████████████[0m[2m[0m [2m197%[0m[2K    [32mo[0m [2madmits roots only for the argv each shipped descriptor declares[0m [2m23ms[0m
-[2K    [32mo[0m [2mrenders each shipped descriptor's root arguments[0m [2m40ms[0m
-[2K    [32mo[0m [2mrefuses a declaration that renders no roots or names other placeholders[0m [2m<1ms[0m
-[2K  [32mo[0m [1mbee[0m [2m(340)[0m [32m340/340[0m [2m7.6s[0m
-
-  [32m[1mPASSED[0m[0m  [36m█████████████████████████[0m[2m[0m
-
-  [32m340 tests[0m  [2m7.6s[0m
-
-[?25h! grep -q "No tests found" /home/wolfy-j/wippy/bee-lane-allowanswer/drivers/test/.wippy/test.log
-python3 -m tests.runner.run --wippy /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy --lua-cache /home/wolfy-j/.cache/bee-lua/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 --lua-cache-mode readwrite --shards 4 --tests profile_discovery
-Running 1 suites in 1 isolated shards from the 1-shard plan; load 4.4
-Shard 01: 5 passed, 0 failed, 32.1s (tests/.wippy/runs/ae15ae5fd72140f0888a87bb18d30064/shard-01/output.log)
-PASSED
-5 passed  32.1s

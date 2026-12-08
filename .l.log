@@ -1,21 +1,0 @@
-python3 -m build.hygiene
-Hygiene: 0 findings (2.57s)
-python3 build/tools.py --manifest wippy.build.json --builder 0c58e22a3f242b183298872e770e406d111d3242 --bin .wippy/bin
-tools: 728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 (/home/wolfy-j/.cache/bee-tools/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1)
-python3 build/binary_identity.py --manifest wippy.build.json --toolchain .wippy/bin/wippy --version 0.2.0-dev 
-bee.binary_identity: runtime v0.1.14-0.20261202182707-6aaa97ed2949, native v0.0.0-20261205163649-fb7dd121e544
-python3 -m tests.runner.compose
-python3 -m tests.runner.locked --cwd tests exclusive tests/.wippy/composition.lock /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy install
-2026-12-07 19:26:52	INFO	install	installing dependencies	{"lock_file": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/wippy.lock"}
-2026-12-07 19:26:52	INFO	install	module is replaced by local source; skipping install	{"module": "bee/bee", "replacement": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/.wippy/composition"}
-2026-12-07 19:26:52	INFO	install	module is replaced by local source; skipping install	{"module": "bee/drivers", "replacement": "/home/wolfy-j/wippy/bee-lane-allowanswer/tests/.wippy/composition-drivers"}
-2026-12-07 19:26:52	INFO	install	remote modules to install	{"count": 5, "skipped_replaced": 2}
-2026-12-07 19:26:52	INFO	install	installation complete	{"installed": 0, "cached": 5, "skipped_replaced": 2, "total": 5}
-2026-12-07 19:26:52	INFO	install	all modules were loaded from cache; use --refresh to re-download
-python3 -m tests.runner.locked --cwd tests shared tests/.wippy/composition.lock /home/wolfy-j/wippy/bee-lane-allowanswer/.wippy/bin/wippy lint --memory-limit 1G --set lua.cache.dir=/home/wolfy-j/.cache/bee-lua/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 --set lua.cache.max_bytes=4294967296
-Linting... 10%Linting... 20%Linting... 20%Linting... 30%Linting... 40%Linting... 50%Linting... 60%Linting... 70%Linting... 80%Linting... 90%Linting... 100%                    No issues found
-Checked 1819 entries
-python3 tools/corpus.py --check
-.wippy/bin/wippy lint --memory-limit 1G --set lua.cache.dir=/home/wolfy-j/.cache/bee-lua/728445103a318559de8d4b3c5f73c7814eaeca7789d1ed20cbc251432a7f9fd1 --set lua.cache.max_bytes=4294967296
-Linting... 10%Linting... 20%Linting... 30%Linting... 40%Linting... 50%Linting... 60%Linting... 70%Linting... 70%Linting... 80%Linting... 90%Linting... 90%Linting... 100%                    No issues found
-Checked 1062 entries

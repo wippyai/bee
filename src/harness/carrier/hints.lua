@@ -128,7 +128,8 @@ function M.open_hints(ctx: Context, io: IO, session: Session): string?
         session.checkpoint.hint_subscription = nil
     end
     -- One consumer identity per attempt: a second open subscription under it
-    -- is refused by the owner, which leaves polling as the only source.
+    -- is refused by the owner, and the carrier reopens the subscription at a
+    -- doubling delay.
     local kinds: {string} = {}
     if session.plan.exchange then kinds[#kinds + 1] = "approval.transition" end
     local created, code, message = hints_call(io, ctx.delivery .. ":subscribe", {thread_id = request.thread_id, idempotency_key = key, consumer_id = "carrier:" .. request.attempt_id,
@@ -147,8 +148,7 @@ function M.open_hints(ctx: Context, io: IO, session: Session): string?
 end
 -- take_hints: the outstanding or next page; true when it carries any
 -- transition, which is the one reason to read the owner. A lost
--- subscription leaves polling as the only source until the next tick
--- reopens it.
+-- subscription is reopened by the carrier's next read of the owner.
 function M.take_hints(ctx: Context, io: IO, session: Session): (boolean, string?)
     local subscription = session.checkpoint.hint_subscription
     if not subscription then return false, nil end

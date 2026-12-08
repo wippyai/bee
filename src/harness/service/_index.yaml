@@ -319,6 +319,7 @@ entries:
     bounds: bee.drivers.values:bounds
     placement_protocol: bee.placement.native:protocol
     commits: bee.threads.delivery:commits
+    gateway_hooks: bee.gateway.hooks:hooks
     seam: bee.process:seam
   security:
     policies:
@@ -326,6 +327,7 @@ entries:
     - bee.harness.security:carrier_process_registry_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.security:waits
+    - bee.harness.security:carrier_hook_signals
 - name: session_idle_stop
   kind: env.variable
   meta:

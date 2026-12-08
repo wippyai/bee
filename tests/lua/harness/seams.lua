@@ -21,6 +21,13 @@ return {
         end
         return nil
     end,
+    ["bee.harness.service.carrier.wake"] = function(payload: unknown?): unknown
+        local point = bounds.object(payload)
+        if point and type(point.controller) == "string" and ctx.get("bee.test.carrier.progress") == true then
+            assert(process.send(point.controller, "bee.test.carrier.wake", point.reason))
+        end
+        return nil
+    end,
     ["bee.harness.launch.measure"] = function(): unknown
         return measure_clock.instant
     end,

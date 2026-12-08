@@ -165,7 +165,7 @@ local function prepare_host(): string
     if not policy then error("permission policy entry") end
     local data = assert(bounds.object(policy.data))
     data.executables = {claude = executable}
-    data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, poll_ms = 2000, ttl_ms = 60000}
+    data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, ttl_ms = 60000}
     apply(policy)
     -- Production-shaped policies: one naming the real adapter the profile
     -- pins, with an acceptance record this suite fills, and one naming the
@@ -189,13 +189,13 @@ local function prepare_host(): string
     if not production then error("production policy entry") end
     local production_data = assert(bounds.object(production.data))
     production_data.executables = {claude = executable}
-    production_data.permission_exchange = {adapter_ref = REAL_ADAPTER, acceptance_ref = PRODUCTION_ACCEPTANCE, fixture_digest = capture_digest, approver_policy = APPROVER_POLICY, poll_ms = 2000, ttl_ms = 60000}
+    production_data.permission_exchange = {adapter_ref = REAL_ADAPTER, acceptance_ref = PRODUCTION_ACCEPTANCE, fixture_digest = capture_digest, approver_policy = APPROVER_POLICY, ttl_ms = 60000}
     apply(production)
     local unpinned = registry.get(UNPINNED_POLICY)
     if not unpinned then error("unpinned policy entry") end
     local unpinned_data = assert(bounds.object(unpinned.data))
     unpinned_data.executables = {claude = executable}
-    unpinned_data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, poll_ms = 2000, ttl_ms = 60000}
+    unpinned_data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, ttl_ms = 60000}
     apply(unpinned)
     local mode = registry.get("bee.placement.native.env:placement_resource_mode")
     if not mode then error("placement resource mode entry") end
@@ -421,7 +421,7 @@ local function define_tests()
                 local data = assert(bounds.object(selected.data))
                 data.executables = {grok = bin}; data.prepare_options = {permission_mode = "default"}
                 data.permission_exchange = {adapter_ref = declaration.id, acceptance_ref = ACCEPTANCE, fixture_digest = string.rep("a", 64),
-                    approver_policy = APPROVER_POLICY, poll_ms = 50, ttl_ms = 60000}
+                    approver_policy = APPROVER_POLICY, ttl_ms = 60000}
                 apply(selected)
                 local sources = assert(registry.get("bee.credentials.env:credential_sources"))
                 local source_data = assert(bounds.object(sources.data))
@@ -479,13 +479,10 @@ local function define_tests()
             apply(before_policy); apply(before_acceptance); apply(before_sources); apply(before_files)
             assert(ok, tostring(failure))
         end)
-        test.it("asks, waits, consumes and answers an allowed request through one deterministic write, woken by a hint rather than the poll", function()
+        test.it("asks, waits, consumes and answers an allowed request through one deterministic write, woken by a hint", function()
             -- The commit of the approval transition on the thread wakes this
-            -- exchange; its poll comes only after the approval has expired.
-            local policy = assert(registry.get(POLICY))
-            local exchange = (assert(bounds.object((assert(bounds.object(policy.data))).permission_exchange)))
-            exchange.poll_ms = 120000
-            apply(policy)
+            -- exchange; nothing else reads the owner before the approval expires.
+            local wakes = assert(process.listen("bee.test.carrier.wake", {message = true}))
             local thread_id, workspace, attempt_id = thread(), fresh("ws"), fresh("attempt")
             local pid = spawn_carrier("bee.harness.service:carrier", request(thread_id, attempt_id, workspace, stream, nil), "open", nil)
             local view = await_request(workspace, pid)
@@ -493,9 +490,23 @@ local function define_tests()
             test.eq((assert(bounds.object(view.proposal))).kind, "attempt")
             decide(view, "approved")
             local finished, outcome = pcall(function(): Outcome return await_carrier(pid) end)
-            exchange.poll_ms = 2000
-            apply(policy)
             if not finished then error(tostring(outcome)) end
+            -- Messages to one process arrive in order: the marker follows every wake the carrier reported.
+            assert(process.send(tostring(process.pid()), "bee.test.carrier.wake", "marker"))
+            local reasons: {string} = {}
+            while true do
+                local message = assert((wakes:receive()))
+                local reason = tostring(message:payload():data())
+                if reason == "marker" then break end
+                reasons[#reasons + 1] = reason
+            end
+            process.unlisten(wakes)
+            local deadlines, hinted = 0, 0
+            for _, reason in ipairs(reasons) do
+                if reason == "deadline" then deadlines = deadlines + 1 elseif reason == "hint" then hinted = hinted + 1 end
+            end
+            test.eq(deadlines, 0)
+            test.eq(hinted >= 1, true)
             local settlement = settlement_of(outcome, "allow run")
             test.eq(settlement.outcome, "succeeded")
             test.eq(settlement.answer, "The file says: hello from notes")

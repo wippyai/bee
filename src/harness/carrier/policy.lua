@@ -197,17 +197,16 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     if data.permission_exchange ~= nil then
         local declared = bounds.object(data.permission_exchange)
         if not declared then return nil, ref .. ": permission_exchange must be an object" end
-        local unknown_exchange = bounds.fields(declared, {"adapter_ref", "acceptance_ref", "fixture_digest", "approver_policy", "poll_ms", "ttl_ms"})
+        local unknown_exchange = bounds.fields(declared, {"adapter_ref", "acceptance_ref", "fixture_digest", "approver_policy", "ttl_ms"})
         if unknown_exchange then return nil, ref .. ": permission_exchange: " .. unknown_exchange end
         local adapter_ref, acceptance_ref, approver = bounds.id(declared.adapter_ref), bounds.id(declared.acceptance_ref), bounds.id(declared.approver_policy)
         if not adapter_ref or not acceptance_ref or not approver then return nil, ref .. ": permission_exchange names adapter_ref, acceptance_ref and approver_policy" end
         local fixture_digest = bounds.id(declared.fixture_digest)
         if not fixture_digest then return nil, ref .. ": permission_exchange.fixture_digest must be a sha256 hex digest" end
         if #fixture_digest ~= 64 or not fixture_digest:match("^%x+$") then return nil, ref .. ": permission_exchange.fixture_digest must be a sha256 hex digest" end
-        local poll_ms = bounds.integer(declared.poll_ms == nil and 1000 or declared.poll_ms)
         local ttl_ms = bounds.integer(declared.ttl_ms == nil and 600000 or declared.ttl_ms)
-        if not poll_ms or poll_ms < 50 or not ttl_ms or ttl_ms < 1000 then return nil, ref .. ": permission_exchange poll_ms and ttl_ms are out of range" end
-        exchange = {adapter_ref = adapter_ref, acceptance_ref = acceptance_ref, fixture_digest = fixture_digest, approver_policy = approver, poll_ms = poll_ms, ttl_ms = ttl_ms}
+        if not ttl_ms or ttl_ms < 1000 then return nil, ref .. ": permission_exchange ttl_ms is out of range" end
+        exchange = {adapter_ref = adapter_ref, acceptance_ref = acceptance_ref, fixture_digest = fixture_digest, approver_policy = approver, ttl_ms = ttl_ms}
     end
     local answer_mode = exchange and "ask" or "provider"
     if selected and selected.bee and selected.bee.permission_answers then answer_mode = selected.bee.permission_answers end

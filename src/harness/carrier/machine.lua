@@ -326,8 +326,8 @@ end
 type ApprovalState = "pending" | "decided" | "expired" | "withdrawn"
 -- Wakeup hints: a durable subscription to the thread's approval
 -- transitions whose pages are only reasons to read the approval owner.
--- The projected decision never authorizes consumption or a write, bounded
--- polling stays the fallback through every failure here, and a page is
+-- The projected decision never authorizes consumption or a write, a lost
+-- subscription is reopened at a doubling delay, and a page is
 -- acknowledged only after its hints were processed, which certifies
 -- nothing about consumption or child input.
 function M.on_exit(io: IO, session: Session, sender: string, message: placement_protocol.Exit)

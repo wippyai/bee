@@ -83,7 +83,7 @@ local function run()
                             local selected = assert(adapter.decode(entry.id, assert(bounds.object(entry.data)).adapter))
                             local state: exchange.State = {request = {owner_id = "subject", action_id = "action", attempt_id = "attempt", thread_id = "thread", workspace_id = "workspace"},
                                 plan_digest = string.rep("a", 64), permissions = {}, epoch = 1,
-                                exchange = {adapter = selected, approver_policy = "policy", poll_ms = 10, ttl_ms = 1000}}
+                                exchange = {adapter = selected, approver_policy = "policy", ttl_ms = 1000}}
                             local requests, writes, consumed = 0, 0, 0
                             local proposal_digest = ""
                             local ctx: exchange.Context = {state = state, approvals = "approvals", max_consume_attempts = 3,

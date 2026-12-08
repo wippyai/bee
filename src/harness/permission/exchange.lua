@@ -14,7 +14,7 @@ M.MAX_CONSUME_ATTEMPTS = 3
 type Object = {[string]: unknown}
 type Request = {owner_id: string, attempt_id: string, action_id: string, thread_id: string,
     workspace_id: string?, session_ref: string?, preferences: preferences.Value?}
-type Exchange = {answer_mode: string?, adapter: permission_types.Adapter, approver_policy: string, poll_ms: integer, ttl_ms: integer}
+type Exchange = {answer_mode: string?, adapter: permission_types.Adapter, approver_policy: string, ttl_ms: integer}
 type State = {binding_id: string?, request: Request, plan_digest: string, exchange: Exchange?, permissions: {checkpoint_types.Permission},
     epoch: integer, turn_id: string?, proposal_kind: "operation" | "attempt"?}
 type PermissionEventPhase = "refused" | "intended" | "acknowledged" | "requested" | "decided" | "revalidated" | "consumed" | "declined" | "closed"
@@ -356,7 +356,8 @@ local function write_response(ctx: Context, session: State, exchange: Exchange, 
     return ctx.write( state.write_id, line)
 end
 -- advance_permissions: drives every exchange forward from what the
--- checkpoint holds. Polling the owner happens only on the poll tick.
+-- checkpoint holds. The owner is read when a hint, the permission deadline
+-- or a subscription reopen asks for it.
 function M.advance(ctx: Context, poll: boolean): (boolean, string?)
     local session = ctx.state
     local exchange = session.exchange

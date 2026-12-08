@@ -174,7 +174,7 @@ local function prepare_host(claude: string, port: string, ttl_ms: integer)
     local data = assert(bounds.object(policy.data))
     data.executables = {claude = claude}
     data.environment = {ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. port}
-    data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, poll_ms = 500, ttl_ms = ttl_ms}
+    data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, ttl_ms = ttl_ms}
     apply(policy)
     local policies_entry = registry.get("bee.security.approvals:approver_policies")
     if not policies_entry then error("approver policies entry") end

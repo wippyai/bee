@@ -15,6 +15,7 @@ type Object = {[string]: unknown}
 type Labels = {owner_id: string, attempt_id: string, action_id: string, plan_digest: string,
     workspace_id: string, session_ref: string}
 type Exchange = permissions.Exchange
+local POLL_MS = 50
 type IO = {withdraw: (Object) -> (Object?, string?), request_approval: (Object) -> (Object?, string?), read_approval: (string) -> (Object?, string?),
     consume: (string, string, string, integer) -> (boolean, string?, integer?),
     revalidate: (string, string, integer) -> (boolean, string?), write_stdin: (string, string) -> (boolean, string?),
@@ -102,7 +103,7 @@ local function answer(io: IO, declared: Exchange, labels: Labels, event: unknown
     while true do
         local outcome, poll_error = poll(io, declared, ctx)
         if outcome ~= "wait" then return outcome, poll_error end
-        io.wait_ms(declared.poll_ms)
+        io.wait_ms(POLL_MS)
     end
 end
 local ADAPTER_ID = "bee.drivers.claude.permission:permission_adapter"
@@ -141,7 +142,7 @@ local function observation(): Object
 end
 
 local function exchange(decoded: adapter_types.Adapter): Exchange
-    return {adapter = decoded, approver_policy = "session-tools", poll_ms = 50, ttl_ms = 60000}
+    return {adapter = decoded, approver_policy = "session-tools", ttl_ms = 60000}
 end
 
 local function labels(): Labels
@@ -355,18 +356,18 @@ local function run()
         local bare: TurnPlan = {request = {owner_id = "o", attempt_id = "a", action_id = "c"},
             plan_digest = string.rep("d", 64)}
         if drive(bare) ~= nil then error("no exchange means no drive") end
-        local refused: TurnPlan = {exchange = {adapter = decoded, approver_policy = "p", poll_ms = 50, ttl_ms = 60000},
+        local refused: TurnPlan = {exchange = {adapter = decoded, approver_policy = "p", ttl_ms = 60000},
             exchange_refusal = "no acceptance",
             request = {owner_id = "o", attempt_id = "a", action_id = "c"}, plan_digest = string.rep("d", 64)}
         local broken = drive(refused)
         if not broken then error("refusal carries a drive") end
         test.ok((broken.broken or ""):find("refused", 1, true) ~= nil, "refusal is loud")
-        local unlabelled: TurnPlan = {exchange = {adapter = decoded, approver_policy = "p", poll_ms = 50, ttl_ms = 60000},
+        local unlabelled: TurnPlan = {exchange = {adapter = decoded, approver_policy = "p", ttl_ms = 60000},
             request = {owner_id = "o", attempt_id = "a", action_id = "c"}, plan_digest = string.rep("d", 64)}
         local unlabeled_drive = drive(unlabelled)
         if not unlabeled_drive then error("broken labels carry a drive") end
         if unlabeled_drive.broken == nil then error("broken labels are loud") end
-        local good: TurnPlan = {exchange = {adapter = decoded, approver_policy = "session-tools", poll_ms = 50, ttl_ms = 60000},
+        local good: TurnPlan = {exchange = {adapter = decoded, approver_policy = "session-tools", ttl_ms = 60000},
             request = {owner_id = "owner-1", attempt_id = "attempt-1", action_id = "action-1",
                 workspace_id = "workspace-1", session_ref = "bs:node:workspace-1:session-1"},
             plan_digest = string.rep("d", 64)}

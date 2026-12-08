@@ -23,7 +23,7 @@ local function run()
                 local decoded = assert(adapter.decode(entry.id, assert(bounds.object(entry.data)).adapter))
                 local state: exchange.State = {request = {owner_id = "owner", attempt_id = "attempt", action_id = "action", thread_id = "thread",
                         workspace_id = "workspace"}, plan_digest = string.rep("a", 64), epoch = 1, permissions = {},
-                    exchange = {adapter = decoded, approver_policy = "policy", poll_ms = 50, ttl_ms = 1000}}
+                    exchange = {adapter = decoded, approver_policy = "policy", ttl_ms = 1000}}
                 local requested, consumed, prepared = 0, 0, 0
                 local proposal_digest = ""
                 local revoked = false

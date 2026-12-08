@@ -195,7 +195,7 @@ local function measure(request: Request): (Measured?, string?)
         end
         exchange = {transport = transport, answer_mode = launch_policy.permission_answers, adapter = verified.adapter, acceptance_ref = verified.acceptance_ref, acceptance_digest = verified.acceptance_digest,
             executable_revision = verified.executable_revision, executable_kind = verified.executable_kind, executable_digest = verified.executable_digest,
-            approver_policy = declared.approver_policy, poll_ms = declared.poll_ms, ttl_ms = declared.ttl_ms}
+            approver_policy = declared.approver_policy, ttl_ms = declared.ttl_ms}
     end
     -- The carrier carries only host-selected configuration inputs. Placement
     -- renders and freezes the driver's final delivery with its own HOME path.

@@ -15,8 +15,8 @@ local function scope(id: string): security.Scope
 end
 local function define_tests()
     test.describe("Agent window hook signal authority", function()
-        test.it("subscribes to the binding's hook signal under every entry that runs a window", function()
-            for _, id in ipairs({"bee.harness.service:presentation_owner", "bee.harness.app:app"}) do
+        test.it("subscribes to the binding's hook signal under every entry that runs a window or a carrier", function()
+            for _, id in ipairs({"bee.harness.service:presentation_owner", "bee.harness.app:app", "bee.harness.service:carrier"}) do
                 local raw, problem = funcs.new():with_actor(security.new_actor("bee.test.hook_signal_scope")):with_scope(scope(id))
                     :call("bee.tests.harness:hook_signal_probe", {})
                 test.is_nil(problem, id .. ": " .. tostring(problem))

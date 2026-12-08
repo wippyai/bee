@@ -43,7 +43,7 @@ local function run()
                 session_ref = assert(bounds.id(opened.session)), thread_id = assert(bounds.id(stored.thread_ref)),
                 action_id = assert(bounds.id(opened.session)), attempt_id = assert(bounds.id(reserved.turn))},
                 turn_id = assert(bounds.id(reserved.turn)), plan_digest = string.rep("a", 64), epoch = 1, permissions = {}, proposal_kind = "operation",
-                exchange = {adapter = decoded, approver_policy = "workspace-application-delivery", poll_ms = 50, ttl_ms = 1000}}
+                exchange = {adapter = decoded, approver_policy = "workspace-application-delivery", ttl_ms = 1000}}
             local ctx: exchange.Context = {state = state, now_ms = function(): integer return 0 end, approvals = "bee.approvals.binding",
                 max_consume_attempts = 3, digest_of = digest, step = function(_: string) end,
                 commit = function(_: {Object}): (boolean, string?) return true, nil end,
@@ -124,7 +124,7 @@ local function run()
                 cancellation = "deny_before_close", proof_fixture = "fixture"}))
             local point: exchange.State = {request = {owner_id = "owner", attempt_id = "attempt", action_id = "action", thread_id = "thread", workspace_id = "workspace",
                 preferences = {options = {}, instructions = "", mcp_tools = {}, bee = {approval_leases = {"lease"}}}},
-                plan_digest = string.rep("a", 64), epoch = 1, permissions = {}, exchange = {adapter = decoded, approver_policy = "policy", poll_ms = 50, ttl_ms = 1000, answer_mode = "ask"}}
+                plan_digest = string.rep("a", 64), epoch = 1, permissions = {}, exchange = {adapter = decoded, approver_policy = "policy", ttl_ms = 1000, answer_mode = "ask"}}
             local writes, uses, revoked = 0, 0, false
             local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end, approvals = "approvals", max_consume_attempts = 3,
                 digest_of = digest, step = function(_: string) end, waiting = function(): boolean return true end, settled = function(): boolean return false end,
@@ -157,7 +157,7 @@ local function run()
             for _, decision in ipairs({"approved", "denied", "expired", "withdrawn", "automatic_deny"}) do
                 local point: exchange.State = {request = {owner_id = "owner", attempt_id = "attempt", action_id = "action", thread_id = "thread",
                     workspace_id = "workspace", session_ref = "session"}, plan_digest = string.rep("a", 64), epoch = 1,
-                    exchange = {adapter = decoded, approver_policy = "policy", poll_ms = 50, ttl_ms = 1000, answer_mode = decision == "automatic_deny" and "deny" or "ask"}, permissions = {}}
+                    exchange = {adapter = decoded, approver_policy = "policy", ttl_ms = 1000, answer_mode = decision == "automatic_deny" and "deny" or "ask"}, permissions = {}}
                 local proposal_digest = ""
                 local consumes, writes, commits = 0, 0, 0
                 local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end, max_consume_attempts = 3, approvals = "approvals",

@@ -84,7 +84,7 @@ local function define_tests()
                 test.eq(policy.decode("test:policy", raw, nil, {options = {}, mcp_tools = {}, bee = {permission_answers = mode}}), nil)
             end
             data.permission_exchange = {adapter_ref = "host:adapter", acceptance_ref = "host:acceptance", fixture_digest = string.rep("a", 64),
-                approver_policy = "person", poll_ms = 50, ttl_ms = 1000}
+                approver_policy = "person", ttl_ms = 1000}
             local asking = assert(policy.decode("test:policy", raw, nil, {options = {}, mcp_tools = {}, bee = {permission_answers = "ask"}}))
             local denying = assert(policy.decode("test:policy", raw, nil, {options = {}, mcp_tools = {}, bee = {permission_answers = "deny"}}))
             local provider = assert(policy.decode("test:policy", raw, nil, {options = {}, mcp_tools = {}, bee = {permission_answers = "provider"}}))

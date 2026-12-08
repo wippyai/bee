@@ -43,6 +43,16 @@ entries:
     - custom
     - security
     effect: allow
+- name: carrier_hook_signals
+  kind: security.policy
+  meta:
+    comment: A carrier hears the hooks the gateway queues for the binding it holds
+  policy:
+    actions:
+    - events.subscribe
+    resources:
+    - bee.gateway.hooks/*
+    effect: allow
 - name: carrier_process_registry_policy
   kind: security.policy.expr
   meta:

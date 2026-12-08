@@ -13,7 +13,10 @@ local eventbus = require("events")
 local commits = require("commits")
 local bounds = require("bounds")
 local seam = require("seam")
+local gateway_hooks = require("gateway_hooks")
 type Mode = "open" | "resume"
+local REOPEN_FIRST_MS = 1000
+local REOPEN_LAST_MS = 30000
 local function io_for(after: ((string) -> ())?, controller: string?): machine.IO
     return {
         call = function(target: string, request: unknown): (unknown, string?)
@@ -70,9 +73,23 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         if not ok then error("permission: " .. tostring(err)) end
     end
     advance(false)
-    local poll_ms = 0
-    if plan.exchange then poll_ms = plan.exchange.poll_ms end
-    local poll_timer = time.ticker(tostring(math.max(poll_ms, 50)) .. "ms")
+    local function now_ms(): integer return math.floor(time.now():unix_nano() / 1000000) end
+    -- The owner is read again at the earliest instant a requested permission
+    -- expires, and while no hint subscription is open, at a doubling delay
+    -- until one is.
+    local reopen_ms = REOPEN_FIRST_MS
+    local function exchange_due(): integer?
+        local at: integer? = nil
+        for _, permission in ipairs(session.checkpoint.permissions) do
+            local deadline = permission.deadline_ms
+            if permission.phase == "requested" and deadline and (not at or deadline < at) then at = deadline end
+        end
+        if not session.checkpoint.hint_subscription then
+            local reopen = now_ms() + reopen_ms
+            if not at or reopen < at then at = reopen end
+        end
+        return at
+    end
     -- Wakeup hints: a commit on the thread, announced by the Threads
     -- service, pages the approval-transition subscription. The carrier hears
     -- commits before it first pages, so a transition committed after any
@@ -93,14 +110,19 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         if hints_error then error("hints: " .. tostring(hints_error)) end
         refresh(true)
     end
-    -- Hook intake: the gateway's queue for this binding is drained on a
-    -- tick and on every wake; nothing it holds decides anything.
-    local hooks_ticker = time.ticker("1000ms")
+    -- Hook intake: the gateway signals each hook it queues for this binding,
+    -- and the queue is drained at start and on every signal; nothing it
+    -- holds decides anything.
     local hooking = plan.gateway ~= nil and #(plan.gateway).hooks > 0 and session.checkpoint.gateway_binding ~= nil
+    local hook_signals = hooking and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
     local function drain_hooks()
         if not hooking then return end
-        local _, hooks_error = part_gateway.drain_hooks(io, session)
-        if hooks_error then error("hooks: " .. tostring(hooks_error)) end
+        local drained = part_gateway.DRAIN_BOUND
+        while drained >= part_gateway.DRAIN_BOUND do
+            local hooks_error: string?
+            drained, hooks_error = part_gateway.drain_hooks(io, session)
+            if hooks_error then error("hooks: " .. tostring(hooks_error)) end
+        end
     end
     drain_hooks()
     -- Held permission hooks: the carrier answers each pending hook once, when
@@ -146,11 +168,16 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     while true do
         local cases = {states:case_receive(), outputs:case_receive(), exits:case_receive(), acks:case_receive(), inputs:case_receive(), attached:case_receive(), statuses:case_receive(), events:case_receive(), permission_hooks:case_receive(), extension_hooks:case_receive()}
         if close_grace then cases[#cases + 1] = close_grace:case_receive() end
+        local wake: time.Timer? = nil
         if hints then
-            cases[#cases + 1] = poll_timer:channel():case_receive()
+            local due = exchange_due()
+            if due then
+                wake = assert(time.timer(tostring(math.max(1, due - now_ms())) .. "ms"))
+                cases[#cases + 1] = wake:channel():case_receive()
+            end
             cases[#cases + 1] = hints:channel():case_receive()
         end
-        if hooking then cases[#cases + 1] = hooks_ticker:channel():case_receive() end
+        if hook_signals then cases[#cases + 1] = hook_signals:channel():case_receive() end
         -- A supervised EXIT seals delivery; consume its queued messages before settlement.
         local selected
         if session.runner_ended or session.settled or (session.exit and not session.runner) then
@@ -166,7 +193,13 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         else
             selected = channel.select(cases)
         end
+        if wake then wake:stop() end
         if not selected.ok and not selected.default then break end
+        local woken = "event"
+        if wake and selected.channel == wake:channel() then woken = "deadline"
+        elseif hints and selected.channel == hints:channel() then woken = "hint"
+        elseif hook_signals and selected.channel == hook_signals:channel() then woken = "hook" end
+        seam.call("bee.harness.service.carrier.wake", {controller = controller, reason = woken})
         if selected.channel == states then
             local message = selected.value
             local hint = placement_protocol.decode_state_hint(message:payload():data())
@@ -256,8 +289,9 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
                 local _, stop_error = machine.stop_session(io, session)
                 if stop_error then error("stdin-close grace elapsed before exit: " .. tostring(stop_error)) end
             end
-        elseif hints and selected.channel == poll_timer:channel() then
+        elseif wake and selected.channel == wake:channel() then
             refresh(true)
+            reopen_ms = session.checkpoint.hint_subscription and REOPEN_FIRST_MS or math.min(reopen_ms * 2, REOPEN_LAST_MS)
         elseif hints and selected.channel == hints:channel() then
             -- Commits announced meanwhile are covered by this one page.
             local queued_commit = channel.select({hints:channel():case_receive(), default = true})
@@ -267,7 +301,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
             if selected.value.kind == process.event.CANCEL then break end
             if selected.value.kind == process.event.EXIT then machine.on_runner_exit(session, tostring(selected.value.from)) end
         end
-        if selected.channel ~= poll_timer:channel() and not (hints and selected.channel == hints:channel()) then advance(false) end
+        if not (wake and selected.channel == wake:channel()) and not (hints and selected.channel == hints:channel()) then advance(false) end
         drain_hooks()
         answer_held()
         if not ended and not session.terminal then
@@ -309,8 +343,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     process.unlisten(extension_hooks)
     process.unlisten(attached)
     process.unlisten(statuses)
-    poll_timer:stop()
-    hooks_ticker:stop()
+    if hook_signals then hook_signals:close() end
     if hints then
         machine.close_hints(io, session)
         hints:close()

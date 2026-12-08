@@ -30,7 +30,6 @@ type Exchange = {
     executable_kind: string,
     executable_digest: string,
     approver_policy: string,
-    poll_ms: integer,
     ttl_ms: integer,
 }
 type Acceptance = {

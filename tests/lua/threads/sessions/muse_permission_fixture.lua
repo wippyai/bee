@@ -65,7 +65,7 @@ function M.with_host(provider: string, body: (resolution.Plan?) -> (), answers: 
             proof_revision = "bee.permission-proof@1", accepted_by = "fixture-operator", accepted_at = "2026-10-08T00:00:00.000Z"}}}
     if answers ~= "provider" then
         data.permission_exchange = {adapter_ref = declaration.id, acceptance_ref = ACCEPTANCE, fixture_digest = string.rep("a", 64),
-            approver_policy = "workspace-application-delivery", poll_ms = 50, ttl_ms = 60000}
+            approver_policy = "workspace-application-delivery", ttl_ms = 60000}
     end
     local changes = assert(registry.snapshot()):changes()
     assert(changes:create(acceptance)); assert(changes:update(changed)); assert(changes:apply())

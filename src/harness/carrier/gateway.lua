@@ -76,6 +76,11 @@ function M.revoke(io: IO, binding_id: string?)
     if not binding_id then return end
     io.call(M.GATEWAY .. ":revoke", {binding_id = binding_id})
 end
+-- DRAIN_BOUND hooks at most are claimed by one drain; a drain that reaches it
+-- leaves more queued.
+M.DRAIN_BATCH = 16
+M.DRAIN_ROUNDS = 8
+M.DRAIN_BOUND = M.DRAIN_BATCH * M.DRAIN_ROUNDS
 -- drain_hooks: claim what the gateway queued for this binding under this
 -- carrier's epoch, commit it through the carrier's own commit path, then
 -- acknowledge; a crash between the commit and the acknowledgment is
@@ -88,8 +93,8 @@ function M.drain_hooks(io: IO, session: Session): (integer, string?)
     if not gateway then return 0, nil end
     if #gateway.hooks == 0 or session.settled then return 0, nil end
     local drained = 0
-    for _ = 1, 8 do
-        local raw, call_error = io.call(M.GATEWAY .. ":hook_claim", {binding_id = binding_id, carrier_epoch = session.epoch, limit = 16})
+    for _ = 1, M.DRAIN_ROUNDS do
+        local raw, call_error = io.call(M.GATEWAY .. ":hook_claim", {binding_id = binding_id, carrier_epoch = session.epoch, limit = M.DRAIN_BATCH})
         local reply, reply_error = reply_of(raw, call_error)
         if not reply then return drained, "hook claim: " .. tostring(reply_error) end
         if not reply.ok then

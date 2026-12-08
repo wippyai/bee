@@ -492,6 +492,7 @@ entries:
     receiver: bee.hive:receiver
     bounds: bee.drivers.values:bounds
     allowances: bee.threads.sessions.binding:allowances
+    harness: bee.tests.threads:harness
 - name: hive_authorize_probe
   kind: function.lua
   source: "local receiver = require(\"receiver\")\nreturn {handle = function(args: {request: unknown, caller: string, node:\

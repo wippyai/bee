@@ -91,6 +91,27 @@ local function swap(body: () -> ())
     assert(restore:apply())
     if not ok then error(tostring(failure)) end
 end
+local WAITING = "bee.test.harness.app.waiting"
+-- settled sends a barrier through the window's own loop and returns once the
+-- window has handled it and every read it started has completed.
+local function settled(waiting: channel.Channel<process.Message>, token: string)
+    assert(events.send("bee.sessions.peers", "barrier", token))
+    while true do
+        local state = bounds.object(assert(waiting:receive()):payload():data())
+        if state and state.barrier == token and state.loading == false and state.busy == false then return end
+    end
+end
+-- counted returns the notices that reached the inbox since the last count; a
+-- marker sent last follows every earlier notice.
+local function counted(inbox: channel.Channel<process.Message>, topic: string): integer
+    assert(process.send(tostring(process.pid()), topic, {marker = true}))
+    local seen = 0
+    while true do
+        local payload = bounds.object(assert(inbox:receive()):payload():data())
+        if payload and payload.marker == true then return seen end
+        seen = seen + 1
+    end
+end
 local function define_tests()
     test.describe("Agents session removal", function()
         test.it("asks before removing, keeps the session on Escape and removes it once on Enter", function()
@@ -157,9 +178,11 @@ local function define_tests()
                 if not ok then error(tostring(failure)) end
             end)
         end)
-        test.it("reads nothing while the sessions are quiet and reads the list once for a session change", function()
+        test.it("reads nothing for a barrier and reads the list once for a session change", function()
             assert(process.registry.register(owner.LISTENER))
+            assert(process.registry.register(WAITING))
             local listed = assert(process.listen("bee.tests.harness.app.listed", {message = true}))
+            local waiting = assert(process.listen(WAITING, {message = true}))
             swap(function()
                 local state = assert(client.state(call("watch", {})))
                 local opened = call("open", {app = "bee.harness.app:app", desktop = state.desktop})
@@ -168,27 +191,31 @@ local function define_tests()
                 local ok, failure = pcall(function()
                     assert(viewport:resize(140, 40))
                     await(viewport, "Doomed agent")
-                    local first = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
-                    assert(first.channel == listed, "the session list did not load")
-                    local quiet = channel.select({listed:case_receive(), time.after("6s"):case_receive()})
-                    test.is_true(quiet.channel ~= listed, "a quiet window read the list")
+                    settled(waiting, "first")
+                    test.eq(counted(listed, "bee.tests.harness.app.listed"), 1)
+                    settled(waiting, "quiet")
+                    test.eq(counted(listed, "bee.tests.harness.app.listed"), 0)
                     assert(events.send("bee.sessions.peers", "peer", "peer-node"))
-                    local changed = channel.select({listed:case_receive(), time.after("20s"):case_receive()})
-                    assert(changed.channel == listed, "a session change did not reload the list")
-                    local again = channel.select({listed:case_receive(), time.after("2s"):case_receive()})
-                    test.is_true(again.channel ~= listed, "one session change read the list twice")
+                    settled(waiting, "changed")
+                    test.eq(counted(listed, "bee.tests.harness.app.listed"), 1)
+                    settled(waiting, "after")
+                    test.eq(counted(listed, "bee.tests.harness.app.listed"), 0)
                 end)
                 call("close", {id = id})
                 viewport:close()
                 call("leave", {})
                 if not ok then error(tostring(failure)) end
             end)
+            process.unlisten(waiting)
             process.unlisten(listed)
+            process.registry.unregister(WAITING)
             process.registry.unregister(owner.LISTENER)
         end)
-        test.it("reads the open conversation once for a change of its session and not while quiet", function()
+        test.it("reads the open conversation once for a change of its session and not for a barrier", function()
             assert(process.registry.register(owner.READER))
+            assert(process.registry.register(WAITING))
             local reads = assert(process.listen("bee.tests.harness.app.read", {message = true}))
+            local waiting = assert(process.listen(WAITING, {message = true}))
             swap(function()
                 local state = assert(client.state(call("watch", {})))
                 local opened = call("open", {app = "bee.harness.app:app", desktop = state.desktop})
@@ -199,25 +226,24 @@ local function define_tests()
                     await(viewport, "Doomed agent")
                     key(viewport, "enter")
                     await(viewport, "Ready for work")
-                    local settled = false
-                    while not settled do
-                        local read = channel.select({reads:case_receive(), time.after("3s"):case_receive()})
-                        settled = read.channel ~= reads
-                    end
-                    local quiet = channel.select({reads:case_receive(), time.after("6s"):case_receive()})
-                    test.is_true(quiet.channel ~= reads, "a quiet conversation was read")
+                    settled(waiting, "opened")
+                    counted(reads, "bee.tests.harness.app.read")
+                    settled(waiting, "quiet")
+                    test.eq(counted(reads, "bee.tests.harness.app.read"), 0)
                     assert(events.send("bee.sessions.peers", "local", "node"))
-                    local changed = channel.select({reads:case_receive(), time.after("20s"):case_receive()})
-                    assert(changed.channel == reads, "a session change did not read the conversation")
-                    local again = channel.select({reads:case_receive(), time.after("2s"):case_receive()})
-                    test.is_true(again.channel ~= reads, "one session change read the conversation twice")
+                    settled(waiting, "changed")
+                    test.eq(counted(reads, "bee.tests.harness.app.read"), 1)
+                    settled(waiting, "after")
+                    test.eq(counted(reads, "bee.tests.harness.app.read"), 0)
                 end)
                 call("close", {id = id})
                 viewport:close()
                 call("leave", {})
                 if not ok then error(tostring(failure)) end
             end)
+            process.unlisten(waiting)
             process.unlisten(reads)
+            process.registry.unregister(WAITING)
             process.registry.unregister(owner.READER)
         end)
         test.it("keeps the removal prompt on screen while the session list reloads", function()

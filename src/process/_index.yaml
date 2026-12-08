@@ -107,6 +107,8 @@ entries:
     path: .imports.seam
   - entry: bee.hive:receiver
     path: .imports.seam
+  - entry: bee.harness.app:picker
+    path: .imports.seam
   - entry: bee.threads.sessions.binding:peer_directory
     path: .imports.seam
   - entry: bee.approvals.persist:dispatch

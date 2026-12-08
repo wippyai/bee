@@ -7,6 +7,7 @@ local time = require("time")
 local uuid = require("uuid")
 local funcs = require("funcs")
 local events = require("events")
+local seam = require("seam")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local client = require("client")
@@ -108,6 +109,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local session_frame: session_view.Frame = {rows = {}, hits = {}}
     local menu = frame.menu()
     local refresh_pending = false
+    local barrier: string? = nil
     local opening = false
     -- The profile a new session is opening for; the window shows its launch
     -- frame from the keypress until the session's terminal attaches.
@@ -466,6 +468,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             states = states:case_receive(), navigation = navigation:case_receive(), loads = loads:case_receive(),
             opens = opens:case_receive(), progress = progress:case_receive()}
         cases.peers = peers_changed:case_receive()
+        seam.call("bee.harness.app.picker.waiting", {barrier = barrier, loading = loading, busy = session_busy})
         local event = channel.select(cases)
         if not event.ok then return finish(nil, nil) end
         local refresh = false
@@ -596,6 +599,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             end
         elseif event.channel == peers_changed then
             local kind, source = event.value.kind, event.value.path
+            if kind == "barrier" then barrier = bounds.id(source) end
             if not catalog_open and not editing then
                 if kind == "changed" then load()
                 elseif kind == "local" then load(true)

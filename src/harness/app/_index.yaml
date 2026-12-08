@@ -193,6 +193,7 @@ entries:
   - funcs
   - events
   imports:
+    seam: bee.process:seam
     directory: bee.harness.app:directory
     canonical: bee.drivers.values:canonical
     spawn_form: bee.harness.app:spawn_form

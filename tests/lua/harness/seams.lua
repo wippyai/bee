@@ -6,6 +6,10 @@ local measure_clock = require("measure_clock")
 local controllers = require("controllers")
 
 return {
+    ["bee.harness.app.picker.waiting"] = function(payload: unknown?): unknown
+        controllers.notify("bee.test.harness.app.waiting", nil, payload)
+        return nil
+    end,
     ["bee.harness.launch.configuration.delivered"] = function(payload: unknown?): unknown
         controllers.notify("bee.test.configuration.delivered", nil, payload)
         return nil

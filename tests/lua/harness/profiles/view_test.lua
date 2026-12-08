@@ -149,12 +149,12 @@ local function define_tests()
             end
             view.action(s, "advanced")
             local drawn = view.draw(120, 45, appearance.defaults(), s)
-            select_field(s, "API key custom_api_key")
+            select_field(s, "API key (stored encrypted)")
             view.input(s, {type = "paste", text = entered}, drawn)
             test.eq(s.credential_text.custom_api_key, entered)
             local rendered = table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n")
             test.is_nil((rendered:find(entered, 1, true)))
-            test.is_true(rendered:find("API key custom_api_key", 1, true) ~= nil)
+            test.is_true(rendered:find("API key (stored encrypted)", 1, true) ~= nil)
             local profile = assert(editor.result(s.form.draft))
             test.is_nil((assert(canonical.encode(profile)):find(entered, 1, true)))
             test.eq(view.action(s, "save"), "save")
@@ -168,7 +168,7 @@ local function define_tests()
             s.form.credential_keys = {custom_api_key = true}
             s.form.credential_set = {custom_api_key = false}
             view.action(s, "advanced")
-            select_field(s, "API key custom_api_key")
+            select_field(s, "API key (stored encrypted)")
             local at = s.selected
             local drawn = view.draw(120, 45, appearance.defaults(), s)
             for _, char in ipairs({"a", "b"}) do
@@ -179,6 +179,21 @@ local function define_tests()
             test.neq(s.selected, at)
             view.input(s, key("home", "home"), drawn)
             test.eq(s.credential_text.custom_api_key, "ab")
+        end)
+        test.it("lists the API key row under the provider heading before the credential choices", function()
+            local s = state()
+            s.form.credentials = {"custom_api_key"}
+            s.form.credential_keys = {custom_api_key = true}
+            s.form.credential_set = {custom_api_key = false}
+            view.action(s, "advanced")
+            local rows = view.draw(120, 45, appearance.defaults(), s).rows
+            local function at(needle: string): integer
+                for index, row in ipairs(rows) do if row:find(needle, 1, true) then return index end end
+                return 0
+            end
+            test.is_true(at("MODEL/PROVIDER") > 0)
+            test.is_true(at("API key (stored encrypted)") > at("MODEL/PROVIDER"))
+            test.is_true(at("API key (stored encrypted)") < at("Credential custom_api_key"))
         end)
         test.it("shows whether an API key is set and clears it when saved empty", function()
             local s = state()
@@ -195,7 +210,7 @@ local function define_tests()
             local function label(): string return table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n") end
             test.is_true(label():find("key not set", 1, true) ~= nil)
             s.form.credential_set.custom_api_key = true
-            test.is_true(label():find("API key custom_api_key: set", 1, true) ~= nil)
+            test.is_true(label():find("API key (stored encrypted): set", 1, true) ~= nil)
             s.credential_text.custom_api_key = ""
             test.is_true(label():find("will be cleared on save", 1, true) ~= nil)
             test.eq(view.action(s, "save"), "save")

@@ -122,6 +122,15 @@ function M.workdir(value: unknown): Workdir?
     return {root_ref = root, path = path}
 end
 type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, workspace: string?, input: unknown}
+-- role is the trimmed role, absent when it is blank.
+function M.role(value: unknown): (string?, string?)
+    local role = bounds.text(value, 256)
+    if not role or role:find("%c") then return nil, "role must contain at most 256 printable bytes" end
+    local trimmed = role:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" then return nil, nil end
+    return trimmed, nil
+end
+
 function M.overrides(value: unknown): (Overrides?, string?)
     if value == nil then return {}, nil end
     local raw = bounds.object(value)
@@ -133,8 +142,8 @@ function M.overrides(value: unknown): (Overrides?, string?)
         result.name = name
     end
     if raw.role ~= nil then
-        local role = bounds.text(raw.role, 256)
-        if not role or role:find("%c") then return nil, "role must contain at most 256 printable bytes" end
+        local role, role_error = M.role(raw.role)
+        if role_error then return nil, role_error end
         result.role = role
     end
     if raw.traits ~= nil then
@@ -278,8 +287,8 @@ function M.profile(value: unknown): (Profile?, string?)
     if not bee then return nil, bee_error end
     local result: Profile = {schema_revision = M.SCHEMA, definition_ref = definition, driver_binding_ref = driver, name = name, provider = provider, bee = bee}
     if raw.role ~= nil then
-        local role = bounds.text(raw.role, 256)
-        if not role or role:find("%c") then return nil, "role must contain at most 256 printable bytes" end
+        local role, role_error = M.role(raw.role)
+        if role_error then return nil, role_error end
         result.role = role
     end
     if raw.context ~= nil then

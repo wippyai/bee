@@ -10,6 +10,7 @@ local bounds = require("bounds")
 local windows = require("windows")
 local grants = require("grants")
 local glyphs = require("glyphs")
+local titles = require("titles")
 local typed_form = require("typed_form")
 local states = require("states")
 local wire = require("wire")
@@ -138,8 +139,9 @@ end
 -- profile and its title; a title that already begins with the profile name
 -- stands alone.
 function M.session_requester(profile: string?, title: string): string
-    if not profile or profile == "" or profile == title or title:find(profile .. " · ", 1, true) == 1 then return title end
-    return profile .. " · " .. title
+    local named = titles.join({profile})
+    if named == "" or named == title or title:find(named .. " · ", 1, true) == 1 then return titles.join({title}) end
+    return titles.join({named, title})
 end
 function M.requester_name(view: ApprovalView, names: {[string]: string}?, displays: {[string]: Display}?): string
     local supplied = names and names[view.requester_id] or bounds.line(view.proposal.payload.requester_name, 160)

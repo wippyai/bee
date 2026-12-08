@@ -10,6 +10,7 @@ local sessions_protocol = require("sessions_protocol")
 local bounds = require("bounds")
 local caller = require("caller")
 local names = require("names")
+local titles = require("titles")
 local waiting = require("waiting")
 local M = {}
 type Snapshot = sessions_protocol.SessionSnapshot
@@ -108,8 +109,7 @@ end
 -- A session on screen: the driver it runs, then its title, which is its
 -- profile's name unless the person named the session.
 function M.label(driver: string?, title: string): string
-    if driver and driver ~= "" then return driver .. " · " .. title end
-    return title
+    return titles.join({driver, title})
 end
 
 local function conversation(session: sessions.Session): Conversation

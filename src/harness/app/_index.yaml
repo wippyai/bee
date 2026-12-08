@@ -149,6 +149,7 @@ entries:
     thread_record: bee.drivers.records:record
     bounds: bee.drivers.values:bounds
     caller: bee.app:caller
+    titles: bee.app:titles
 - name: picker_view
   kind: library.lua
   source: file://picker_view.lua

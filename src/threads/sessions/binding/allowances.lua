@@ -12,6 +12,7 @@ local windows = require("windows")
 local replies = require("replies")
 local machines = require("machines")
 local journal = require("journal")
+local titles = require("titles")
 local M = {}
 M.APP = "bee.harness.app:app"
 M.INBOUND = "bee.threads.sessions:allowance"
@@ -191,7 +192,8 @@ end
 function M.agent_label(session: Object?, machine: string?): string
     local title = session and bounds.line(session.title, 80)
     local provider = session and bounds.line(session.provider, 40)
-    local name = title and (provider and (provider .. " · " .. title) or title) or "An agent"
+    local name = titles.join({provider, title})
+    if name == "" then name = "An agent" end
     return machine and (name .. " on " .. machine) or name
 end
 local function agent_of(subject: string, workspace: string): string

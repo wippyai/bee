@@ -216,9 +216,9 @@ function M.set_title(draft: Draft, value: unknown): (boolean, string?)
 end
 
 function M.set_role(draft: Draft, value: unknown): (boolean, string?)
-    local role = bounds.text(value, 256)
-    if not role or role:find("%c") then return false, "Role must contain at most 256 printable bytes" end
-    draft.role = role ~= "" and role or nil
+    local role, role_error = protocol.role(value)
+    if role_error then return false, "Role must contain at most 256 printable bytes" end
+    draft.role = role
     return true, nil
 end
 function M.set_context(draft: Draft, rows: {{key: string, value: string}}): (boolean, string?)

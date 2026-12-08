@@ -250,12 +250,15 @@ class CIContractTests(unittest.TestCase):
                         ci.require_ci()
             for expired in (True, False):
                 replies = [sha, json.dumps({'workflow_runs': [candidate]}), json.dumps({'artifacts': [{'name': artifact, 'expired': expired}]})]
-                with patch.dict(os.environ, environment, clear=True), patch.object(ci, 'application_key', return_value='fingerprint'), patch.object(ci, 'run', side_effect=replies), contextlib.redirect_stdout(io.StringIO()):
+                with patch.dict(os.environ, environment, clear=True), patch.object(ci, 'application_key', return_value='fingerprint'), patch.object(ci, 'run', side_effect=replies) as command, contextlib.redirect_stdout(io.StringIO()):
                     if expired:
                         with self.assertRaisesRegex(ValueError, 'retained prepared'):
                             ci.require_ci()
                     else:
                         ci.require_ci()
+                        listing = command.call_args_list[1].args[-1]
+                        self.assertIn('head_sha=' + sha, listing)
+                        self.assertNotIn('status=', listing)
                         self.assertEqual(output.read_text(), 'run-id=12\nartifact=bee-application-fingerprint\n')
 
     def test_content_keys_cover_application_and_toolchain_inputs(self):

@@ -76,14 +76,13 @@ function M.credential_names(form: Form): {string}
     return definition.credential_names(form.credential_definition, placement and placement.kind or "native", private)
 end
 
-local function call(request: unknown): ({[string]: unknown}?, string?)
+local function call(request: unknown): ({[string]: unknown}?, string?, string?)
     local raw, err = funcs.call("bee.harness.binding:call", request)
     if err then return nil, tostring(err) end
     local reply = bounds.object(raw)
     if not reply then return nil, "Profile store returned an invalid reply" end
     if reply.ok ~= true then
-        local code = bounds.id(reply.code) or "UNAVAILABLE"
-        return nil, code .. ": " .. (bounds.text(reply.message, 512) or "Profile operation refused")
+        return nil, bounds.text(reply.message, 512) or "Profile operation refused", bounds.id(reply.code) or "UNAVAILABLE"
     end
     local value = bounds.object(reply.value)
     if not value then return nil, "Profile store returned no value" end
@@ -454,11 +453,11 @@ function M.save(form: Form): (boolean, string?)
     local profile_error = validation.check(pinned, profile) or validation.ceiling(pinned, profile, nil, true)
     if profile_error then return false, profile_error end
     form.pending, form.submitted = "save", profile
-    local saved, save_error = call({operation = "put", workspace_id = form.workspace_id,
+    local saved, save_error, save_code = call({operation = "put", workspace_id = form.workspace_id,
         profile_id = form.profile_id, expected_revision = form.revision, idempotency_key = form.save_key, profile = profile})
     if not saved then
-        if save_error and save_error:match("^CONFLICT:") then form.pending = nil; form.submitted = nil; form.conflict = true
-        elseif save_error and save_error:match("^INVALID_ARGUMENT:") then form.pending = nil; form.submitted = nil end
+        if save_code == "CONFLICT" then form.pending = nil; form.submitted = nil; form.conflict = true
+        elseif save_code == "INVALID_ARGUMENT" then form.pending = nil; form.submitted = nil end
         return false, save_error
     end
     if saved.workspace_id ~= form.workspace_id or saved.profile_id ~= form.profile_id

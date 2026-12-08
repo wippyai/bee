@@ -399,7 +399,7 @@ local function choose_thread(state: State)
     local value = reply.ok and type(reply.value) == "table" and reply.value or nil
     local threads = value and value.threads
     if not value or type(threads) ~= "table" then
-        listed.error = reply.error and text.bound(reply.error.code .. ": " .. reply.error.message, 200) or "Threads could not be read"
+        listed.error = reply.error and text.bound(reply.error.message, 200) or "Threads could not be read"
     else
         for _, raw in ipairs(threads) do
             local row = type(raw) == "table" and raw or nil

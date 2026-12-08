@@ -32,7 +32,7 @@ type Conversation = {review: waiting.Review?, node: string?, read_only: boolean?
 
 local function describe(fault: Fault?): string
     if not fault then return "sessions contract returned no reason" end
-    return fault.code .. ": " .. fault.message
+    return fault.message
 end
 M.describe = describe
 
@@ -228,7 +228,7 @@ local function settle(turn: Turn, observed: unknown)
             turn.state, turn.text = "budget_exceeded", result.evidence.summary
         else
             local fault = result.error
-            turn.state, turn.text = "failed", tostring(result.outcome) .. ": " .. describe(fault)
+            turn.state, turn.text = "failed", tostring(result.outcome) .. ": " .. (fault and (fault.code .. ": " .. fault.message) or describe(fault))
         end
     elseif await.tag == "blocked" then
         local blocker = await.blocker

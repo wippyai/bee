@@ -147,18 +147,6 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
-- name: names
-  kind: function.lua
-  meta:
-    comment: The name each node asked reports for itself; needs bee.node.names.read on nodes
-  source: file://names.lua
-  method: names
-  modules: [security]
-  imports:
-    bounds: bee.drivers.values:bounds
-    client: bee.node:client
-  security:
-    policies: [bee.hive.security:caller, bee.hive.security:messaging]
 - name: tests_backend_library
   kind: library.lua
   meta:

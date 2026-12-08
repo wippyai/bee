@@ -375,8 +375,6 @@ local function define_tests()
             test.eq(model.rows(state, "shared")[1].source, "from another machine")
             state.machines = {["node-laptop"] = "studio"}
             test.eq(model.rows(state, "shared")[1].source, "from studio")
-            test.eq(model.sources(state)[1], "node-laptop")
-            test.eq(#model.sources(state), 1)
         end)
 
         test.it("names this bee's own agent before the plan list has loaded", function()
@@ -385,7 +383,6 @@ local function define_tests()
             local made_manifest = made.manifest :: {[string]: unknown}
             made_manifest.author = "Claude Code"
             load(state, {made}, {activation("i1", "notes", "1.0.1", "settled", "applied", "i1")})
-            test.is_true(governed.apply_names(state.governed, reply({names = {[NODE] = "bee-demo"}})))
             test.eq(model.rows(state, "installed")[1].source, "made by Claude Code")
         end)
 

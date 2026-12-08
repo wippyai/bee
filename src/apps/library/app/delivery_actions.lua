@@ -20,7 +20,6 @@ type Actions = {
     share_now: (model.Row) -> (), review_transition: (boolean) -> boolean, select_transition: () -> boolean,
     prepare_transition: (boolean?) -> boolean, install_now: (model.Row, boolean?) -> (), review_hub_now: (Object) -> (),
     confirm_hub_now: () -> (), step_now: () -> (), status_now: () -> (), recover_now: () -> (), open_version_now: (model.Row) -> (),
-    forget_unnamed: () -> (),
 }
 function M.new(state: model.State, review: confirmation.State, wake: () -> (), callbacks: Callbacks): Actions
     local gov, hubs = state.governed, state.hub
@@ -37,22 +36,6 @@ function M.new(state: model.State, review: confirmation.State, wake: () -> (), c
             if latest then state.notice = governed.phase_notice(latest) end
         end
     end
-    -- The bees that made versions are named once each; one that does not
-    -- answer is asked again only when the person refreshes.
-    local asked: {[string]: boolean} = {}
-    local function refresh_names()
-        local wanted: {string} = {}
-        for _, node in ipairs(model.sources(state)) do
-            if not asked[node] and gov.names[node] == nil then wanted[#wanted + 1] = node; asked[node] = true end
-        end
-        if #wanted == 0 then return end
-        local raw, err = funcs.new():call(governed.NAMES, governed.names_request(wanted))
-        if not err then governed.apply_names(gov, governed.reply(raw)) end
-    end
-    -- forget_unnamed lets the next read ask again the bees that did not answer.
-    local function forget_unnamed()
-        for node in pairs(asked) do if gov.names[node] == nil then asked[node] = nil end end
-    end
     local function refresh_governed()
         local failures: {string} = {}
         local function note()
@@ -61,7 +44,6 @@ function M.new(state: model.State, review: confirmation.State, wake: () -> (), c
         governed.apply_available(gov, invoke(governed.available_request(gov))); note()
         governed.apply_list(gov, invoke(governed.list_request(gov))); note()
         governed.apply_activations(gov, invoke(governed.activations_request(gov))); note()
-        refresh_names()
         state.notice = failures[1] or ""
     end
     -- remove_now takes an application off this bee, or back to the version
@@ -316,7 +298,7 @@ function M.new(state: model.State, review: confirmation.State, wake: () -> (), c
         end
     end
 
-    return {invoke = invoke, refresh_activations = refresh_activations, refresh_governed = refresh_governed, remove_now = remove_now, share_now = share_now, review_transition = review_transition, select_transition = select_transition, prepare_transition = prepare_transition, install_now = install_now, review_hub_now = review_hub_now, confirm_hub_now = confirm_hub_now, step_now = step_now, status_now = status_now, recover_now = recover_now, open_version_now = open_version_now, forget_unnamed = forget_unnamed}
+    return {invoke = invoke, refresh_activations = refresh_activations, refresh_governed = refresh_governed, remove_now = remove_now, share_now = share_now, review_transition = review_transition, select_transition = select_transition, prepare_transition = prepare_transition, install_now = install_now, review_hub_now = review_hub_now, confirm_hub_now = confirm_hub_now, step_now = step_now, status_now = status_now, recover_now = recover_now, open_version_now = open_version_now}
 end
 M.new_key = new_key
 return M

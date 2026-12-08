@@ -27,7 +27,7 @@ local function define_tests()
             }
             local opened, err = agents.reopen(client, snapshot({id = "careful", revision = 3}), "new-1")
             test.is_nil(opened)
-            test.eq(err, "CONFLICT: saved revision changed")
+            test.eq(err, "saved revision changed")
             test.eq(#calls, 1)
             local request = calls[1]
             test.eq(request.profile and request.profile.id, "careful")

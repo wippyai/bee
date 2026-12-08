@@ -403,7 +403,7 @@ function M.authorize(raw: unknown): Object
     if not allowance then
         local source = origin and bounds.id(origin.session) or nil
         if previous and previous.declined == true and previous.source == source then
-            return failure("the person declined agents from bee " .. peer .. " on this bee; another agent's request asks again")
+            return failure("the person declined agents from " .. (machines.read()[peer] or peer) .. " on this bee; another agent's request asks again")
         end
         local request_error: string? = nil
         if not previous or previous.state ~= "pending" then

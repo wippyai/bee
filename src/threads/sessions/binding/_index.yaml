@@ -1009,6 +1009,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
+    catalog_service: bee.threads.sessions.binding:catalog_service
     remote: bee.threads.sessions.binding:remote
     replies: bee.threads.sessions.binding:replies
   security:
@@ -2112,6 +2113,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
+    catalog_service: bee.threads.sessions.binding:catalog_service
     remote: bee.threads.sessions.binding:remote
     replies: bee.threads.sessions.binding:replies
   security:
@@ -2355,6 +2357,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
+    catalog_service: bee.threads.sessions.binding:catalog_service
     remote: bee.threads.sessions.binding:remote
     replies: bee.threads.sessions.binding:replies
 - name: replies

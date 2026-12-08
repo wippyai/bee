@@ -205,6 +205,25 @@ function M.resolve_node(request: Object, names: {[string]: string}): string?
     return nil
 end
 
+-- summarize replaces each session of a successful session_list reply with its
+-- summary: the ref, title, name, driver, state, whether it receives work, and
+-- the machine it lives on.
+function M.summarize(name: string, reply: Object, machine: string?): Object
+    local value = bounds.object(reply.value)
+    local items = value and value.items
+    if name ~= "session_list" or reply.ok ~= true or type(items) ~= "table" then return reply end
+    local summaries: {Object} = {}
+    for index, raw in ipairs(items) do
+        local item = bounds.object(raw)
+        if item then
+            summaries[index] = {session = item.session, title = item.title, name = item.name, driver = item.driver,
+                lifecycle = item.lifecycle, activity = item.activity, can_receive_work = item.can_receive_work, machine = machine}
+        end
+    end
+    value.items = summaries
+    return reply
+end
+
 -- with_other_bees names the hive's other bees in a successful reply to a
 -- session_list that selected no node, so the agent can list their sessions.
 function M.with_other_bees(name: string, request: Object, reply: Object, names: {string}): Object

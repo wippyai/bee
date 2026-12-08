@@ -210,10 +210,17 @@ local function session_projection(binding: gateway.Binding, tool: mcp.Tool, requ
         return refused(fault and fault.code or "DENIED", fault and fault.message or "owner binding is unavailable", nil, true)
     end
     local remedy = request.operation_key ~= nil and "retry with the same operation_key" or nil
+    local detail = request.detail == true
+    request.detail = nil
     local reply, call_error = session_tools.call(instance, tool.name, request)
     if call_error then return refused("UNAVAILABLE", tostring(call_error), nil, true, remedy) end
     local checked, check_error = session_tools.result(tool.name, reply, bounds.id(request.operation))
     if not checked then return refused("UNAVAILABLE", check_error or "owner returned an invalid reply", nil, true, remedy) end
+    if not detail then
+        local names = machines.read()
+        local node = type(request.node) == "string" and request.node or system.node.id()
+        checked = session_tools.summarize(tool.name, checked, names[node])
+    end
     checked = session_tools.with_other_bees(tool.name, request, checked, machines.peers(machines.members(), system.node.id()))
     local encoded, encode_error = json.encode(checked)
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded", nil, true, remedy) end

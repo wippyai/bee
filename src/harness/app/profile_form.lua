@@ -25,7 +25,7 @@ type TraitRow = {id: string, title: string, gated: boolean}
 -- driver's saved profiles hold, and the agent title a proposal derives from.
 type Naming = {title: string?, taken: {string}, proposed: string}
 type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?, driver_name: string?, placement_names: {[string]: string}?, leases: {string}?, readiness: string?, credentials: {string}?,conflict: boolean?, workspace_id: string, profile_id: string, revision: integer, draft: editor.Draft,
-    credential_keys: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
+    credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
     save_key: string, remove_key: string, pending: string?, submitted: protocol.Profile?,
     fields: {[string]: {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: {[string]: unknown}?}}?, unsupported: {string}?,
     migration_diagnostic: {[string]: unknown}?, repair_json: string?}
@@ -302,6 +302,14 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         local name = meta and bounds.id(meta.credential_name)
         if name and source.kind == "env.variable" then credential_keys[name] = true end
     end
+    local credential_set: {[string]: boolean} = {}
+    for name in pairs(credential_keys) do
+        local raw_state, state_error = funcs.call("bee.harness.binding:set_credential", {workspace_id = workspace, definition_ref = definition_ref,
+            expected_definition_digest = decoded.digest, name = name})
+        local reported = bounds.object(raw_state)
+        local reported_value = reported and reported.ok == true and bounds.object(reported.value)
+        if not state_error and reported_value then credential_set[name] = reported_value.present == true end
+    end
     local credential_choices = definition.credential_names(decoded, base.placement and base.placement.kind or "native",
         base.placement and base.placement.kind == "native" and base.placement.home == "private" or base.placement == nil and default_private)
     local traits: {TraitRow} = {}
@@ -345,7 +353,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         permission_transport = policy_data.permission_exchange ~= nil,
         driver_name = driver_name, placement_names = placement_names, leases = leases, readiness = probed.result and (probed.result.reason or ("Runtime " .. (probed.result.executable.version or "version unavailable"))) or probed.error,
         save_key = save_key, remove_key = remove_key, fields = metadata, unsupported = unsupported, credentials = credential_choices,
-        credential_keys = credential_keys, credential_definition = decoded, definition_digest = decoded.digest, default_private_home = default_private,
+        credential_keys = credential_keys, credential_set = credential_set, credential_definition = decoded, definition_digest = decoded.digest, default_private_home = default_private,
         migration_diagnostic = diagnostic, repair_json = migration_draft and canonical.encode(migration_draft) or nil}, nil
 end
 

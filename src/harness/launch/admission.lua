@@ -253,6 +253,16 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     end
     local projections: {string} = {}
     local credentials = launch.credentials
+    if selected and selected.profile.bee.credential_refs and #credentials > 0 then
+        local listed, list_refused = call(M.CREDENTIALS .. ":list", {workspace_id = request.workspace_id})
+        if not listed then return nil, list_refused end
+        for _, item in ipairs(bounds.array(listed.definitions) or {}) do
+            local definition = bounds.object(item)
+            if definition and definition.value_present == false and bounds.member(definition.name, credentials) then
+                return nil, resolution.fail("UNAVAILABLE", "API key " .. tostring(definition.name) .. " is not set; enter it in the profile editor under \"API key " .. tostring(definition.name) .. "\", then start again")
+            end
+        end
+    end
     for index, credential in ipairs(credentials) do
         local issued, issue_refused = call(M.CREDENTIALS .. ":issue_projection", {workspace_id = request.workspace_id, name = credential, audience = requester, attempt_id = ids.attempt_id,
             profile_id = plan.profile_id, profile_digest = plan.profile_digest, binding_digest = plan.binding_digest, launch_policy_digest = plan.policy_digest,

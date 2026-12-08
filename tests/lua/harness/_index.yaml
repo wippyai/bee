@@ -949,6 +949,13 @@ entries:
   variable: BEE_ALTERNATE_SETUP_KEY
   default: alternate-setup-sentinel
   readonly: true
+- name: entered_setup_key
+  kind: env.variable
+  meta:
+    type: test_support
+  storage: bee.tests.harness:launch_sentinel_storage
+  variable: BEE_ENTERED_SETUP_KEY
+  default: ''
 - name: fixture_definition
   kind: registry.entry
   meta:

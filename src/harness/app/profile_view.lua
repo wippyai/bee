@@ -196,8 +196,14 @@ local function fields(state: State): {Field}
             result[#result + 1] = {kind = "credential", name = ref,
                 label = ((chosen == nil or bounds.member(ref, chosen)) and "[x] " or "[ ] ") .. "Credential " .. ref}
             if state.form.credential_keys and state.form.credential_keys[ref] then
-                result[#result + 1] = {kind = "credential_value", name = ref, label = "API key " .. ref .. ": " ..
-                    ((state.credential_text[ref] or "") ~= "" and "********" or "Enter to replace")}
+                local entered = state.credential_text[ref]
+                local held = state.form.credential_set and state.form.credential_set[ref]
+                local shown = "********"
+                if entered == "" then shown = "will be cleared on save"
+                elseif entered == nil and held == true then shown = "set; Enter to replace, or enter nothing to clear"
+                elseif entered == nil and held == false then shown = "key not set; Enter to set"
+                elseif entered == nil then shown = "key state unavailable; Enter to set" end
+                result[#result + 1] = {kind = "credential_value", name = ref, label = "API key " .. ref .. ": " .. shown}
             end
         end
         for _, ref in ipairs(state.form.leases or {}) do
@@ -332,12 +338,15 @@ function M.action(state: State, action: string, gesture: "enter" | "space" | "cl
         end
         for _, name in ipairs(forms.credential_names(state.form)) do
             local value = state.credential_text[name]
-            if value and value ~= "" then
+            if value ~= nil then
                 local reply = state.ask("bee.harness.binding:set_credential", {workspace_id = state.form.workspace_id,
                     definition_ref = state.form.draft.definition_ref, expected_definition_digest = state.form.definition_digest,
                     name = name, value = value})
-                state.credential_text[name] = ""
+                state.credential_text[name] = nil
                 if not reply.ok then state.status = "Credential could not be stored"; return nil end
+                local stored = bounds.object(reply.value)
+                state.form.credential_set = state.form.credential_set or {}
+                state.form.credential_set[name] = stored ~= nil and stored.present == true
             end
         end
         return "save"

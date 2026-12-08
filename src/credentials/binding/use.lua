@@ -305,7 +305,17 @@ function M.materialize(value: unknown): credential_protocol.Reply
     end
 
     if proj_kind == "environment" then
-        local secret, secret_error = env.get(source_ref)
+        local secret: unknown, secret_error: unknown = nil, nil
+        if sources.accepts_value(source_ref) then
+            local held, held_failure = open()
+            if not held then return held_failure or fail("STORAGE", "credential store unavailable") end
+            local entered, entered_error = store.entered_value(held, source_ref)
+            held:release()
+            if entered_error then return fail("UNAVAILABLE", entered_error) end
+            secret = entered
+        else
+            secret, secret_error = env.get(source_ref)
+        end
         if secret_error or type(secret) ~= "string" or secret == "" then
             if optional and (not secret_error or secret_error:kind() == errors.NOT_FOUND) then
                 return succeed({projection_id = projection.projection_id, destination = destination, projection_kind = "environment", encoding = "utf-8",

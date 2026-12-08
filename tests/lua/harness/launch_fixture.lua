@@ -33,6 +33,7 @@ local ROOT = "bee.tests.harness:project_fixture"
 local SECOND_ROOT = "bee.tests.harness:git_project_fixture"
 local SOURCE = "bee.tests.harness:launch_sentinel_key"
 local ALTERNATE_SOURCE = "bee.tests.harness:alternate_setup_key"
+local ENTERED_SOURCE = "bee.tests.harness:entered_setup_key"
 local counter = 0
 local function fresh(prefix: string): string
     counter = counter + 1
@@ -257,6 +258,7 @@ local function prepare_host(workspace: string)
     sources[#sources + 1] = {ref = SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     sources[#sources + 1] = {ref = "bee.tests.credentials:claude_login_fixture", workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"file"}}
     sources[#sources + 1] = {ref = ALTERNATE_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
+    sources[#sources + 1] = {ref = ENTERED_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     apply(sources_entry)
     value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = "", allowed_access = "write"}))
     value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
@@ -400,6 +402,7 @@ M.AGENT_POLICY = AGENT_POLICY
 M.AGENT_REVIEWER = AGENT_REVIEWER
 M.AGENT_TRAIT = AGENT_TRAIT
 M.ALTERNATE_SOURCE = ALTERNATE_SOURCE
+M.ENTERED_SOURCE = ENTERED_SOURCE
 M.DEFINITION = DEFINITION
 M.EMPTY_DEFINITION = EMPTY_DEFINITION
 M.POLICY = POLICY

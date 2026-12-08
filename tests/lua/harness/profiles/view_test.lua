@@ -159,7 +159,32 @@ local function define_tests()
             test.is_nil((assert(canonical.encode(profile)):find(entered, 1, true)))
             test.eq(view.action(s, "save"), "save")
             test.is_true(stored)
-            test.eq(s.credential_text.custom_api_key, "")
+            test.is_nil(s.credential_text.custom_api_key)
+            test.eq(s.form.credential_set.custom_api_key, true)
+        end)
+        test.it("shows whether an API key is set and clears it when saved empty", function()
+            local s = state()
+            s.form.credentials = {"custom_api_key"}
+            s.form.credential_keys = {custom_api_key = true}
+            s.form.credential_set = {custom_api_key = false}
+            s.form.definition_digest = string.rep("a", 64)
+            local requests: {Object} = {}
+            s.ask = function(target: string, request: Object): caller.Reply
+                requests[#requests + 1] = request
+                return ok({present = false})
+            end
+            view.action(s, "advanced")
+            local function label(): string return table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n") end
+            test.is_true(label():find("key not set", 1, true) ~= nil)
+            s.form.credential_set.custom_api_key = true
+            test.is_true(label():find("API key custom_api_key: set", 1, true) ~= nil)
+            s.credential_text.custom_api_key = ""
+            test.is_true(label():find("will be cleared on save", 1, true) ~= nil)
+            test.eq(view.action(s, "save"), "save")
+            test.eq(#requests, 1)
+            test.eq(requests[1].value, "")
+            test.eq(s.form.credential_set.custom_api_key, false)
+            test.is_true(label():find("key not set", 1, true) ~= nil)
         end)
         test.it("offers no presentation, budget or stall fields in either view", function()
             local s = state()

@@ -599,6 +599,7 @@ entries:
     store: bee.approvals.persist:store
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
+    lifecycle: bee.approvals.persist:lifecycle
     part_records: bee.approvals.binding:records
     part_authority: bee.approvals.binding:authority
     part_projections: bee.approvals.binding:projections

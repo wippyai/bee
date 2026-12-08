@@ -12,6 +12,7 @@ local part_authority = require("part_authority")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
 local part_records = require("part_records")
+local lifecycle = require("lifecycle")
 local part_values = require("part_values")
 local M = {}
 type Result = part_model.Result
@@ -295,9 +296,16 @@ local function op_list(tx: sql.Transaction, actor: string, object: Object, now: 
     end
     local rows, err = store.list(tx, actor, workspace_id, limit)
     if err or not rows then return storage("list approval requests") end
+    local ids: {string} = {}
+    for _, raw in ipairs(rows) do
+        local id = bounds.object(raw) and bounds.id((bounds.object(raw) or {}).approval_id)
+        if id then ids[#ids + 1] = id end
+    end
+    local fetched, fetch_error = lifecycle.fetch(tx, ids)
+    if not fetched then return storage(fetch_error or "read approval lifecycles") end
     local views: {Object} = {}
     for _, raw in ipairs(rows) do
-        local row, decode_error = decode_row(raw, tx)
+        local row, decode_error = decode_row(raw, tx, fetched)
         if not row then return storage("decode approval list: " .. tostring(decode_error)) end
         views[#views + 1] = part_records.view(row)
     end

@@ -80,7 +80,7 @@ local function stored_json(object: Object, key: string, optional: boolean, objec
     if not encoded or encoded ~= raw then return nil, key .. " is not canonical JSON: " .. tostring(encode_error or "encoding differs") end
     return value, nil
 end
-local function decode_row(raw: unknown, tx: sql.Transaction): (Row?, string?)
+local function decode_row(raw: unknown, tx: sql.Transaction, fetched: lifecycle.Fetched?): (Row?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "approval row is not an object" end
     local approval_id = bounds.id(value.approval_id)
@@ -199,12 +199,18 @@ local function decode_row(raw: unknown, tx: sql.Transaction): (Row?, string?)
         or ((effect_completed_at ~= nil) ~= (effect_result ~= nil)) then
         return nil, "approval effect metadata is corrupt"
     end
-    local scope_digest, scope_error = windows.scope_digest(proposal)
-    if not scope_digest then return nil, scope_error end
     local grant: windows.Grant? = nil
     local grant_id = value.window_grant_id == nil and nil or bounds.id(value.window_grant_id)
     local automatic = value.allowed_by_grant == nil and nil or bounds.id(value.allowed_by_grant)
     if (value.window_grant_id ~= nil and not grant_id) or (value.allowed_by_grant ~= nil and (not automatic or automatic ~= grant_id)) then return nil, "approval window reference is corrupt" end
+    -- The window scope matters to a pending request, which may be allowed by
+    -- an earlier window, and to a decided request holding one.
+    local scope_digest: string? = nil
+    if grant_id or state == "pending" then
+        local digest, scope_error = windows.scope_digest(proposal)
+        if not digest then return nil, scope_error end
+        scope_digest = digest
+    end
     if grant_id then
         local raw_grant, read_error = store.window(tx, grant_id)
         if read_error then return nil, read_error end
@@ -216,29 +222,35 @@ local function decode_row(raw: unknown, tx: sql.Transaction): (Row?, string?)
             return nil, "approval window does not cover this request"
         end
     end
-    local policies, policies_error = resources.policies()
-    if not policies then return nil, policies_error end
-    local configured = policies[policy]
-    local adapter, adapter_error = resources.has_grant_adapter(proposal)
-    if adapter_error then return nil,adapter_error end
-    local maximum = request_kind == "permission" and not adapter and configured and configured.max_ttl_ms or 0
-    local previous, previous_error = store.matching_windows(tx, owner_node, workspace_id, requester_id, policy, scope_digest)
-    if previous_error or not previous then return nil, previous_error end
-    local prior = #previous > 0
+    -- Only a permission request is bounded by its policy's longest window.
+    local maximum = 0
+    if request_kind == "permission" then
+        local policies, policies_error = resources.policies()
+        if not policies then return nil, policies_error end
+        local configured = policies[policy]
+        local adapter, adapter_error = resources.has_grant_adapter(proposal)
+        if adapter_error then return nil,adapter_error end
+        maximum = not adapter and configured and configured.max_ttl_ms or 0
+    end
+    local prior = false
+    if scope_digest and state == "pending" then
+        local previous, previous_error = store.matching_windows(tx, owner_node, workspace_id, requester_id, policy, scope_digest)
+        if previous_error or not previous then return nil, previous_error end
+        prior = #previous > 0
+    end
     local contract_version = bounds.integer(value.contract_version)
     local contract = type(value.contract_json) == "string" and bounds.object(json.decode(value.contract_json)) or nil
     local reviewed_digest = bounds.text(value.reviewed_digest, 64)
     local effect_admission_ms = value.effect_admission_ms == nil and nil or bounds.integer(value.effect_admission_ms)
-    local effect, effect_error = lifecycle.read(tx, approval_id)
+    local effect, effect_error = lifecycle.read(tx, approval_id, fetched)
     if not contract_version or (contract_version ~= 1 and contract_version ~= lifecycle.VERSION) or not contract or not reviewed_digest or #reviewed_digest ~= 64 or not effect
         or (value.effect_admission_ms ~= nil and not effect_admission_ms) then return nil, effect_error or "approval lifecycle is corrupt" end
     if contract_version == lifecycle.VERSION then
-        local encoded = canonical.encode(contract, 32768)
-        local measured = encoded and hash.sha256(encoded) or nil
-        if encoded ~= value.contract_json or measured ~= reviewed_digest then return nil, "approval review digest is corrupt" end
+        -- The stored text is the canonical form the review digest was taken of.
+        if hash.sha256(tostring(value.contract_json)) ~= reviewed_digest then return nil, "approval review digest is corrupt" end
     end
     if contract.reviewed_required == true then maximum = 0 end
-    local records, records_error = lifecycle.records(tx, approval_id)
+    local records, records_error = lifecycle.records(tx, approval_id, fetched)
     if not records then return nil, records_error end
     local row: Row = {lifecycle_records = records, contract_version = contract_version, contract = contract, reviewed_digest = reviewed_digest,
         effect_admission_ms = effect_admission_ms, effect = effect, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = maximum, reallow = state == "pending" and prior, approval_id = approval_id, owner_node = owner_node, owner_incarnation = owner_incarnation,

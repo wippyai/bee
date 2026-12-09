@@ -48,11 +48,13 @@ function M.send_notice(session: string, workspace: string, key: string, message:
     if not scoped then return nil, tostring(scope_error) end
     return scoped:call("bee.threads.sessions.binding:send", {session = session, operation_key = "approval:" .. key, input = message})
 end
--- A requesting session hears once per decision. An approved request whose
--- effect has a receiver is told by that effect's completion, which also
--- acknowledges the approval it reports. A session that refuses the notice
--- settles it with the refusal as its reason.
 local NOTICE_PAGE = 64
+-- notify_page tells the sessions of one page of waiting notices. A session
+-- hears once per decision; an approved request whose effect has a receiver is
+-- told by that effect's completion, which also acknowledges the approval it
+-- reports. A session that refuses a notice settles it with the refusal as its
+-- reason. It returns the page's size and the first failure of a notice that
+-- stays for a later pass.
 local function notify_page(db: sql.DB, send: Notice): (integer, string?)
     local rows, query_error = db:query([[SELECT e.event_id, e.destination, e.body_json, r.prompt_json, r.requester_id, r.workspace_id
         FROM bee_approval_events e JOIN bee_approval_requests r ON r.approval_id = e.approval_id

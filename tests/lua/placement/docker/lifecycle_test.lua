@@ -427,6 +427,48 @@ local function cleanup_tests()
                 error(tostring(failure))
             end
         end)
+        test.it("leaves no container once the runner service cancels a live session's supervisor at node stop", function()
+            local id = "docker-node-stop-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            value(call("prepare", request(id)))
+            running(id)
+            local held = assert(process.listen("bee.test.docker.cleanup", {message = true}))
+            local owner: string? = nil
+            local ok, failure = pcall(function()
+                local found = assert(service.find(assert(service.load({attempt_id = id}, true))))
+                test.eq(found.state, "running")
+                local db = assert(store.open())
+                local rows = assert(db:query("SELECT detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'runner.start_accepted'", {id}))
+                db:release()
+                local supervisor = assert(tostring(rows[1].detail):match("^supervisor (.+)$"))
+                assert(process.registry.register("bee.test.docker.cleanup"))
+                local exits = assert(process.events())
+                assert(process.monitor(supervisor))
+                -- The runner service cancels each supervisor it adopted.
+                assert(process.cancel(supervisor, "runner service stopping"))
+                owner = tostring(assert((held:receive())):from())
+                test.eq(requested(id), 0)
+                process.registry.unregister("bee.test.docker.cleanup")
+                assert(process.send(assert(owner), "bee.test.docker.cleanup.release", {}))
+                owner = nil
+                while true do
+                    local event = assert((exits:receive()))
+                    if event.kind == process.event.EXIT and tostring(event.from) == supervisor then break end
+                end
+                process.unmonitor(supervisor)
+                test.eq(value(call("cleanup", {attempt_id = id})).cleanup_state, "complete")
+                test.eq(removed(id), 1)
+                local inspected, inspect_error = daemon.inspect("container", found.backend_ref)
+                test.is_nil(inspect_error)
+                test.is_nil(inspected)
+            end)
+            process.registry.unregister("bee.test.docker.cleanup")
+            if owner then process.send(owner, "bee.test.docker.cleanup.release", {}) end
+            process.unlisten(held)
+            if not ok then
+                pcall(function() completion.cleanup(placement_call, id) end)
+                error(tostring(failure))
+            end
+        end)
         test.it("removes, in the pass that observes it, a container that exits after its runner is gone", function()
             local id = "docker-runner-gone-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
             value(call("prepare", request(id)))

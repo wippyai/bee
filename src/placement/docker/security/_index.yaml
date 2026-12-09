@@ -51,7 +51,7 @@ entries:
 - name: image_client_policy
   kind: security.policy.expr
   policy:
-    expression: (action == "bee.placement.image" || action == "process.send" || action == "process.monitor" || action == "process.unmonitor" || (action == "process.registry.lookup" && resource in ["bee.placement.docker/image", "bee.hive.supervisor"]))
+    expression: (action == "bee.placement.image" || action == "process.send" || action == "process.monitor" || action == "process.unmonitor" || (action == "process.registry.lookup" && resource == "bee.placement.docker/image"))
     actions:
     - bee.placement.image
     - process.send

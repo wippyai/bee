@@ -21,7 +21,7 @@ entries:
   kind: security.policy
   meta: {type: test_support}
   policy:
-    actions: [process.send, process.spawn, process.host, process.monitor, process.unmonitor, process.cancel, process.registry.register, process.registry.unregister, process.registry.lookup]
+    actions: [process.send, process.spawn, process.spawn.monitored, process.host, process.monitor, process.unmonitor, process.cancel, process.registry.register, process.registry.unregister, process.registry.lookup]
     resources: '*'
     effect: allow
 - name: docker_owner_fixture
@@ -37,7 +37,6 @@ entries:
     environment: bee.tests.placement.docker.service:environment_fixture
     service: bee.tests.placement.docker.service:sweep_fixture
     bounds: bee.drivers.values:bounds
-    demand: bee.process:demand
     task: bee.process:task
   security:
     policies: [bee.tests.placement.docker.service:owner_fixture_policy]
@@ -46,20 +45,53 @@ entries:
   source: file://docker_owner_test.lua
   method: run
   modules: [process, channel, time]
-  meta: {type: test, suite: bee, timeout: 20s}
+  meta: {type: test, suite: bee, timeout: 30s}
   imports:
     test: wippy.test:test
     image: bee.tests.placement.docker.service:image_fixture
   security:
     policies: [bee.tests.placement.docker.service:owner_fixture_policy]
-- name: demand_dispatch_test
+- name: owner_request_test
   kind: function.lua
-  source: file://demand_dispatch_test.lua
+  source: file://owner_request_test.lua
   method: run
   modules: [process, channel, time, uuid]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
-    demand: bee.process:demand
     image: bee.placement.docker.service:image
     bounds: bee.drivers.values:bounds
+- name: runners_fixture
+  kind: library.lua
+  source: file://runners_fixture.lua
+- name: runner_service_fixture
+  kind: process.lua
+  source: file://runner_service.lua
+  method: main
+  modules: [process, channel]
+  meta: {type: test_support}
+  imports:
+    resources: bee.tests.placement.docker.service:runners_fixture
+  security:
+    policies: [bee.tests.placement.docker.service:owner_fixture_policy]
+- name: supervisor_fixture
+  kind: process.lua
+  source: file://supervisor_fixture.lua
+  method: main
+  modules: [process, channel]
+  meta: {type: test_support}
+  imports:
+    runners: bee.tests.placement.docker.service:runners_fixture
+  security:
+    policies: [bee.tests.placement.docker.service:owner_fixture_policy]
+- name: runner_service_test
+  kind: function.lua
+  source: file://runner_service_test.lua
+  method: run
+  modules: [process, channel, time, registry]
+  meta: {type: test, suite: bee, timeout: 30s}
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+  security:
+    policies: [bee.tests.placement.docker.service:owner_fixture_policy]

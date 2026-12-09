@@ -200,6 +200,7 @@ entries:
     - bee.tests.placement.native:apply_test_policy
     - bee.tests.placement.docker:creator_policy
     - bee.tests.placement.docker:cleanup_test_policy
+    - bee.tests.placement.docker:cleanup_cancel_policy
     - bee.placement.docker.security:host_user_policy
 - name: readiness_test
   kind: function.lua
@@ -427,6 +428,13 @@ entries:
   - ALL
   tmpfs:
     /tmp: rw,nosuid,nodev,size=128m
+- name: cleanup_cancel_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [process.cancel]
+    resources: '*'
+    effect: allow
 - name: cleanup_test_policy
   kind: security.policy
   meta: {type: test_support}

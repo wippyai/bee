@@ -23,7 +23,6 @@ local image_service = require("image")
 local environment = require("environment")
 local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
-local demand = require("demand")
 local seam = require("seam")
 local M = {}
 type Fault = {code: string, message: string}
@@ -368,8 +367,10 @@ function M.cleanup(value: unknown): Reply
         local requested = M.change(loaded.attempt.attempt_id, {evidence = {kind = "docker.cleanup_requested", detail = "authorized cleanup"}})
         if not requested.ok then return requested end
         local sequence = assert(bounds.count(assert(bounds.object(requested.value)).evidence_count))
-        local sent, problem = demand.wake("bee.placement.docker/image")
-        if not sent then return fail("UNAVAILABLE", tostring(problem)) end
+        local wake_db = assert(store.open())
+        local sent = local_attempts.wake_supervision(wake_db, loaded.attempt.attempt_id, "docker")
+        wake_db:release()
+        if not sent then return fail("UNAVAILABLE", "Docker owner is not running") end
         while true do
             local current, failure = M.load(value)
             if not current then return fail("STORAGE", failure or "cleanup receipt unavailable") end

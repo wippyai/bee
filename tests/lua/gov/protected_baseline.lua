@@ -925,7 +925,6 @@ return {
     "bee.placement.docker.security:host_user_policy",
     "bee.placement.docker.security:image_client_policy",
     "bee.placement.docker.security:image_policy",
-    "bee.placement.docker.service:backlog",
     "bee.placement.docker.service:daemon",
     "bee.placement.docker.service:environment",
     "bee.placement.docker.service:execution",

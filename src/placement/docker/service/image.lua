@@ -15,7 +15,6 @@ local spec = require("spec")
 local channel = require("channel")
 local uuid = require("uuid")
 local security = require("security")
-local demand = require("demand")
 local executable = require("executable")
 local M = {}
 M.TOPIC = "bee.placement.image_progress"
@@ -240,9 +239,10 @@ function M.build(profile: profiles.Resolved, recipient: string?, cancel: Channel
     end
     return image, route_id, nil
 end
-M.OWNER = "bee.placement.docker/image"
+M.OWNER = resources.DOCKER_OWNER
 M.REQUEST = "bee.placement.image_request"
 M.REPLY = "bee.placement.image_reply"
+M.WAKE = resources.DOCKER_WAKE
 function M.decode_result(value: unknown, operation: string?): (string?, string?, string?)
     local result = bounds.object(value)
     if not result then return nil, nil, "image owner returned no result object" end
@@ -281,28 +281,19 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
     if not written then return nil, nil, tostring(write_error) end
     local replies = process.listen(M.REPLY, {message = true})
     if not replies then volume:remove(path); return nil, nil, "image reply listener unavailable" end
-    local accepted = assert(process.listen(demand.ACCEPTED, {message = true}))
     local events = assert(process.events())
-    local sent, dispatch_error = demand.dispatch(M.OWNER, {version = 1, request_id = id})
-    if not sent then
-        process.unlisten(accepted); process.unlisten(replies); volume:remove(path)
-        return nil, nil, "image request was not queued: " .. tostring(dispatch_error)
-    end
-    while not owner do
-        local selected = channel.select({accepted:case_receive(), events:case_receive()})
-        if not selected.ok or (selected.channel == events and selected.value.kind == process.event.CANCEL) then break end
-        if selected.channel == accepted then
-            local message = selected.value
-            local value = bounds.object(message:payload():data())
-            local supervisor = process.registry.lookup(demand.SUPERVISOR, process.registry.LOCAL)
-            if supervisor and tostring(message:from()) == tostring(supervisor) and value
-                and value.name == M.OWNER and value.request_id == id then owner = bounds.line(value.pid, 512) end
+    local found = process.registry.lookup(M.OWNER, process.registry.LOCAL)
+    owner = found and tostring(found) or nil
+    if owner and process.monitor(owner) then
+        local sent, send_error = process.send(owner, M.REQUEST, {version = 1, request_id = id})
+        if not sent then
+            process.unmonitor(owner); process.unlisten(replies); volume:remove(path)
+            return nil, nil, "image request was not queued: " .. tostring(send_error)
         end
-    end
-    process.unlisten(accepted)
-    if not owner or not process.monitor(owner) then
+    else owner = nil end
+    if not owner then
         process.unlisten(replies); volume:remove(path)
-        return nil, nil, "runtime image owner could not be monitored; preparation outcome is unknown"
+        return nil, nil, "runtime image owner is not running"
     end
     local result: {[string]: unknown}? = nil
     local failure: string? = nil

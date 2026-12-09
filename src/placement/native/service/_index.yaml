@@ -225,6 +225,33 @@ entries:
     restart:
       max_attempts: 10
   host: bee:workers
+- name: runner_service
+  kind: process.lua
+  source: file://runner_service.lua
+  method: main
+  modules:
+  - process
+  - channel
+  imports:
+    resources: bee.placement.native.env:resources
+- name: runners_service
+  meta:
+    title: "Agents \xB7 runners"
+  kind: process.service
+  process: bee.placement.native.service:runner_service
+  lifecycle:
+    auto_start: true
+    requires:
+    - bee.hive.service:supervisor_service
+    - bee.placement.docker.service:image_owner_service
+    security:
+      actor:
+        id: bee.placement.runners
+      policies:
+      - bee.placement.native.security:runner_service_policy
+    restart:
+      max_attempts: 10
+  host: bee:workers
 - name: configuration_check
   kind: library.lua
   source: file://configuration_check.lua
@@ -284,6 +311,7 @@ entries:
   - sql
   imports:
     store: bee.placement.native.persist:store
+    resources: bee.placement.native.env:resources
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service

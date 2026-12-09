@@ -368,6 +368,8 @@ entries:
     requires:
     - wippy.bootloader:bootloader.service
     - bee.threads.service:service
+    - bee.hive.service:supervisor_service
+    - bee.placement.docker.service:image_owner_service
     restart:
       max_attempts: 10
     security:

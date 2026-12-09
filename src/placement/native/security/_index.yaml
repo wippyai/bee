@@ -85,6 +85,20 @@ entries:
     - bee:workers
     - '*'
     effect: allow
+- name: runner_service_policy
+  kind: security.policy
+  meta:
+    comment: The runner service holds its node-local name and observes, answers and cancels the attempt supervisors it adopts
+  policy:
+    actions:
+    - process.registry.register
+    - process.registry.unregister
+    - process.monitor
+    - process.unmonitor
+    - process.send
+    - process.cancel
+    resources: '*'
+    effect: allow
 - name: placement_sweeper_policy
   kind: security.policy.expr
   policy:

@@ -400,16 +400,26 @@ function M.reconcile(value: unknown): Reply
 end
 -- sweep: placement's own supervision reconciles every live attempt, which
 -- bounds how long a revoked grant or projection stays in use.
--- wake_supervision asks the Hive supervisor to run the attempt's supervision
--- owner. The attempt's state is already durable, and the Hive supervisor
--- probes every owner's backlog when it starts, so a wake it cannot take while absent is
--- recorded on the attempt and served by that probe.
+-- wake_supervision asks the attempt's supervision owner to run. The Docker
+-- owner is a permanent service woken directly; the native sweeper is woken
+-- through the Hive supervisor. The attempt's state is durable and each owner
+-- reads its backlog when it starts, so a wake it cannot take is recorded on the
+-- attempt and served by that start.
 function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): boolean
-    local owner = kind == "docker" and "bee.placement.docker/image" or M.SWEEPER_NAME
-    local woke, problem = demand.wake(owner)
+    local owner = kind == "docker" and resources.DOCKER_OWNER or M.SWEEPER_NAME
+    local woke, problem = false, nil
+    if kind == "docker" then
+        local pid = process.registry.lookup(resources.DOCKER_OWNER, process.registry.LOCAL)
+        if pid then
+            local sent, send_error = process.send(tostring(pid), resources.DOCKER_WAKE, {})
+            woke, problem = sent == true, send_error and tostring(send_error) or nil
+        else problem = "Docker owner is not running" end
+    else
+        woke, problem = demand.wake(owner)
+    end
     if not woke then
         store.transition(db, attempt_id, {evidence = {kind = "supervision.wake_deferred",
-            detail = owner .. " wake deferred to the Hive supervisor's startup backlog probe: " .. tostring(problem)}})
+            detail = owner .. " wake deferred to its startup backlog read: " .. tostring(problem)}})
     end
     return woke
 end

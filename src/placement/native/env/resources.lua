@@ -13,6 +13,13 @@ M.HOST_FILES_REF = "bee.placement.native.env:host_files_ref"
 M.ADMITTED_ROOTS_REF = "bee.placement.native.env:admitted_roots_ref"
 M.RESOURCE_MODE_REF = "bee.placement.native.env:resource_mode_ref"
 M.WORKDIR_PREPARERS_REF = "bee.placement.native.env:workdir_preparers_ref"
+-- The runner service's node-local name and its adoption topics.
+M.RUNNERS = "bee.placement.runners"
+M.RUNNERS_ADOPT = "bee.placement.runners.adopt"
+M.RUNNERS_ADOPTED = "bee.placement.runners.adopted"
+-- The Docker owner's node-local name and the topic that wakes it.
+M.DOCKER_OWNER = "bee.placement.docker/image"
+M.DOCKER_WAKE = "bee.placement.docker.wake"
 M.RESOLVE = "bee.resources.binding:resolve"
 M.RENEW = "bee.resources.binding:renew_attempt"
 M.CREDENTIAL_CHECK = "bee.credentials.binding:check"

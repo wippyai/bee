@@ -8,13 +8,14 @@ local RESIDENT = {
     ["bee.node.service:owner"] = "bee.node",
     ["bee.threads.service:threads"] = "bee.threads",
     ["bee.sync.service:sync"] = "bee.sync",
+    ["bee.placement.docker.service:image_owner"] = "bee.placement.docker/image",
+    ["bee.placement.native.service:runner_service"] = "bee.placement.runners",
 }
 local DEMAND = {
     ["bee.credentials.service:worker"] = true,
     ["bee.gateway.service:external"] = true,
     ["bee.gov.service:activation_worker"] = true,
     ["bee.node.service:tests"] = true,
-    ["bee.placement.docker.service:image_owner"] = true,
     ["bee.placement.native.service:sweeper"] = true,
     ["bee.placement.docker.service:sweeper"] = true,
     ["bee.gateway.service:worker"] = true,
@@ -23,7 +24,7 @@ local DEMAND = {
 }
 local function define_tests()
     test.describe("Idle node service residency", function()
-        test.it("runs exactly Hive, Node, Threads and Sync within the audited set", function()
+        test.it("runs exactly Hive, Node, Threads, Sync, the Docker owner and the runner service within the audited set", function()
             local counts: {[string]: integer} = {}
             for _, raw in ipairs(assert(system.hosts.list())) do
                 local host = assert(bounds.object(raw))

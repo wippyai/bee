@@ -44,7 +44,6 @@ entries:
     runtime_probe: bee.placement.docker.service:runtime_probe
     environment: bee.placement.docker.service:environment
     supervision: bee.placement.native.persist:supervision
-    demand: bee.process:demand
     seam: bee.process:seam
   security:
     policies: &id004

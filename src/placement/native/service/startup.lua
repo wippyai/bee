@@ -7,10 +7,44 @@ local store = require("store")
 local bounds = require("bounds")
 local service = require("service")
 local protocol = require("protocol")
+local resources = require("resources")
+-- adopt places this attempt supervisor under the runner service, whose stop
+-- cancels it, before any runner exists.
+local function adopt(events: channel.Channel<process.Event>): string?
+    local owner = process.registry.lookup(resources.RUNNERS, process.registry.LOCAL)
+    if not owner or not process.monitor(owner) then return "the runner service is not running" end
+    local adopted = assert(process.listen(resources.RUNNERS_ADOPTED, {message = true}))
+    local refusal: string? = nil
+    if not process.send(owner, resources.RUNNERS_ADOPT, {}) then refusal = "the runner service is not running" end
+    while not refusal do
+        local selected = channel.select({adopted:case_receive(), events:case_receive()})
+        if not selected.ok then refusal = "runner adoption was interrupted"
+        elseif selected.channel == adopted then
+            local message = selected.value
+            if tostring(message:from()) == tostring(owner) then
+                local value = message:payload():data()
+                if type(value) == "table" and value.adopted == true then break end
+                refusal = "the runner service is stopping"
+            end
+        else
+            local event = selected.value
+            if event.kind == process.event.CANCEL then refusal = "runner adoption was cancelled"
+            elseif tostring(event.from) == tostring(owner) then refusal = "the runner service stopped" end
+        end
+    end
+    process.unlisten(adopted)
+    process.unmonitor(owner)
+    return refusal
+end
 local function main(attempt_id: string, caller: string, reply_topic: string, runner_ref: string,
     host: string, gateway_binding: string?, materialization_key: string?, control_token: string, materialization_epoch: integer)
     local replies = assert(process.listen(reply_topic, {message = true}))
     local events = assert(process.events())
+    local refusal = adopt(events)
+    if refusal then
+        assert(process.send(caller, reply_topic, {ok = false, error = {code = "UNAVAILABLE", message = refusal}}))
+        return
+    end
     local db = assert(store.open())
     local starting = store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting",
         evidence = {kind = "runner.start_accepted", detail = "supervisor " .. process.pid()}})

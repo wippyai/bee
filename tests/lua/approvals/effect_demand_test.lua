@@ -143,7 +143,6 @@ local function define_tests()
                     {name = "bee.gov.activation_worker", service = "bee.gov.service:activation_service"},
                     {name = "bee.node.tests", service = "bee.node.service:tests_service"},
                     {name = "bee.gateway.external", service = "bee.gateway.service:external_service"},
-                    {name = "bee.placement.docker/image", service = "bee.placement.docker.service:image_owner_service"},
                     {name = "bee.placement.sweeper", service = "bee.placement.native.service:sweeper_service"},
                     {name = "bee.approvals.configuration_effect_worker", service = "bee.credentials.service:configuration_service"},
                 }) do

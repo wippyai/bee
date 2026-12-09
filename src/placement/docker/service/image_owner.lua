@@ -5,7 +5,6 @@ local image = require("image")
 local channel = require("channel")
 local environment = require("environment")
 local service = require("service")
-local demand = require("demand")
 local task = require("task")
 local daemon = require("daemon")
 local clock = require("clock")
@@ -13,12 +12,15 @@ local time = require("time")
 local logger = require("logger")
 local M = {}
 type Request = {sender: string, id: string}
+-- The Docker owner is a permanent service. It serializes Docker operations
+-- and supervises Docker attempts; with no attempt live it holds no event
+-- stream, no timer and reads nothing. A wake on image.WAKE makes it supervise,
+-- and its stop settles what the stopped holders of containers left.
 function M.main()
     local requests = assert(process.listen(image.REQUEST, {message = true}))
-    local demanded = assert(process.listen(demand.WAKE, {message = true}))
+    local wakes = assert(process.listen(image.WAKE, {message = true}))
     assert(process.registry.register(image.OWNER))
     local events = assert(process.events())
-    local generation = 0
     local queue: {Request} = {}
     local stopping = false
     local cancel = channel.new(1)
@@ -43,7 +45,7 @@ function M.main()
     end)
     build.pending = false
     local renew_in: integer? = nil
-    local sweep = task.new("Docker supervision", function(): boolean
+    local sweep: task.Task = task.new("Docker supervision", function(): boolean
         local swept = service.sweep()
         local value = swept.ok and bounds.object(swept.value) or nil
         renew_in = value and bounds.count(value.renew_in_ms) or nil
@@ -56,10 +58,11 @@ function M.main()
     local close_events: (() -> ())? = nil
     local reopen_ms = 1000
     local reopen_at: integer? = nil
-    local live = false
+    local live = service.pending()
+    sweep.pending = live
     local function watch()
-        if not live and close_events then close_events(); close_events = nil end
-        if not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end
+        if (stopping or not live) and close_events then close_events(); close_events = nil end
+        if stopping or not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end
         local closer, watch_error = daemon.events(container_events)
         if closer then
             close_events, reopen_at = closer, nil
@@ -69,7 +72,6 @@ function M.main()
             reopen_at, reopen_ms = clock.milliseconds() + reopen_ms, math.min(reopen_ms * 2, 30000)
         end
     end
-    demand.ready(image.OWNER)
     local function enqueue(sender: string, raw: unknown)
         local value = bounds.object(raw)
         local id = value and bounds.id(value.request_id)
@@ -82,23 +84,28 @@ function M.main()
     while true do
         -- The pass an opened stream requests starts in this iteration, before
         -- the owner waits for anything else.
-        if not stopping then watch(); task.advance(build); task.advance(sweep) end
-        if stopping and not build.active then break end
-        if not stopping and generation > 0 and not live and #queue == 0 and task.quiet(build) and task.quiet(sweep) then
-            demand.quiet(image.OWNER, generation)
-        end
-        local cases = {requests:case_receive(), demanded:case_receive(), events:case_receive(),
+        watch()
+        if not stopping then task.advance(build) end
+        task.advance(sweep)
+        if stopping and not build.active and not sweep.active and not sweep.pending then break end
+        local cases = {requests:case_receive(), wakes:case_receive(), events:case_receive(),
             build.completed:case_receive(), sweep.completed:case_receive(), container_events:case_receive()}
-        if live and not close_events and reopen_at then
+        if live and not stopping and not close_events and reopen_at then
             cases[#cases + 1] = time.after(tostring(math.max(1, reopen_at - clock.milliseconds())) .. "ms"):case_receive()
         end
         local build_retry, sweep_retry = task.deadline(build), task.deadline(sweep)
-        if build_retry then cases[#cases + 1] = build_retry:case_receive() end
-        if sweep_retry then cases[#cases + 1] = sweep_retry:case_receive() end
+        if build_retry and not stopping then cases[#cases + 1] = build_retry:case_receive() end
+        if sweep_retry and not stopping then cases[#cases + 1] = sweep_retry:case_receive() end
         local selected = channel.select(cases)
-        if not selected.ok then stopping = true; cancel:send(true)
-        elseif selected.channel == events then
-            if selected.value.kind == process.event.CANCEL then stopping = true; cancel:send(true) end
+        if not selected.ok or (selected.channel == events and selected.value.kind == process.event.CANCEL) then
+            if not stopping then
+                stopping = true
+                cancel:send(true)
+                -- One last pass settles the attempts whose holders stopped
+                -- before this owner.
+                if live then task.wake(sweep) end
+            end
+            if not selected.ok then break end
         elseif selected.channel == build.completed then
             task.finish(build, selected.value == true)
             if #queue > 0 then task.wake(build) end
@@ -111,31 +118,28 @@ function M.main()
             end
             task.wake(sweep)
         elseif selected.channel == sweep.completed then
-            task.finish(sweep, selected.value == true)
-            if selected.value == true then
+            -- A stopping owner makes no further attempt after its last pass.
+            task.finish(sweep, stopping or selected.value == true)
+            if selected.value == true or stopping then
                 live = service.pending()
-                if live and renew_in and not sweep.pending then task.defer(sweep, renew_in) end
+                if live and renew_in and not sweep.pending and not stopping then task.defer(sweep, renew_in) end
             end
         elseif selected.channel == requests then
-            enqueue(tostring(selected.value:from()), selected.value:payload():data())
-        elseif selected.channel == demanded then
-            local supervisor = process.registry.lookup(demand.SUPERVISOR, process.registry.LOCAL)
-            local message = selected.value
-            local value = bounds.object(message:payload():data())
-            if supervisor and tostring(message:from()) == tostring(supervisor) and value and type(value.generation) == "number" then
-                generation = math.floor(value.generation)
-                live = true
-                task.wake(sweep)
-                for _, raw in ipairs(bounds.array(value.requests, 64) or {}) do
-                    local request = bounds.object(raw)
-                    if request and type(request.caller) == "string" then enqueue(request.caller, request.data) end
-                end
+            if stopping then
+                local value = bounds.object(selected.value:payload():data())
+                local id = value and bounds.id(value.request_id)
+                if id then process.send(tostring(selected.value:from()), image.REPLY, {version = 1, request_id = id, error = "Docker owner is stopping"}) end
+            else
+                enqueue(tostring(selected.value:from()), selected.value:payload():data())
             end
+        elseif selected.channel == wakes then
+            live = true
+            task.wake(sweep)
         end
     end
     if close_events then close_events() end
     process.registry.unregister(image.OWNER)
     process.unlisten(requests)
-    process.unlisten(demanded)
+    process.unlisten(wakes)
 end
 return M

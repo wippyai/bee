@@ -12,6 +12,7 @@ local tty = require("tty")
 local uuid = require("uuid")
 local json = require("json")
 local recovery = require("recovery")
+local window_end = require("window_end")
 
 local WORKSPACE = string.rep("c", 32)
 local DEFINITION = "bee.tests.harness:window_ready_definition"
@@ -85,13 +86,16 @@ local function define_tests()
             apply(original_policy)
             assert(ok, tostring(failure))
         end)
-        local scenarios: {{structured: boolean, owned: boolean, exit: {code: integer, signal: integer?}?, expected: {string}?}} = {
+        local screen = "\nLast screen lines:\nProvider owns the terminal\npanic: provider lost its session\ngoodbye"
+        local scenarios: {{structured: boolean, owned: boolean, exit: {code: integer, signal: integer?}?, retained: boolean?, expected: {string}?}} = {
             {structured = false, owned = false}, {structured = true, owned = false}, {structured = false, owned = true},
             {structured = false, owned = true, exit = {code = 3}, expected = {"exit code 3"}},
-            {structured = false, owned = true, exit = {code = -1, signal = 9}, expected = {"exit code -1", "signal 9"}}}
+            {structured = false, owned = true, exit = {code = 3}, retained = true, expected = {"exit code 3)" .. screen}},
+            {structured = false, owned = true, exit = {code = -1, signal = 9}, retained = true, expected = {"exit code -1, signal 9)" .. screen}}}
         for _, scenario in ipairs(scenarios) do
         local structured, owned, exit = scenario.structured, scenario.owned, scenario.exit
-        test.it(exit and ("records the exit report of a window that ends with " .. (exit.signal and "a signal" or "an exit code")) or
+        test.it(exit and ("records the exit report" .. (scenario.retained and " and last screen lines" or "") .. " of a " .. (scenario.retained and "retained " or "")
+            .. "window that ends with " .. (exit.signal and "a signal" or "an exit code")) or
             owned and "records startup while the provider owns the surface" or
             "announces " .. (structured and "structured" or "direct") .. " launch readiness before opening the terminal", function()
             local ref = "bee.drivers.claude.descriptor:cli"
@@ -125,7 +129,7 @@ local function define_tests()
                     instance_id = instance_id, view_id = instance_id, definition_id = "bee.harness.app:app",
                     execution_generation = 1, definition_revision = "1", registry_revision = "1",
                     launch_token = uuid.v7(), resume_schema = recovery.SCHEMA, resume_state = "",
-                    arguments = {structured and assert(json.encode({request_id = "structured-ready", definition_ref = DEFINITION, brief = ""})) or DEFINITION}}, self, owned, exit)
+                    arguments = {structured and assert(json.encode({request_id = "structured-ready", definition_ref = DEFINITION, brief = ""})) or DEFINITION}}, self, owned, exit, scenario.retained)
             if not window then error("window spawn failed: " .. tostring(spawn_error)) end
             local pid = tostring(window)
 
@@ -191,6 +195,10 @@ local function define_tests()
                     local selected = channel.select({events:case_receive(), exit_deadline:case_receive()})
                     assert(selected.ok and selected.channel == events, "the window did not end after its provider exited")
                     exited = selected.value.kind == process.event.EXIT and tostring(selected.value.from) == pid
+                    if exited and scenario.retained then
+                        local settled, settle_error = window_end.settle(selected.value.result, assert(view:snapshot()).rows)
+                        assert(settled, tostring(settle_error))
+                    end
                 end
                 local receipts_db = assert(sql.get("bee:db"))
                 local records = assert(receipts_db:query([[SELECT json_extract(r.record_json, '$.body.error.code') AS code,

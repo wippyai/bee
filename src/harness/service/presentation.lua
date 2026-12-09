@@ -18,6 +18,7 @@ local canonical = require("canonical")
 local recovery = require("recovery")
 local principal = require("principal")
 local viewer = require("viewer")
+local window_end = require("window_end")
 local M = {}
 local OWNER = "bee.session.window/"
 local CALLER = "bee.session.viewer/"
@@ -287,7 +288,12 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         elseif event.channel == attention:channel() then
             attend(event.value)
         elseif event.channel == events then
-            if pid and event.value.kind == process.event.EXIT and tostring(event.value.from) == pid then break end
+            if pid and event.value.kind == process.event.EXIT and tostring(event.value.from) == pid then
+                local shown = view and view:snapshot()
+                local settled, settle_error = window_end.settle(event.value.result, shown and shown.rows or {})
+                if not settled then logger:error("Managed window receipt", {session = session_ref, error = settle_error}) end
+                break
+            end
             if recipient and tostring(event.value.from) == recipient
                 and (event.value.kind == process.event.EXIT or event.value.kind == process.event.MONITOR_DOWN) then
                 mount, recipient = nil, nil

@@ -34,6 +34,14 @@ entries:
   imports:
     frame: bee.ui:frame
     appearance: bee.ui:appearance
+- name: window_end
+  kind: library.lua
+  source: file://window_end.lua
+  modules:
+  - funcs
+  - tty
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: runtime
   kind: library.lua
   source: file://runtime.lua
@@ -57,6 +65,7 @@ entries:
     window_request: bee.harness.app:request
     placement_decode: bee.placement:decode
     input_event: bee.harness.app:input
+    window_end: bee.harness.app:window_end
     admission: bee.harness.launch:admission
     resolution: bee.harness.launch:resolution
     machine: bee.harness.carrier:machine

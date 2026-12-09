@@ -24,6 +24,7 @@ local picker = require("picker")
 local direct_launch = require("direct")
 local recovery = require("recovery")
 local terminal_view = require("terminal_view")
+local window_end = require("window_end")
 local agents = require("agents")
 local sessions = require("sessions")
 local hooks = require("hooks")
@@ -121,8 +122,8 @@ end
 -- A PTY only says the native UI completed. It never proves an agent turn
 -- succeeded, so completion becomes an explicit uncertain receipt. An explicit
 -- application close is the one case that truthfully records cancellation.
-local function receipt(admitted: admission.Admitted, epoch: integer?, outcome: "cancelled" | "uncertain", reason: string,
-    attempt_receipt: boolean): (boolean, string?)
+local function receipt_request(admitted: admission.Admitted, epoch: integer?, outcome: "cancelled" | "uncertain", reason: string,
+    attempt_receipt: boolean): {[string]: unknown}
     local code = outcome == "cancelled" and "native_window_closed" or "native_window_unobserved"
     local request: {[string]: unknown} = {thread_id = admitted.thread_id,
         idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt",
@@ -133,7 +134,11 @@ local function receipt(admitted: admission.Admitted, epoch: integer?, outcome: "
         request.idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt"
         if epoch then request.carrier_epoch = epoch end
     end
-    return call(THREADS .. ":receipt", request)
+    return request
+end
+local function receipt(admitted: admission.Admitted, epoch: integer?, outcome: "cancelled" | "uncertain", reason: string,
+    attempt_receipt: boolean): (boolean, string?)
+    return call(THREADS .. ":receipt", receipt_request(admitted, epoch, outcome, reason, attempt_receipt))
 end
 
 -- exit_report states how the window process ended, from the runtime's
@@ -235,7 +240,7 @@ type Open = (string, unknown) -> (Window?, string?)
 -- The component-owned process supplies constructors keyed by placement binding.
 -- Request data cannot supply executable callbacks or choose a constructor outside
 -- the host-admitted placement plan.
-local function main(value: unknown, constructors: {[string]: Open}, retained: boolean?, session_operation_key: string?, supplied: admission.Admitted?)
+local function main(value: unknown, constructors: {[string]: Open}, retained: boolean?, session_operation_key: string?, supplied: admission.Admitted?): window_end.Result?
     local launch = client.launch(value)
     if not launch then error("Invalid application launch") end
     local input = assert(tty.events())
@@ -1112,14 +1117,23 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     local reason = outcome == "cancelled" and "the managed native window was closed" or "the managed native window completed without a logical turn result"
     if state.unresolved then reason = "the managed native window ended with unresolved hook delivery" end
     reason = reason .. " (" .. exit_report(terminal_result) .. ")"
-    local settled, settlement_error = receipt(admitted, prepared.epoch, outcome,
-        reason, true)
-    if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end
+    -- A retained window's session owner holds its screen and settles the
+    -- receipt with the last screen lines when it observes this process end.
+    local ending: window_end.Result? = nil
+    if retained then ending = window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason, true))
+    else
+        local settled, settlement_error = receipt(admitted, prepared.epoch, outcome, reason, true)
+        if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end
+    end
     if admitted.session_ref then
         local detached, detach_error = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
             attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
-        if not detached then error("Managed Session detach: " .. tostring(detach_error)) end
-        local acknowledge_exit = terminal.acknowledge_exit
+        -- A retained window's receipt waits on this process's result, so a
+        -- refused detach is left to the placement sweep, which reports the
+        -- window exit to Sessions until it is acknowledged.
+        if not detached and retained then logger:error("Managed Session detach deferred to the placement sweep", {error = detach_error})
+        elseif not detached then error("Managed Session detach: " .. tostring(detach_error)) end
+        local acknowledge_exit = detached and terminal.acknowledge_exit
         if acknowledge_exit then
             local acknowledged, acknowledgement_error = acknowledge_exit(terminal)
             if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
@@ -1128,6 +1142,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     process.unlisten(closes)
     process.unlisten(checkpoint_results)
     tty.stop()
+    return ending
 end
 
 return {main = main}

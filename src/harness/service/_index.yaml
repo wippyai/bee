@@ -27,6 +27,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
 - name: presentation_owner
   kind: process.lua
   source: file://presentation.lua
@@ -54,6 +55,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -117,6 +119,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
   security:
     policies:
     - bee.harness.launch:setup_facade_policy
@@ -173,6 +176,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -227,6 +231,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -278,6 +283,7 @@ entries:
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
+    window_end: bee.harness.app:window_end
   security:
     policies:
     - bee.harness.security:carrier_policy

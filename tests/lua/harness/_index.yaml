@@ -260,6 +260,7 @@ entries:
     application: bee.node:application
     test: wippy.test:test
     recovery: bee.harness.app:recovery
+    window_end: bee.harness.app:window_end
 - name: window_recovery_test
   kind: function.lua
   source: file://window_recovery_test.lua

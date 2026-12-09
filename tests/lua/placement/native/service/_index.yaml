@@ -122,9 +122,10 @@ entries:
   source: file://publication_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: '30s'}
-  modules: [process, time, json, security, sql]
+  modules: [process, time, json, security, sql, hash]
   security:
-    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_service_policy, bee.tests.placement.native:apply_test_policy]
+    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_service_policy, bee.tests.placement.native:apply_test_policy,
+      bee.resources.security:resource_resolve_policy]
   imports:
     test: wippy.test:test
     store: bee.placement.native.persist:store
@@ -132,6 +133,8 @@ entries:
     types: bee.placement:types
     service: bee.placement.native.service:service
     runner_fixture: bee.tests.placement.native.service:materialization_runner
+    bounds: bee.drivers.values:bounds
+    native_fixture: bee.tests.placement.native:native_fixture
 - name: configuration_setup_test
   kind: function.lua
   source: file://configuration_setup_test.lua

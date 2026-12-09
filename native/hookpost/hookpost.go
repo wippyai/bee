@@ -257,12 +257,18 @@ func decodeTokenFile(data []byte) (string, error) {
 	return token, nil
 }
 
+// validateEndpoint admits the gateway where Bee binds it: host loopback for a
+// native agent, or the private bridge address a container reaches it on.
 func validateEndpoint(endpoint string) error {
 	if len(endpoint) == 0 || len(endpoint) > MaxEndpointBytes {
 		return errors.New("hook-post: invalid endpoint")
 	}
 	host, port, ok := strings.Cut(endpoint, ":")
-	if !ok || host != "127.0.0.1" || port == "" || strings.Contains(port, ":") {
+	if !ok || port == "" || strings.Contains(port, ":") {
+		return errors.New("hook-post: invalid endpoint")
+	}
+	address := net.ParseIP(host)
+	if address == nil || address.To4() == nil || address.String() != host || !(address.IsLoopback() || address.IsPrivate()) {
 		return errors.New("hook-post: invalid endpoint")
 	}
 	for _, char := range port {

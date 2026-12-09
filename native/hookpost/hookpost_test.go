@@ -255,6 +255,9 @@ func TestRunRejectsMalformedCommandValues(t *testing.T) {
 		name, endpoint, action, tokenEnv, event, input string
 	}{
 		{"endpoint host", "localhost:1234", "action", "BEE_TOKEN", "Stop", `{}`},
+		{"public endpoint", "8.8.8.8:1234", "action", "BEE_TOKEN", "Stop", `{}`},
+		{"IPv6 endpoint", "fd00::1:1234", "action", "BEE_TOKEN", "Stop", `{}`},
+		{"non-canonical endpoint", "172.018.0.1:1234", "action", "BEE_TOKEN", "Stop", `{}`},
 		{"endpoint port", "127.0.0.1:65536", "action", "BEE_TOKEN", "Stop", `{}`},
 		{"action", "127.0.0.1:1234", "../action", "BEE_TOKEN", "Stop", `{}`},
 		{"event", "127.0.0.1:1234", "action", "BEE_TOKEN", "Unknown", `{}`},
@@ -328,5 +331,18 @@ func TestRunToWritesTheGatewayAnswerWithinItsBound(t *testing.T) {
 				t.Fatalf("answer transport: %v %q", err, output.String())
 			}
 		})
+	}
+}
+
+func TestValidateEndpointAdmitsLoopbackAndContainerBridges(t *testing.T) {
+	for _, endpoint := range []string{"127.0.0.1:4312", "172.18.0.1:4312", "172.31.255.1:4312"} {
+		if err := validateEndpoint(endpoint); err != nil {
+			t.Fatalf("validateEndpoint(%q) = %v", endpoint, err)
+		}
+	}
+	for _, endpoint := range []string{"8.8.8.8:4312", "172.32.0.1:4312", "localhost:4312", "0.0.0.0:4312"} {
+		if err := validateEndpoint(endpoint); err == nil {
+			t.Fatalf("validateEndpoint(%q) admitted a non-gateway host", endpoint)
+		}
 	}
 }

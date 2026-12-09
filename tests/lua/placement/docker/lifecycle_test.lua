@@ -309,6 +309,14 @@ local function input_tests()
         end
     end)
 end
+local function evidence_count(id: string, kind: string): integer
+    local db = assert(store.open())
+    local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_evidence WHERE attempt_id = ? AND kind = ?", {id, kind}))
+    db:release()
+    return rows[1].count
+end
+local function requested(id: string): integer return evidence_count(id, "docker.cleanup_requested") end
+local function removed(id: string): integer return evidence_count(id, "docker.removed") end
 local function cleanup_tests()
     test.describe("Docker cleanup ownership", function()
         configure()
@@ -371,6 +379,114 @@ local function cleanup_tests()
             if owner then process.send(owner, release_topic, {}) end
             changes:close(); process.unlisten(held); process.unlisten(snapshots); process.unlisten(outcomes); completion.close(watch)
             if not ok then error(tostring(failure)) end
+        end)
+        test.it("removes an exited container once its runner ends, with no cleanup request", function()
+            local id = "docker-runner-end-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            local selected = request(id)
+            selected.launch.argv = {"-c", "printf DONE"}
+            selected.launch.stdin, selected.launch.stdin_eof = "", true
+            selected.environment.BEE_TEST_RETENTION_CONTROLLER = tostring(process.pid())
+            local armed = assert(process.listen("bee.test.retention.armed", {message = true}))
+            local runner_held = assert(process.listen("bee.test.docker.runner_held", {message = true}))
+            local held = assert(process.listen("bee.test.docker.cleanup", {message = true}))
+            assert(process.registry.register("bee.test.docker.runner_held"))
+            assert(process.registry.register("bee.test.docker.cleanup"))
+            local watch = completion.listen()
+            local owner: string? = nil
+            local ok, failure = pcall(function()
+                value(call("prepare", selected))
+                completion.attach(watch, placement_call, id)
+                value(call("start", {attempt_id = id}))
+                local runner: string? = nil
+                local awaited = false
+                while not runner or not awaited do
+                    local received = channel.select({armed:case_receive(), runner_held:case_receive()})
+                    assert(received.ok)
+                    local message = received.value
+                    local point = bounds.object(message:payload():data())
+                    if received.channel == armed and point and point.attempt_id == id then runner = tostring(message:from()) end
+                    if received.channel == runner_held and point and point.attempt_id == id then awaited = true end
+                end
+                process.registry.unregister("bee.test.docker.runner_held")
+                assert(process.send(assert(runner), "bee.test.retention.expire", {}))
+                owner = tostring(assert((held:receive())):from())
+                test.eq(requested(id), 0)
+                process.registry.unregister("bee.test.docker.cleanup")
+                assert(process.send(assert(owner), "bee.test.docker.cleanup.release", {}))
+                owner = nil
+                completion.join(runner)
+                test.eq(value(call("cleanup", {attempt_id = id})).cleanup_state, "complete")
+                test.eq(removed(id), 1)
+            end)
+            process.registry.unregister("bee.test.docker.runner_held")
+            process.registry.unregister("bee.test.docker.cleanup")
+            if owner then process.send(owner, "bee.test.docker.cleanup.release", {}) end
+            process.unlisten(armed); process.unlisten(runner_held); process.unlisten(held); completion.close(watch)
+            if not ok then
+                pcall(function() completion.cleanup(placement_call, id) end)
+                error(tostring(failure))
+            end
+        end)
+        test.it("removes, in the pass that observes it, a container that exits after its runner is gone", function()
+            local id = "docker-runner-gone-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            value(call("prepare", request(id)))
+            local started = running(id)
+            local swept = assert(process.listen("bee.test.docker.sweep", {message = true}))
+            local held = assert(process.listen("bee.test.docker.cleanup", {message = true}))
+            local sweeper: string? = nil
+            local owner: string? = nil
+            local ok, failure = pcall(function()
+                local found = assert(service.find(assert(service.load({attempt_id = id}, true))))
+                test.eq(found.state, "running")
+                -- A supervision pass that has seen the container alive is
+                -- held at its end; the container exits meanwhile, so exactly
+                -- one later pass observes the exit.
+                assert(process.registry.register("bee.test.docker.sweep"))
+                local runner = assert(started.runner)
+                local exits = assert(process.events())
+                assert(process.monitor(runner))
+                assert(process.terminate(runner))
+                while true do
+                    local event = assert((exits:receive()))
+                    if event.kind == process.event.EXIT and tostring(event.from) == runner then break end
+                end
+                process.unmonitor(runner)
+                sweeper = tostring(assert((swept:receive())):from())
+                daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "kill", found.backend_ref})
+                assert(daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "wait", found.backend_ref}))
+                assert(process.registry.register("bee.test.docker.cleanup"))
+                assert(process.send(assert(sweeper), "bee.test.docker.sweep.release", {}))
+                sweeper = nil
+                -- The next pass observes the exit and removes the container
+                -- before it ends.
+                local first = channel.select({held:case_receive(), swept:case_receive()})
+                assert(first.ok)
+                if first.channel == swept then sweeper = tostring(first.value:from()) end
+                test.eq(first.channel == held and "removal" or "pass ended", "removal")
+                owner = tostring(first.value:from())
+                test.eq(requested(id), 0)
+                process.registry.unregister("bee.test.docker.cleanup")
+                assert(process.send(assert(owner), "bee.test.docker.cleanup.release", {}))
+                owner = nil
+                sweeper = tostring(assert((swept:receive())):from())
+                process.registry.unregister("bee.test.docker.sweep")
+                assert(process.send(assert(sweeper), "bee.test.docker.sweep.release", {}))
+                sweeper = nil
+                test.eq(value(call("cleanup", {attempt_id = id})).cleanup_state, "complete")
+                test.eq(removed(id), 1)
+                local inspected, inspect_error = daemon.inspect("container", found.backend_ref)
+                test.is_nil(inspect_error)
+                test.is_nil(inspected)
+            end)
+            process.registry.unregister("bee.test.docker.sweep")
+            process.registry.unregister("bee.test.docker.cleanup")
+            if sweeper then process.send(sweeper, "bee.test.docker.sweep.release", {}) end
+            if owner then process.send(owner, "bee.test.docker.cleanup.release", {}) end
+            process.unlisten(swept); process.unlisten(held)
+            if not ok then
+                pcall(function() completion.cleanup(placement_call, id) end)
+                error(tostring(failure))
+            end
         end)
     end)
 end

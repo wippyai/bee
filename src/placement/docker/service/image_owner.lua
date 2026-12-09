@@ -80,7 +80,9 @@ function M.main()
         end
     end
     while true do
-        if not stopping then task.advance(build); task.advance(sweep); watch() end
+        -- The pass an opened stream requests starts in this iteration, before
+        -- the owner waits for anything else.
+        if not stopping then watch(); task.advance(build); task.advance(sweep) end
         if stopping and not build.active then break end
         if not stopping and generation > 0 and not live and #queue == 0 and task.quiet(build) and task.quiet(sweep) then
             demand.quiet(image.OWNER, generation)

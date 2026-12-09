@@ -31,6 +31,18 @@ points["bee.placement.docker.binding.methods.cleanup_observed"] = function(paylo
     return {controller = controller, report = "bee.test.docker.cleanup.snapshot", release = "bee.test.docker.cleanup.resume", payload = {attempt_id = attempt_of(payload)}}
 end
 
+-- A registered observer learns that a supervision pass left an ended
+-- attempt's container to the runner that still holds it.
+points["bee.placement.docker.binding.methods.cleanup_awaits_runner"] = function(payload: unknown?): unknown
+    controllers.notify("bee.test.docker.runner_held", nil, {attempt_id = attempt_of(payload)})
+    return nil
+end
+
+-- A registered controller holds the supervision owner at the end of a pass.
+points["bee.placement.docker.binding.methods.swept"] = function(): unknown
+    return controllers.registered("bee.test.docker.sweep", "bee.test.docker.sweep.release", nil, {})
+end
+
 points["bee.placement.docker.binding.methods.cleanup_failure_recorded"] = function(): unknown
     return controllers.registered("bee.test.docker.cleanup.outcome", "bee.test.docker.cleanup.continue", nil, {})
 end

@@ -723,6 +723,9 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     evidence(db, attempt_id, "runner.finished", "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through), {fields = {runner_pid = sql.NULL}})
     local ended = store.attempt(db, attempt_id)
     if ended and ended.execution_state == "exited" then cleanup(ended) end
+    -- Supervision removes what an ended attempt leaves only once its runner
+    -- is gone, and the runner's end is that change.
+    service.wake_supervision(db, attempt_id, row.placement_kind)
     db:release()
 end
 return {main = main}

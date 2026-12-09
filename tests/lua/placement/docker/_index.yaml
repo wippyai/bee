@@ -431,7 +431,7 @@ entries:
   meta: {type: test_support}
   policy:
     actions: [process.registry.register, process.registry.unregister, cdc.subscribe]
-    resources: ["bee.test.docker.cleanup", "bee.test.docker.cleanup.outcome", "bee:changes"]
+    resources: ["bee.test.docker.cleanup", "bee.test.docker.cleanup.outcome", "bee.test.docker.runner_held", "bee.test.docker.sweep", "bee:changes"]
     effect: allow
 - name: home_test
   kind: function.lua

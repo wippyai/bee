@@ -433,25 +433,29 @@ function M.sweep(): Reply
     local renewal_failed = false
     for _, row in ipairs(rows) do
         local loaded = M.load({attempt_id = row.attempt_id}, true)
-        if loaded then
-            local result: Reply
-            if loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed" then
-                local present = local_attempts.runner_present(loaded.row)
-                local pending_db = assert(store.open())
-                local requests, request_error = pending_db:query("SELECT 1 FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'docker.cleanup_requested' LIMIT 1", {loaded.attempt.attempt_id})
-                pending_db:release()
-                if not requests or request_error then return fail("STORAGE", tostring(request_error or "cleanup intent unavailable")) end
-                if present == false or (requests and requests[1]) then result = M.cleanup_loaded(loaded)
-                else result = succeed(loaded.attempt) end
+        local result: Reply? = nil
+        if loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
+            local renew_at: integer? = nil
+            local failed: boolean? = nil
+            result, renew_at, failed = M.reconcile_loaded(loaded)
+            if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
+            renewal_failed = renewal_failed or failed == true
+            -- An exit this pass proves is settled in this pass: no later
+            -- container event announces an exit that already happened.
+            if result.ok then loaded = M.load({attempt_id = row.attempt_id}, true) end
+        end
+        if loaded and (loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed") then
+            local present = local_attempts.runner_present(loaded.row)
+            local pending_db = assert(store.open())
+            local requests, request_error = pending_db:query("SELECT 1 FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'docker.cleanup_requested' LIMIT 1", {loaded.attempt.attempt_id})
+            pending_db:release()
+            if not requests or request_error then return fail("STORAGE", tostring(request_error or "cleanup intent unavailable")) end
+            if present == false or requests[1] then result = M.cleanup_loaded(loaded)
             else
-                local renew_at: integer? = nil
-                local failed: boolean? = nil
-                result, renew_at, failed = M.reconcile_loaded(loaded)
-                if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
-                renewal_failed = renewal_failed or failed == true
+                seam.call("bee.placement.docker.binding.methods.cleanup_awaits_runner", {attempt_id = loaded.attempt.attempt_id})
+                result = succeed(loaded.attempt)
             end
-            if result.ok then count = count + 1
-            elseif loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed" then
+            if not result.ok then
                 local cause = assert(result.error)
                 local recorded = M.change(loaded.attempt.attempt_id, {evidence = {kind = "docker.cleanup_failed", detail = cause.code .. ": " .. cause.message}})
                 if not recorded.ok then return recorded end
@@ -459,7 +463,9 @@ function M.sweep(): Reply
                 failure = failure or result
             end
         end
+        if result and result.ok then count = count + 1 end
     end
+    seam.hold("bee.placement.docker.binding.methods.swept")
     return failure or succeed({reconciled = count, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
 end
 function M.attach(value: unknown): Reply

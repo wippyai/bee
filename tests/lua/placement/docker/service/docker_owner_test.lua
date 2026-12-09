@@ -37,6 +37,32 @@ local function define_tests()
             process.unlisten(blocked); process.unlisten(stopped); process.unlisten(replies); process.unlisten(watching)
             if not called then error(tostring(problem)) end
         end)
+        test.it("supervises again once its ended event stream reopens", function()
+            local reports = assert(process.listen("bee.test.docker.stopped", {message = true}))
+            assert(process.registry.register("bee.test.docker.revoked"))
+            assert(process.registry.register("bee.test.docker.attempt"))
+            local owner: string? = nil
+            local function next_report(): boolean
+                local selected = channel.select({reports:case_receive(), time.after("5s"):case_receive()})
+                test.eq(selected.channel, reports)
+                local value = selected.value:payload():data()
+                return type(value) == "table" and value.opened == true
+            end
+            local called, problem = pcall(function()
+                owner = tostring(assert(process.spawn("bee.tests.placement.docker.service:docker_owner_fixture", "bee:workers")))
+                while not next_report() do end
+                assert(process.send(assert(owner), "bee.test.docker.event", {ended = true}))
+                -- A container that exits while the stream is down announces
+                -- nothing; the pass after the reopened stream observes it.
+                while not next_report() do end
+                test.is_false(next_report())
+            end)
+            if owner then process.cancel(owner, "fixture ends") end
+            process.registry.unregister("bee.test.docker.attempt")
+            process.registry.unregister("bee.test.docker.revoked")
+            process.unlisten(reports)
+            if not called then error(tostring(problem)) end
+        end)
     end)
 end
 return test.run_cases(define_tests)

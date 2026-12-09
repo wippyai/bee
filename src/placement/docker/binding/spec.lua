@@ -9,6 +9,9 @@ M.HOME = "/home/bee"
 -- The node's own executable, mounted read-only, is the hook command inside a
 -- container; hook_source is its host path.
 M.HOOK_COMMAND = "/opt/bee/bin/bee"
+-- HOOK_GATEWAY names the variable that tells the hook command inside a
+-- container the one gateway address it may post to.
+M.HOOK_GATEWAY = "BEE_HOOK_GATEWAY"
 type Spec = {profile_ref: string, profile_digest: string, image: string, user: string, network: string, limits: profiles.Limits,
     home_volume: string?, hook_source: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
 type Observation = {backend_ref: string, state: string, attempt_id: string, home_source: string, observed_image_digest: string, exit_code: integer?}
@@ -79,6 +82,11 @@ function M.decode(value: unknown, request: types.LaunchRequest, admitted_digest:
         decoded.hook_source = source
     end
     return decoded, nil
+end
+-- hook_gateway is the host of the gateway endpoint a container reaches.
+function M.hook_gateway(endpoint: string): string?
+    local host = endpoint:match("^(%d+%.%d+%.%d+%.%d+):%d+$")
+    return host
 end
 function M.container_id(value: unknown): string?
     local ref = bounds.line(value, 64)

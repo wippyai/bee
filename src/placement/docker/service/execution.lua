@@ -134,6 +134,8 @@ function M.prepare(_db: sql.DB, request: types.LaunchRequest, prepared: material
     local executor, executor_error = exec.get(ref)
     if not executor then return nil, nil, nil, "Docker executor unavailable: " .. tostring(executor_error) end
     prepared.environment.BEE_ATTEMPT_ID = request.attempt_id
+    local gateway_host = request.gateway and spec_codec.hook_gateway(request.gateway.endpoint) or nil
+    if gateway_host then prepared.environment[spec_codec.HOOK_GATEWAY] = gateway_host end
     return executor, argv, {work_dir = workdir, env = prepared.environment, mounts = mounts, stdin_materialized = stdin_materialized}, nil
 end
 function M.identity(request: types.LaunchRequest): ({[string]: unknown}?, string?)

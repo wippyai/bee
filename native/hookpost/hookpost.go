@@ -257,8 +257,13 @@ func decodeTokenFile(data []byte) (string, error) {
 	return token, nil
 }
 
+// GatewayEnv names the variable a container placement sets to the one bridge
+// address its gateway listens on.
+const GatewayEnv = "BEE_HOOK_GATEWAY"
+
 // validateEndpoint admits the gateway where Bee binds it: host loopback for a
-// native agent, or the private bridge address a container reaches it on.
+// native agent, or exactly the bridge address the container placement set in
+// GatewayEnv.
 func validateEndpoint(endpoint string) error {
 	if len(endpoint) == 0 || len(endpoint) > MaxEndpointBytes {
 		return errors.New("hook-post: invalid endpoint")
@@ -268,7 +273,10 @@ func validateEndpoint(endpoint string) error {
 		return errors.New("hook-post: invalid endpoint")
 	}
 	address := net.ParseIP(host)
-	if address == nil || address.To4() == nil || address.String() != host || !(address.IsLoopback() || address.IsPrivate()) {
+	if address == nil || address.To4() == nil || address.String() != host {
+		return errors.New("hook-post: invalid endpoint")
+	}
+	if host != "127.0.0.1" && host != os.Getenv(GatewayEnv) {
 		return errors.New("hook-post: invalid endpoint")
 	}
 	for _, char := range port {

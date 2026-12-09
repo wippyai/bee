@@ -168,9 +168,11 @@ func TestAClientAdvertisesItsRoleInGossip(t *testing.T) {
 
 func TestTheWatchReportsARenameThatKeepsTheFileSizeAndTime(t *testing.T) {
 	dir := isolatedConfig(t)
-	hive, err := Ensure(dir)
+	_, err := Ensure(dir)
 	require.NoError(t, err)
 	require.NoError(t, Rename(dir, "aaaaaa", nil))
+	hive, err := ReadHive(dir)
+	require.NoError(t, err)
 	path := filepath.Join(dir, hiveFile)
 	before, err := os.Stat(path)
 	require.NoError(t, err)
@@ -192,4 +194,22 @@ func TestTheWatchReportsARenameThatKeepsTheFileSizeAndTime(t *testing.T) {
 	events <- fsnotify.Event{Name: "other"}
 	require.Len(t, renamed, 1, "the rename was not reported")
 	require.Equal(t, "bbbbbb", <-renamed)
+}
+
+func TestTheWatchReportsARenameMadeBeforeItFirstReadsTheFile(t *testing.T) {
+	dir := isolatedConfig(t)
+	hive, err := Ensure(dir)
+	require.NoError(t, err)
+	require.NoError(t, Rename(dir, "studio", nil))
+	renamed := make(chan string, 4)
+	watch := &hiveWatch{dir: dir, applied: hive, interrupt: func() {},
+		renamed: func(current *Hive) { renamed <- current.Name }}
+	events := make(chan fsnotify.Event)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { watch.run(ctx, events); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
+	events <- fsnotify.Event{Name: "other"}
+	require.Len(t, renamed, 1, "a rename made before the watch read the file was not reported")
+	require.Equal(t, "studio", <-renamed)
 }

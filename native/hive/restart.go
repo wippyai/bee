@@ -80,42 +80,48 @@ func (w *hiveWatch) restartRequested() bool {
 	return w.restart
 }
 
-// run reads the hive file once for a restart it may have missed before the
-// watch began, then again for every event on it, acting when its content
-// differs from the last hive read.
+// run compares the hive file with the hive the bee runs, once for a change
+// made before the watch began and again for every event on the file, and acts
+// on each content it has not yet seen.
 func (w *hiveWatch) run(ctx context.Context, events <-chan fsnotify.Event) {
-	seen, _ := ReadHive(w.dir)
-	if w.apply(seen, false) {
-		return
-	}
+	seen := w.applied
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case event, ok := <-events:
-			if !ok {
+		current, err := ReadHive(w.dir)
+		if err == nil && !reflect.DeepEqual(current, seen) {
+			seen = current
+			if w.apply(current) {
 				return
 			}
-			if filepath.Base(event.Name) != hiveFile {
-				continue
-			}
 		}
-		current, err := ReadHive(w.dir)
-		if err != nil || reflect.DeepEqual(current, seen) {
-			continue
-		}
-		seen = current
-		if w.apply(current, true) {
+		if !w.next(ctx, events) {
 			return
 		}
 	}
 }
 
+// next waits for an event on the hive file and reports false when the watch
+// ends.
+func (w *hiveWatch) next(ctx context.Context, events <-chan fsnotify.Event) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case event, ok := <-events:
+			if !ok {
+				return false
+			}
+			if filepath.Base(event.Name) == hiveFile {
+				return true
+			}
+		}
+	}
+}
+
 // apply reports whether current asks the bee to restart, and tells the
-// renamed hook about a change that needs none when announce is set.
-func (w *hiveWatch) apply(current *Hive, announce bool) bool {
+// renamed hook about a change that needs none.
+func (w *hiveWatch) apply(current *Hive) bool {
 	if !networkChanged(w.applied, current) {
-		if announce && w.renamed != nil && current != nil {
+		if w.renamed != nil && current != nil {
 			w.renamed(current)
 		}
 		return false

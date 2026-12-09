@@ -189,6 +189,18 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             end
         end)
     end
+    -- show_rows replaces the listed sessions; the selection stays on the
+    -- session it was on wherever that session moves.
+    local function show_rows(rows: {sessions_protocol.SessionSnapshot})
+        local chosen = directory[selected]
+        directory = rows
+        if chosen then
+            for index, row in ipairs(rows) do
+                if row.session == chosen.session and row.node == chosen.node then selected = index; return end
+            end
+        end
+        selected = math.floor(math.min(math.max(1, selected), #rows))
+    end
     -- control_listed runs one control on a listed session, then lists the
     -- sessions again; its listing supersedes one already loading.
     local function control_listed(entry: sessions_protocol.SessionSnapshot?, progress_status: string,
@@ -504,9 +516,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             loads_pending[math.floor(serial)] = nil
             if result.partial then
                 if result.serial == load_serial and not catalog_open then
-                    directory = result.directory or directory
+                    if result.directory then show_rows(result.directory) end
                     workspace_names = result.workspaces or workspace_names
-                    selected = math.floor(math.min(math.max(1, selected), #directory))
                     status = applied ~= "" and applied or "Reading other bees…"
                     dirty = true
                 end
@@ -522,7 +533,9 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                         if entry.ref == selected_ref then selected = index end
                     end
                 end
-                directory = result.directory or directory
+                if result.directory then
+                    if catalog_open then directory = result.directory else show_rows(result.directory) end
+                end
                 if conversation and conversation.node then
                     local found = false
                     for _, row in ipairs(directory) do
@@ -812,7 +825,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 end
             end
         end
-        if open and not catalog_open and not conversation and idle() and not loading then open_existing(selected) end
+        if open and not catalog_open and not conversation and idle() then open_existing(selected) end
         if edit and catalog_open and not conversation then
             local entry = listed.items[selected]
             if entry and (not duplicate or entry.ready or entry.status == "unconfigured") then

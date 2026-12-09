@@ -112,6 +112,42 @@ local function counted(inbox: channel.Channel<process.Message>, topic: string): 
         seen = seen + 1
     end
 end
+-- marked waits until the session row under the selection marker shows title
+-- and returns the plain rows of that frame and the marked row.
+local function marked(viewport: tty.Viewport, title: string): ({string}, string)
+    local updates = assert(viewport:updates())
+    local deadline = time.after("10s")
+    while true do
+        local rows: {string} = {}
+        local row = ""
+        for _, raw in ipairs(assert(viewport:snapshot()).rows) do
+            local plain = tty.text.plain(raw)
+            rows[#rows + 1] = plain
+            if plain:find("›", 1, true) and plain:find(" agent", 1, true) then row = plain end
+        end
+        if row:find(title, 1, true) then return rows, row end
+        local selected = channel.select({updates:case_receive(), deadline:case_receive()})
+        assert(selected.channel ~= deadline, "the selection is not on " .. title .. ": " .. row .. "\n" .. table.concat(rows, "\n"))
+    end
+end
+-- listed_order returns the owner's session titles in the order the frame
+-- shows them.
+local function listed_order(rows: {string}): {string}
+    local order: {string} = {}
+    for _, row in ipairs(rows) do
+        for _, title in ipairs({"Doomed agent", "Kept agent", "Shared agent"}) do
+            if row:find(title, 1, true) then order[#order + 1] = title end
+        end
+    end
+    return order
+end
+-- opened waits for the session read that opening a session makes and
+-- returns the session it read.
+local function opened_session(reads: channel.Channel<process.Message>): string
+    local read = channel.select({reads:case_receive(), time.after("10s"):case_receive()})
+    assert(read.channel == reads, "Enter did not open a session")
+    return tostring(assert(bounds.object(read.value:payload():data())).session)
+end
 local function define_tests()
     test.describe("Agents session removal", function()
         test.it("asks before removing, keeps the session on Escape and removes it once on Enter", function()
@@ -490,6 +526,101 @@ local function define_tests()
             end)
             process.unlisten(renames)
             process.registry.unregister(owner.WAITER)
+        end)
+    end)
+    test.describe("Agents session list reloads", function()
+        -- reloading opens a window on the node's sessions with the test
+        -- receiving session reads and the window's waiting states, runs body,
+        -- and releases a list still held.
+        local function reloading(body: (tty.Viewport, channel.Channel<process.Message>, channel.Channel<process.Message>, channel.Channel<process.Message>) -> ())
+            assert(process.registry.register(owner.READER))
+            assert(process.registry.register(WAITING))
+            local reads = assert(process.listen("bee.tests.harness.app.read", {message = true}))
+            local waiting = assert(process.listen(WAITING, {message = true}))
+            local held = assert(process.listen("bee.tests.harness.app.held", {message = true}))
+            local holding: {string} = {}
+            swap(function()
+                local state = assert(client.state(call("watch", {})))
+                local id = tostring(call("open", {app = "bee.harness.app:app", desktop = state.desktop}).id)
+                local viewport = assert(tty.attach(tostring(call("attach", {id = id}).ref)))
+                local ok, failure = pcall(function()
+                    assert(viewport:resize(140, 40))
+                    await(viewport, "Shared agent")
+                    settled(waiting, "listed")
+                    body(viewport, waiting, reads, held)
+                end)
+                process.registry.unregister(owner.HOLDER)
+                process.registry.unregister(owner.REORDERED)
+                while true do
+                    local pending = channel.select({held:case_receive(), default = true})
+                    if pending.default then break end
+                    holding[#holding + 1] = tostring(pending.value:from())
+                end
+                for _, list in ipairs(holding) do process.send(list, "bee.tests.harness.app.release", {}) end
+                call("close", {id = id})
+                viewport:close()
+                call("leave", {})
+                if not ok then error(tostring(failure)) end
+            end)
+            process.unlisten(held)
+            process.unlisten(waiting)
+            process.unlisten(reads)
+            process.registry.unregister(WAITING)
+            process.registry.unregister(owner.READER)
+        end
+        -- hold makes the window reload while its session list is held and
+        -- returns the held list's process.
+        local function hold(held: channel.Channel<process.Message>): string
+            assert(process.registry.register(owner.HOLDER))
+            assert(events.send("bee.sessions.peers", "local", "node"))
+            local list = channel.select({held:case_receive(), time.after("10s"):case_receive()})
+            assert(list.channel == held, "the session list did not reload")
+            return tostring(list.value:from())
+        end
+        test.it("opens the selected session on Enter pressed while the list reloads", function()
+            reloading(function(viewport, _waiting, reads, held)
+                local list = hold(held)
+                key(viewport, "down")
+                key(viewport, "enter")
+                test.eq(opened_session(reads), owner.KEPT)
+                await(viewport, "Ready for work")
+                process.registry.unregister(owner.HOLDER)
+                assert(process.send(list, "bee.tests.harness.app.release", {}))
+            end)
+        end)
+        test.it("keeps the selected session selected when a reload reorders the list", function()
+            reloading(function(viewport, waiting, reads, _held)
+                key(viewport, "down")
+                local before, row = marked(viewport, "Kept agent")
+                test.eq(table.concat(listed_order(before), ","), "Doomed agent,Kept agent,Shared agent")
+                assert(row:find("›Kept agent", 1, true), row)
+                assert(process.registry.register(owner.REORDERED))
+                assert(events.send("bee.sessions.peers", "local", "node"))
+                settled(waiting, "reordered")
+                local after, kept = marked(viewport, "Kept agent")
+                test.eq(table.concat(listed_order(after), ","), "Kept agent,Doomed agent,Shared agent")
+                assert(kept:find("›Kept agent", 1, true), kept)
+                key(viewport, "enter")
+                test.eq(opened_session(reads), owner.KEPT)
+            end)
+        end)
+        test.it("opens the session the cursor moved to while a reload reordered the list", function()
+            reloading(function(viewport, waiting, reads, held)
+                assert(process.registry.register(owner.REORDERED))
+                local list = hold(held)
+                key(viewport, "down")
+                local during, row = marked(viewport, "Kept agent")
+                test.eq(table.concat(listed_order(during), ","), "Doomed agent,Kept agent,Shared agent")
+                assert(row:find("›Kept agent", 1, true), row)
+                process.registry.unregister(owner.HOLDER)
+                assert(process.send(list, "bee.tests.harness.app.release", {}))
+                settled(waiting, "reordered")
+                local after, kept = marked(viewport, "Kept agent")
+                test.eq(table.concat(listed_order(after), ","), "Kept agent,Doomed agent,Shared agent")
+                assert(kept:find("›Kept agent", 1, true), kept)
+                key(viewport, "enter")
+                test.eq(opened_session(reads), owner.KEPT)
+            end)
         end)
     end)
 end

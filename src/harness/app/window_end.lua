@@ -18,13 +18,12 @@ end
 
 -- screen_tail: the last non-empty lines of a screen, without styling or
 -- trailing blanks.
-function M.screen_tail(rows: {string}, limit: integer?): {string}
+function M.screen_tail(rows: {string}): {string}
     local tail: {string} = {}
-    local maximum = limit or M.MAX_LINES
     for index = #rows, 1, -1 do
         local line = tty.text.plain(rows[index]):gsub("%s+$", "")
         if line ~= "" then table.insert(tail, 1, line) end
-        if #tail >= maximum then break end
+        if #tail >= M.MAX_LINES then break end
     end
     return tail
 end

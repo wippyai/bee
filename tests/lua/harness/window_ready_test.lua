@@ -216,15 +216,15 @@ local function define_tests()
                 test.contains(table.concat(assert(view:snapshot()).rows, "\n"), "Provider owns the terminal")
             end
             if not exit then
-            assert(process.cancel(pid, "readiness test complete"))
-            local exited = false
-            local stop_deadline = time.after("30s")
-            while not exited do
-                local selected = channel.select({events:case_receive(), stop_deadline:case_receive()})
-                assert(selected.ok and selected.channel == events, "the window did not exit after cancellation")
-                local event = selected.value
-                exited = event.kind == process.event.EXIT and tostring(event.from) == pid
-            end
+                assert(process.cancel(pid, "readiness test complete"))
+                local exited = false
+                local stop_deadline = time.after("30s")
+                while not exited do
+                    local selected = channel.select({events:case_receive(), stop_deadline:case_receive()})
+                    assert(selected.ok and selected.channel == events, "the window did not exit after cancellation")
+                    local event = selected.value
+                    exited = event.kind == process.event.EXIT and tostring(event.from) == pid
+                end
             end
             process.unlisten(ready)
             process.unlisten(opening)

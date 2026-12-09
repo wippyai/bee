@@ -551,12 +551,11 @@ local function completion_observed(attempt: types.Attempt, row: store.Row): (boo
     return false, unproven_detail("runtime exit not observed", unobservable)
 end
 -- A live attempt keeps the authority it still holds: its leases are renewed.
--- One whose grant does not resolve is stopped; enforcement stays pending
--- until the exit is proven. Besides the enforcement, it reports the instant
--- the attempt's leases next need renewing, and whether a renewal failed and
--- must be tried again.
--- An attempt whose recorded request cannot be decoded has grants nobody can
--- verify: supervision stops it as it stops a revoked grant.
+-- One whose grant does not resolve, or whose recorded request cannot be
+-- decoded so its grants cannot be verified, is stopped; enforcement stays
+-- pending until the exit is proven. Besides the enforcement, it reports the
+-- instant the attempt's leases next need renewing, and whether a renewal
+-- failed and must be tried again.
 function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store"), nil, true end

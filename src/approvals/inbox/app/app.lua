@@ -150,7 +150,8 @@ local function main(value: unknown)
     local joins = assert(events.subscribe("cluster", "node.joined"))
     local joined = joins:channel()
     -- A machine's name reaches every node through the cluster's gossip: the
-    -- rows of its workspaces carry the current name.
+    -- window names the machines from the gossip when it opens, when a node
+    -- joins and when a name changes, apart from reading any node's workspaces.
     local renames = assert(events.subscribe("cluster", "node.updated"))
     local renamed = renames:channel()
     local function name_machines()
@@ -166,6 +167,7 @@ local function main(value: unknown)
     -- The latest navigation still to follow; it waits for a sync in flight.
     local navigation: {string}? = nil
     local function discover(node: string?)
+        seam.hold("bee.approvals.inbox.app.discover", {node = node})
         local peers: {string} = {}
         if node then peers[1] = node
         else
@@ -495,6 +497,7 @@ local function main(value: unknown)
     end
     if #launch.arguments == 2 and (launch.arguments[1] == "--approval" or launch.arguments[1] == "--review") then model.select(state, launch.arguments[2]) end
     state.detail = nil
+    name_machines()
     coroutine.spawn(function() discover(nil) end)
     perform(function()
         refresh()
@@ -588,6 +591,8 @@ local function main(value: unknown)
             name_machines()
             dirty = true
         elseif event.channel == joined then
+            name_machines()
+            dirty = true
             local node = node_client.member(event.value)
             if node then coroutine.spawn(function() discover(node) end) end
         elseif event.channel == updates then

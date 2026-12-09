@@ -13,6 +13,8 @@ entries:
   kind: library.lua
   source: file://machines.lua
   modules: [system]
+  imports:
+    seam: bee.process:seam
 - name: route
   kind: registry.entry
   meta:

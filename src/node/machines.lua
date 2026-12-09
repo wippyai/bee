@@ -2,6 +2,7 @@
 -- node advertises the id of its machine and the name its person gave it, so a
 -- rename reaches every node through the cluster membership.
 local system = require("system")
+local seam = require("seam")
 local M = {}
 M.ID = "bee.machine"
 M.NAME = "bee.machine_name"
@@ -89,7 +90,8 @@ end
 -- members reads the cluster's nodes with their advertised metadata.
 function M.members(): {Member}
     local found: {Member} = {}
-    for _, member in ipairs(system.cluster.members() or {}) do
+    local reported = (seam.call("bee.node.machines.members") :: {Member}?) or system.cluster.members() or {}
+    for _, member in ipairs(reported) do
         if type(member.id) == "string" then found[#found + 1] = {id = member.id, meta = member.meta} end
     end
     return found

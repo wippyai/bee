@@ -10,7 +10,13 @@ local application = require("application")
 local principal = require("principal")
 local security = require("security")
 local thread_harness = require("thread_harness")
+local registry = require("registry")
+local events = require("events")
 local WORKSPACE = string.rep("a", 32)
+-- HIVE is the entry whose members the inbox seams report as the cluster's
+-- gossip to a window spawned with the ctx key bee.test.inbox.hive.
+local HIVE = "bee.tests.approvals.inbox:hive"
+local PEER = "bee-0123456789abcdef0123456789abcdef"
 local function await(viewport: tty.Viewport, needles: {string}, row: integer?, duration: string?): string
     local updates = assert(viewport:updates())
     local deadline = time.after(duration or "10s")
@@ -39,7 +45,91 @@ local function state(id: string): string
     local raw = funcs.call("bee.approvals.binding:read", {approval_id = id})
     return tostring(assert(bounds.object(assert(bounds.object(raw)).value)).state)
 end
+local function gossip(name: string?)
+    local members = {}
+    if name then members[1] = {id = PEER, meta = {["bee.machine"] = "machine-peer", ["bee.machine_name"] = name}} end
+    local entry = {id = HIVE, kind = "registry.entry", meta = {type = "test_support"}, data = {members = members}}
+    local changes = registry.snapshot():changes()
+    if registry.get(HIVE) then changes:update(entry) else changes:create(entry) end
+    local applied, err = changes:apply()
+    assert(applied, tostring(err))
+end
+local function forget_hive()
+    local changes = registry.snapshot():changes()
+    changes:delete(HIVE)
+    assert(changes:apply())
+end
+local function allowance(): string
+    local raw, err = funcs.call("bee.approvals.binding:request", {workspace_id = WORKSPACE, idempotency_key = uuid.v7(),
+        request_kind = "question", policy = "hive-session-agents",
+        proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = PEER, workspace_id = WORKSPACE, scope = "list"}},
+        prompt = {text = "Allow agents from bee " .. PEER .. " to use sessions here."},
+        response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
+            scope = {type = "string", enum = {"list", "message", "open"}}}}})
+    assert(not err, tostring(err))
+    local reply = assert(bounds.object(raw))
+    assert(reply.ok == true, tostring(reply.error))
+    return assert(bounds.id(assert(bounds.object(reply.value)).approval_id))
+end
+-- hive_window opens the inbox seeing the gossip of HIVE, with each discovery
+-- of the hive's workspaces held for this process.
+local function hive_window(instance: string): (tty.Viewport, string)
+    local viewport = assert(tty.viewport({width = 140, height = 40}))
+    local identity = assert(principal.value(WORKSPACE, instance, "bee.approvals.inbox.app:app", "1", 1))
+    local launch = {version = 1, broker_pid = tostring(process.pid()), workspace_pid = tostring(process.pid()), workspace_id = WORKSPACE,
+        instance_id = instance, view_id = instance, definition_id = "bee.approvals.inbox.app:app", definition_revision = "1",
+        execution_generation = 1, registry_revision = "1", launch_token = "test-token", resume_schema = "", resume_state = "", arguments = {}}
+    local pid = assert(process.with_options({terminal = assert(viewport:grant())}):with_actor(assert(security.new_actor(identity.id, identity.metadata)))
+        :with_scope(application.scope("bee.approvals.inbox.app:app"))
+        :with_context({["bee.test.inbox.hive"] = HIVE, ["bee.test.inbox.discover"] = tostring(process.pid())})
+        :spawn_monitored("bee.approvals.inbox.app:app", "bee:workers", launch))
+    return viewport, pid
+end
+-- held waits until a discovery of node, or of the whole hive when node is
+-- "*", is held.
+local function held(discoveries: any, node: string)
+    while true do
+        local message = assert((discoveries:receive()))
+        local payload = assert(bounds.object(message:payload():data()))
+        if payload.node == node then return end
+    end
+end
 local function define_tests()
+    test.describe("Needs you names hive machines from the gossip", function()
+        test.it("names the machine of an access card while its discovery is held and follows a rename", function()
+            gossip("antares")
+            local discoveries = assert(process.listen("bee.test.inbox.discovering", {message = true}))
+            allowance()
+            local viewport, pid = hive_window("hive-names")
+            local ok, problem = pcall(function()
+                held(discoveries, "*")
+                local line = await(viewport, {"Allow agents from antares", "Allow agents from another machine"})
+                test.contains(line, "Allow agents from antares")
+                gossip("vega")
+                assert(events.send("cluster", "node.updated", PEER, {}))
+                await(viewport, {"Allow agents from vega"})
+            end)
+            assert(process.cancel(pid)); viewport:close(); process.unlisten(discoveries); forget_hive()
+            assert(ok, tostring(problem))
+        end)
+        test.it("names a machine that joins while its discovery is held", function()
+            gossip(nil)
+            local discoveries = assert(process.listen("bee.test.inbox.discovering", {message = true}))
+            allowance()
+            local viewport, pid = hive_window("hive-joins")
+            local ok, problem = pcall(function()
+                held(discoveries, "*")
+                await(viewport, {"Allow agents from another machine"})
+                gossip("antares")
+                assert(events.send("cluster", "node.joined", PEER, {}))
+                held(discoveries, PEER)
+                await(viewport, {"Allow agents from antares"})
+            end)
+            assert(events.send("cluster", "node.left", PEER, {}))
+            assert(process.cancel(pid)); viewport:close(); process.unlisten(discoveries); forget_hive()
+            assert(ok, tostring(problem))
+        end)
+    end)
     test.describe("Needs you deliberate review", function()
         test.it("cannot approve arrival or replacement until that card is opened and fully shown", function()
             local journal = thread_harness.session_owner(WORKSPACE)

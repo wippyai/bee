@@ -207,7 +207,7 @@ entries:
   kind: function.lua
   source: file://interaction_test.lua
   method: run
-  modules: [funcs, process, tty, channel, time, uuid, security]
+  modules: [funcs, process, tty, channel, time, uuid, security, registry, events]
   meta: {type: test, suite: bee, timeout: '60s'}
   security:
     policies: [bee.tests.approvals.inbox:spawn_test_policy, bee.tests.approvals.inbox:client_test_policy, bee.security.approvals:approval_request_policy, bee.tests.support.principals:application_scope_policy]
@@ -221,4 +221,4 @@ entries:
   kind: library.lua
   source: file://seams.lua
   meta: {type: test_support}
-  modules: [ctx, process]
+  modules: [ctx, process, registry]

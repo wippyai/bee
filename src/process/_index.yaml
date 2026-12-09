@@ -23,6 +23,8 @@ entries:
     path: .imports.seam
   - entry: bee.approvals.inbox.app:app
     path: .imports.seam
+  - entry: bee.node:machines
+    path: .imports.seam
   - entry: bee.apps.settings.app:edit_mode
     path: .imports.seam
   - entry: bee.node.binding:tests_call

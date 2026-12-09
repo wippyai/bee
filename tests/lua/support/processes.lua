@@ -1,8 +1,12 @@
 local process = require("process")
 local system = require("system")
 local M = {}
+-- vanished is true when the target process has stopped running: it is not found,
+-- or it has ended and released its slot while the runtime still resolves its
+-- PID, which the runtime reports with its InvalidState kind as a closed process.
+M.CLOSED = "InvalidState"
 function M.vanished(problem: error?): boolean
-    return problem ~= nil and problem:kind() == errors.NOT_FOUND
+    return problem ~= nil and (problem:kind() == errors.NOT_FOUND or problem:kind() == M.CLOSED)
 end
 local function retire(runner: string?, cancel: boolean)
     if not runner then return end

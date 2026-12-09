@@ -243,12 +243,17 @@ function M.resolve_window(call: Call, request: Request): (string?, string?, bool
                     -- still active. Conversation lifecycle hooks identify the
                     -- resumable session; tool activity remains valid evidence
                     -- for the attempt without competing for that identity.
+                    -- A session start, including a resume inside the window,
+                    -- names the conversation from then on; a turn reports the
+                    -- conversation it ran in and must agree with it.
                     local candidate: string? = nil
                     if payload.event == "SessionStart" or payload.event == "UserPromptSubmit" or payload.event == "Stop" then
                         candidate = bounds.id(fields.session_id)
                     end
                     if candidate then
-                        if conversation_session_id and conversation_session_id ~= candidate then return nil, "conflicting provider conversation references" end
+                        if payload.event ~= "SessionStart" and conversation_session_id and conversation_session_id ~= candidate then
+                            return nil, "conflicting provider conversation references"
+                        end
                         conversation_session_id = candidate
                     end
                 end

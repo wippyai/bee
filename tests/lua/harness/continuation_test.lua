@@ -43,6 +43,15 @@ local function tool_observation(sequence: integer, session: string, binding: str
         sequence = sequence, recorded_at = "2026-09-12T10:00:00.000Z", kind = "observation", producer_id = "alice", source = "bee",
         action_id = "action", attempt_id = "previous", body = batch.records[1].body}
 end
+local function turn_observation(sequence: integer, session: string, binding: string, event: string): {[string]: unknown}
+    local batch, err = hook_records.batch(binding, nil, {{event_id = "event:" .. tostring(sequence), event = event,
+        occurrence = "turn:" .. tostring(sequence), ambiguous = true, provenance = "fixture", sequence = sequence,
+        fields = {event = event, session_id = session}}})
+    if not batch then error(tostring(err)) end
+    return {schema_revision = "bee.thread-record@1", record_id = "record:" .. tostring(sequence), thread_id = "thread",
+        sequence = sequence, recorded_at = "2026-09-12T10:00:00.000Z", kind = "observation", producer_id = "alice", source = "bee",
+        action_id = "action", attempt_id = "previous", body = batch.records[1].body}
+end
 local function define_tests()
     test.describe("Native harness continuation", function()
         test.it("uses the committed provider resume reference and refuses a mismatched or unfinished predecessor", function()
@@ -239,8 +248,18 @@ local function define_tests()
             end
             test.is_nil(continuation.resolve_window(missing_home, request))
             saved_private_home = false
+            -- A resume inside the window moves it to the resumed conversation.
             rows = {observation(1025, "provider-session", "old-binding", false, "previous"),
                 observation(1026, "different-session", "old-binding", true, "previous")}
+            test.eq(continuation.resolve_window(call, request), "different-session")
+            rows = {observation(1025, "provider-session", "old-binding", false, "previous"),
+                observation(1026, "different-session", "old-binding", true, "previous"),
+                turn_observation(1027, "different-session", "old-binding", "UserPromptSubmit")}
+            scanned = 1027
+            test.eq(continuation.resolve_window(call, request), "different-session")
+            -- A turn that reports another conversation than the one started is refused.
+            rows = {observation(1025, "provider-session", "old-binding", false, "previous"),
+                turn_observation(1026, "different-session", "old-binding", "UserPromptSubmit")}
             test.is_nil(continuation.resolve_window(call, request))
             rows = {observation(1025, "provider-session", "old-binding", false, "previous"),
                 observation(1027, "provider-session", "old-binding", true, "previous")}
@@ -305,7 +324,7 @@ local function define_tests()
             test.is_nil(continuation.resolve_window(call, request))
             stored.open_turn_id = nil
             rows = {observation(1025, "different", "old-binding", false, "previous"), observation(1026, "provider-session", "old-binding", false, "previous")}
-            test.is_nil(continuation.resolve_window(call, request))
+            test.eq(continuation.resolve_window(call, request), "provider-session")
             rows = {observation(1025, "provider-session", "new-binding", false, "previous")}
             test.is_nil(continuation.resolve_window(call, request))
             rows = {observation(1025, "provider-session", "old-binding", true, "previous")}

@@ -136,6 +136,23 @@ local function receipt(admitted: admission.Admitted, epoch: integer?, outcome: "
     return call(THREADS .. ":receipt", request)
 end
 
+-- exit_report states how the window process ended, from the runtime's
+-- terminal result: its exit code, signal and process or terminal error.
+local function exit_report(result: exec.TerminalResult?): string
+    local parts: {string} = {}
+    local exit = result and result.exit
+    if exit then
+        parts[#parts + 1] = "exit code " .. tostring(exit.code)
+        if exit.signal then parts[#parts + 1] = "signal " .. tostring(exit.signal) end
+        if exit.error then parts[#parts + 1] = "process error: " .. tostring(exit.error) end
+    else
+        parts[#parts + 1] = "exit status unavailable"
+    end
+    local terminal_error = result and result.terminal_error
+    if terminal_error then parts[#parts + 1] = "terminal error: " .. tostring(terminal_error) end
+    return table.concat(parts, ", ")
+end
+
 -- Failure before a native window exists still has durable work to close. A
 -- claimed attempt uses an attempt receipt; an earlier failure settles the
 -- admitted action when no attempt record was created. Gateway retirement and
@@ -1094,6 +1111,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     local outcome: "cancelled" | "uncertain" = hooks.outcome(state)
     local reason = outcome == "cancelled" and "the managed native window was closed" or "the managed native window completed without a logical turn result"
     if state.unresolved then reason = "the managed native window ended with unresolved hook delivery" end
+    reason = reason .. " (" .. exit_report(terminal_result) .. ")"
     local settled, settlement_error = receipt(admitted, prepared.epoch, outcome,
         reason, true)
     if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end

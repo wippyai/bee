@@ -85,9 +85,14 @@ local function define_tests()
             apply(original_policy)
             assert(ok, tostring(failure))
         end)
-        for _, scenario in ipairs({{structured = false, owned = false}, {structured = true, owned = false}, {structured = false, owned = true}}) do
-        local structured, owned = scenario.structured, scenario.owned
-        test.it(owned and "records startup while the provider owns the surface" or
+        local scenarios: {{structured: boolean, owned: boolean, exit: {code: integer, signal: integer?}?, expected: {string}?}} = {
+            {structured = false, owned = false}, {structured = true, owned = false}, {structured = false, owned = true},
+            {structured = false, owned = true, exit = {code = 3}, expected = {"exit code 3"}},
+            {structured = false, owned = true, exit = {code = -1, signal = 9}, expected = {"exit code -1", "signal 9"}}}
+        for _, scenario in ipairs(scenarios) do
+        local structured, owned, exit = scenario.structured, scenario.owned, scenario.exit
+        test.it(exit and ("records the exit report of a window that ends with " .. (exit.signal and "a signal" or "an exit code")) or
+            owned and "records startup while the provider owns the surface" or
             "announces " .. (structured and "structured" or "direct") .. " launch readiness before opening the terminal", function()
             local ref = "bee.drivers.claude.descriptor:cli"
             local original = assert(registry.get(ref))
@@ -120,7 +125,7 @@ local function define_tests()
                     instance_id = instance_id, view_id = instance_id, definition_id = "bee.harness.app:app",
                     execution_generation = 1, definition_revision = "1", registry_revision = "1",
                     launch_token = uuid.v7(), resume_schema = recovery.SCHEMA, resume_state = "",
-                    arguments = {structured and assert(json.encode({request_id = "structured-ready", definition_ref = DEFINITION, brief = ""})) or DEFINITION}}, self, owned)
+                    arguments = {structured and assert(json.encode({request_id = "structured-ready", definition_ref = DEFINITION, brief = ""})) or DEFINITION}}, self, owned, exit)
             if not window then error("window spawn failed: " .. tostring(spawn_error)) end
             local pid = tostring(window)
 
@@ -179,7 +184,24 @@ local function define_tests()
             test.is_true(continued, "the Claude login notice did not continue to native open on Enter")
 
             assert(process.send(pid, "bee.test.window_release", {version = 1}))
-            if owned then
+            if exit then
+                local exited = false
+                local exit_deadline = time.after("30s")
+                while not exited do
+                    local selected = channel.select({events:case_receive(), exit_deadline:case_receive()})
+                    assert(selected.ok and selected.channel == events, "the window did not end after its provider exited")
+                    exited = selected.value.kind == process.event.EXIT and tostring(selected.value.from) == pid
+                end
+                local receipts_db = assert(sql.get("bee:db"))
+                local records = assert(receipts_db:query([[SELECT json_extract(r.record_json, '$.body.error.code') AS code,
+                    json_extract(r.record_json, '$.body.error.message') AS message FROM bee_thread_records r
+                    JOIN bee_thread_records a ON a.thread_id = r.thread_id AND a.action_id = r.action_id AND a.kind = 'action.admitted'
+                    WHERE json_extract(a.record_json, '$.body.principal_id') = ? AND r.kind = 'receipt']], {principal:id()}))
+                receipts_db:release()
+                test.eq(#records, 1)
+                test.eq(records[1].code, "native_window_unobserved")
+                for _, expected in ipairs(scenario.expected or {}) do test.contains(tostring(records[1].message), expected) end
+            elseif owned then
                 local recorded = false
                 local completion_deadline = time.after("30s")
                 while not recorded do
@@ -193,6 +215,7 @@ local function define_tests()
                 end
                 test.contains(table.concat(assert(view:snapshot()).rows, "\n"), "Provider owns the terminal")
             end
+            if not exit then
             assert(process.cancel(pid, "readiness test complete"))
             local exited = false
             local stop_deadline = time.after("30s")
@@ -201,6 +224,7 @@ local function define_tests()
                 assert(selected.ok and selected.channel == events, "the window did not exit after cancellation")
                 local event = selected.value
                 exited = event.kind == process.event.EXIT and tostring(event.from) == pid
+            end
             end
             process.unlisten(ready)
             process.unlisten(opening)

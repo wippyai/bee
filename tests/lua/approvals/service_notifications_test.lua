@@ -31,6 +31,28 @@ local request_of = fixture.request_of
 local thread = fixture.thread
 local retire_owned_effects = fixture.retire_owned_effects
 
+-- A requesting session with one finished request, whose completion notice is
+-- waiting for the session.
+local function waiting_notice(db: any, workspace: string): (string, string)
+    local journal = thread_harness.session_owner(workspace)
+    local session = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}})).session
+    local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
+        {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
+            origin = {session_id = session}, continuation = {destination = "gov.activation", effect_id = "settled-" .. key(), context = {}},
+            prompt = {text = "Install Fixture Status 1.0.2?"}}), 1000, nil))
+    executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
+        proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
+    local effect = assert(bounds.object(created.effect)).effect_id
+    executed(service.execute(db, "bee.gov.activation", "effect", {operation = "claim", approval_id = created.approval_id,
+        proposal_digest = created.proposal_digest, effect_key = effect, owner_incarnation = created.owner_incarnation}, 1002, nil))
+    executed(service.execute(db, "bee.gov.activation", "effect", {operation = "complete", approval_id = created.approval_id,
+        proposal_digest = created.proposal_digest, effect_key = effect, state = "succeeded", result = {ok = true}}, 1003, nil))
+    return tostring(session), tostring(created.approval_id)
+end
+local function notice_row(db: any, approval_id: string): Object
+    return assert(bounds.object(assert(db:query("SELECT acknowledged_at, settled_reason FROM bee_approval_events WHERE approval_id = ? AND kind = 'effect.completed' AND destination LIKE 'requester:bs:%'", {approval_id}))[1]))
+end
+
 local function define_tests()
     test.describe("Approval owner notifications", function()
         fixture.setup("bee.tests.approvals:service_notifications_db", true)
@@ -298,6 +320,57 @@ local function define_tests()
             local notifications = assert(db:query("SELECT body_json FROM bee_approval_events WHERE approval_id = ? AND destination = 'requester:bs:requesting-agent' AND kind = 'effect.completed'", {created.approval_id}))
             test.eq(#notifications, 1)
             test.contains(tostring(notifications[1].body_json), "app.fixtures:status:5:19")
+            db:release()
+        end)
+        test.it("settles a notice a session refuses with the refusal as its reason and never sends it again", function()
+            local db = open_test_store()
+            for _, code in ipairs({"CONFLICT", "NOT_FOUND", "STALE", "DENIED", "INVALID", "INVALID_ARGUMENT"}) do
+                local _, approval_id = waiting_notice(db, string.rep("f", 32))
+                local sent = 0
+                local function refuse(): (unknown, unknown)
+                    sent = sent + 1
+                    return {ok = false, error = {code = code, message = "the session does not take it"}}, nil
+                end
+                test.is_nil(dispatch.notify_sessions(db, refuse))
+                local row = notice_row(db, approval_id)
+                test.not_nil(row.acknowledged_at)
+                test.eq(row.settled_reason, code .. ": the session does not take it")
+                local after = sent
+                test.is_nil(dispatch.notify_sessions(db, refuse))
+                test.eq(sent, after)
+            end
+            db:release()
+        end)
+        test.it("leaves a notice for a later pass when the session cannot be reached", function()
+            local db = open_test_store()
+            local _, approval_id = waiting_notice(db, string.rep("f", 32))
+            local function unreachable(): (unknown, unknown)
+                return {ok = false, error = {code = "UNAVAILABLE", message = "the threads service is not answering"}}, nil
+            end
+            test.eq(dispatch.notify_sessions(db, unreachable), "the threads service is not answering")
+            local row = notice_row(db, approval_id)
+            test.is_nil(row.acknowledged_at)
+            test.is_nil(row.settled_reason)
+            db:release()
+        end)
+        test.it("delivers a well-formed notice to an existing session without refusal", function()
+            local db = open_test_store()
+            local workspace = string.rep("f", 32)
+            local session, approval_id = waiting_notice(db, workspace)
+            local codes: {string} = {}
+            local function through(target: string, space: string, notice_key: string, message: string): (unknown, unknown)
+                local reply, problem = dispatch.send_notice(target, space, notice_key, message)
+                local fault = bounds.object(reply) and bounds.object(assert(bounds.object(reply)).error)
+                if fault then codes[#codes + 1] = tostring(fault.code) end
+                return reply, problem
+            end
+            test.is_nil(dispatch.notify_sessions(db, through))
+            test.eq(#codes, 0)
+            local row = notice_row(db, approval_id)
+            test.not_nil(row.acknowledged_at)
+            test.is_nil(row.settled_reason)
+            local items = assert(bounds.array(thread_harness.value(thread_harness.session_owner(workspace):call("work_history", {session = session})).items, 64))
+            test.eq(#items, 1)
             db:release()
         end)
         test.it("tells a watching inbox of each change in the workspace it watches", function()

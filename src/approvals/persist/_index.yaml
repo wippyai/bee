@@ -37,7 +37,7 @@ entries:
 - name: dispatch
   kind: library.lua
   source: file://dispatch.lua
-  modules: [sql, json, funcs, security, hash]
+  modules: [sql, json, funcs, security, hash, logger]
   imports:
     clock: bee.drivers.values:clock
     demand: bee.process:demand

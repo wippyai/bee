@@ -1,0 +1,10 @@
+return require("migration").define(function()
+    migration("Record why a notice to a requesting session was settled without delivery", function()
+        database("sqlite", function()
+            up(function(db)
+                local _, err = db:execute("ALTER TABLE bee_approval_events ADD COLUMN settled_reason TEXT")
+                if err then error(err) end
+            end)
+        end)
+    end)
+end)

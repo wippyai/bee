@@ -232,6 +232,14 @@ end
 -- Configuration inputs come from one host snapshot, not caller-authored
 -- files. The renderer receives the final owner-derived HOME only when a new
 -- intent is recorded; replay uses that intent's frozen delivery.
+-- policy_hook_command is the host hook command a launch policy selects for
+-- the hooks it admits.
+function M.policy_hook_command(data: {[string]: unknown}, hooks: {string}): (string?, string?)
+    local command_ref = data.hook_command_ref == nil and nil or bounds.id(data.hook_command_ref)
+    if data.hook_command_ref ~= nil and not command_ref then return nil, "hook_command_ref requires hooks and an env.variable identifier" end
+    if #hooks == 0 then return nil, nil end
+    return gateway_configuration.hook_command(command_ref)
+end
 local function configuration_input(pinned: registry.Snapshot, request: types.LaunchRequest, context: LocalPreparation?): (configuration_types.Request?, string?, string?, writable_roots.Declaration?)
     local policy_entry, policy_error = resolver.entry(pinned, request.policy_ref)
     if policy_error then return nil, nil, policy_error end
@@ -292,11 +300,7 @@ local function configuration_input(pinned: registry.Snapshot, request: types.Lau
     if #tools > 0 or #hooks > 0 then
         local endpoint, endpoint_error = gateway_configuration.endpoint()
         if not endpoint then return nil, nil, endpoint_error or "gateway endpoint" end
-        local command_ref = data.hook_command_ref == nil and nil or bounds.id(data.hook_command_ref)
-        if data.hook_command_ref ~= nil and not command_ref then return nil, nil, "hook_command_ref requires hooks and an env.variable identifier" end
-        local hook_command: string? = nil
-        local command_error: string? = nil
-        if #hooks > 0 then hook_command, command_error = gateway_configuration.hook_command(command_ref) end
+        local hook_command, command_error = M.policy_hook_command(data, hooks)
         if command_error then return nil, nil, command_error end
         gateway = {hook_command = hook_command, endpoint = endpoint, action_id = request.action_id, tools = tools, hooks = hooks,
             token_environment = gateway_configuration.DESTINATION,

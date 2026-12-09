@@ -25,7 +25,6 @@ local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
 local demand = require("demand")
 local seam = require("seam")
-local gateway_configuration = require("gateway_configuration")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
@@ -199,15 +198,11 @@ function M.prepare(value: unknown): Reply
     db:release()
     if home_error then return fail("DENIED", home_error) end
     spec.home_volume = home_volume
-    if request.gateway and #request.gateway.hooks > 0 then
+    if request.gateway then
         local policy = pinned:get(request.policy_ref)
-        local policy_data = policy and bounds.object(policy.data) or nil
-        local command_ref = policy_data and bounds.id(policy_data.hook_command_ref) or nil
-        if command_ref then
-            local source, source_error = gateway_configuration.hook_command(command_ref)
-            if not source then return fail("DENIED", source_error or "hook command unavailable") end
-            spec.hook_source = source
-        end
+        local source, source_error = local_attempts.policy_hook_command(policy and bounds.object(policy.data) or {}, request.gateway.hooks)
+        if source_error then return fail("DENIED", source_error) end
+        spec.hook_source = source
     end
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end

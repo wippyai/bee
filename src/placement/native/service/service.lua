@@ -47,6 +47,7 @@ type Resolved = part_preparation.Resolved
 M.check_grants = part_preparation.check_grants
 M.authorize_materialization = part_preparation.authorize_materialization
 M.prepare_local = part_preparation.prepare_local
+M.policy_hook_command = part_preparation.policy_hook_command
 M.prepare = part_preparation.prepare
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64

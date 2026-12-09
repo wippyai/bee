@@ -147,10 +147,13 @@ entries:
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.tests.placement.native.service:configuration_source_policy
+    - bee.resources.security:resource_resolve_policy
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
+    service: bee.placement.native.service:service
+    native_fixture: bee.tests.placement.native:native_fixture
     request: bee.placement:request
     types: bee.placement:types
     runner_fixture: bee.tests.placement.native.service:materialization_runner

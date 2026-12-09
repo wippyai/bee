@@ -11,6 +11,8 @@ local runner_fixture = require("runner_fixture")
 local principals = require("approval_principals")
 local fs = require("fs")
 local funcs = require("funcs")
+local service = require("service")
+local native_fixture = require("native_fixture")
 local function cases()
     test.describe("Composed launch without a login projection", function()
         for _, selected in ipairs({{decision = "approved", admitted = true}, {decision = "denied", admitted = true}, {decision = "never asked", admitted = false}}) do
@@ -23,6 +25,9 @@ local function cases()
             local source = selected.admitted and '{"provider":{"synthetic":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://synthetic.test/v1","apiKey":"{env:OPENAI_API_KEY}"},"models":{"fixture":{"name":"Fixture"}}}}}'
                 or '{"provider":{"synthetic":{"options":{"apiKey":"{file:/synthetic/provider.key}"}}}}'
             assert(volume:writefile("opencode.json", source))
+            native_fixture.resource_call("associate", {workspace_id = id, name = "session", root_ref = "bee.placement.native.env:root", subpath = "", allowed_access = "write"})
+            local session_grant = native_fixture.resource_call("grant", {workspace_id = id, name = "session", access = "write",
+                purpose = "session", audience = native_fixture.OWNER, attempt_id = id})
             local content = '{"lane":true}'
             local path: {string} = {"lane"}
             local operation: types.JsonOperation = {kind = "insert", path = path}
@@ -33,12 +38,12 @@ local function cases()
                 path = ".config/opencode/opencode.json", content = content, digest = assert(hash.sha256(content)),
                 provider_ref = "bee.test:provider", composition = composition}}}
             local value: types.LaunchRequest = {workspace_id = id, idempotency_key = id, attempt_id = id,
-                owner_id = "bee.test.configuration", owner_incarnation = 1, action_id = id,
+                owner_id = native_fixture.OWNER, owner_incarnation = 1, action_id = id,
                 binding_ref = "bee.drivers.opencode.binding:binding", policy_ref = selected.admitted and "bee.tests.placement.native.service:admitted_provider_policy" or "bee.test:policy", profile_id = "window",
                 binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
                 launch = {executable = "sh", argv = {}, environment = {}, readiness = "none", home_ref = "session",
                     provider_home = {provider = "opencode", private = false, files = {}}},
-                session_ref = id, resources = {{name = "session", grant_ref = "test-session", root_ref = "bee.placement.native.env:root",
+                session_ref = id, resources = {{name = "session", grant_ref = assert(bounds.id(session_grant.grant_id)), root_ref = "bee.placement.native.env:root",
                     subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, projections = {},
                 required_cleanup = "process_group", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
@@ -72,6 +77,10 @@ local function cases()
                         local change = assert(bounds.object(raw_change))
                         local view = assert(bounds.object(change.request))
                         if view.state == "pending" then
+                            -- Native supervision may sweep while setup waits; the
+                            -- launch holds live grants, so the sweep keeps it starting.
+                            test.is_true(service.sweep().ok)
+                            test.eq(assert(store.attempt(db, id)).execution_state, "starting")
                             approvals = approvals + 1
                             approval_id = bounds.id(view.approval_id)
                             local decision = approver:call("bee.approvals.binding:decide", {approval_id = view.approval_id,

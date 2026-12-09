@@ -193,6 +193,34 @@ local function define_tests()
             test.is_nil(result)
         end)
 
+        test.it("makes a ticked consent tool's trait requestable and refuses a consent tool without its trait", function()
+            local host = allowed()
+            host.mcp_tools = {"thread_read", "hub_install"}
+            host.consent = {hub_install = "bee.hub:library"}
+            local value = assert(editor.new(profile(), host))
+            local changed, err = editor.toggle_tool(value, "hub_install")
+            if not changed then error(tostring(err)) end
+            test.eq(#(value.requestable or {}), 1)
+            test.eq((value.requestable or {})[1], "bee.hub:library")
+            local rows = assert(editor.tools(value))
+            test.eq(rows[1].name, "hub_install")
+            test.is_nil(rows[1].needs)
+            test.not_nil(editor.result(value))
+            test.is_true(editor.cycle_trait(value, "bee.hub:library"))
+            rows = assert(editor.tools(value))
+            test.eq(rows[1].needs, "bee.hub:library")
+            local result, result_error = editor.result(value)
+            test.is_nil(result)
+            test.contains(tostring(result_error), "hub_install")
+            test.contains(tostring(result_error), "bee.hub:library")
+            local raw: {[string]: unknown} = profile()
+            raw.bee = {mcp = {{tool = "hub_install", scope = {}}}}
+            local inconsistent = assert(protocol.profile(raw))
+            local refused, refused_error = editor.new(inconsistent, host)
+            test.is_nil(refused)
+            test.contains(tostring(refused_error), "bee.hub:library")
+        end)
+
         test.it("refuses profile guidance when the host disables it", function()
             local host = allowed()
             host.instructions = false

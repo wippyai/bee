@@ -205,6 +205,18 @@ local function define_tests()
             test.is_false(editor.set_text_option(restored.draft, "model", "invalid model\n"))
             test.eq(restored.draft.provider.model, "sonnet")
         end)
+        test.it("starts a new profile with each offered consent tool reachable through its requestable trait", function()
+            local opened = assert(form.load("profile-consent-default", {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}, true))
+            local tools = assert(editor.tools(opened.draft))
+            local hub = false
+            for _, row in ipairs(tools) do
+                if row.name == "hub_install" then hub = row.selected end
+                test.is_nil(row.needs)
+            end
+            test.is_true(hub)
+            test.is_true(bounds.member("bee.hub:library", opened.draft.requestable or {}) ~= nil)
+            test.is_true(form.save(opened))
+        end)
         test.it("changes a saved driver through the new driver's declared schema and keeps the profile identity", function()
             local workspace = "profile-driver-change"
             local original = assert(form.load(workspace, {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}, true))

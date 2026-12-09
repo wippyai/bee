@@ -15,6 +15,7 @@ local json = require("json")
 local canonical = require("canonical")
 local readiness = require("readiness")
 local mcp_catalog = require("mcp")
+local gateway_protocol = require("gateway_protocol")
 local app_traits = require("app_traits")
 local M = {}
 -- What a profile form opens: a definition for a new profile, or a saved
@@ -206,8 +207,24 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     if not tools then return repair_only(tools_error) end
     local mcp: {protocol.Mcp} = {}
     for _, tool in ipairs(tools) do mcp[#mcp + 1] = {tool = tool, scope = {}} end
+    -- A consent tool is gated in this launch when the policy offers its trait
+    -- as requestable access; a new profile offers it the same way. The
+    -- application tools marker is host-managed: the form presents the
+    -- installed applications' own traits in its place.
+    local access_traits = gateway_protocol.access_traits(policy_data)
+    local consent: {[string]: string} = {}
+    local consent_traits: {string} = {}
+    for _, tool in ipairs(tools) do
+        local trait = gateway_protocol.CONSENT_TOOLS[tool]
+        if trait and trait ~= gateway_protocol.APPLICATION_TOOLS_TRAIT_ID and bounds.member(trait, access_traits) then
+            consent[tool] = trait
+            if not bounds.member(trait, consent_traits) then consent_traits[#consent_traits + 1] = trait end
+        end
+    end
+    table.sort(consent_traits)
     local base: protocol.Profile = {schema_revision = protocol.SCHEMA, name = choice.title,
-        definition_ref = definition_ref, driver_binding_ref = decoded.binding_ref, provider = {}, bee = {mcp = mcp}}
+        definition_ref = definition_ref, driver_binding_ref = decoded.binding_ref, provider = {}, bee = {mcp = mcp},
+        requestable = #consent_traits > 0 and consent_traits or nil}
     if profile then base = profile end
     local naming: Naming? = nil
     if duplicate or id == "" then
@@ -265,7 +282,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local prompt_available = prompt ~= nil and prompt.locked_reason == nil
     local create = initial and not choice.saved_profile_id and editor.edit or editor.new
     local draft, draft_error = create(base, {options = form_options,
-        host_home = policy_data.allow_host_home == true, placements = policy_data.placement_profiles or {"bee.placement.profiles:native"}, mcp_tools = tools, instructions = prompt_available, workdir = allows("workdir"), thread = allows("thread")})
+        host_home = policy_data.allow_host_home == true, placements = policy_data.placement_profiles or {"bee.placement.profiles:native"}, mcp_tools = tools, consent = consent, instructions = prompt_available, workdir = allows("workdir"), thread = allows("thread")})
     if not draft then
         if profile then
             migration_draft = profile

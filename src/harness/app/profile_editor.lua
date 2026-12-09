@@ -26,6 +26,10 @@ type Allowed = {
     thread: boolean,
     placements: {string}?,
     host_home: boolean?,
+    -- consent: each tool this launch offers only through the person, by the
+    -- trait the profile must hold active or requestable for the tool to reach
+    -- the agent.
+    consent: {[string]: string}?,
 }
 type Draft = {role: string?, context: protocol.Context?, active_traits: {string}?, requestable: {string}?, schema_revision: string, definition_ref: string, driver_binding_ref: string, name: string,
     provider: protocol.Provider, bee: protocol.Bee, placement: protocol.Placement?,
@@ -35,7 +39,8 @@ type Draft = {role: string?, context: protocol.Context?, active_traits: {string}
     _allowed: Allowed,
 }
 type OptionRow = {name: string, kind: "enum" | "text", values: {Scalar}?, max_bytes: integer?, value: Scalar?}
-type ToolRow = {name: string, selected: boolean}
+-- needs: the trait a selected consent tool waits for while it is off.
+type ToolRow = {name: string, selected: boolean, needs: string?}
 
 local function object(value: unknown): {[string]: unknown}?
     return bounds.object(value)
@@ -53,7 +58,7 @@ end
 local function decode_allowed(value: unknown): (Allowed?, string?)
     local raw = object(value)
     if not raw then return nil, "editor allowlist must be an object" end
-    local extra = bounds.fields(raw, {"options", "mcp_tools", "instructions", "workdir", "thread", "placements", "host_home"})
+    local extra = bounds.fields(raw, {"options", "mcp_tools", "instructions", "workdir", "thread", "placements", "host_home", "consent"})
     if extra then return nil, "editor allowlist: " .. extra end
     if raw.options == nil or raw.mcp_tools == nil then
         return nil, "editor allowlist needs options and mcp_tools"
@@ -92,8 +97,20 @@ local function decode_allowed(value: unknown): (Allowed?, string?)
     for index, tool in ipairs(raw.mcp_tools) do tools[index] = tool end
     local placements, placements_error = bounds.ids(raw.placements or {}, true)
     if not placements then return nil, placements_error end
+    local consent: {[string]: string} = {}
+    if raw.consent ~= nil then
+        local declared = object(raw.consent)
+        if not declared then return nil, "editor allowlist.consent must map tools to traits" end
+        for name, trait in pairs(declared) do
+            local tool, trait_id = bounds.id(name), bounds.id(trait)
+            if not tool or not trait_id or not bounds.member(tool, tools) then
+                return nil, "editor allowlist.consent must map allowed tools to traits"
+            end
+            consent[tool] = trait_id
+        end
+    end
     return {placements = placements, host_home = raw.host_home == true, options = options, mcp_tools = tools, instructions = raw.instructions,
-        workdir = raw.workdir == true, thread = raw.thread == true}, nil
+        workdir = raw.workdir == true, thread = raw.thread == true, consent = consent}, nil
 end
 
 local function raw_profile(draft: Profile): {[string]: unknown}
@@ -133,10 +150,20 @@ function M.placement_ref(profile: Profile): string?
     if placement.kind == "native" then return "bee.placement.profiles:native" end
     return placement.profile_ref
 end
+-- The trait a selected consent tool waits for: neither active nor requestable.
+local function missing_trait(profile: Profile, consent: {[string]: string}, tool: string): string?
+    local trait = consent[tool]
+    if not trait or bounds.member(trait, profile.active_traits or {}) or bounds.member(trait, profile.requestable or {}) then return nil end
+    return trait
+end
 local function result_for(draft: Draft): (Profile?, string?)
     if not draft._allowed then return nil, "editor allowlist is missing" end
     local profile, profile_error = protocol.profile(raw_profile(draft))
     if not profile then return nil, profile_error or "profile is invalid" end
+    for _, item in ipairs(profile.bee.mcp or {}) do
+        local trait = missing_trait(profile, draft._allowed.consent or {}, item.tool)
+        if trait then return nil, item.tool .. " reaches the agent only through " .. trait .. "; set that trait to active or requestable, or clear the tool" end
+    end
     if M.placement_ref(profile) and not bounds.member(M.placement_ref(profile), draft._allowed.placements or {}) then return nil, "this launch does not admit that placement profile" end
     if profile.placement and profile.placement.kind == "native" and profile.placement.home == "machine" and not draft._allowed.host_home then return nil, "Machine home is not admitted by this host" end
     if profile.workdir and not draft._allowed.workdir then return nil, "this launch does not allow choosing a folder" end
@@ -403,6 +430,14 @@ function M.toggle_tool(draft: Draft, tool: string): (boolean, string?)
     for index, item in ipairs(mcp) do
         if item.tool == tool then table.remove(mcp, index); draft.bee.mcp = mcp; return true, nil end
     end
+    -- A consent tool is chosen together with its trait, as requestable access.
+    local trait = (draft._allowed.consent or {})[tool]
+    local active, requestable = draft.active_traits or {}, draft.requestable or {}
+    if trait and not bounds.member(trait, active) and not bounds.member(trait, requestable) then
+        if #requestable >= 16 then return false, "At most 16 requestable traits" end
+        requestable[#requestable + 1] = trait
+        draft.requestable = requestable
+    end
     mcp[#mcp + 1] = {tool = tool, scope = {}}
     draft.bee.mcp = mcp
     return true, nil
@@ -442,7 +477,8 @@ function M.tools(draft: Draft): ({ToolRow}?, string?)
     for _, item in ipairs(base.bee.mcp or {}) do selected[item.tool] = true end
     local rows: {ToolRow} = {}
     for _, tool in ipairs(draft._allowed.mcp_tools) do
-        rows[#rows + 1] = {name = tool, selected = selected[tool] == true}
+        rows[#rows + 1] = {name = tool, selected = selected[tool] == true,
+            needs = selected[tool] and missing_trait(base, draft._allowed.consent or {}, tool) or nil}
     end
     table.sort(rows, function(left: ToolRow, right: ToolRow): boolean return left.name < right.name end)
     return rows, nil

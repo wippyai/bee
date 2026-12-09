@@ -89,6 +89,10 @@ local function human(name: string): string
     local words = name:gsub("_", " ")
     return words:sub(1, 1):upper() .. words:sub(2)
 end
+local function trait_title(state: State, id: string): string
+    for _, trait in ipairs(state.form.traits or {}) do if trait.id == id then return trait.title end end
+    return id
+end
 local function short_id(id: string): string
     return #id > 12 and id:sub(1, 8) or id
 end
@@ -205,7 +209,7 @@ local function fields(state: State): {Field}
         if state.form.draft._allowed.thread then result[#result + 1] = {kind = "thread", name = "", label = thread_label(state)} end
         for _, tool in ipairs(editor.tools(state.form.draft) or {}) do
             result[#result + 1] = {kind = "tool", name = tool.name,
-                label = (tool.selected and "[x] " or "[ ] ") .. (TOOL_NAMES[tool.name] or human(tool.name))}
+                label = (tool.selected and "[x] " or "[ ] ") .. (TOOL_NAMES[tool.name] or human(tool.name)) .. (tool.needs and (" · unavailable until " .. trait_title(state, tool.needs) .. " is on") or "")}
             if tool.selected then
                 local value = state.settings["mcp." .. tool.name]
                 if value == nil then

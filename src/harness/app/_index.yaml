@@ -238,6 +238,7 @@ entries:
     app_traits: bee.node:app_traits
     validation: bee.harness.profiles.binding:validation
     mcp: bee.gateway.api:mcp
+    gateway_protocol: bee.gateway:protocol
     canonical: bee.drivers.values:canonical
     descriptors: bee.drivers.descriptor:descriptor
     readiness: bee.harness.launch:readiness

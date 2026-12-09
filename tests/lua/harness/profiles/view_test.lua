@@ -46,6 +46,17 @@ local function launch_state(workdir: boolean, thread: boolean): view.State
     if not draft then error(tostring(err)) end
     return view.new({workspace_id = "workspace", profile_id = "profile", revision = 1, draft = draft, save_key = "save", remove_key = "remove"}, ask)
 end
+local function consent_state(tools: {{tool: string, scope: unknown}}, requestable: {string}): view.State
+    local draft, err = editor.new({schema_revision = "bee.agent-profile@3", name = "Agent", definition_ref = "host:agent", driver_binding_ref = "bee.drivers.codex.binding:binding",
+        provider = {system_prompt_append = ""}, requestable = requestable, bee = {mcp = tools}},
+        {options = {}, mcp_tools = {"thread_read", "hub_install"}, consent = {hub_install = "bee.hub:library"}, instructions = true})
+    if not draft then error(tostring(err)) end
+    return view.new({workspace_id = "workspace", profile_id = "profile", revision = 1, draft = draft, save_key = "save", remove_key = "remove",
+        traits = {{id = "bee.hub:library", title = "Hub and Library", gated = true}}}, ask)
+end
+local function plain(state: view.State): string
+    return (table.concat(view.draw(120, 45, appearance.defaults(), state).rows, "\n"):gsub("\27%[[0-9;]*m", ""))
+end
 local function key(name: string, rune: string?)
     return {type = "key", action = "press", key = rune or "", key_type = name, ctrl = false, alt = false, shift = false}
 end
@@ -481,6 +492,33 @@ local function define_tests()
             test.eq(view.action(s, "save"), "save")
             test.eq(s.form.draft.provider.options.label, "fixture-profile")
             test.eq(s.form.draft.provider.system_prompt_append, "Keep changes small.")
+        end)
+        test.it("ticks a consent tool together with its trait so the saved profile offers it", function()
+            local s = consent_state({{tool = "thread_read", scope = {}}}, {})
+            view.action(s, "advanced")
+            test.contains(plain(s), "Traits: [off] Hub and Library")
+            select_field(s, "Request app installation and removal")
+            view.input(s, key("space"), view.draw(120, 45, appearance.defaults(), s))
+            local shown = plain(s)
+            test.contains(shown, "[x] Request app installation and removal")
+            test.contains(shown, "Traits: [requestable] Hub and Library")
+            test.eq(view.action(s, "save"), "save", tostring(s.status))
+            local saved = assert(editor.result(s.form.draft))
+            test.eq(#(saved.requestable or {}), 1)
+            test.eq((saved.requestable or {})[1], "bee.hub:library")
+        end)
+        test.it("refuses to save a consent tool whose trait is off and marks the tool unavailable", function()
+            local s = consent_state({{tool = "hub_install", scope = {}}}, {"bee.hub:library"})
+            view.action(s, "advanced")
+            select_field(s, "Traits")
+            view.input(s, key("space"), view.draw(120, 45, appearance.defaults(), s))
+            local shown = plain(s)
+            test.contains(shown, "Traits: [off] Hub and Library")
+            test.contains(shown, "[x] Request app installation and removal · unavailable until Hub and Library is on")
+            test.is_nil(view.action(s, "save"))
+            test.contains(tostring(s.status), "bee.hub:library")
+            test.is_nil(s.form.pending)
+            test.contains(plain(s), tostring(s.status))
         end)
         test.it("keeps rows and mouse targets within compact terminal sizes", function()
             for _, size in ipairs({{1, 1}, {12, 4}, {30, 8}, {60, 16}}) do

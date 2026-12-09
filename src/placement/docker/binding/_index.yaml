@@ -65,6 +65,7 @@ entries:
   - funcs
   - json
   - cdc
+  - logger
 - name: start
   kind: function.lua
   source: file://methods.lua

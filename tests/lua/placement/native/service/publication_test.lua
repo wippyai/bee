@@ -61,7 +61,36 @@ local function own_evidence(db: sql.DB, id: string): integer
     end
     return count
 end
+local function evidence_detail(db: sql.DB, id: string, kind: string): string?
+    local page = store.evidence(db, id, 0, 256)
+    if not page then error("evidence unavailable") end
+    for _, item in ipairs(page.evidence) do
+        if item.kind == kind then return tostring(item.detail) end
+    end
+    return nil
+end
 local function define_tests()
+    test.describe("Supervision of a stored launch request", function()
+        test.it("stops a live attempt whose stored request cannot be decoded, naming the decode failure", function()
+            local db, open_error = store.open()
+            if not db then error(open_error or "store") end
+            local value = launch(fresh())
+            local runner = claim(db, value)
+            local id = runner.attempt_id
+            local stored = json.decode(assert(json.encode(value)))
+            stored.delivery.files[1].digest = string.rep("d", 64)
+            local _, corrupt_error = db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id})
+            if corrupt_error then db:release(); error(tostring(corrupt_error)) end
+            test.is_true(service.sweep().ok)
+            local attempt = assert(store.attempt(db, id))
+            test.is_false(attempt.execution_state == "starting")
+            local detail = evidence_detail(db, id, "request.unreadable")
+            test.not_nil(detail)
+            test.is_true(tostring(detail):find("configuration.digest does not match content", 1, true) ~= nil, tostring(detail))
+            runner_fixture.release(runner)
+            db:release()
+        end)
+    end)
     test.describe("Retained configuration publication outcomes", function()
         test.it("reports unsynced publication as a startup failure and prevents successor admission", function()
             local db, open_error = store.open()

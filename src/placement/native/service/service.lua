@@ -2,6 +2,7 @@
 -- owner, reads the recorded attempt, and changes it only through a
 -- transition with evidence. The runner does the external work.
 local process = require("process")
+local logger = require("logger")
 local funcs = require("funcs")
 local channel = require("channel")
 local sql = require("sql")
@@ -554,13 +555,22 @@ end
 -- until the exit is proven. Besides the enforcement, it reports the instant
 -- the attempt's leases next need renewing, and whether a renewal failed and
 -- must be tried again.
+-- An attempt whose recorded request cannot be decoded has grants nobody can
+-- verify: supervision stops it as it stops a revoked grant.
 function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
-    local db = store.open()
-    if not db then return nil, nil, false end
+    local db, open_error = store.open()
+    if not db then return fail("STORAGE", open_error or "open placement store"), nil, true end
     local row = store.row(db, attempt.attempt_id)
-    local request = row and store.request(row) or nil
     db:release()
-    if not row or not request then return nil, nil, false end
+    if not row then return fail("STORAGE", "live attempt " .. attempt.attempt_id .. " has no recorded row"), nil, true end
+    local request, request_error = store.request(row)
+    if not request then
+        local reason = tostring(request_error)
+        logger:error("Placement attempt request is unreadable; stopping the attempt", {attempt_id = attempt.attempt_id, cause = reason})
+        local noted = transition(attempt.attempt_id, {evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}})
+        if not noted.ok then return noted, nil, false end
+        return M.stop_attempt(attempt, "cooperative"), nil, false
+    end
     local refused, subject = M.check_grants(row, request)
     if not refused then
         local unrenewed, next_renewal = M.renew_leases(row, request)

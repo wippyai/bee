@@ -6,6 +6,7 @@ local security = require("security")
 local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")
+local json = require("json")
 local completion = require("completion")
 local protocol = require("protocol")
 local principals = require("principals")
@@ -270,6 +271,47 @@ local function run()
                 end
                 test.is_true(stopped_at > 0 and verified_at > stopped_at and removed_at > verified_at)
             end)
+            call("stop", {attempt_id = id, mode = "forced"})
+            call("cleanup", {attempt_id = id})
+            completion.join(started.runner)
+            if not ok then error(tostring(failure)) end
+        end)
+        test.it("stops a live container whose stored request cannot be decoded, naming the decode failure", function()
+            local id = "docker-unreadable-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            value(call("prepare", request(id)))
+            local started = running(id)
+            test.eq(started.execution_state, "running")
+            local db = assert(store.open())
+            local original = assert(db:query("SELECT request_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1].request_json
+            local ok, failure = pcall(function()
+                local stored = assert(bounds.object(json.decode(tostring(original))))
+                assert(bounds.object(assert(bounds.array(stored.resources, 8))[1])).purpose = "retired"
+                local changes = assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}}))
+                local updates = changes:channel()
+                assert(db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id}))
+                local owner = assert(process.registry.lookup("bee.placement.docker/image"))
+                assert(process.send(tostring(owner), "bee.placement.docker.wake", {}))
+                local attempt = assert(store.attempt(db, id))
+                while attempt.execution_state ~= "exited" do
+                    assert((updates:receive()), "placement change stream closed")
+                    attempt = assert(store.attempt(db, id))
+                end
+                changes:close()
+                local page = assert(store.evidence(db, id, 0, 256))
+                local detail: string? = nil
+                for _, item in ipairs(page.evidence) do
+                    if item.kind == "request.unreadable" then detail = tostring(item.detail) end
+                end
+                test.not_nil(detail)
+                test.is_true(tostring(detail):find("is not one placement knows", 1, true) ~= nil, tostring(detail))
+                local recorded = assert(db:query("SELECT placement_identity_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1]
+                local identity = assert(bounds.object(json.decode(tostring(recorded.placement_identity_json))))
+                local inspected = assert(bounds.object(daemon.inspect("container", tostring(identity.backend_ref))))
+                test.is_false(assert(bounds.object(inspected.State)).Running == true)
+            end)
+            assert(db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {original, id}))
+            db:release()
+            call("reconcile", {attempt_id = id})
             call("stop", {attempt_id = id, mode = "forced"})
             call("cleanup", {attempt_id = id})
             completion.join(started.runner)

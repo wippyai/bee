@@ -76,6 +76,7 @@ entries:
   - env
   - funcs
   - hostprocess
+  - logger
   - process
   - security
   - sql

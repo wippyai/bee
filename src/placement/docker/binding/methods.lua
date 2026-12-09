@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local process = require("process")
+local logger = require("logger")
 local cdc = require("cdc")
 local security = require("security")
 local registry = require("registry")
@@ -429,6 +430,39 @@ function M.pending(): boolean
     if not called then error(tostring(pending)) end
     return pending == true
 end
+-- A live attempt whose recorded request or specification cannot be decoded
+-- has grants nobody can verify: supervision records the decode failure,
+-- moves the attempt to stopping and stops its recorded container, whose
+-- runner then records the exit. The reason is recorded once.
+function M.stop_unreadable(attempt_id: string, reason: string): Reply
+    local db, open_error = store.open()
+    if not db then return fail("STORAGE", open_error or "receipt store unavailable") end
+    local row, row_error = store.row(db, attempt_id)
+    local attempt, attempt_error = store.attempt(db, attempt_id)
+    local recorded, recorded_error = db:query("SELECT 1 FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'request.unreadable' LIMIT 1", {attempt_id})
+    db:release()
+    if not row or not attempt then return fail("STORAGE", row_error or attempt_error or "attempt is not recorded") end
+    if not recorded or recorded_error then return fail("STORAGE", tostring(recorded_error or "attempt evidence unavailable")) end
+    if recorded[1] then return succeed(attempt) end
+    logger:error("Docker attempt request is unreadable; stopping the attempt", {attempt_id = attempt_id, cause = reason})
+    local evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}
+    if attempt.execution_state ~= "starting" and attempt.execution_state ~= "running" and attempt.execution_state ~= "stopping" then
+        return M.change(attempt_id, {evidence = evidence})
+    end
+    local requested = M.change(attempt_id, {expected_execution = attempt.execution_state, execution = "stopping", evidence = evidence})
+    if not requested.ok then return requested end
+    local identity = type(row.placement_identity_json) == "string" and bounds.object(json.decode(row.placement_identity_json)) or nil
+    local container = identity and spec_codec.container_id(identity.backend_ref) or nil
+    if not container then
+        return M.change(attempt_id, {evidence = {kind = "docker.stop_unproven", detail = "no container identity is recorded"}})
+    end
+    local stopped, stop_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "stop", "--time", "0", container})
+    if not stopped then
+        return M.change(attempt_id, {evidence = {kind = "docker.stop_unproven", detail = "container " .. container .. ": " .. tostring(stop_error)}})
+    end
+    local_attempts.retire_gateway(attempt, "attempt request unreadable")
+    return M.change(attempt_id, {evidence = {kind = "docker.stop_requested", detail = "container " .. container .. " stopped; its runner records the exit"}})
+end
 function M.sweep(): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "receipt store unavailable") end
@@ -440,8 +474,14 @@ function M.sweep(): Reply
     local next_renewal: integer? = nil
     local renewal_failed = false
     for _, row in ipairs(rows) do
-        local loaded = M.load({attempt_id = row.attempt_id}, true)
+        local loaded, load_error = M.load({attempt_id = row.attempt_id}, true)
         local result: Reply? = nil
+        if not loaded then
+            local attempt_id = bounds.id(row.attempt_id)
+            if not attempt_id then return fail("STORAGE", "live attempt identifier is corrupt") end
+            result = M.stop_unreadable(attempt_id, tostring(load_error))
+            if not result.ok then failure = failure or result end
+        end
         if loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
             local renew_at: integer? = nil
             local failed: boolean? = nil

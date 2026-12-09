@@ -90,6 +90,7 @@ entries:
     latency: external
     timeout: 300s
   modules:
+  - json
   - funcs
   - registry
   - security
@@ -130,6 +131,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - json
   - funcs
   - registry
   - security
@@ -171,6 +173,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - json
   - funcs
   - registry
   - security
@@ -213,6 +216,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - json
   - funcs
   - registry
   - security
@@ -320,6 +324,7 @@ entries:
   meta:
     type: test_support
   modules:
+  - json
   - process
   - channel
   - funcs
@@ -353,6 +358,7 @@ entries:
     suite: bee
     timeout: 60s
   modules:
+  - json
   - funcs
   - registry
   - security
@@ -453,6 +459,7 @@ entries:
     latency: external
     timeout: 180s
   modules:
+  - json
   - funcs
   - registry
   - security

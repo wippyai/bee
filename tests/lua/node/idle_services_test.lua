@@ -17,7 +17,6 @@ local DEMAND = {
     ["bee.gov.service:activation_worker"] = true,
     ["bee.node.service:tests"] = true,
     ["bee.placement.native.service:sweeper"] = true,
-    ["bee.placement.docker.service:sweeper"] = true,
     ["bee.gateway.service:worker"] = true,
     ["bee.gateway.service:publication_worker"] = true,
     ["bee.threads.service:pump_worker"] = true,

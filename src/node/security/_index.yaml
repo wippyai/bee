@@ -119,7 +119,7 @@ entries:
       bee.threads.service:threads, bee.threads.service:pump_worker,
       bee.approvals.service:authority, bee.approvals.service:worker, bee.gateway.service:worker,
       bee.gateway.service:publication_worker, bee.gov.service:recovery, bee.sync.service:sync,
-      bee.placement.native.service:sweeper, bee.placement.docker.service:sweeper, bee.placement.docker.service:image_owner]
+      bee.placement.native.service:sweeper, bee.placement.native.service:runner_service, bee.placement.docker.service:image_owner]
     effect: deny
 - name: workspace_catalog_facade
   kind: security.policy.expr

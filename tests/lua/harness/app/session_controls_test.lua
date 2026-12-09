@@ -3,6 +3,8 @@
 -- which stays when its thread is shared, and a deleted session's windows close
 -- so the node never reopens them. Renaming a session from Agents names it.
 -- A session row's actions open from a right click on it or Shift+F10.
+-- A reload of the session list keeps the selection on the selected session
+-- and never discards a key pressed while it runs.
 local test = require("test")
 local tty = require("tty")
 local system = require("system")

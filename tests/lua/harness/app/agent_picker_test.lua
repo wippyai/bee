@@ -103,7 +103,7 @@ local function define_tests()
                 local ok, failure = pcall(function()
                     local first = channel.select({called:case_receive(), time.after("10s"):case_receive()})
                     assert(first.ok and first.value, "the sessions read did not start")
-                    -- Five of the window's own ticks pass while the read is held.
+                    -- The read stays held while no session change is announced.
                     assert(channel.select({time.after("6500ms"):case_receive()}).ok)
                     process.send(tostring(first.value:from()), "bee.tests.held_list.resume", {})
                     local again = channel.select({called:case_receive(), time.after("1500ms"):case_receive()})

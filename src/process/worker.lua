@@ -22,7 +22,8 @@ type Options = {
     wake: string?,
     -- due reads the delay in milliseconds after which stored work next
     -- becomes due, measured by the clock that stored it, or nil when none is;
-    -- the loop arms one wake for it after each pass.
+    -- the loop arms one wake for it after each pass. The delay is at least
+    -- one: a pass has settled all work that was due.
     due: (() -> integer?)?,
     pass: Pass,
     demand: boolean?,
@@ -51,7 +52,10 @@ function M.run(options: Options)
         local delay = options.due()
         due_wake = nil
         if delay then
-            due_wake = seam.after("bee.process.worker.due", tostring(math.max(1, delay)) .. "ms", {name = options.name})
+            -- A pass settles everything due when it starts; work still due
+            -- after it is a defect of the worker, not a reason to wake again.
+            if delay < 1 then error("worker " .. tostring(options.name) .. ": work is still due after its pass") end
+            due_wake = seam.after("bee.process.worker.due", tostring(delay) .. "ms", {name = options.name})
         end
     end
     local generation = 0

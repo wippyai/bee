@@ -112,7 +112,7 @@ function M.main()
             task.finish(sweep, selected.value == true)
             if selected.value == true then
                 live = service.pending()
-                if live and renew_in and not sweep.pending then task.defer(sweep, math.max(1, renew_in)) end
+                if live and renew_in and not sweep.pending then task.defer(sweep, renew_in) end
             end
         elseif selected.channel == requests then
             enqueue(tostring(selected.value:from()), selected.value:payload():data())

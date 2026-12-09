@@ -2,20 +2,20 @@
 -- none; it reports each pass to the process that started it.
 local process = require("process")
 local worker = require("worker")
-local function main(parent: string)
+local function main(parent: string, unsettled: boolean?)
     local passes = 0
     local named = false
-    worker.run({name = "bee.test.probe_due_worker", wake = "bee.test.probe_wake",
+    worker.run({name = unsettled and "bee.test.probe_unsettled_worker" or "bee.test.probe_due_worker", wake = "bee.test.probe_wake",
         due = function(): integer?
             if named then return nil end
             named = true
-            return 3600000
+            return unsettled and 0 or 3600000
         end,
         pass = function(): boolean
             passes = passes + 1
-            process.send(parent, "bee.test.probe_pass", passes)
+            if parent ~= "" then process.send(parent, "bee.test.probe_pass", passes) end
             return true
         end})
-    process.send(parent, "bee.test.probe_done", passes)
+    if parent ~= "" then process.send(parent, "bee.test.probe_done", passes) end
 end
 return {main = main}

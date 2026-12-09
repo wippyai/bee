@@ -29,6 +29,19 @@ local function define_tests()
             process.unlisten(passes)
             process.unlisten(done)
         end)
+        test.it("fails visibly when work is still due after its pass", function()
+            local events = assert(process.events())
+            local pid = assert(process.spawn_monitored("bee.tests.process:probe_due_worker", "bee:workers", "", true))
+            while true do
+                local selected = channel.select({events:case_receive(), time.after("5s"):case_receive()})
+                assert(selected.channel == events, "the worker neither ended nor failed")
+                local event = selected.value
+                if event.kind == process.event.EXIT and tostring(event.from) == tostring(pid) then
+                    test.eq(tostring(event.result and event.result.error):find("still due after its pass", 1, true) ~= nil, true)
+                    break
+                end
+            end
+        end)
         test.it("arms one wake for the instant its work falls due and none once nothing is due", function()
             local armed = point_count.open("bee.test.probe_due.armed")
             local passes = assert(process.listen("bee.test.probe_pass", {message = true}))

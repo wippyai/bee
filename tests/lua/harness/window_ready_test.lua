@@ -91,7 +91,7 @@ local function define_tests()
             {structured = false, owned = false}, {structured = true, owned = false}, {structured = false, owned = true},
             {structured = false, owned = true, exit = {code = 3}, expected = {"exit code 3"}},
             {structured = false, owned = true, exit = {code = 3}, retained = true, expected = {"exit code 3); session detach refused: CONFLICT: interactive attachment has no proven process exit" .. screen}},
-            {structured = false, owned = true, exit = {code = -1, signal = 9}, retained = true, expected = {"exit code -1, signal 9); session detach refused: CONFLICT" , screen}}}
+            {structured = false, owned = true, exit = {code = -1, signal = 9}, retained = true, expected = {"exit code -1, signal 9); session detach refused: CONFLICT", screen}}}
         for _, scenario in ipairs(scenarios) do
         local structured, owned, exit = scenario.structured, scenario.owned, scenario.exit
         test.it(exit and ("records the exit report" .. (scenario.retained and " and last screen lines" or "") .. " of a " .. (scenario.retained and "retained " or "")

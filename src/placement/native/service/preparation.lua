@@ -25,7 +25,10 @@ local resource_resolution = require("resource_resolution")
 local profile_values = require("profile_values")
 local identity = require("identity")
 local M = {}
-type LocalPreparation = {binding: string, kind: string, spec_json: string, home_directory: string, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
+-- A local placement renders its delivery with its own home directory and, when
+-- the host selects a hook command, with that command as it exists inside the
+-- placement.
+type LocalPreparation = {binding: string, kind: string, spec_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
 type DecodedReply = service_reply.Reply
@@ -320,6 +323,16 @@ local function configured_home(request: types.LaunchRequest): (string?, string?)
 end
 -- prepare: validate the admitted request against this host, refuse what the
 -- runtime cannot clean, record intent. Same key and digest replays.
+-- place_hook_command renders a local placement's delivery with the hook command
+-- that exists inside it in place of the host's path, which the placement does
+-- not contain. It is excluded from the host configuration digest like the home.
+function M.place_hook_command(configuration: configuration_types.Request, context: LocalPreparation?): string?
+    local gateway = configuration.gateway
+    if not context or not gateway or not gateway.hook_command then return nil end
+    if not context.hook_command then return "the placement offers no hook command inside its environment" end
+    gateway.hook_command = context.hook_command
+    return nil
+end
 function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
     local request, decode_error = request_codec.decode(value)
     if not request then return fail("INVALID", decode_error or "invalid launch request") end
@@ -457,6 +470,8 @@ function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
     -- private delivery. It is excluded from the host configuration digest and
     -- cannot be selected by the caller or saved profile.
     configuration.attempt_id = request.attempt_id
+    local placed_error = M.place_hook_command(configuration, context)
+    if placed_error then db:release(); return fail("DENIED", placed_error) end
     local delivery, delivery_error = configuration_protocol.call(request.binding_ref, configure_target, configuration)
     if not delivery then db:release(); return fail("DENIED", delivery_error and tostring(delivery_error) or "configuration rendering failed") end
     delivery.git_writable_roots = git_writable_roots

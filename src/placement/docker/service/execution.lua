@@ -69,6 +69,9 @@ function M.prepare(_db: sql.DB, request: types.LaunchRequest, prepared: material
         mounts[#mounts + 1] = {source = source, target = mount.target, read_only = mount.access == "read"}
         mappings[#mappings + 1] = {host = source, guest = mount.target}
     end
+    if loaded.spec.hook_source then
+        mounts[#mounts + 1] = {source = loaded.spec.hook_source, target = spec_codec.HOOK_COMMAND, read_only = true}
+    end
     local raw_home, raw_home_error = homes.os_path(prepared.home_path .. "/home")
     if not raw_home then return nil, nil, nil, raw_home_error end
     local home, home_error = paths.resolve(raw_home, host_executor)

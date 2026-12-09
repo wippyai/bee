@@ -22,6 +22,7 @@ entries:
     test: wippy.test:test
     spec: bee.placement.docker.binding:spec
     profile_home: bee.placement.docker.service:profile_home
+    preparation: bee.placement.native.service:preparation
 - name: profile
   kind: registry.entry
   meta:

@@ -2,6 +2,7 @@
 local test = require("test")
 local spec = require("spec")
 local profile_home = require("profile_home")
+local preparation = require("preparation")
 local HOME = "/placement/attempts/owned/home"
 local IMAGE_ID = "sha256:" .. string.rep("e", 64)
 local function admitted(): spec.Spec
@@ -43,6 +44,27 @@ local function run()
             test.not_nil(spec.inspect(raw, value, name, IMAGE_ID))
             raw.Mounts = {{Type = "volume", Name = "foreign", Destination = "/home/bee", RW = true}}
             test.is_nil(spec.inspect(raw, value, name, IMAGE_ID))
+        end)
+        test.it("renders a Docker delivery with the hook command inside the container, never the host path", function()
+            local host = "/opt/node/bin/bee"
+            local function configuration(): {[string]: unknown}
+                return {fixture = false, gateway = {endpoint = "172.18.0.1:4312", action_id = "action-1", tools = {}, hooks = {"SessionStart"},
+                    token_environment = "BEE_GATEWAY_TOKEN", hook_token_environment = "BEE_HOOK_TOKEN", hook_command = host}}
+            end
+            local function context(command: string?): {[string]: unknown}
+                return {binding = spec.BINDING, kind = "docker", spec_json = "{}", home_directory = spec.HOME, hook_command = command,
+                    capability = "contained_tree", exit_observation = "independent", stdin_close = true}
+            end
+            local docker = configuration()
+            test.is_nil(preparation.place_hook_command(docker, context(spec.HOOK_COMMAND)))
+            local command = assert(docker.gateway).hook_command
+            test.eq(command, spec.HOOK_COMMAND)
+            test.is_nil((tostring(command):find(host, 1, true)))
+            local unplaced = configuration()
+            test.not_nil(preparation.place_hook_command(unplaced, context(nil)))
+            local native = configuration()
+            test.is_nil(preparation.place_hook_command(native, nil))
+            test.eq(assert(native.gateway).hook_command, host)
         end)
         test.it("runs a host-user profile as the node's own uid and gid, never as root", function()
             test.eq(spec.container_user("host", 501, 20), "501:20")

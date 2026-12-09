@@ -6,8 +6,11 @@ local system = require("system")
 local M = {}
 M.BINDING = "bee.placement.docker.binding:binding"
 M.HOME = "/home/bee"
+-- The node's own executable, mounted read-only, is the hook command inside a
+-- container; hook_source is its host path.
+M.HOOK_COMMAND = "/opt/bee/bin/bee"
 type Spec = {profile_ref: string, profile_digest: string, image: string, user: string, network: string, limits: profiles.Limits,
-    home_volume: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
+    home_volume: string?, hook_source: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
 type Observation = {backend_ref: string, state: string, attempt_id: string, home_source: string, observed_image_digest: string, exit_code: integer?}
 function M.admit(profile: profiles.Resolved, request: types.LaunchRequest): string?
     local value = profile.profile
@@ -56,7 +59,7 @@ function M.resolve(profile: profiles.Resolved, request: types.LaunchRequest, adm
 end
 function M.decode(value: unknown, request: types.LaunchRequest, admitted_digest: string?): (Spec?, string?)
     local raw = bounds.object(value)
-    if not raw or bounds.fields(raw, {"profile_ref", "profile_digest", "image", "user", "network", "limits", "mounts", "interactive_route_ref", "attempt_id", "home_volume"}) then return nil, "stored Docker specification is malformed" end
+    if not raw or bounds.fields(raw, {"profile_ref", "profile_digest", "image", "user", "network", "limits", "mounts", "interactive_route_ref", "attempt_id", "home_volume", "hook_source"}) then return nil, "stored Docker specification is malformed" end
     local profile, profile_error = profiles.decode({schema_revision = profiles.SCHEMA, placement_binding = M.BINDING,
         image_ref = raw.image, user = raw.user, network = raw.network, limits = raw.limits, mounts = raw.mounts, interactive_route_ref = raw.interactive_route_ref})
     if not profile then return nil, profile_error end
@@ -69,6 +72,11 @@ function M.decode(value: unknown, request: types.LaunchRequest, admitted_digest:
         local name = bounds.line(raw.home_volume, 73)
         if not name or #name ~= 73 or not name:match("^bee%-home%-[0-9a-f]+$") then return nil, "Invalid profile home volume" end
         decoded.home_volume = name
+    end
+    if raw.hook_source ~= nil then
+        local source = bounds.line(raw.hook_source, 4096)
+        if not source or source:sub(1, 1) ~= "/" then return nil, "stored Docker hook command source is malformed" end
+        decoded.hook_source = source
     end
     return decoded, nil
 end

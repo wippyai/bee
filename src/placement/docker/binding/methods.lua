@@ -25,6 +25,7 @@ local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
 local demand = require("demand")
 local seam = require("seam")
+local gateway_configuration = require("gateway_configuration")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
@@ -198,10 +199,21 @@ function M.prepare(value: unknown): Reply
     db:release()
     if home_error then return fail("DENIED", home_error) end
     spec.home_volume = home_volume
+    if request.gateway and #request.gateway.hooks > 0 then
+        local policy = pinned:get(request.policy_ref)
+        local policy_data = policy and bounds.object(policy.data) or nil
+        local command_ref = policy_data and bounds.id(policy_data.hook_command_ref) or nil
+        if command_ref then
+            local source, source_error = gateway_configuration.hook_command(command_ref)
+            if not source then return fail("DENIED", source_error or "hook command unavailable") end
+            spec.hook_source = source
+        end
+    end
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
     return local_attempts.prepare_local(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
-        home_directory = spec_codec.HOME, capability = "contained_tree", exit_observation = "independent", stdin_close = true})
+        home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)

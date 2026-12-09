@@ -1117,24 +1117,18 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     local reason = outcome == "cancelled" and "the managed native window was closed" or "the managed native window completed without a logical turn result"
     if state.unresolved then reason = "the managed native window ended with unresolved hook delivery" end
     reason = reason .. " (" .. exit_report(terminal_result) .. ")"
-    -- A retained window's session owner holds its screen and settles the
-    -- receipt with the last screen lines when it observes this process end.
-    local ending: window_end.Result? = nil
-    if retained then ending = window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason, true))
-    else
+    if not retained then
         local settled, settlement_error = receipt(admitted, prepared.epoch, outcome, reason, true)
         if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end
     end
+    local detach_error: string? = nil
     if admitted.session_ref then
-        local detached, detach_error = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
+        local detached, refused = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
             attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
-        -- A retained window's receipt waits on this process's result, so a
-        -- refused detach is left to the placement sweep, which reports the
-        -- window exit to Sessions until it is acknowledged.
-        if not detached and retained then logger:error("Managed Session detach deferred to the placement sweep", {error = detach_error})
-        elseif not detached then error("Managed Session detach: " .. tostring(detach_error)) end
-        local acknowledge_exit = detached and terminal.acknowledge_exit
-        if acknowledge_exit then
+        if not detached and not retained then error("Managed Session detach: " .. tostring(refused)) end
+        if not detached then detach_error = tostring(refused) end
+        local acknowledge_exit = terminal.acknowledge_exit
+        if detached and acknowledge_exit then
             local acknowledged, acknowledgement_error = acknowledge_exit(terminal)
             if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
         end
@@ -1142,7 +1136,12 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     process.unlisten(closes)
     process.unlisten(checkpoint_results)
     tty.stop()
-    return ending
+    -- A retained window's session owner holds its screen: it commits this
+    -- receipt with the last screen lines when it observes this process end,
+    -- then raises a refused detach.
+    if not retained then return nil end
+    if detach_error then reason = reason .. "; session detach refused: " .. detach_error end
+    return window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason, true), detach_error)
 end
 
 return {main = main}

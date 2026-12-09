@@ -1,6 +1,9 @@
 -- MIT. The end of a retained managed window: its executor returns the receipt
 -- as its process result, and the session owner, which holds the window's
--- screen, settles it with the last screen lines.
+-- screen, settles it with the last screen lines. A session detach the
+-- executor was refused is part of the receipt and is raised once the receipt
+-- is committed; placement supervision keeps the unacknowledged exit pending
+-- and reports it to Sessions when the window owner ends.
 local funcs = require("funcs")
 local tty = require("tty")
 local bounds = require("bounds")
@@ -10,10 +13,10 @@ M.MAX_LINES = 20
 M.MAX_MESSAGE_BYTES = 4096
 
 type Request = {[string]: unknown}
-type Result = {window_receipt: Request}
+type Result = {window_receipt: Request, detach_error: string?}
 
-function M.result(request: Request): Result
-    return {window_receipt = request}
+function M.result(request: Request, detach_error: string?): Result
+    return {window_receipt = request, detach_error = detach_error}
 end
 
 -- screen_tail: the last non-empty lines of a screen, without styling or
@@ -41,8 +44,8 @@ function M.with_screen(message: string, rows: {string}): string
 end
 
 -- settle commits the receipt an exited executor returned, carrying the last
--- lines of the screen it drew. A process result without a receipt is a
--- window that settled its own work.
+-- lines of the screen it drew, and then reports the detach it was refused. A
+-- process result without a receipt is a window that settled its own work.
 function M.settle(exit_result: unknown, rows: {string}): (boolean, string?)
     local result = bounds.object(exit_result)
     local value = result and bounds.object(result.value)
@@ -61,6 +64,7 @@ function M.settle(exit_result: unknown, rows: {string}): (boolean, string?)
         local refused = bounds.object(reply.error)
         return false, tostring(refused and refused.code or "INTERNAL") .. ": " .. tostring(refused and refused.message or "receipt refused")
     end
+    if value and value.detach_error ~= nil then return false, "session detach refused: " .. tostring(value.detach_error) end
     return true, nil
 end
 

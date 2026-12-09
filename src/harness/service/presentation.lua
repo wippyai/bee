@@ -238,6 +238,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     end
     local mount: string? = nil
     local recipient: string? = nil
+    local ending_error: string? = nil
     -- The requests waiting for the person on this session's behalf: ones its
     -- thread is bound to, its window asked for while it starts, or made for
     -- the session. The attached viewer shows the latest until it settles.
@@ -291,7 +292,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
             if pid and event.value.kind == process.event.EXIT and tostring(event.value.from) == pid then
                 local shown = view and view:snapshot()
                 local settled, settle_error = window_end.settle(event.value.result, shown and shown.rows or {})
-                if not settled then logger:error("Managed window receipt", {session = session_ref, error = settle_error}) end
+                if not settled then ending_error = "Managed window end: " .. tostring(settle_error) end
                 break
             end
             if recipient and tostring(event.value.from) == recipient
@@ -379,6 +380,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     attention:close()
     if view then view:close() end
     for _, registered in ipairs(aliases) do process.registry.unregister(registered, process.registry.LOCAL) end
+    if ending_error then error(ending_error) end
 end
 function M.main(value: unknown, name: unknown, initial_token: unknown, operation_key: unknown, supervisor: string)
     assert(supervisor == tostring(process.registry.lookup("bee.harness.presentation", process.registry.LOCAL)), "presentation supervisor is missing")

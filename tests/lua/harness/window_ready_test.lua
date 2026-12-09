@@ -90,8 +90,8 @@ local function define_tests()
         local scenarios: {{structured: boolean, owned: boolean, exit: {code: integer, signal: integer?}?, retained: boolean?, expected: {string}?}} = {
             {structured = false, owned = false}, {structured = true, owned = false}, {structured = false, owned = true},
             {structured = false, owned = true, exit = {code = 3}, expected = {"exit code 3"}},
-            {structured = false, owned = true, exit = {code = 3}, retained = true, expected = {"exit code 3)" .. screen}},
-            {structured = false, owned = true, exit = {code = -1, signal = 9}, retained = true, expected = {"exit code -1, signal 9)" .. screen}}}
+            {structured = false, owned = true, exit = {code = 3}, retained = true, expected = {"exit code 3); session detach refused: CONFLICT: interactive attachment has no proven process exit" .. screen}},
+            {structured = false, owned = true, exit = {code = -1, signal = 9}, retained = true, expected = {"exit code -1, signal 9); session detach refused: CONFLICT" , screen}}}
         for _, scenario in ipairs(scenarios) do
         local structured, owned, exit = scenario.structured, scenario.owned, scenario.exit
         test.it(exit and ("records the exit report" .. (scenario.retained and " and last screen lines" or "") .. " of a " .. (scenario.retained and "retained " or "")
@@ -196,8 +196,11 @@ local function define_tests()
                     assert(selected.ok and selected.channel == events, "the window did not end after its provider exited")
                     exited = selected.value.kind == process.event.EXIT and tostring(selected.value.from) == pid
                     if exited and scenario.retained then
+                        -- The fixture window proves no placement exit, so Sessions
+                        -- refuses the detach; the receipt records it and settle raises it.
                         local settled, settle_error = window_end.settle(selected.value.result, assert(view:snapshot()).rows)
-                        assert(settled, tostring(settle_error))
+                        test.is_false(settled)
+                        test.contains(tostring(settle_error), "session detach refused: CONFLICT")
                     end
                 end
                 local receipts_db = assert(sql.get("bee:db"))

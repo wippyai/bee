@@ -254,6 +254,33 @@ local function cleanup_tests()
                 test.eq(settled.phase, "settled")
                 test.not_nil(settled.uncertainty)
             end)
+            test.it("reports a window exit whose session detach was refused to Sessions when its owner ends", function()
+                local workspace = string.rep("a", 32)
+                local window_owner = "bee.application:" .. workspace .. ":refused-detach"
+                local journal = harness.principal(window_owner, {"bee.threads.security:sessions_owner"}, workspace)
+                local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {
+                    delivery = "hook", provider = "claude", definition = "refused-detach",
+                    placement_methods = {reconcile = "bee.placement.native.binding:reconcile"}}}))
+                local request = native_fixture.retained_launch(window_owner, tostring(opened.session), "detach refused")
+                local attempt = native_fixture.attempt_of(native_fixture.call(window_owner, "prepare", request))
+                harness.value(journal:call("session_attach", {session = opened.session, attempt_id = attempt.attempt_id, operation_key = harness.key()}))
+                -- The window owner recorded its child's exit as window.lua finish
+                -- does, was refused the detach, and ended without acknowledging it.
+                local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff1}")
+                local db = assert(store.open())
+                test.is_true(store.transition(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner},
+                    evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
+                test.is_true(store.transition(db, attempt.attempt_id, {execution = "exited", fields = {exit_source = "terminal", exit_code = 3},
+                    evidence = {kind = "child.exited", detail = "terminal process completed; exit code 3"}}).ok)
+                db:release()
+                test.is_true(service.pending())
+                native_fixture.value(service.sweep())
+                test.eq(harness.value(journal:call("session_describe", {session = opened.session})).state, "suspended")
+                local page = native_fixture.value(native_fixture.call(window_owner, "evidence", {attempt_id = attempt.attempt_id, limit = 64}))
+                local reported = false
+                for _, item in ipairs(principals.objects(page.evidence)) do reported = reported or item.kind == "session.exit_reported" end
+                test.is_true(reported)
+            end)
             test.it("removes the grandchild with the group on stop", function()
                 local holders = native_fixture.holder_watch()
                 local request = native_fixture.launch({"sh", "-c", "exec 9>" .. quote.posix(holders.path) .. "; sleep 8 & echo child:$!; wait"}, "process_group")

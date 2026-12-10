@@ -221,6 +221,30 @@ M.APPLICATION_RUNTIME_TRAIT_ID = "bee.app:runtime"
 M.CONSENT_TOOLS = {app_tools = M.APPLICATION_TOOLS_TRAIT_ID, publish = M.APPLICATION_SHARE_TRAIT_ID,
     application_open = M.APPLICATION_RUNTIME_TRAIT_ID,
     components = M.HUB_LIBRARY_TRAIT_ID, hub_install = M.HUB_LIBRARY_TRAIT_ID}
+-- unbacked_trait refuses a profile holding a consent trait while none of the
+-- tools behind it is chosen: the launch surface knows a consent trait only
+-- through its tools. The application tools marker is host-managed.
+function M.unbacked_trait(held: {string}, tools: {string}): string?
+    local names: {string} = {}
+    for name in pairs(M.CONSENT_TOOLS) do names[#names + 1] = name end
+    table.sort(names)
+    for _, trait in ipairs(held) do
+        if trait ~= M.APPLICATION_TOOLS_TRAIT_ID then
+            local behind: {string} = {}
+            local backed = false
+            for _, name in ipairs(names) do
+                if M.CONSENT_TOOLS[name] == trait then
+                    behind[#behind + 1] = name
+                    if bounds.member(name, tools) then backed = true end
+                end
+            end
+            if #behind > 0 and not backed then
+                return trait .. " comes only with " .. table.concat(behind, " or ") .. "; choose the tool or clear the trait"
+            end
+        end
+    end
+    return nil
+end
 function M.access_traits(policy_data: unknown): {string}
     local data = bounds.object(policy_data)
     local declared_surface = data and bounds.object(data.gateway_surface) or nil

@@ -7,6 +7,7 @@
 local bounds = require("bounds")
 local preferences = require("preferences")
 local protocol = require("protocol")
+local gateway_protocol = require("gateway_protocol")
 
 local json = require("json")
 local canonical = require("canonical")
@@ -156,6 +157,17 @@ local function missing_trait(profile: Profile, consent: {[string]: string}, tool
     if not trait or bounds.member(trait, profile.active_traits or {}) or bounds.member(trait, profile.requestable or {}) then return nil end
     return trait
 end
+local function chosen_tools(bee: protocol.Bee): {string}
+    local tools: {string} = {}
+    for _, item in ipairs(bee.mcp or {}) do tools[#tools + 1] = item.tool end
+    return tools
+end
+local function without(ids: {string}?, removed: string): {string}?
+    if not ids then return nil end
+    local kept: {string} = {}
+    for _, id in ipairs(ids) do if id ~= removed then kept[#kept + 1] = id end end
+    return kept
+end
 local function result_for(draft: Draft): (Profile?, string?)
     if not draft._allowed then return nil, "editor allowlist is missing" end
     local profile, profile_error = protocol.profile(raw_profile(draft))
@@ -164,6 +176,11 @@ local function result_for(draft: Draft): (Profile?, string?)
         local trait = missing_trait(profile, draft._allowed.consent or {}, item.tool)
         if trait then return nil, item.tool .. " reaches the agent only through " .. trait .. "; set that trait to active or requestable, or clear the tool" end
     end
+    local held: {string} = {}
+    for _, id in ipairs(profile.active_traits or {}) do held[#held + 1] = id end
+    for _, id in ipairs(profile.requestable or {}) do held[#held + 1] = id end
+    local unbacked = gateway_protocol.unbacked_trait(held, chosen_tools(profile.bee))
+    if unbacked then return nil, unbacked end
     if M.placement_ref(profile) and not bounds.member(M.placement_ref(profile), draft._allowed.placements or {}) then return nil, "this launch does not admit that placement profile" end
     if profile.placement and profile.placement.kind == "native" and profile.placement.home == "machine" and not draft._allowed.host_home then return nil, "Machine home is not admitted by this host" end
     if profile.workdir and not draft._allowed.workdir then return nil, "this launch does not allow choosing a folder" end
@@ -279,6 +296,8 @@ function M.cycle_trait(draft: Draft, id: string): (boolean, string?)
     for index, selected in ipairs(requestable) do
         if selected == id then table.remove(requestable, index); draft.requestable = requestable; return true, nil end
     end
+    local unbacked = gateway_protocol.unbacked_trait({id}, chosen_tools(draft.bee))
+    if unbacked then return false, unbacked end
     if #active >= 16 then return false, "At most 16 active traits" end
     active[#active + 1] = id; draft.active_traits = active
     return true, nil
@@ -428,7 +447,15 @@ function M.toggle_tool(draft: Draft, tool: string): (boolean, string?)
     if not bounds.member(tool, draft._allowed.mcp_tools) then return false, "MCP tool is not allowed by the host" end
     local mcp = draft.bee.mcp or {}
     for index, item in ipairs(mcp) do
-        if item.tool == tool then table.remove(mcp, index); draft.bee.mcp = mcp; return true, nil end
+        if item.tool == tool then
+            table.remove(mcp, index); draft.bee.mcp = mcp
+            -- Clearing the last tool behind a consent trait clears the trait.
+            local trait = gateway_protocol.CONSENT_TOOLS[tool]
+            if trait and gateway_protocol.unbacked_trait({trait}, chosen_tools(draft.bee)) then
+                draft.active_traits, draft.requestable = without(draft.active_traits, trait), without(draft.requestable, trait)
+            end
+            return true, nil
+        end
     end
     -- A consent tool is chosen together with its trait, as requestable access.
     local trait = (draft._allowed.consent or {})[tool]

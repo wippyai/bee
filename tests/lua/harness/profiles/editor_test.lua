@@ -221,6 +221,48 @@ local function define_tests()
             test.contains(tostring(refused_error), "bee.hub:library")
         end)
 
+        test.it("holds a consent trait exactly while one of its tools is ticked", function()
+            local host = allowed()
+            host.mcp_tools = {"thread_read", "components", "hub_install", "publish"}
+            host.consent = {components = "bee.hub:library", hub_install = "bee.hub:library", publish = "bee.app:share"}
+            local value = assert(editor.new(profile(), host))
+            test.is_true(editor.toggle_tool(value, "components"))
+            test.is_true(editor.toggle_tool(value, "hub_install"))
+            test.is_true(editor.toggle_tool(value, "publish"))
+            test.eq(table.concat(value.requestable or {}, ","), "bee.hub:library,bee.app:share")
+            test.is_true(editor.cycle_trait(value, "bee.app:share"))
+            test.eq(table.concat(value.requestable or {}, ","), "bee.hub:library")
+            test.is_true(editor.cycle_trait(value, "bee.app:share"))
+            test.eq(table.concat(value.active_traits or {}, ","), "bee.app:share")
+            test.is_true(editor.toggle_tool(value, "publish"))
+            test.eq(#(value.active_traits or {}), 0)
+            test.eq(table.concat(value.requestable or {}, ","), "bee.hub:library")
+            test.is_true(editor.toggle_tool(value, "components"))
+            test.eq(table.concat(value.requestable or {}, ","), "bee.hub:library")
+            test.is_true(editor.toggle_tool(value, "hub_install"))
+            test.eq(#(value.requestable or {}), 0)
+            test.not_nil(editor.result(value))
+            local refused, refused_error = editor.cycle_trait(value, "bee.app:share")
+            test.is_false(refused)
+            test.contains(tostring(refused_error), "publish")
+            test.eq(#(value.active_traits or {}), 0)
+        end)
+
+        test.it("refuses a stored profile holding a consent trait whose tools are all clear", function()
+            local host = allowed()
+            host.mcp_tools = {"thread_read", "publish"}
+            host.consent = {publish = "bee.app:share"}
+            for _, field in ipairs({"requestable", "active_traits"}) do
+                local raw: {[string]: unknown} = profile()
+                raw[field] = {"bee.app:share"}
+                local stored = assert(protocol.profile(raw))
+                local refused, refused_error = editor.new(stored, host)
+                test.is_nil(refused)
+                test.contains(tostring(refused_error), "bee.app:share")
+                test.contains(tostring(refused_error), "publish")
+            end
+        end)
+
         test.it("refuses profile guidance when the host disables it", function()
             local host = allowed()
             host.instructions = false

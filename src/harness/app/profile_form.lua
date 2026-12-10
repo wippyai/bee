@@ -368,8 +368,9 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     local builtins = {mcp_catalog.APPLICATION_RUNTIME_TRAIT}
     for _, trait in ipairs(mcp_catalog.CONSENT_TRAITS) do builtins[#builtins + 1] = trait end
+    -- A built-in consent trait is offered only with a tool of this launch behind it.
     for _, trait in ipairs(builtins) do
-        if offered[trait.id] and not listed_traits[trait.id] then
+        if offered[trait.id] and not listed_traits[trait.id] and not gateway_protocol.unbacked_trait({trait.id}, tools) then
             traits[#traits + 1] = {id = trait.id, title = trait.title, gated = true}
         end
     end
@@ -445,8 +446,16 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
         end
         return kept
     end
+    -- The new driver's form starts with its consent traits requestable behind
+    -- its chosen tools; a carried choice keeps a trait active.
+    local consent_defaults = next_draft.requestable or {}
     next_draft.active_traits = carry(previous.active_traits)
     next_draft.requestable = carry(previous.requestable)
+    for _, id in ipairs(consent_defaults) do
+        if not bounds.member(id, next_draft.active_traits) and not bounds.member(id, next_draft.requestable) then
+            next_draft.requestable[#next_draft.requestable + 1] = id
+        end
+    end
     local titles: {[string]: string} = {}
     for _, trait in ipairs(form.traits or {}) do titles[trait.id] = trait.title end
     local note = "Driver changed to " .. (selected.driver_name or choice.title) .. ". Its model and provider options start from its defaults."

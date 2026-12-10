@@ -11,6 +11,7 @@ entries:
     app_traits: bee.node:app_traits
     preferences: bee.drivers.descriptor:effective
     mcp: bee.gateway.api:mcp
+    gateway_protocol: bee.gateway:protocol
     bounds: bee.drivers.values:bounds
     descriptors: bee.drivers.descriptor:descriptor
     agent_trait: bee.drivers.values:agent_trait

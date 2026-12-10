@@ -236,6 +236,7 @@ entries:
     bounds: bee.drivers.values:bounds
     preferences: bee.drivers.descriptor:effective
     protocol: bee.harness.profiles:protocol
+    gateway_protocol: bee.gateway:protocol
 - name: profile_form
   kind: library.lua
   source: file://profile_form.lua

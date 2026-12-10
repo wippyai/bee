@@ -9,11 +9,16 @@ local preferences = require("preferences")
 local placement_profiles = require("placement_profiles")
 local mcp = require("mcp")
 local app_traits = require("app_traits")
+local gateway_protocol = require("gateway_protocol")
 local M = {}
 function M.check(pinned: registry.Snapshot, profile: protocol.Profile, decoded: descriptors.Descriptor?): string?
     local requested: {string} = {}
     for _, ref in ipairs(profile.active_traits or {}) do requested[#requested + 1] = ref end
     for _, ref in ipairs(profile.requestable or {}) do requested[#requested + 1] = ref end
+    local chosen: {string} = {}
+    for _, item in ipairs(profile.bee.mcp or {}) do chosen[#chosen + 1] = item.tool end
+    local unbacked = gateway_protocol.unbacked_trait(requested, chosen)
+    if unbacked then return unbacked end
     for _, ref in ipairs(requested) do
         local builtin = ref == mcp.APPLICATION_RUNTIME_TRAIT.id
         for _, trait in ipairs(mcp.CONSENT_TRAITS) do if trait.id == ref then builtin = true end end

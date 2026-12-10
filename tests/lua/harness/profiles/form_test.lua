@@ -8,6 +8,9 @@ local registry = require("registry")
 local bounds = require("bounds")
 local view = require("view")
 local appearance = require("appearance")
+local protocol = require("protocol")
+local launch_policy = require("launch_policy")
+local validation = require("validation")
 local function read(workspace: string, id: string): {[string]: unknown}
     local raw, err = funcs.call("bee.harness.binding:call", {operation = "get", workspace_id = workspace, profile_id = id})
     if err then error(tostring(err)) end
@@ -217,6 +220,47 @@ local function define_tests()
             test.is_true(bounds.member("bee.hub:library", opened.draft.requestable or {}) ~= nil)
             test.is_true(form.save(opened))
         end)
+        test.it("starts a new profile whose consent traits the launch surface offers, before and after a consent tool is cleared", function()
+            local ref = "bee.driver.claude.security:launch_policy_claude_window"
+            local entry = assert(registry.get(ref))
+            local function resolve(variable: string): (string?, string?)
+                if variable == "bee.drivers.claude.env:executable" then return "/usr/bin/claude", nil end
+                if variable == "bee.drivers.claude.env:config_home" then return "", nil end
+                return nil, "unadmitted environment reference"
+            end
+            local function launches(profile: protocol.Profile?, profile_error: string?)
+                if not profile then error(tostring(profile_error)) end
+                local selected = assert(protocol.preferences(profile))
+                local decoded, decode_error = launch_policy.decode(ref, entry, resolve, selected)
+                if not decoded then error(tostring(decode_error)) end
+                local surface = assert(bounds.object(decoded.gateway_surface))
+                local access = assert(bounds.object(surface.access))
+                for _, id in ipairs(bounds.ids(surface.selectable_traits, true) or {}) do
+                    test.not_nil(bounds.member(id, bounds.ids(access.traits, true) or {}), id .. " is selectable outside the surface ceiling")
+                end
+            end
+            local opened = assert(form.load("profile-consent-surface", {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}, true))
+            test.not_nil(bounds.member("bee.app:share", opened.draft.requestable or {}))
+            launches(editor.result(opened.draft))
+            test.is_true(editor.toggle_tool(opened.draft, "publish"))
+            test.is_nil(bounds.member("bee.app:share", opened.draft.requestable or {}))
+            launches(editor.result(opened.draft))
+            test.is_true(form.save(opened))
+        end)
+        test.it("refuses a profile holding a consent trait none of whose tools is ticked", function()
+            local opened = assert(form.load("profile-consent-unbacked", {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}, true))
+            local stored = assert(editor.result(opened.draft))
+            local kept: {protocol.Mcp} = {}
+            for _, item in ipairs(stored.bee.mcp or {}) do if item.tool ~= "publish" then kept[#kept + 1] = item end end
+            stored.bee.mcp = kept
+            local invalid = validation.check(registry.snapshot(), stored)
+            test.contains(tostring(invalid), "bee.app:share")
+            test.contains(tostring(invalid), "publish")
+            opened.draft.bee.mcp = kept
+            local saved, save_error = form.save(opened)
+            test.is_false(saved)
+            test.contains(tostring(save_error), "bee.app:share")
+        end)
         test.it("changes a saved driver through the new driver's declared schema and keeps the profile identity", function()
             local workspace = "profile-driver-change"
             local original = assert(form.load(workspace, {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}, true))
@@ -240,7 +284,11 @@ local function define_tests()
             test.is_true(editor.set_role(original.draft, "reviewer"))
             test.is_true(editor.set_context(original.draft, {{key = "area", value = "release"}}))
             test.is_true(editor.set_text_option(original.draft, "model", "sonnet"))
+            test.is_true(editor.toggle_tool(original.draft, "publish"))
+            test.is_nil(bounds.member("bee.app:share", original.draft.requestable or {}))
             local changed = assert(form.change_driver(original, {definition_ref = "bee.driver.codex.profiles:default_window", title = "Codex"}))
+            test.not_nil(bounds.member("bee.app:share", changed.draft.requestable or {}))
+            test.not_nil(editor.result(changed.draft))
             test.eq(changed.draft.name, "Named worker")
             test.eq(changed.draft.role, "reviewer")
             test.eq(assert(changed.draft.context).area, "release")

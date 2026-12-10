@@ -190,7 +190,7 @@ jobs:
   warm:
     name: Warm ${{ matrix.goos }}/${{ matrix.goarch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -215,6 +215,15 @@ jobs:
       with:
         path: ${{ steps.setup.outputs.go-path }}
         key: ${{ steps.setup.outputs.cache-key }}
+    # The release restores this entry with fail-on-cache-miss, so a warm job
+    # passes only when the entry is readable from this ref.
+    - name: Verify platform cache
+      uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+      with:
+        path: ${{ steps.setup.outputs.go-path }}
+        key: ${{ steps.setup.outputs.cache-key }}
+        lookup-only: true
+        fail-on-cache-miss: true
     needs: plan
     if: needs.plan.outputs.required == 'true'
   plan:

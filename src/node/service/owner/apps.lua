@@ -125,8 +125,9 @@ function M.reopen(state: State)
     for _, item in ipairs(kept) do
         local _, problem = start(state, item.id, item.app, item.desktop_id, item.args, item.workspace_id)
         if problem then
-            logger:warn("Kept app not reopened", {id = item.id, app = item.app, error = problem})
-            workspaces.forget(item.id)
+            logger:warn("Kept app not reopened, its record ends", {id = item.id, app = item.app, error = problem})
+            local forgotten, forget_error = workspaces.forget(item.id)
+            if not forgotten then logger:error("Kept app record not ended", {id = item.id, app = item.app, error = forget_error}) end
         end
     end
 end
@@ -405,7 +406,12 @@ function M.update_instances(state: State)
     for _, instance in pairs(state.instances) do
         local entry, entry_error = registry.get(instance.app)
         local digest, digest_error = canonical.digest(entry)
-        if not entry or not digest then
+        if not entry and errors.is(entry_error, errors.NOT_FOUND) then
+            -- An uninstalled app's window ends; its exit forgets the kept record.
+            logger:warn("App uninstalled, its window ends", {id = instance.id, app = instance.app})
+            local stopped = M.stop(state, instance)
+            if not stopped.ok then logger:error("Uninstalled app not stopped", {id = instance.id, app = instance.app, error = stopped.error}) end
+        elseif not entry or not digest then
             node_state.update_problem(state, instance, instance.title .. " could not update: " .. tostring(entry_error or digest_error))
         elseif digest == instance.definition and instance.update_target ~= digest and not instance.relaunch and state.update_problems[instance.id] then
             instance.update_target = nil

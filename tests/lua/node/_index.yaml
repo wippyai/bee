@@ -108,6 +108,8 @@ entries:
       policies: []
     - definition_id: bee.tests.node:refresh_app
       policies: []
+    - definition_id: bee.tests.node:removable_app
+      policies: []
     - definition_id: bee.tests.node:probe_single
       policies: [bee.tests.node:probe_grant]
       scope_management: true
@@ -516,6 +518,15 @@ entries:
     bounds: bee.drivers.values:bounds
     client: bee.node:client
     workspaces: bee.node.persist:workspaces
+- name: kept_test
+  kind: function.lua
+  source: file://kept_test.lua
+  method: run
+  modules: [process, channel, system, time, sql, registry, events, uuid]
+  meta: {type: test, suite: bee, timeout: 30s}
+  imports:
+    test: wippy.test:test
+    client: bee.node:client
 - name: state_guard_db
   kind: db.sql.sqlite
   file: ':memory:'

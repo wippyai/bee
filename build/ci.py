@@ -30,8 +30,8 @@ def fingerprint(paths, extra=''):
     return digest.hexdigest()
 
 
-# PLATFORM_CACHE_VERSION retires every pinned platform cache entry at once, as
-# when an interrupted upload leaves a key reserved that can no longer be saved.
+# PLATFORM_CACHE_VERSION is part of every pinned platform cache key; raising it
+# retires all existing entries.
 PLATFORM_CACHE_VERSION = 2
 
 

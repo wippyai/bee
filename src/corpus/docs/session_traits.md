@@ -24,6 +24,10 @@ revision. Launches reuse that live grant without asking again. Agent writes
 carry delegated provenance and still ask through Needs you. Application
 extension traits still require approval of their exact revision, listens and
 hooks. `requestable` controls what an agent may ask for later.
+A built-in consent trait is held only while a tool behind it is chosen in
+`bee.mcp` (`publish` for `bee.app:share`, `components` or `hub_install` for
+`bee.hub:library`, `application_open` for `bee.app:runtime`); a profile holding
+one without its tool is refused with the tool named.
 Legacy saved MCP consent-tool choices migrate to active consent traits in
 storage; launch uses those explicit selections.
 

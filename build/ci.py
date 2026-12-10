@@ -30,6 +30,11 @@ def fingerprint(paths, extra=''):
     return digest.hexdigest()
 
 
+# PLATFORM_CACHE_VERSION retires every pinned platform cache entry at once, as
+# when an interrupted upload leaves a key reserved that can no longer be saved.
+PLATFORM_CACHE_VERSION = 2
+
+
 def application_key():
     names = run('git', 'ls-files', 'src', 'modules', 'tests/lua', 'tests/fixtures/gateway_clock',
                 'tests/fixtures/resource_clock', 'tests/fixtures/memory', 'tests/fixtures/harness/host.yaml',
@@ -64,7 +69,7 @@ def tools_outputs(target, host=None):
     system = {'linux': 'Linux', 'darwin': 'macOS'}[platform['GOOS']]
     architecture = {'amd64': 'x64', 'arm64': 'arm64'}[platform['GOARCH']]
     distro = '-ubuntu24' + ('-arm64' if architecture == 'arm64' else '') if system == 'Linux' else ''
-    prefix = f'setup-go-{system}-{architecture}{distro}-go-{manifest["runtime"]["go"]}-'
+    prefix = f'setup-go-v{PLATFORM_CACHE_VERSION}-{system}-{architecture}{distro}-go-{manifest["runtime"]["go"]}-'
     go_cache = Path.home() / ('Library/Caches/go-build' if system == 'macOS' else '.cache/go-build')
     builder = run('make', '--no-print-directory', 'builder-version')
     lua_key = tools.content_key(tools.inputs(manifest, builder, {}))

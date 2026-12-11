@@ -1,0 +1,35 @@
+name: Feature request
+description: Propose a specific change to Bee or its drivers.
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open-ended ideas and questions fit better in [Discussions](https://github.com/orgs/wippyai/discussions).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: The behavior, command, driver or application capability you want.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you open a pull request for this?
+      options:
+        - "Yes"
+        - "Maybe, with guidance"
+        - "No"

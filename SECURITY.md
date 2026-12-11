@@ -23,7 +23,7 @@ Include:
 
 | Version | Security fixes |
 | --- | --- |
-| Latest release (for example `v0.2.1-alpha.28`) | Yes |
+| Latest release (for example `v0.2.1-alpha.33`) | Yes |
 | Older releases | No |
 
 Bee is alpha software. Fixes ship in a new release; install it with the

@@ -52,8 +52,11 @@ and let CI run the rest. See [Test](README.md#test) for details.
 4. Fill in the pull request template, including the commands you ran.
 5. CI must pass. A maintainer reviews and merges.
 
-Contributions are accepted under the [MIT License](LICENSE); there is no CLA
-today. [PENDING JD/JOHN: CLA decision for wippyai repositories.]
+Contributions are accepted under the [MIT License](LICENSE) and the
+[Developer Certificate of Origin 1.1](https://github.com/wippyai/.github/blob/main/DCO.md). There is no CLA. Sign off
+every commit with `git commit -s`, which adds a `Signed-off-by` trailer with
+your name and email; the DCO check fails a pull request with an unsigned commit.
+To sign off commits already on your branch, run `git rebase --signoff main`.
 
 ## Response times
 

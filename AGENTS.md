@@ -82,9 +82,13 @@ with `git checkout -- wippy.build.json` unless the change is a release pin.
   results in the PR description. Say which Linux-only checks you could not run.
 - Stage files by name. Do not commit `.wippy/`, `dist/` or local state.
 
-## License and CLA
+## License and DCO
 
 Bee code and artwork are licensed under the [MIT License](LICENSE).
-Contributions are accepted under the same license. There is no contributor
-license agreement for this repository today.
-[PENDING JD/JOHN: confirm whether wippyai repositories will require a CLA.]
+Contributions are accepted under the same license and the
+[Developer Certificate of Origin 1.1](https://github.com/wippyai/.github/blob/main/DCO.md). There is no CLA.
+
+- Every commit needs a `Signed-off-by` trailer (`git commit -s`) from the
+  person who certifies the DCO. The DCO check fails the pull request otherwise.
+- An agent must not add a `Signed-off-by` for a person. Leave the sign-off to
+  the person who reviewed the change and is submitting it.

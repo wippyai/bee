@@ -282,7 +282,37 @@ local function define_tests()
                         data = {groups = {"bee.node.security:application"}, policy = {actions = "*", resources = "*", effect = "allow"}}}}),
             }))
             test.is_nil(prepared)
-            test.eq(problem, "package policy acme.lib:everything joins bee.node.security:application, a group of another owner's namespace")
+            test.eq(problem, "security policy acme.lib:everything joins bee.node.security:application, a group in a namespace its package does not own")
+        end)
+
+        test.it("refuses a package policy joining a host-composed or unclaimed group and judges only incoming content", function()
+            local function install(groups: {string}, resident: {{[string]: unknown}}): (unknown, string?)
+                return plan.prepare(state(resident), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
+                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
+                        {id = "acme.lib:everything", kind = "security.policy", meta = {},
+                            data = {groups = groups, policy = {actions = "*", resources = "*", effect = "allow"}}}}),
+                }))
+            end
+            local host = {id = "bee.node.security:application_base", kind = "security.policy", registry = {owner = ""},
+                data = {groups = {"application"}, policy = {actions = {"bee.node.read"}, resources = "*"}}}
+            local _, host_problem = install({"bee.node.security:application"}, {host})
+            test.eq(host_problem, "security policy acme.lib:everything joins bee.node.security:application, a group in a namespace its package does not own")
+            local _, unclaimed_problem = install({"acme.unclaimed:operators"}, {})
+            test.eq(unclaimed_problem, "security policy acme.lib:everything joins acme.unclaimed:operators, a group in a namespace its package does not own")
+            local _, shared_problem = install({"everyone"}, {{id = "acme.lib:host_member", kind = "security.policy", registry = {owner = ""},
+                data = {policy = {actions = {"fs.get"}, resources = "*"}}}})
+            test.eq(shared_problem, "security policy acme.lib:everything joins acme.lib:everyone, a group in a namespace its package does not own")
+            local retained = {id = "acme.other:bridge", kind = "security.policy", registry = {owner = "acme/other"},
+                data = {groups = {"bee.node.security:application"}, policy = {actions = {"fs.get"}, resources = "*"}}}
+            local kept, kept_problem = plan.prepare(state({root("acme/other", "1.0.0"), retained, host}, {{name = "acme/other", version = "1.0.0", source = "hub"}}), 1,
+                request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
+                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
+                        {id = "acme.lib:dep", kind = "ns.dependency", meta = {}, data = {component = "acme/other", version = "1.0.0"}}}),
+                    ["acme/other@1.0.0"] = package("acme/other", "1.0.0", "b", {
+                        {id = "acme.other:bridge", kind = "security.policy", meta = {}, data = retained.data}}),
+                }))
+            test.is_nil(kept_problem)
+            test.not_nil(kept)
         end)
 
         test.it("shows the groups a package policy joins", function()

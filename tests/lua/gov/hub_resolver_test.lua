@@ -191,6 +191,9 @@ local function define_tests()
                         actor = {id = "bee.node.owner"}, groups = {"bee.node.security:application"}}}},
                 {id = "app:service", kind = "process.service", meta = {}, data = {
                     process = "app:worker", host = "host:db", lifecycle = {auto_start = true}}},
+                {id = "app:everything", kind = "security.policy", meta = {}, data = {
+                    groups = {"bee.node.security:application", "readers"},
+                    policy = {actions = "*", resources = "*", effect = "allow"}}},
             }
             local made = assert(artifact.create(entries))
             spec.artifact_bytes, spec.artifact_digest = made.bytes, made.digest
@@ -213,7 +216,10 @@ local function define_tests()
             test.is_true(worker.security_actor == true)
             test.is_true(worker.security_groups == true)
             test.is_true(assert(find_entry(resolved.candidate.entries, "app:service")).auto_start)
+            test.eq(table.concat(assert(assert(find_entry(resolved.candidate.entries, "app:everything")).groups), ","),
+                "bee.node.security:application,app:readers")
             resolved.context.kinds["process.service"] = true
+            resolved.context.kinds["security.policy"] = true
             local report = assert(preflight.check(resolved.candidate, resolved.context))
             local codes: {[string]: integer} = {}
             for _, item in ipairs(report.diagnostics) do codes[item.code] = (codes[item.code] or 0) + 1 end
@@ -222,6 +228,7 @@ local function define_tests()
             test.eq(codes.GRANT_DENIED, 1)
             test.eq(codes.SECURITY_DENIED, 1)
             test.eq(codes.AUTO_START_DENIED, 1)
+            test.eq(codes.GROUP_DENIED, 1)
         end)
 
         test.it("accepts the runtime's initial registry revision", function()

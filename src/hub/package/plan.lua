@@ -10,6 +10,7 @@ local binary_identity = require("binary_identity")
 local native_compat = require("native_compat")
 local requirements = require("requirements")
 local semver = require("semver")
+local policy_groups = require("policy_groups")
 local M = {}
 type Request = {action: string, component: string, version: string, parameters: {requirements.Parameter}, migration_policy: string}
 type Module = {component: string, version: string, previous_version: string, digest: string,
@@ -24,39 +25,15 @@ type Plan = {request: Request, base_revision: integer, root_id: string, root_ope
     policy_changes: {PolicyChange}, ready: boolean, conversion: inventory.Conversion?}
 type Prepared = {plan: Plan, resolved: graph.Result, installed: inventory.Result, baseline: unknown}
 
-local POLICY_KINDS: {[string]: boolean} = {["security.policy"] = true, ["security.policy.expr"] = true}
-
-local function names(raw: unknown): {string}
-    if type(raw) == "string" then return {raw} end
-    local result: {string} = {}
-    if type(raw) ~= "table" then return result end
-    for _, item in ipairs(raw) do
-        if type(item) == "string" then result[#result + 1] = item end
-    end
-    return result
-end
-
--- groups qualifies each group a policy joins; a bare name is in the
--- policy's own namespace.
-local function groups(id: string, data: unknown): {string}
-    local body = bounds.object(data)
-    local namespace = id:match("^([^:]+):") or ""
-    local result: {string} = {}
-    for _, name in ipairs(names(body and body.groups or nil)) do
-        result[#result + 1] = name:find(":", 1, true) and name or (namespace .. ":" .. name)
-    end
-    return result
-end
-
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange
     local body = bounds.object(data)
     local definition = body and bounds.object(body.policy) or nil
     if not definition then
-        return {id = id, component = component, change = change, actions = {}, resources = {}, groups = groups(id, data),
+        return {id = id, component = component, change = change, actions = {}, resources = {}, groups = policy_groups.groups(id, data),
             expression = false}
     end
-    return {id = id, component = component, change = change, actions = names(definition.actions),
-        resources = names(definition.resources), groups = groups(id, data), expression = definition.expression ~= nil}
+    return {id = id, component = component, change = change, actions = policy_groups.names(definition.actions),
+        resources = policy_groups.names(definition.resources), groups = policy_groups.groups(id, data), expression = definition.expression ~= nil}
 end
 
 function M.decode(raw: unknown): (Request?, string?)
@@ -358,12 +335,9 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         owners[id] = owner
     end
     if owners[root_id] ~= nil and not existing then return nil, "dependency destination is already occupied" end
-    -- A group belongs to the owner of its namespace: a policy joining another
-    -- owner's group widens every actor that owner places in it.
     local namespace_owners: {[string]: {[string]: boolean}} = {}
     local function own(id: string, owner: string)
-        local namespace = id:match("^([^:]+):")
-        if not namespace or owner == "" then return end
+        local namespace = id:match("^([^:]*):") or ""
         local set = namespace_owners[namespace] or {}
         namespace_owners[namespace], set[owner] = set, true
     end
@@ -425,13 +399,14 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         for _, entry in ipairs(item.entries) do
             local owner = owners[entry.id]
             if owner ~= nil and owner ~= item.component then return nil, "package would replace another owner's entry: " .. entry.id end
-            if POLICY_KINDS[entry.kind] then
-                for _, group in ipairs(groups(entry.id, entry.data)) do
-                    for group_owner in pairs(namespace_owners[group:match("^([^:]+):") or ""] or {}) do
-                        if group_owner ~= item.component then
-                            return nil, "package policy " .. entry.id .. " joins " .. group .. ", a group of another owner's namespace"
-                        end
-                    end
+            if policy_groups.KINDS[entry.kind] then
+                if change ~= "keep" and not self_update then
+                    local refusal = policy_groups.refusal(entry.id, policy_groups.groups(entry.id, entry.data), function(namespace: string): boolean
+                        local set = namespace_owners[namespace] or {}
+                        local first = next(set)
+                        return first == item.component and next(set, first) == nil
+                    end)
+                    if refusal then return nil, refusal end
                 end
                 capabilities[#capabilities + 1] = entry.id
                 proposed_policies[entry.id] = true
@@ -467,7 +442,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         local entry = bounds.object(raw_entry)
         local id = entry and bounds.id(entry.id) or nil
         local owner = id and owners[id] or nil
-        if entry and id and owner and changed_components[owner] and POLICY_KINDS[tostring(entry.kind)]
+        if entry and id and owner and changed_components[owner] and policy_groups.KINDS[tostring(entry.kind)]
             and not proposed_policies[id] then
             policy_changes[#policy_changes + 1] = policy_change(id, owner, "remove", entry.data)
         end

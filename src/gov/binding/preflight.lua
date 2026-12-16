@@ -6,15 +6,17 @@ local json = require("json")
 local protected_kernel = require("protected_kernel")
 local application_admission = require("application_admission")
 local capability_grants = require("capability_grants")
+local policy_groups = require("policy_groups")
 local M = {}
 -- application_checkpoint_invalid marks an application the desktop cannot open
 -- and application_problem names its meta.application field; stored candidates
--- are decoded by these exact names and shapes.
+-- are decoded by these exact names and shapes. groups are the qualified groups
+-- a security policy joins.
 type Entry = {id: string, kind: string, package: string, digest: string, references: {string}, auto_start: boolean,
     grants: {string}, modules: {string}, config_objects: {string}?, config_lists: {string}?,
     config_empty: {string}?, security_actor: boolean?, security_groups: boolean?, application_checkpoint_invalid: boolean?,
     application_problem: string?,
-    application_unplaced: boolean?, load_error: string?}
+    application_unplaced: boolean?, load_error: string?, groups: {string}?}
 -- Retained state needs identity and edges for collision, removal and kernel
 -- checks. Only definitions used as content evidence carry a digest.
 type StateEntry = {id: string, kind: string, package: string, references: {string}, digest: string?}
@@ -252,7 +254,7 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
         references = true, auto_start = true, grants = true, modules = true,
         config_objects = true, config_lists = true, config_empty = true,
         security_actor = true, security_groups = true, application_checkpoint_invalid = true, application_problem = true,
-        application_unplaced = true, load_error = true}
+        application_unplaced = true, load_error = true, groups = true}
     local result: {Entry} = {}
     for index = 1, count do
         local row = (raw)[index]
@@ -296,6 +298,11 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
         if item.application_checkpoint_invalid ~= nil then measured.application_checkpoint_invalid = item.application_checkpoint_invalid end
         if item.application_problem ~= nil then measured.application_problem = item.application_problem end
         if item.application_unplaced ~= nil then measured.application_unplaced = item.application_unplaced end
+        if item.groups ~= nil then
+            local groups, groups_error = identifiers(item.groups, "policy groups", 32)
+            if not groups or #groups == 0 then return nil, groups_error or "policy groups are empty" end
+            measured.groups = groups
+        end
         result[index] = entry
     end
     return result, nil
@@ -518,6 +525,7 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
     if not context.exact_expansion then issue("RUNTIME_GATE", "resolution", "runtime has not measured the exact publishable closure", "resolve through a verified expansion adapter") end
     local artifacts: {[string]: Artifact} = {}
     local namespace_owners: {[string]: string} = {}
+    local shared_namespaces: {[string]: boolean} = {}
     for _, item in ipairs(candidate.artifacts) do
         if not identifier(item.component) or not identifier(item.version) or not digest(item.digest)
             or #item.dependencies > 32 or #item.namespaces == 0 or #item.namespaces > 64 then return nil, "invalid artifact measurement" end
@@ -537,6 +545,7 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
     for id, item in pairs(context.entries) do
         local namespace = id:match("^([^:]+):[^:]+$")
         local owner = namespace and namespace_owners[namespace] or nil
+        if owner and owner ~= item.package then shared_namespaces[namespace] = true end
         if owner and owner ~= item.package
             and not (context.super_edit == true and namespace and context.namespaces[namespace] == true) then issue("NAMESPACE_COLLISION", id, "existing namespace belongs to another package", "choose a namespace not owned by another package") end
     end
@@ -571,6 +580,12 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
         if namespace and namespace_owners[namespace] ~= item.package then issue("NAMESPACE_OWNER", item.id, "entry namespace is not declared by its package", "include the exact child namespace in the package ownership manifest") end
         if not artifacts[item.package] then issue("UNKNOWN_OWNER", item.id, "entry is not owned by the measured package closure", "repair the ownership manifest") end
         if not context.kinds[item.kind] then issue("KIND_DENIED", item.id, "entry kind is outside host policy", "use the starter app entry kinds; remove this entry or ask the person for host policy review") end
+        local refusal = policy_groups.refusal(item.id, item.groups or {}, function(group_namespace: string): boolean
+            return namespace_owners[group_namespace] == item.package and not shared_namespaces[group_namespace]
+        end)
+        if refusal then
+            issue("GROUP_DENIED", item.id, refusal, "join only groups in the package's own namespaces; the host places applications in its groups")
+        end
         local selectors = item
         if item.load_error then
             issue("LUA_LOAD_FAILED", item.id, item.load_error, "fix the Lua source at the reported location and freeze a new version")

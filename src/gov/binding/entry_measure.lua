@@ -1,6 +1,6 @@
 -- MIT. Preflight measurement of one registry entry for the Hub and private
 -- overlay resolvers. A definition's authority lives in its data: modules,
--- security policies, actor, groups and lifecycle.
+-- security policies, actor, groups, the groups a policy joins and lifecycle.
 local artifact = require("artifact")
 local canonical = require("canonical")
 local hash = require("hash")
@@ -9,6 +9,7 @@ local lists = require("lists")
 local requirement = require("requirement")
 local source_check = require("source_check")
 local preflight = require("preflight")
+local policy_groups = require("policy_groups")
 local M = {}
 type Entry = {[string]: unknown}
 
@@ -42,6 +43,7 @@ function M.entry(entry: Entry, package: string, snapshot: boolean?, snapshot_ent
     if not grants then return nil, grants_error end
     local lifecycle = bounds.object(data.lifecycle)
     local application_problem = artifact.application_problem(clean)
+    local groups = policy_groups.KINDS[kind] and policy_groups.groups(id, data) or nil
     return {id = id, kind = kind, package = package, digest = digest,
         load_error = not snapshot and source_check.check(clean) or nil,
         references = refs, auto_start = lifecycle ~= nil and lifecycle.auto_start == true,
@@ -51,7 +53,7 @@ function M.entry(entry: Entry, package: string, snapshot: boolean?, snapshot_ent
         security_actor = security ~= nil and security.actor ~= nil,
         security_groups = security ~= nil and security.groups ~= nil,
         grants = grants, modules = modules, config_objects = config_objects, config_lists = config_lists,
-        config_empty = config_empty}, nil
+        config_empty = config_empty, groups = groups and #groups > 0 and groups or nil}, nil
 end
 
 return M

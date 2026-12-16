@@ -466,6 +466,7 @@ entries:
     protected_kernel: bee.gov.types:protected_kernel
     application_admission: bee.gov.types:governed_application_admission
     capability_grants: bee.gov.types:capability_grants
+    policy_groups: bee.hub.package:policy_groups
 - name: headless_revert
   kind: library.lua
   source: file://headless_revert.lua
@@ -543,6 +544,7 @@ entries:
     bounds: bee.drivers.values:bounds
     preflight: bee.gov.binding:preflight
     lists: bee.gov.types:lists
+    policy_groups: bee.hub.package:policy_groups
 - name: hub_resolver
   kind: library.lua
   source: file://hub_resolver.lua

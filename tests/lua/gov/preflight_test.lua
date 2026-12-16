@@ -303,6 +303,33 @@ local function define_tests()
                 test.is_true(has(checked(candidate, context), "SECURITY_DENIED"))
             end
         end)
+        test.it("admits a policy joining only groups in namespaces its own package owns", function()
+            local candidate, context = fixture()
+            local policy = candidate_entry("demo:reader", "security.policy", "example/demo", SHA, {})
+            candidate.entries[#candidate.entries + 1] = policy
+            context.kinds["security.policy"] = true
+            policy.groups = {"demo:readers"}
+            test.is_true(checked(candidate, context).ready)
+            local function denial(): string?
+                for _, diagnostic in ipairs(checked(candidate, context).diagnostics) do
+                    if diagnostic.code == "GROUP_DENIED" then return diagnostic.message end
+                end
+                return nil
+            end
+            policy.groups = {"demo:readers", "bee.node.security:application"}
+            test.eq(denial(), "App tried demo:reader: security policy demo:reader joins bee.node.security:application,"
+                .. " a group in a namespace its package does not own.")
+            local bytes = assert(canonical.encode(candidate, 1048576))
+            local decoded = assert(preflight.decode_candidate(bytes, assert(hash.sha256(bytes))))
+            test.eq(table.concat(assert(decoded.entries[2].groups), ","), "demo:readers,bee.node.security:application")
+            policy.groups = {"unclaimed:readers"}
+            test.not_nil(denial())
+            policy.groups = {"demo:readers"}
+            context.entries["demo:host_group_member"] = candidate_entry("demo:host_group_member", "security.policy", "", SHA, {})
+            test.not_nil(denial())
+            context.super_edit = true
+            test.not_nil(denial())
+        end)
         test.it("preserves capability requests in exact candidate bytes and rejects malformed ones", function()
             local candidate, context = fixture()
             candidate.entries[1].kind = "process.lua"

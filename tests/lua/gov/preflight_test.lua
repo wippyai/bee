@@ -330,6 +330,32 @@ local function define_tests()
             context.super_edit = true
             test.not_nil(denial())
         end)
+        test.it("routes a binding only to its package's or the contract owner's functions and never as a default", function()
+            local candidate, context = fixture()
+            context.entries["host:contract"] = candidate_entry("host:contract", "contract.definition", "host", SHA, {})
+            context.entries["host:shared"] = candidate_entry("host:shared", "function.lua", "host", SHA, {})
+            context.entries["other:privileged"] = candidate_entry("other:privileged", "function.lua", "other/pkg", SHA, {})
+            local binding = candidate_entry("demo:binding", "contract.binding", "example/demo", SHA, {"host:contract"})
+            candidate.entries[#candidate.entries + 1] = binding
+            context.kinds["contract.binding"] = true
+            binding.binding_methods = {"host:contract demo:run", "host:contract host:shared"}
+            test.is_true(checked(candidate, context).ready)
+            binding.binding_methods = {"host:contract other:privileged"}
+            test.is_true(has(checked(candidate, context), "BINDING_DENIED"))
+            binding.binding_methods = {"host:contract demo:run"}
+            binding.binding_default = true
+            test.is_true(has(checked(candidate, context), "BINDING_DENIED"))
+            local bytes = assert(canonical.encode(candidate, 1048576))
+            local decoded = assert(preflight.decode_candidate(bytes, assert(hash.sha256(bytes))))
+            test.is_true(decoded.entries[2].binding_default == true)
+            test.eq(assert(decoded.entries[2].binding_methods)[1], "host:contract demo:run")
+        end)
+        test.it("refuses a requirement writing into an entry its package does not own", function()
+            local candidate, context = fixture()
+            test.is_true(checked(candidate, context).ready)
+            candidate.requirements[1].targets = {"host:db"}
+            test.is_true(has(checked(candidate, context), "REQUIREMENT_TARGET_DENIED"))
+        end)
         test.it("preserves capability requests in exact candidate bytes and rejects malformed ones", function()
             local candidate, context = fixture()
             candidate.entries[1].kind = "process.lua"

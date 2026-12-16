@@ -1,6 +1,7 @@
 -- MIT. Preflight measurement of one registry entry for the Hub and private
 -- overlay resolvers. A definition's authority lives in its data: modules,
--- security policies, actor, groups, the groups a policy joins and lifecycle.
+-- security policies, actor, groups, the groups a policy joins, the contracts
+-- a binding implements and lifecycle.
 local artifact = require("artifact")
 local canonical = require("canonical")
 local hash = require("hash")
@@ -44,6 +45,20 @@ function M.entry(entry: Entry, package: string, snapshot: boolean?, snapshot_ent
     local lifecycle = bounds.object(data.lifecycle)
     local application_problem = artifact.application_problem(clean)
     local groups = policy_groups.KINDS[kind] and policy_groups.groups(id, data) or nil
+    -- A binding's methods are "<contract> <function>" pairs.
+    local binding_default, binding_methods = false, {} :: {string}
+    if kind == "contract.binding" then
+        for _, raw in ipairs(bounds.array(data.contracts, 64) or {}) do
+            local bound = bounds.object(raw)
+            local contract = bound and bounds.id(bound.contract) or nil
+            if bound and bound.default == true then binding_default = true end
+            for _, target in pairs(bound and bounds.object(bound.methods) or {}) do
+                local method = bounds.id(target)
+                if contract and method then binding_methods[#binding_methods + 1] = contract .. " " .. method end
+            end
+        end
+        table.sort(binding_methods)
+    end
     return {id = id, kind = kind, package = package, digest = digest,
         load_error = not snapshot and source_check.check(clean) or nil,
         references = refs, auto_start = lifecycle ~= nil and lifecycle.auto_start == true,
@@ -53,7 +68,8 @@ function M.entry(entry: Entry, package: string, snapshot: boolean?, snapshot_ent
         security_actor = security ~= nil and security.actor ~= nil,
         security_groups = security ~= nil and security.groups ~= nil,
         grants = grants, modules = modules, config_objects = config_objects, config_lists = config_lists,
-        config_empty = config_empty, groups = groups and #groups > 0 and groups or nil}, nil
+        config_empty = config_empty, groups = groups and #groups > 0 and groups or nil,
+        binding_default = binding_default or nil, binding_methods = #binding_methods > 0 and binding_methods or nil}, nil
 end
 
 return M

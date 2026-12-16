@@ -315,6 +315,24 @@ local function define_tests()
             test.not_nil(kept)
         end)
 
+        test.it("refuses a package requirement writing into an entry another owner holds", function()
+            local function install(target: string): (unknown, string?)
+                return plan.prepare(state({
+                    {id = "bee.node:listener", kind = "function.lua", registry = {owner = ""}, data = {}},
+                }), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
+                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
+                        {id = "acme.lib:worker", kind = "function.lua", meta = {}, data = {}},
+                        {id = "acme.lib:policies", kind = "ns.requirement", meta = {},
+                            data = {default = "acme.lib:worker", targets = {{entry = target, path = ".folder"}}}}}),
+                }))
+            end
+            local own, own_problem = install("acme.lib:worker")
+            test.is_nil(own_problem)
+            test.not_nil(own)
+            local _, problem = install("bee.node:listener")
+            test.eq(problem, "requirement acme.lib:policies targets bee.node:listener, an entry its package does not own")
+        end)
+
         test.it("shows the groups a package policy joins", function()
             local prepared = assert(plan.prepare(state({}), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
                 ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {

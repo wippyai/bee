@@ -67,7 +67,9 @@ function M.root_id(component: string): (string?, string?)
     return "bee.hub.deps:" .. digest, nil
 end
 
-local function target_error(holes: requirements.Result, targets: {[string]: boolean}): string?
+-- The runtime writes a requirement's value into each target entry at link
+-- time, so an incoming package's requirement targets only entries it owns.
+local function target_error(holes: requirements.Result, targets: {[string]: string}, component: string?): string?
     for _, hole in ipairs(holes.requirements) do
         local namespace = hole.id:match("^([^:]+):")
         if not namespace then return "requirement has no namespace: " .. hole.id end
@@ -75,6 +77,9 @@ local function target_error(holes: requirements.Result, targets: {[string]: bool
             local destination = target.entry
             if not destination:find(":", 1, true) then destination = namespace .. ":" .. destination end
             if not targets[destination] then return "requirement target does not resolve: " .. hole.id .. " -> " .. destination end
+            if component and targets[destination] ~= component then
+                return "requirement " .. hole.id .. " targets " .. destination .. ", an entry its package does not own"
+            end
         end
     end
     return nil
@@ -447,18 +452,19 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             policy_changes[#policy_changes + 1] = policy_change(id, owner, "remove", entry.data)
         end
     end
-    local targets: {[string]: boolean} = {}
+    local targets: {[string]: string} = {}
     for _, raw in ipairs(raw_state.entries) do
         local entry = bounds.object(raw)
         local id = entry and bounds.id(entry.id) or nil
-        if id and not changed_components[owners[id]] then targets[id] = true end
+        if id and not changed_components[owners[id]] then targets[id] = owners[id] end
     end
-    for _, item in ipairs(resolved.packages) do for _, entry in ipairs(item.entries) do targets[entry.id] = true end end
+    for _, item in ipairs(resolved.packages) do for _, entry in ipairs(item.entries) do targets[entry.id] = item.component end end
     for _, root in ipairs(installed.conversion and installed.conversion.roots or {}) do
-        if request.action ~= "uninstall" or root.id ~= root_id then targets[root.id] = true end
+        if request.action ~= "uninstall" or root.id ~= root_id then targets[root.id] = owners[root.id] or "" end
     end
     for _, item in ipairs(resolved.packages) do
-        local problem = target_error(item.requirements, targets)
+        local judged = changed_components[item.component] and not self_update
+        local problem = target_error(item.requirements, targets, judged and item.component or nil)
         if problem then return nil, problem end
     end
     for _, raw in ipairs(raw_state.entries) do

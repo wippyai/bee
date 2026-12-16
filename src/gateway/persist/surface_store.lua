@@ -6,8 +6,8 @@ local capability_model = require("capability_model")
 local authority = require("authority")
 local clock = require("clock")
 local canonical = require("canonical")
-local mcp = require("mcp")
 local profile_grants = require("profile_grants")
+local mcp = require("mcp")
 local agent_trait = require("agent_trait")
 local session_traits = require("session_traits")
 local trait_access = require("trait_access")
@@ -37,10 +37,9 @@ function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace:
         end
         local base = bounds.ids(declaration.base_tools,true)
         if not base then return nil,fault("DENIED","surface base tools are invalid") end
-        for _, trait in ipairs(mcp.CONSENT_TRAITS) do
-            for _, name in ipairs(trait.tools) do
-                for _, tool in ipairs(base) do if tool == name and not chosen[tool] then return nil,fault("DENIED","surface exceeds saved profile consent") end end
-            end
+        for _, tool in ipairs(base) do
+            local declared = mcp.tool(tool)
+            if declared and declared.consent and not chosen[tool] then return nil,fault("DENIED","surface exceeds saved profile consent") end
         end
         return grant,nil
     end
@@ -74,12 +73,10 @@ function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: str
     local offered = access and bounds.ids(access.traits, true) or {}
     local selectable = bounds.ids(declaration.selectable_traits, true) or {}
     local consent: {string} = {}
-    local builtin: {[string]: boolean} = {[mcp.APPLICATION_RUNTIME_TRAIT.id] = true}
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do builtin[trait.id] = true end
     local pinned = bounds.object(parameters and parameters.trait_consents) or {}
     for _, id in ipairs(saved) do
         if bounds.member(id, active) and bounds.member(id, offered or {}) and bounds.member(id, selectable)
-            and (builtin[id] or M.pinned_trait(id, pinned[id])) then
+            and (trait_access.host(id) ~= nil or M.pinned_trait(id, pinned[id])) then
             consent[#consent + 1] = id
         end
     end
@@ -104,8 +101,7 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
     end
     local access = bounds.object(live_access or declaration.access)
     local requested = access and bounds.ids(access.traits,true) or {}
-    local traits: {[string]: {string}} = {[mcp.APPLICATION_RUNTIME_TRAIT.id] = mcp.APPLICATION_RUNTIME_TRAIT.tools}
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do traits[trait.id] = trait.tools end
+    local traits: {[string]: {string}} = {}
     local extensions: {[string]: boolean} = {}
     for _, raw in ipairs(bounds.array(live_traits or declaration.traits,64) or {}) do
         local trait = bounds.object(raw)
@@ -122,6 +118,10 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
         end
     end
     for _, trait in ipairs(requested or {}) do
+        if not traits[trait] then
+            local host = trait_access.host(trait)
+            if host then traits[trait] = host.tools end
+        end
         for _, tool in ipairs(traits[trait] or {}) do
             if tool == name then
                 if extensions[trait] then
@@ -154,9 +154,11 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
 end
 function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string?, subject: string, binding_id: string, configuration: {[string]: unknown}, policy_ref: string?): (string?, Fault?)
     if configuration.authority_grant_id ~= nil then return canonical.encode(configuration),nil end
-    local base = bounds.ids(configuration.base_tools,true) or {}
     local consent = configuration.profile ~= nil
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do for _, name in ipairs(trait.tools) do for _, tool in ipairs(base) do if tool == name then consent = true end end end end
+    for _, tool in ipairs(bounds.ids(configuration.base_tools,true) or {}) do
+        local declared = mcp.tool(tool)
+        if declared and declared.consent then consent = true end
+    end
     if not consent then return canonical.encode(configuration),nil end
     local scope: {[string]: unknown} = {}
     for key, value in pairs(configuration) do scope[key] = value end

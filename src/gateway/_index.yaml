@@ -55,53 +55,7 @@ entries:
     - bee.mcp:read
     gateway_surface:
       tools: []
-      traits:
-      - id: bee.mcp:read
-        title: Read Bee documentation and this client's thread
-        prompt: Read Bee documentation, capabilities and this client's own thread
-        tools:
-        - thread_read
-        - docs
-        - capabilities
-      - id: bee.mcp:notes
-        title: Post notes to this client's thread
-        prompt: Record notes on this client's thread
-        tools:
-        - thread_message
-        - question
-      - id: bee.mcp:sessions
-        title: Manage agent sessions
-        prompt: Open agents, send work, read results, and close, remove or rename sessions
-        tools:
-        - session_catalog
-        - session_open
-        - session_run
-        - session_send
-        - session_await
-        - session_join
-        - session_get
-        - session_list
-        - session_cancel
-        - session_manage
-      - id: bee.mcp:authoring
-        title: Build workspace applications
-        prompt: Author overlays, preflight and request reviewed delivery
-        tools:
-        - overlay
-        - delivery
-        - tests
-      - id: bee.mcp:packages
-        title: Request package publication
-        prompt: Ask the person to publish packages
-        tools:
-        - hub_publish
-      - id: bee.mcp:capabilities
-        title: Request command and network access
-        prompt: Ask for exact command or HTTP capabilities with approval expiry
-        tools:
-        - elevation
-        - process_run
-        - http_request
+      traits: []
       base_tools: []
       active_traits: []
       fixed_context: {}

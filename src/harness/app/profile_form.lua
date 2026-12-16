@@ -14,7 +14,7 @@ local validation = require("validation")
 local json = require("json")
 local canonical = require("canonical")
 local readiness = require("readiness")
-local mcp_catalog = require("mcp")
+local trait_access = require("trait_access")
 local gateway_protocol = require("gateway_protocol")
 local app_traits = require("app_traits")
 local M = {}
@@ -348,30 +348,24 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     local entries, trait_error = pinned:find({["meta.type"] = "agent.trait"})
     if not entries or trait_error then return nil, "Trait catalog is unavailable" end
-    local listed_traits: {[string]: boolean} = {}
+    local requestable = bounds.ids(access.traits, true) or {}
     for _, entry in ipairs(entries) do
         if offered[entry.id] then
             local meta = bounds.object(entry.meta) or {}
             local data = bounds.object(entry.data) or {}
-            traits[#traits + 1] = {id = entry.id, title = bounds.line(meta.title, 80) or entry.id,
-                gated = meta.application_ref ~= nil or data.listens ~= nil or data.hooks ~= nil}
-            listed_traits[entry.id] = true
-        end
-    end
-    if offered[mcp_catalog.APPLICATION_TOOLS_TRAIT.id] then
-        local installed, err = app_traits.catalog(workspace)
-        if not installed then return nil, err end
-        for _, trait in ipairs(installed.traits) do
-            traits[#traits + 1] = {id = trait.id, title = trait.title, gated = true}
-        end
-        offered[mcp_catalog.APPLICATION_TOOLS_TRAIT.id] = nil
-    end
-    local builtins = {mcp_catalog.APPLICATION_RUNTIME_TRAIT}
-    for _, trait in ipairs(mcp_catalog.CONSENT_TRAITS) do builtins[#builtins + 1] = trait end
-    -- A built-in consent trait is offered only with a tool of this launch behind it.
-    for _, trait in ipairs(builtins) do
-        if offered[trait.id] and not listed_traits[trait.id] and not gateway_protocol.unbacked_trait({trait.id}, tools) then
-            traits[#traits + 1] = {id = trait.id, title = trait.title, gated = true}
+            local carried = bounds.ids(data.tools, true) or {}
+            local backed = meta.application_ref ~= nil
+            for _, name in ipairs(carried) do if bounds.member(name, tools) then backed = true end end
+            if trait_access.marker(entry.id) then
+                local installed, err = app_traits.catalog(workspace)
+                if not installed then return nil, err end
+                for _, trait in ipairs(installed.traits) do
+                    traits[#traits + 1] = {id = trait.id, title = trait.title, gated = true}
+                end
+            elseif backed then
+                traits[#traits + 1] = {id = entry.id, title = bounds.line(meta.title, 80) or entry.id,
+                    gated = bounds.member(entry.id, requestable) ~= nil or meta.application_ref ~= nil or data.listens ~= nil or data.hooks ~= nil}
+            end
         end
     end
     table.sort(traits, function(a: TraitRow, b: TraitRow): boolean return a.title < b.title end)

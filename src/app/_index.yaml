@@ -41,3 +41,18 @@ entries:
     type: bee.kernel
   data:
     scope: tree
+- name: runtime
+  kind: registry.entry
+  meta: {type: agent.trait, title: Open apps on your desktop}
+  prompt: Open an installed app on the person's desktop with application_open. Only apps applied and admitted in this workspace open, in a window the person sees like any app they start.
+  tools: [application_open]
+- name: tools
+  kind: registry.entry
+  meta: {type: agent.trait, title: Application tools}
+  prompt: Inspect application tool metadata. Application tool execution requires selection and consent of the application's own trait.
+  tools: [app_tools]
+- name: share
+  kind: registry.entry
+  meta: {type: agent.trait, title: Share with your hive}
+  prompt: Share the installed version of an application made on this bee with the hive, so the bees of the hive see it in Shared.
+  tools: [publish]

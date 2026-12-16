@@ -55,6 +55,7 @@ entries:
   source: file://surface.lua
   imports:
     app_traits: bee.node:app_traits
+    trait_access: bee.gateway.security:traits
     profile_access: bee.drivers.profiles:profile_access
     bounds: bee.drivers.values:bounds
     catalog: bee.gateway.catalog:catalog

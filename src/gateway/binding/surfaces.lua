@@ -104,8 +104,8 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     end
     return {configuration = configured, selection = selected, revision = stored.revision, digest = digest}, nil
 end
--- An application-open call is admitted only through the active built-in
--- runtime trait.  Access receipts are immutable effects; more than one may
+-- An application-open call is admitted only through an active requestable
+-- trait carrying application_open.  Access receipts are immutable effects; more than one may
 -- legitimately contain the same trait after separate approved requests.  We
 -- choose the lexicographically first approval ID under an explicit SQL order,
 -- so a retried call carries stable provenance without inventing a second grant.
@@ -113,16 +113,14 @@ end
 -- the selected trait, because it makes the binding's durable grant history
 -- untrustworthy.
 function M.application_runtime(binding: Binding, current: BoundSurface): (RuntimeGrant?, Reply?)
-    local trait = mcp.APPLICATION_RUNTIME_TRAIT.id
-    local configured = false
     local access = current.configuration.access
-    if access then
-        for _, id in ipairs(access.traits) do if id == trait then configured = true end end
+    local requestable: string? = nil
+    for _, declared in ipairs(current.configuration.catalog.traits) do
+        if access and bounds.member(declared.id, access.traits) and bounds.member("application_open", declared.tools) then requestable = declared.id end
     end
-    if not configured then return nil, fail("DENIED", "application runtime access is not configured") end
-    local active = false
-    for _, id in ipairs(current.selection.active) do if id == trait then active = true end end
-    if not active then return nil, fail("DENIED", "application runtime access is not active") end
+    if not requestable then return nil, fail("DENIED", "application runtime access is not configured") end
+    local trait: string = requestable
+    if not bounds.member(trait, current.selection.active) then return nil, fail("DENIED", "application runtime access is not active") end
     local db, open_failure = open()
     if not db then return nil, open_failure end
     local tx, begin_error = db:begin()

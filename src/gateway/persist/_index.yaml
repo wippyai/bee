@@ -43,8 +43,8 @@ entries:
     authority: bee.approvals.grants:store
     clock: bee.drivers.values:clock
     canonical: bee.drivers.values:canonical
-    mcp: bee.gateway.api:mcp
     profile_grants: bee.harness.profiles:grants
+    mcp: bee.gateway.api:mcp
     agent_trait: bee.drivers.values:agent_trait
     session_traits: bee.threads.delivery:traits
     trait_access: bee.gateway.security:traits

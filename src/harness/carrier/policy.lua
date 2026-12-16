@@ -104,19 +104,21 @@ local function access_surface(raw: unknown, tools: {string}, seeds: {string}?): 
     local traits, traits_error = bounds.ids(declared.traits, true)
     if not approver or not traits or #traits == 0 then return nil, traits_error or "names no approver policy or trait" end
     local seen: {[string]: boolean} = {}
-    for _, id in ipairs(traits) do seen[id] = true end
+    local applications = false
+    for _, id in ipairs(traits) do
+        seen[id] = true
+        if trait_access.marker(id) then applications = true end
+    end
     for _, id in ipairs(seeds or {}) do
-        if not seen[id] and seen[mcp.APPLICATION_TOOLS_TRAIT.id] and app_traits.load(id) then
+        if not seen[id] and applications and app_traits.load(id) then
             traits[#traits + 1] = id; seen[id] = true
         end
         if not seen[id] then return nil, "trait outside launch ceiling: " .. id end
     end
-    local consent: {[string]: boolean} = {[mcp.APPLICATION_RUNTIME_TRAIT.id] = true}
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do consent[trait.id] = true end
     local extensions: {unknown} = {}
     local offered: {[string]: boolean} = {}
     for _, id in ipairs(traits) do
-        if not consent[id] then
+        if not trait_access.host(id) then
             local trait, err = trait_access.load(id)
             if not trait then return nil, err end
             extensions[#extensions + 1] = trait

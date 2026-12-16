@@ -6,7 +6,6 @@ local bounds = require("bounds")
 local message = require("message")
 local workspace_protocol = require("workspace_protocol")
 local docs_protocol = require("docs_protocol")
-local gateway_protocol = require("gateway_protocol")
 local delivery_protocol = require("delivery_protocol")
 local arguments = require("arguments")
 local session_tools = require("session_tools")
@@ -150,7 +149,7 @@ local TOOLS: {Tool} = {
     {name = "docs", description = "Read the platform documentation that ships inside Bee, offline: list the corpus by topic (at most 64 per page), search it for a phrase (at most 16 matches per page), or read one bounded window of one document by stable id (at most 16,384 bytes per window, honoring offset after section selection). For anything the bundled corpus does not cover, web_search, web_read, web_toc and web_index read the live documentation site the corpus is selected from (search results, one page by path, the table of contents, the curated llms.txt index), each as one window with next_offset. Use it to look up how the runtime modules an application author calls work (process, channel, tty, registry, sql, fs, http, events), Bee's own contracts (application, threads, hive and cross-node subscriptions, placement, gateway, storage, UI) and the terminal toolkit for drawing, layout, styles and input.", operation = "bee.docs.traits:call",
         policies = {TOOL_POLICY_REFS.docs}, annotations = READ_ANNOTATIONS,
         schema = docs_protocol.schema()},
-    {name = "components", description = "Read-only inspection of installed registry components, Hub packages and resolved installation plans. catalog {query?, page?, keyword?} discovers Hub packages; details {component} describes one; inspect {component, version} reads one exact Hub artifact (an exact version is required) as entry summaries first, at most 32 per page with next_offset, then page entries or read selected source windows; state {component, version} reads its metadata, resources and entry summaries the same way; files {component, version, resource, path?, offset?, limit?} pages a packaged directory; read_file {component, version, resource, path, offset?, limit?} reads one packaged file window of at most 16,384 bytes with next_offset; installed takes no request body and reads effective component inventory plus applications, the apps your workspace can open with application_open as {id, title, singleton}; installed_source {component, version, entry_id?, expected_revision?, offset?, limit?} lists and pages Lua source of an exact installed component, including local dev versions, under its registry revision; plan resolves dependencies and capabilities without applying. Hub artifact inspection and installed inspection are different sources and may differ. This tool cannot apply or write the registry; hub_install asks the person to install a package.", operation = "bee.hub.traits:call",
+    {name = "components", consent = true, description = "Read-only inspection of installed registry components, Hub packages and resolved installation plans. catalog {query?, page?, keyword?} discovers Hub packages; details {component} describes one; inspect {component, version} reads one exact Hub artifact (an exact version is required) as entry summaries first, at most 32 per page with next_offset, then page entries or read selected source windows; state {component, version} reads its metadata, resources and entry summaries the same way; files {component, version, resource, path?, offset?, limit?} pages a packaged directory; read_file {component, version, resource, path, offset?, limit?} reads one packaged file window of at most 16,384 bytes with next_offset; installed takes no request body and reads effective component inventory plus applications, the apps your workspace can open with application_open as {id, title, singleton}; installed_source {component, version, entry_id?, expected_revision?, offset?, limit?} lists and pages Lua source of an exact installed component, including local dev versions, under its registry revision; plan resolves dependencies and capabilities without applying. Hub artifact inspection and installed inspection are different sources and may differ. This tool cannot apply or write the registry; hub_install asks the person to install a package.", operation = "bee.hub.traits:call",
         policies = {TOOL_POLICY_REFS.components}, annotations = READ_ANNOTATIONS,
         schema = {type = "object", additionalProperties = false, required = {"operation"}, properties = {
             operation = {type = "string", enum = {"catalog", "details", "inspect", "state", "files", "read_file", "installed", "installed_source", "plan"}},
@@ -191,7 +190,7 @@ local TOOLS: {Tool} = {
             {operation = "read_file", request = {component = "acme/tool", version = "1.2.3",
                 resource = "package", path = "init.lua", offset = 0, limit = 16384}},
         }}},
-    {name = "hub_install", description = "Ask the person to install, update or remove one Hub package in this agent's workspace, or poll that request. install {component, version?, parameters?}: the host resolves the exact plan (the newest release when version is omitted, an update when the package is already installed through the Hub) and files one approval showing the package, version, source, dependency changes, the security policies it adds, replaces or removes, migrations and auto-start entries; optional parameters fill declared requirements with typed values and the same validation as Library Configure; application packages use the Library governed delivery and one installation approval. uninstall {component} removes one package this installer holds with the dependencies only it uses: the approval shows the removed packages and policies, governed applications retain saved data and applied library migrations block removal. Filing changes nothing and a retry for the same plan replays the same request. status {request_id} reports pending, refused (the person denied it or it expired), approved (applying), applied, or failed with the Hub code and message; the owner worker applies exactly the approved plan.",
+    {name = "hub_install", consent = true, description = "Ask the person to install, update or remove one Hub package in this agent's workspace, or poll that request. install {component, version?, parameters?}: the host resolves the exact plan (the newest release when version is omitted, an update when the package is already installed through the Hub) and files one approval showing the package, version, source, dependency changes, the security policies it adds, replaces or removes, migrations and auto-start entries; optional parameters fill declared requirements with typed values and the same validation as Library Configure; application packages use the Library governed delivery and one installation approval. uninstall {component} removes one package this installer holds with the dependencies only it uses: the approval shows the removed packages and policies, governed applications retain saved data and applied library migrations block removal. Filing changes nothing and a retry for the same plan replays the same request. status {request_id} reports pending, refused (the person denied it or it expired), approved (applying), applied, or failed with the Hub code and message; the owner worker applies exactly the approved plan.",
         operation = "bee.gateway.binding:hub_install",
         policies = {TOOL_POLICY_REFS.install}, annotations = WRITE_ANNOTATIONS,
         schema = operation_schema("hub_install", {
@@ -217,7 +216,7 @@ local TOOLS: {Tool} = {
         operation = "bee.gov.traits:delivery_call",
         policies = {TOOL_POLICY_REFS.delivery}, annotations = WRITE_ANNOTATIONS,
         schema = delivery_protocol.schema()},
-    {name = "publish", description = "Publish the exact application version a person has already reviewed, selected, approved and had applied at this destination. Use delivery request first and wait for the person; publication refuses any version that is not locally reviewed and applied.", operation = "bee.gov.traits:publish_call",
+    {name = "publish", consent = true, description = "Publish the exact application version a person has already reviewed, selected, approved and had applied at this destination. Use delivery request first and wait for the person; publication refuses any version that is not locally reviewed and applied.", operation = "bee.gov.traits:publish_call",
         policies = {TOOL_POLICY_REFS.publish}, annotations = WRITE_ANNOTATIONS,
         schema = {type = "object", additionalProperties = false, required = {"source_overlay_id", "version"}, properties = {
             workspace_id = {type = "string", minLength = 1, maxLength = 160, description = "This session's own workspace, the default; any other is refused"},
@@ -264,7 +263,7 @@ local TOOLS: {Tool} = {
             body = {type = "string", maxLength = 1048576},
             timeout = {type = "number", minimum = 1, maximum = 60},
         }}},
-    {name = "app_tools", description = "Inspect the schemas and diagnostics of currently selected application tools. Activate an application's own trait to call its named tools. This inspection tool does not grant application access or execute application tools.",
+    {name = "app_tools", consent = true, description = "Inspect the schemas and diagnostics of currently selected application tools. Activate an application's own trait to call its named tools. This inspection tool does not grant application access or execute application tools.",
         operation = "bee.node.binding:app_tools",
         policies = {TOOL_POLICY_REFS.app_tools}, annotations = {readOnlyHint = true, destructiveHint = false, idempotentHint = false, openWorldHint = false},
         schema = {type = "object", additionalProperties = false, properties = {
@@ -273,7 +272,7 @@ local TOOLS: {Tool} = {
             tool = {type = "string", minLength = 1, maxLength = 64}, arguments = {type = "object"},
             idempotency_key = {type = "string", minLength = 1, maxLength = 128},
         }}},
-    {name = "application_open", description = "Open an installed app on the person's desktop: the app opens in a window on the desktop the person shows for this agent's workspace, like an app the person starts. definition_id is the app's definition (an installed app's trait names it as application_ref); only apps applied and admitted in this workspace open. Arguments are literal launch strings the app reads as its arguments. A singleton app already running is brought forward and receives the arguments; a retry with the same idempotency_key returns the window the first attempt opened.", operation = "bee.node.binding:application_open",
+    {name = "application_open", consent = true, description = "Open an installed app on the person's desktop: the app opens in a window on the desktop the person shows for this agent's workspace, like an app the person starts. definition_id is the app's definition (an installed app's trait names it as application_ref); only apps applied and admitted in this workspace open. Arguments are literal launch strings the app reads as its arguments. A singleton app already running is brought forward and receives the arguments; a retry with the same idempotency_key returns the window the first attempt opened.", operation = "bee.node.binding:application_open",
         policies = {TOOL_POLICY_REFS.application_open}, annotations = WRITE_ANNOTATIONS,
         schema = {type = "object", additionalProperties = false, required = {"definition_id", "arguments", "idempotency_key"}, properties = {
             definition_id = {type = "string", minLength = 1, maxLength = 160},
@@ -396,28 +395,6 @@ local OUTPUT_SCHEMAS: {[string]: Object} = {
 }
 for name, schema in pairs(session_tools.OUTPUT_SCHEMAS) do OUTPUT_SCHEMAS[name] = schema end
 M.OUTPUT_SCHEMAS = OUTPUT_SCHEMAS
--- Opening a reviewed application is deliberately not a base capability.  The
--- surface installs this one built-in trait when the binding admits the tool;
--- an access receipt must then make it selectable.
-M.APPLICATION_RUNTIME_TRAIT = {id = gateway_protocol.APPLICATION_RUNTIME_TRAIT_ID, title = "Open apps on your desktop",
-    prompt = "Open an installed app on the person's desktop with application_open. Only apps applied and admitted in this workspace open, in a window the person sees like any app they start.",
-    tools = {"application_open"}}
--- The host admission marker expanded into the workspace's application traits.
-M.APPLICATION_TOOLS_TRAIT = {id = gateway_protocol.APPLICATION_TOOLS_TRAIT_ID, title = "Application tools",
-    prompt = "Inspect application tool metadata. Application tool execution requires selection and consent of the application's own trait.",
-    tools = {"app_tools"}}
--- The built-in trait that lets an agent share an installed application made
--- on this bee with the hive; a person enables it in the profile or approves
--- it as access.
-M.APPLICATION_SHARE_TRAIT = {id = gateway_protocol.APPLICATION_SHARE_TRAIT_ID, title = "Share with your hive",
-    prompt = "Share the installed version of an application made on this bee with the hive, so the bees of the hive see it in Shared.",
-    tools = {"publish"}}
--- The built-in traits behind which a tool reaches an agent only through a
--- person, each with the one tool it offers.
-M.HUB_LIBRARY_TRAIT = {id = gateway_protocol.HUB_LIBRARY_TRAIT_ID, title = "Hub and Library",
-    prompt = "Browse Hub packages and request installation or removal in this workspace. Each change waits for your separate approval in Needs you; application packages use the Library governed review.",
-    tools = {"components", "hub_install"}}
-M.CONSENT_TRAITS = {M.APPLICATION_TOOLS_TRAIT, M.APPLICATION_SHARE_TRAIT, M.HUB_LIBRARY_TRAIT}
 -- Each advertised tool carries its own annotations.
 M.WRITE_ANNOTATIONS = WRITE_ANNOTATIONS
 function M.tool(name: string): Tool?

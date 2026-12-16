@@ -7,7 +7,7 @@ local agent_trait = require("agent_trait")
 local protocol = require("protocol")
 local preferences = require("preferences")
 local placement_profiles = require("placement_profiles")
-local mcp = require("mcp")
+local trait_access = require("trait_access")
 local app_traits = require("app_traits")
 local gateway_protocol = require("gateway_protocol")
 local M = {}
@@ -20,15 +20,11 @@ function M.check(pinned: registry.Snapshot, profile: protocol.Profile, decoded: 
     local unbacked = gateway_protocol.unbacked_trait(requested, chosen)
     if unbacked then return unbacked end
     for _, ref in ipairs(requested) do
-        local builtin = ref == mcp.APPLICATION_RUNTIME_TRAIT.id
-        for _, trait in ipairs(mcp.CONSENT_TRAITS) do if trait.id == ref then builtin = true end end
         local entry = pinned:get(ref)
-        if not builtin then
-            local trait, err = nil, nil
-            if entry then trait, err = agent_trait.registry(ref, entry)
-            else trait, err = app_traits.load(ref) end
-            if not trait then return err end
-        end
+        local trait, err = nil, nil
+        if entry then trait, err = agent_trait.registry(ref, entry)
+        else trait, err = app_traits.load(ref) end
+        if not trait then return err end
     end
     local definition = pinned:get(profile.definition_ref)
     local definition_data = definition and bounds.object(definition.data)
@@ -75,14 +71,18 @@ function M.ceiling(pinned: registry.Snapshot, profile: protocol.Profile, parent:
     local surface = bounds.object(policy.gateway_surface) or {}
     local access = bounds.object(surface.access) or {}
     local allowed: {[string]: boolean} = {}
-    for _, id in ipairs(bounds.ids(access.traits, true) or {}) do allowed[id] = true end
+    local applications = false
+    for _, id in ipairs(bounds.ids(access.traits, true) or {}) do
+        allowed[id] = true
+        if trait_access.marker(id) then applications = true end
+    end
     for _, raw in ipairs(bounds.array(surface.traits, 64) or {}) do
         local trait = bounds.object(raw)
         if trait and type(trait.id) == "string" then allowed[trait.id] = true end
     end
     for _, list in ipairs({profile.active_traits or {}, profile.requestable or {}}) do
         for _, id in ipairs(list) do
-            if not allowed[id] and allowed[mcp.APPLICATION_TOOLS_TRAIT.id] and app_traits.load(id) then allowed[id] = true end
+            if not allowed[id] and applications and app_traits.load(id) then allowed[id] = true end
             if not allowed[id] then return "trait outside launch ceiling: " .. id end
             if parent and not bounds.member(id, parent) then return "trait outside parent ceiling: " .. id end
         end

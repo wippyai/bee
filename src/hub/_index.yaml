@@ -7,3 +7,8 @@ entries:
     type: bee.kernel
   data:
     scope: tree
+- name: library
+  kind: registry.entry
+  meta: {type: agent.trait, title: Hub and Library}
+  prompt: Browse Hub packages and request installation or removal in this workspace. Each change waits for your separate approval in Needs you; application packages use the Library governed review.
+  tools: [components, hub_install]

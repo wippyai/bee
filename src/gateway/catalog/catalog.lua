@@ -48,7 +48,7 @@ function M.decode(raw: unknown): (Catalog?, string?)
     for _, raw_tool in ipairs(tools) do
         local tool = bounds.object(raw_tool)
         if not tool then return nil, "tool must be an object" end
-        local invalid = bounds.fields(tool, {"name", "operation", "description", "policies", "schema", "annotations", "application"})
+        local invalid = bounds.fields(tool, {"name", "operation", "description", "policies", "schema", "annotations", "application", "consent"})
         if invalid then return nil, invalid end
         local name, operation = bounds.line(tool.name, 64), reference(tool.operation)
         local description = bounds.text(tool.description, 4096)
@@ -68,7 +68,7 @@ function M.decode(raw: unknown): (Catalog?, string?)
         end
         names[name] = true
         result.tools[#result.tools + 1] = {name = name, operation = operation, description = description,
-            policies = policies, schema = schema, annotations = annotations, application = tool.application == true or nil}
+            policies = policies, schema = schema, annotations = annotations, application = tool.application == true or nil, consent = tool.consent == true or nil}
     end
     local ids: {[string]: boolean} = {}
     for _, raw_trait in ipairs(traits) do

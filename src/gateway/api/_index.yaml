@@ -190,7 +190,6 @@ entries:
     node_tests: bee.node:tests
     docs_protocol: bee.docs:protocol
     json_schema: bee.gateway.catalog:json_schema
-    gateway_protocol: bee.gateway:protocol
     canonical: bee.drivers.values:canonical
     app_requests: bee.node:app_tool_request
     requirements: bee.hub.package:requirements

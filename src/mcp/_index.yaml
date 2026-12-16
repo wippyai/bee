@@ -1,0 +1,44 @@
+version: '1.0'
+namespace: bee.mcp
+entries:
+- name: kernel
+  kind: registry.entry
+  meta:
+    type: bee.kernel
+  data:
+    scope: tree
+- name: read
+  kind: registry.entry
+  meta: {type: agent.trait, title: Read Bee documentation and this client's thread}
+  prompt: Read Bee documentation, capabilities and this client's own thread
+  tools: [thread_read, docs, capabilities]
+- name: notes
+  kind: registry.entry
+  meta: {type: agent.trait, title: Post notes to this client's thread}
+  prompt: Record notes on this client's thread
+  tools: [thread_message, question]
+- name: sessions
+  kind: registry.entry
+  meta: {type: agent.trait, title: Manage agent sessions}
+  prompt: Open agents, send work, read results, and close, remove or rename sessions
+  tools: [session_catalog, session_open, session_run, session_send, session_await, session_join, session_get, session_list, session_cancel, session_manage]
+- name: profiles
+  kind: registry.entry
+  meta: {type: agent.trait, title: Read and save agent profiles}
+  prompt: Read the saved agent profiles of this workspace and save new revisions of them
+  tools: [profile]
+- name: authoring
+  kind: registry.entry
+  meta: {type: agent.trait, title: Build workspace applications}
+  prompt: Author overlays, preflight and request reviewed delivery
+  tools: [overlay, delivery, tests]
+- name: packages
+  kind: registry.entry
+  meta: {type: agent.trait, title: Request package publication}
+  prompt: Ask the person to publish packages
+  tools: [hub_publish]
+- name: capabilities
+  kind: registry.entry
+  meta: {type: agent.trait, title: Request command and network access}
+  prompt: Ask for exact command or HTTP capabilities with approval expiry
+  tools: [elevation, process_run, http_request]

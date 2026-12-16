@@ -14,7 +14,9 @@ M.CATALOG_CONTRACT = "bee.threads.sessions:catalog"
 type Object = {[string]: unknown}
 -- Tool is the one MCP tool declaration shape. application marks a tool an
 -- admitted application offers; its calls run as that application.
-type Tool = {name: string, description: string, operation: string, policies: {string}, schema: Object, annotations: Object, application: boolean?}
+-- A consent tool reaches an agent only as a tool the person enabled in the
+-- profile or through a requestable trait the person approves.
+type Tool = {name: string, description: string, operation: string, policies: {string}, schema: Object, annotations: Object, application: boolean?, consent: boolean?}
 type Target = {contract: string, method: string, read: boolean, destructive: boolean}
 
 -- method: the owner contract method each tool projects.

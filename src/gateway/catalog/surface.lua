@@ -7,8 +7,8 @@ local mcp = require("mcp")
 local capability_model = require("capability_model")
 local profile_access = require("profile_access")
 local app_traits = require("app_traits")
+local trait_access = require("trait_access")
 local M = {}
-M.APPLICATION_RUNTIME_TRAIT = mcp.APPLICATION_RUNTIME_TRAIT
 -- The approval workspace is the binding's; a declaration names only policy and traits.
 type Access = {policy: string, traits: {string}}
 type Grant = context.ResourceGrant
@@ -56,11 +56,10 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     local combined: {catalog.Tool} = {}
     for _, tool in ipairs(builtins) do combined[#combined + 1] = tool end
     for _, tool in ipairs(configured.tools) do combined[#combined + 1] = tool end
-    -- `application_open` has exactly one built-in trait.  A policy may not
-    -- re-declare it through an ordinary trait or present it as a base tool.
     local declared_traits = value.traits
     if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
     local app_catalog: app_traits.Catalog? = nil
+    local marker: string? = nil
     local home = workspace or app_traits.workspace()
     if not home then
         for _, id in ipairs(bounds.ids(value.selectable_traits or value.active_traits, true) or {}) do
@@ -71,7 +70,12 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if home and bounds.member("app_tools", ceiling) then
         local found, err = app_traits.catalog(home)
         if not found then return nil, nil, err end
-        if #found.traits > 0 then app_catalog = found end
+        if #found.traits > 0 then
+            app_catalog = found
+            for _, list in ipairs({access and access.traits or {}, bounds.ids(value.selectable_traits, true) or {}, bounds.ids(value.active_traits, true) or {}}) do
+                for _, id in ipairs(list) do if not marker and trait_access.marker(id) then marker = id end end
+            end
+        end
         local copied: {unknown} = {}
         for _, trait in ipairs(declared_traits :: {unknown}) do copied[#copied + 1] = trait end
         declared_traits = copied
@@ -91,7 +95,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         if access and app_catalog then
             local ids: {string} = {}
             for _, id in ipairs(access.traits) do
-                if id ~= mcp.APPLICATION_TOOLS_TRAIT.id then ids[#ids + 1] = id end
+                if id ~= marker then ids[#ids + 1] = id end
             end
             for _, trait in ipairs(found.traits) do
                 local names: {string} = {}
@@ -110,41 +114,24 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         end
     end
     if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
-    local consent_of: {[string]: catalog.Trait} = {}
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do
-        for _, name in ipairs(trait.tools) do consent_of[name] = trait end
-    end
-    for _, raw_trait in ipairs(declared_traits) do
-        local trait = bounds.object(raw_trait)
-        local trait_tools = trait and bounds.ids(trait.tools, true)
-        if trait_tools then
-            for _, name in ipairs(trait_tools) do
-                if name == "application_open" then return nil, nil, "application_open belongs only to bee.app:runtime" end
-                local consent = consent_of[name]
-                if consent then return nil, nil, name .. " belongs only to " .. consent.id end
-            end
-        end
-    end
-    local has_open = false
-    local consents: {catalog.Trait} = {}
     local admitted_tools: {[string]: boolean} = {}
-    for _, name in ipairs(ceiling) do
-        admitted_tools[name] = true
-        if name == "application_open" then has_open = true end
+    for _, name in ipairs(ceiling) do admitted_tools[name] = true end
+    local traits: {unknown} = {}
+    local carried: {[string]: boolean} = {}
+    for _, raw in ipairs(declared_traits) do
+        traits[#traits + 1] = raw
+        local trait = bounds.object(raw)
+        local id = trait and bounds.id(trait.id)
+        if id then carried[id] = true end
     end
-    for _, trait in ipairs(mcp.CONSENT_TRAITS) do
-        if not app_catalog or trait.id ~= mcp.APPLICATION_TOOLS_TRAIT.id then
+    for _, id in ipairs(access and access.traits or {}) do
+        local trait = not carried[id] and trait_access.host(id) or nil
+        if trait then
             local tools: {string} = {}
-            for _, name in ipairs(trait.tools) do
-                if admitted_tools[name] then tools[#tools + 1] = name end
-            end
-            if #tools > 0 then consents[#consents + 1] = {id = trait.id, title = trait.title, prompt = trait.prompt, tools = tools} end
+            for _, name in ipairs(trait.tools) do if admitted_tools[name] then tools[#tools + 1] = name end end
+            if #tools > 0 then traits[#traits + 1] = {id = trait.id, title = trait.title, prompt = trait.prompt, tools = tools} end
         end
     end
-    local traits: {unknown} = {}
-    for _, trait in ipairs(declared_traits) do traits[#traits + 1] = trait end
-    if has_open then traits[#traits + 1] = mcp.APPLICATION_RUNTIME_TRAIT end
-    for _, trait in ipairs(consents) do traits[#traits + 1] = trait end
     local complete, complete_error = catalog.decode({tools = combined, traits = traits})
     if not complete then return nil, nil, complete_error end
     local base, base_error = bounds.ids(value.base_tools, true)
@@ -160,18 +147,14 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if access then
         for _, id in ipairs(access.traits) do requestable[id] = true end
     end
-    if has_open then
-        if not access then return nil, nil, "application_open requires bee.app:runtime access" end
-        local declared = false
-        for _, id in ipairs(access.traits) do if id == mcp.APPLICATION_RUNTIME_TRAIT.id then declared = true end end
-        if not declared then return nil, nil, "application_open requires bee.app:runtime access" end
-    end
-    for _, trait in ipairs(consents) do
-        for _, name in ipairs(trait.tools) do
-            local enabled = false
-            for _, base_name in ipairs(base) do if base_name == name then enabled = true end end
-            if not enabled and not requestable[trait.id] then
-                return nil, nil, name .. " needs a person: enable it in the profile or offer " .. trait.id .. " as requestable access"
+    for _, tool in ipairs(complete.tools) do
+        if tool.consent and admitted_tools[tool.name] and not bounds.member(tool.name, base) and not (app_catalog and tool.name == "app_tools") then
+            local offered = false
+            for _, trait in ipairs(complete.traits) do
+                if requestable[trait.id] and bounds.member(tool.name, trait.tools) then offered = true end
+            end
+            if not offered then
+                return nil, nil, tool.name .. " needs a person: enable it in the profile or offer " .. (trait_access.carrier(tool.name) or "its trait") .. " as requestable access"
             end
         end
     end
@@ -205,7 +188,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         local selected, err = bounds.ids(value.selectable_traits, true)
         if not selected then return nil, nil, err end
         for _, id in ipairs(selected) do
-            if not known_traits[id] and (not app_catalog or id ~= mcp.APPLICATION_TOOLS_TRAIT.id) then
+            if not known_traits[id] and (not app_catalog or id ~= marker) then
                 return nil, nil, "trait outside launch ceiling: " .. id
             end
         end
@@ -222,7 +205,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     local initial: {string} = {}
     for _, id in ipairs(active) do
         local declared = known_traits[id]
-        if not (app_catalog and id == mcp.APPLICATION_TOOLS_TRAIT.id)
+        if not (app_catalog and id == marker)
             and (not declared or not requestable[id] or (declared.application_ref == nil and value.selectable_traits == nil)) then
             initial[#initial + 1] = id
         end

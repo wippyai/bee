@@ -37,8 +37,10 @@ local close = part_destination_stores.close
 -- reject settles blocked and is reported once. An application whose grant
 -- opens a folder missing from the workspace stays out of this start and is
 -- reported at each start until the folder returns; its intent is unchanged.
--- Only such refusals let recovery continue.
-local REFUSALS: {[string]: boolean} = {CONFLICT = true, DENIED = true, MISSING = true}
+-- An application this node cannot measure, such as a Hub package neither
+-- cached nor reachable, stays out of this start the same way. Only such
+-- outcomes let recovery continue.
+local REFUSALS: {[string]: boolean} = {CONFLICT = true, DENIED = true, MISSING = true, BLOCKED = true}
 
 -- An application database the host provisioned is registered only in its
 -- owner's process-local overlay, while its data and migration ledger outlive

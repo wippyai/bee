@@ -6,15 +6,20 @@ local json = require("json")
 local protected_kernel = require("protected_kernel")
 local application_admission = require("application_admission")
 local capability_grants = require("capability_grants")
+local policy_groups = require("policy_groups")
 local M = {}
 -- application_checkpoint_invalid marks an application the desktop cannot open
 -- and application_problem names its meta.application field; stored candidates
--- are decoded by these exact names and shapes.
+-- are decoded by these exact names and shapes. groups are the qualified groups
+-- a security policy joins; binding_methods are a contract.binding's
+-- "<contract> <function>" pairs and binding_default marks a binding that makes
+-- itself a contract's default.
 type Entry = {id: string, kind: string, package: string, digest: string, references: {string}, auto_start: boolean,
     grants: {string}, modules: {string}, config_objects: {string}?, config_lists: {string}?,
     config_empty: {string}?, security_actor: boolean?, security_groups: boolean?, application_checkpoint_invalid: boolean?,
     application_problem: string?,
-    application_unplaced: boolean?, load_error: string?}
+    application_unplaced: boolean?, load_error: string?, groups: {string}?,
+    binding_default: boolean?, binding_methods: {string}?}
 -- Retained state needs identity and edges for collision, removal and kernel
 -- checks. Only definitions used as content evidence carry a digest.
 type StateEntry = {id: string, kind: string, package: string, references: {string}, digest: string?}
@@ -252,7 +257,7 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
         references = true, auto_start = true, grants = true, modules = true,
         config_objects = true, config_lists = true, config_empty = true,
         security_actor = true, security_groups = true, application_checkpoint_invalid = true, application_problem = true,
-        application_unplaced = true, load_error = true}
+        application_unplaced = true, load_error = true, groups = true, binding_default = true, binding_methods = true}
     local result: {Entry} = {}
     for index = 1, count do
         local row = (raw)[index]
@@ -296,6 +301,26 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
         if item.application_checkpoint_invalid ~= nil then measured.application_checkpoint_invalid = item.application_checkpoint_invalid end
         if item.application_problem ~= nil then measured.application_problem = item.application_problem end
         if item.application_unplaced ~= nil then measured.application_unplaced = item.application_unplaced end
+        if item.groups ~= nil then
+            local groups, groups_error = identifiers(item.groups, "policy groups", 32)
+            if not groups or #groups == 0 then return nil, groups_error or "policy groups are empty" end
+            measured.groups = groups
+        end
+        if item.binding_default ~= nil then
+            if item.binding_default ~= true then return nil, "candidate entry is malformed" end
+            measured.binding_default = true
+        end
+        if item.binding_methods ~= nil then
+            local methods, methods_error = dense_count(item.binding_methods, "binding methods", 256)
+            if not methods or methods == 0 then return nil, methods_error or "binding methods are empty" end
+            local pairs_list: {string} = {}
+            for position = 1, methods do
+                local pair = (item.binding_methods)[position]
+                if type(pair) ~= "string" or not pair:match("^[^%s:]+:[^%s]+ [^%s:]+:[^%s]+$") then return nil, "binding method is malformed" end
+                pairs_list[position] = pair
+            end
+            measured.binding_methods = pairs_list
+        end
         result[index] = entry
     end
     return result, nil
@@ -518,6 +543,7 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
     if not context.exact_expansion then issue("RUNTIME_GATE", "resolution", "runtime has not measured the exact publishable closure", "resolve through a verified expansion adapter") end
     local artifacts: {[string]: Artifact} = {}
     local namespace_owners: {[string]: string} = {}
+    local shared_namespaces: {[string]: boolean} = {}
     for _, item in ipairs(candidate.artifacts) do
         if not identifier(item.component) or not identifier(item.version) or not digest(item.digest)
             or #item.dependencies > 32 or #item.namespaces == 0 or #item.namespaces > 64 then return nil, "invalid artifact measurement" end
@@ -537,6 +563,7 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
     for id, item in pairs(context.entries) do
         local namespace = id:match("^([^:]+):[^:]+$")
         local owner = namespace and namespace_owners[namespace] or nil
+        if owner and owner ~= item.package then shared_namespaces[namespace] = true end
         if owner and owner ~= item.package
             and not (context.super_edit == true and namespace and context.namespaces[namespace] == true) then issue("NAMESPACE_COLLISION", id, "existing namespace belongs to another package", "choose a namespace not owned by another package") end
     end
@@ -571,6 +598,12 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
         if namespace and namespace_owners[namespace] ~= item.package then issue("NAMESPACE_OWNER", item.id, "entry namespace is not declared by its package", "include the exact child namespace in the package ownership manifest") end
         if not artifacts[item.package] then issue("UNKNOWN_OWNER", item.id, "entry is not owned by the measured package closure", "repair the ownership manifest") end
         if not context.kinds[item.kind] then issue("KIND_DENIED", item.id, "entry kind is outside host policy", "use the starter app entry kinds; remove this entry or ask the person for host policy review") end
+        local refusal = policy_groups.refusal(item.id, item.groups or {}, function(group_namespace: string): boolean
+            return namespace_owners[group_namespace] == item.package and not shared_namespaces[group_namespace]
+        end)
+        if refusal then
+            issue("GROUP_DENIED", item.id, refusal, "join only groups in the package's own namespaces; the host places applications in its groups")
+        end
         local selectors = item
         if item.load_error then
             issue("LUA_LOAD_FAILED", item.id, item.load_error, "fix the Lua source at the reported location and freeze a new version")
@@ -665,6 +698,25 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
             end
         end
     end
+    -- An opener of a contract runs its binding's methods under the opener's
+    -- authority, so a binding routes a contract only to its package's own
+    -- functions or to those the contract's owner ships, and never makes itself
+    -- the binding an open that names none receives.
+    for _, item in ipairs(candidate.entries) do
+        if item.binding_default then
+            issue("BINDING_DENIED", item.id, "binding makes itself a contract's default binding",
+                "remove default; the host selects which binding a contract opens by default")
+        end
+        for _, pair in ipairs(item.binding_methods or {}) do
+            local contract_id, target = pair:match("^(%S+) (%S+)$")
+            local owner = target and final[target] and final[target].package or nil
+            local contract_owner = contract_id and final[contract_id] and final[contract_id].package or nil
+            if owner and owner ~= item.package and owner ~= contract_owner then
+                issue("BINDING_DENIED", item.id, "binding routes " .. tostring(contract_id) .. " to " .. tostring(target)
+                    .. ", a function neither its package nor the contract's owner ships", "bind the package's own functions")
+            end
+        end
+    end
     local requirements: {[string]: boolean} = {}
     for _, item in ipairs(candidate.requirements) do
         if not identifier(item.id) or #item.targets > 64 then return nil, "invalid requirement" end
@@ -685,8 +737,13 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
             if guarded(reference) then
                 issue("PROTECTED_KERNEL", item.id, "requirement selects into protected kernel definition " .. reference, PROTECTED_REMEDY)
             end
-            if item.configuration_digest and final[reference] and final[reference].package ~= item.package then
-                issue("CONFIGURATION_DENIED", item.id, "configuration target is outside its package", "target an owned entry")
+            if final[reference] and final[reference].package ~= item.package then
+                if item.configuration_digest then
+                    issue("CONFIGURATION_DENIED", item.id, "configuration target is outside its package", "target an owned entry")
+                else
+                    issue("REQUIREMENT_TARGET_DENIED", item.id, "requirement targets " .. reference .. ", an entry its package does not own",
+                        "target only the package's own entries; the runtime writes a requirement's value into its targets")
+                end
             end
             if not final[reference] then issue("DANGLING_REQUIREMENT_TARGET", item.id, "missing target entry " .. reference, "repair the package requirement target") end
         end

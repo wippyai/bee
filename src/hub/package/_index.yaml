@@ -30,6 +30,9 @@ entries:
 - name: semver
   kind: library.lua
   source: file://semver.lua
+- name: policy_groups
+  kind: library.lua
+  source: file://policy_groups.lua
 - name: binary_identity
   kind: library.lua
   source: file://binary_identity.lua
@@ -66,6 +69,7 @@ entries:
     inspection: bee.hub.package:inspection
     inventory: bee.hub.package:inventory
     native_compat: bee.hub.package:native_compat
+    policy_groups: bee.hub.package:policy_groups
     requirements: bee.hub.package:requirements
     semver: bee.hub.package:semver
 - name: inventory_reader

@@ -3,9 +3,11 @@
 -- apps. Each desktop works in one workspace; each app runs on one desktop as a
 -- producer process presenting into its own viewport, started in its desktop's
 -- workspace. A display shows one desktop at a time and attaches to its apps
--- one by one, owning their placement. Operations arrive only from this node's Hive supervisor,
--- which supplies the caller's authenticated PID; mounts are bound to that
--- exact PID.
+-- one by one, owning their placement. Operations arrive only from this node's
+-- Hive supervisor, once the dispatch function found the caller holds
+-- bee.hive.call.node.<op>; mounts and watches are bound to the caller's PID,
+-- and a person's answer or desktop close comes from the display that watches
+-- the desktop and asked the person.
 local worker = require("worker")
 local process = require("process")
 local channel = require("channel")
@@ -113,7 +115,7 @@ local function main(saved: unknown)
         if op == "present" then return attention_events.open_requested(state, args.workspace, args.app, args.arguments, args.request) end
         if op == "attach" then return apps.attach(state, request.caller, args.id) end
         if op == "close" then return apps.close(state, args.id, args.force, args.execution_id) end
-        if op == "answer" then return apps.answer(state, args) end
+        if op == "answer" then return apps.answer(state, request.caller, args) end
         if op == "command" then return resolve_command(args.name, args.arguments, request.caller) end
         if op == "stats" then return stats() end
         if op == "instances" then
@@ -134,14 +136,8 @@ local function main(saved: unknown)
         if op == "workspace_remove" then return desktops.remove_workspace(state, args.id) end
         if op == "desktop_create" then return desktops.create(state, args.workspace, args.title) end
         if op == "desktop_rename" then return desktops.rename(state, args.id, args.title) end
-        if op == "desktop_confirmation" then return desktops.confirmation(state, args) end
-        if op == "desktop_close" then
-            if args.approval_id ~= nil then
-                local confirmed = desktops.confirm(state, args)
-                if not confirmed.ok then return confirmed end
-            end
-            return desktops.close(state, args.id)
-        end
+        if op == "desktop_confirmation" then return desktops.confirmation(state, request.caller, args) end
+        if op == "desktop_close" then return desktops.close(state, request.caller, args) end
         return protocol.fail("unknown node operation " .. op)
     end
 
@@ -201,8 +197,6 @@ local function main(saved: unknown)
                     reply = protocol.fail(request.op .. " failed: " .. tostring(reply))
                 end
                 process.send(request.caller, request.reply_topic, reply)
-            else
-                logger:warn("Node ignored a request that did not come from the node supervisor", {from = tostring(message:from())})
             end
         end
     end

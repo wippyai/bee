@@ -68,7 +68,7 @@ No app capability grants registry access. Read installed components through the 
 workspace.files.read: Read workspace files under {subpath}. Risk class: standard. Template revision: 1.
 
 Parameters: subpath: relative_subpath.
-Runtime modules admitted by this capability: none.
+Runtime modules admitted by this capability: fs.
 Agent tools for an approved attempt: none.
 
 Grants:
@@ -115,7 +115,7 @@ end
 ```
 
 Parameters: subpath: relative_subpath.
-Runtime modules admitted by this capability: ioevents.
+Runtime modules admitted by this capability: fs, ioevents.
 Agent tools for an approved attempt: none.
 
 Grants:
@@ -129,7 +129,7 @@ Grants:
 workspace.files.write: Write workspace files under {subpath}. Risk class: explicit. Template revision: 1.
 
 Parameters: subpath: relative_subpath.
-Runtime modules admitted by this capability: none.
+Runtime modules admitted by this capability: fs.
 Agent tools for an approved attempt: none.
 
 Grants:
@@ -142,7 +142,7 @@ Grants:
 app.database: Use an isolated application database named {name}. Risk class: standard. Template revision: 1.
 
 Parameters: name: name.
-Runtime modules admitted by this capability: none.
+Runtime modules admitted by this capability: sql.
 Agent tools for an approved attempt: none.
 
 Grants:

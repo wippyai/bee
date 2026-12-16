@@ -1,6 +1,17 @@
 version: '1.0'
 namespace: bee.hive.binding
 entries:
+- name: dispatch
+  kind: function.lua
+  meta:
+    comment: Sends a Hive operation to this node's supervisor once the caller's own security context holds bee.<op>
+      on the target node; it declares no security of its own, so it runs with exactly the caller's authority
+  source: file://dispatch.lua
+  method: dispatch
+  modules: [process, security, system]
+  imports:
+    bounds: bee.drivers.values:bounds
+    protocol: bee.hive:protocol
 - name: call
   kind: function.lua
   source: file://call.lua
@@ -20,6 +31,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:admission_store
+    - bee.hive.security:application_call_operation
     - bee.threads.sessions.security:source_identity_call_policy
   modules:
   - security

@@ -47,9 +47,10 @@ local function define_tests()
             local wide = assert(configuration.packages)
             test.eq(wide.approval_policy, "workspace-application-delivery")
             for _, kind in ipairs({"process.lua", "function.lua", "library.lua", "ns.definition", "ns.requirement",
-                "security.policy", "registry.entry", "contract.binding", "env.variable"}) do
+                "security.policy", "registry.entry", "contract.binding"}) do
                 test.is_true(contains(wide.kinds, kind))
             end
+            test.is_false(contains(wide.kinds, "env.variable"))
             for _, module in ipairs({"tty", "process", "channel", "json", "time", "uuid", "registry", "system"}) do
                 test.is_true(contains(wide.modules, module))
             end

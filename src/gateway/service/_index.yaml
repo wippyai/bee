@@ -51,6 +51,8 @@ entries:
         policies:
         - bee.hive.security:caller
         - bee.hive.security:messaging
+        - bee.node.security:workspaces_operation
+        - bee.gateway.security:pairing_operations
 - name: external
   kind: process.lua
   source: file://external.lua
@@ -99,6 +101,8 @@ entries:
       - bee.gateway.security:access_reference_policy
       - bee.gateway.security:access_policy_read_policy
       - bee.hive.security:messaging
+      - bee.hive.security:caller
+      - bee.node.security:workspaces_operation
       - bee.gateway.security:effects_host_policy
       - bee.gateway.security:effects_call_policy
       - bee.gateway.security:effects_discovery_policy

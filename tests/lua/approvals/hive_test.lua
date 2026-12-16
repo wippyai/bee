@@ -6,6 +6,7 @@ local registry = require("registry")
 local principals = require("principals")
 local bounds = require("bounds")
 local protocol = require("protocol")
+local peer_route = require("peer_route")
 local process = require("process")
 local channel = require("channel")
 
@@ -27,9 +28,14 @@ local function direct(method: string, value: unknown): Object
     return assert(bounds.object(typed.value))
 end
 
+-- relayed is op as this node's supervisor hands it over when the supervisor
+-- of node relays it.
+local function relayed(op: string, args: Object, node: string): protocol.Forwarded
+    return {op = op, args = args, caller = tostring(process.pid()), reply_topic = "bee.tests.approvals.relayed", expires = 0, peer = node}
+end
+
 local function forward(op: string, args: Object): Object
-    local reply, err = protocol.await(assert(system.node.id()), "approvals." .. op, args)
-    if not reply then error(op .. ": " .. tostring(err)) end
+    local reply = peer_route.serve(relayed(op, args, assert(system.node.id())))
     if not reply.ok then error(op .. " transport failed: " .. tostring(reply.error)) end
     return assert(bounds.object(reply.value))
 end
@@ -72,10 +78,18 @@ local function define_tests()
         local created = direct("request", request_of(workspace))
 
         test.it("refuses operations the route does not map", function()
-            local reply, err = protocol.await(node, "approvals.frobnicate", {})
-            if not reply then error("frobnicate: " .. tostring(err)) end
+            local reply = peer_route.serve(relayed("frobnicate", {}, node))
             test.is_false(reply.ok)
             test.contains(tostring(reply.error), "unknown approvals operation")
+            local refused = assert(protocol.call(node, "approvals.frobnicate", {}, "5s"))
+            test.is_false(refused.ok)
+            test.contains(tostring(refused.error), "unknown approvals operation")
+        end)
+
+        test.it("serves no caller on this node, whatever it holds", function()
+            local reply = assert(protocol.call(node, "approvals.read", {approval_id = created.approval_id}, "5s"))
+            test.is_false(reply.ok)
+            test.contains(tostring(reply.error), "peer nodes only")
         end)
 
         test.it("reads and decides nothing for a peer the approver policy does not name", function()
@@ -162,18 +176,17 @@ local function define_tests()
             test.eq(code_of(forward("withdraw", {approval_id = created.approval_id})), "DENIED")
         end)
 
-        test.it("lists and revokes only windows owned by the destination-authorized peer", function()
+        test.it("keeps approval windows with this node: a peer neither lists nor revokes them", function()
             local pending = direct("request", request_of(workspace))
             local settled = forward("decide", {approval_id = pending.approval_id, expected_revision = pending.revision,
                 proposal_digest = pending.proposal_digest, reviewed_digest = pending.reviewed_digest, decision = "approved", window_ttl_ms = 30000})
             test.is_true(settled.ok == true)
             local grant = assert(bounds.object(assert(bounds.object(settled.value)).window_grant))
-            local listed = forward("grant_window", {operation = "list", workspace_id = workspace})
-            test.is_true(listed.ok == true)
-            test.eq(#principals.items(assert(bounds.object(listed.value)).grants), 1)
-            local revoked = forward("grant_window", {operation = "revoke", grant_id = grant.grant_id})
-            test.is_true(revoked.ok == true)
-            test.is_true(assert(bounds.object(revoked.value)).revoked == true)
+            for _, args in ipairs({{operation = "list", workspace_id = workspace}, {operation = "revoke", grant_id = grant.grant_id}}) do
+                local reply = peer_route.serve(relayed("grant_window", args, node))
+                test.is_false(reply.ok)
+                test.contains(tostring(reply.error), "unknown approvals operation")
+            end
         end)
     end)
 end

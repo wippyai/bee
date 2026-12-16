@@ -369,6 +369,7 @@ entries:
     owner: bee.threads.persist:owner
     transaction: bee.threads.persist:transaction
     protocol: bee.hive:protocol
+    peer_route: bee.threads.service:peer
 - name: schema_test
   kind: function.lua
   source: file://schema_test.lua

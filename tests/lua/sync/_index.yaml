@@ -112,6 +112,7 @@ entries:
   imports:
     test: wippy.test:test
     hive: bee.hive:protocol
+    peer_route: bee.sync.service:peer
     sync: bee.sync.persist:store
     replicas: bee.sync.persist:replicas
     cursors: bee.sync.persist:distribution_store

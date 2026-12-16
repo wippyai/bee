@@ -22,16 +22,18 @@ type SavedWatcher = part_handover.SavedWatcher
 type Saved = part_handover.Saved
 type CatalogApp = part_catalog.CatalogApp
 type Theme = part_catalog.Theme
+type DesktopReview = {review: confirmation.State, display: string, desktop: string}
 -- catalog_problem is why the installed apps and themes could not be
 -- refreshed; they are out of date while it is set. watchers maps each
 -- watching display to the desktop it shows. desktop_reviews holds the
--- pending desktop close confirmations by approval.
+-- pending desktop close confirmations by approval, each with the display that
+-- asked the person and the desktop it closes.
 type State = {
     node: string, home_id: string,
     installed_apps: {CatalogApp}, installed_themes: {Theme}, default_theme: string?, current: appearance.Preferences,
     catalog_problem: string?, instances: {[string]: Instance}, by_pid: {[string]: string}, watchers: {[string]: string},
     alerts: {[string]: client.Alert}, update_problems: {[string]: part_handover.UpdateProblem}, revision: integer,
-    desktop_reviews: {[string]: confirmation.State},
+    desktop_reviews: {[string]: DesktopReview},
 }
 
 -- new reads the installed apps and themes and the stored appearance of node,

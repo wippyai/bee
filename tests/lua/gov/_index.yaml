@@ -834,6 +834,7 @@ entries:
   method: run
   modules:
   - hash
+  - registry
   meta:
     type: test
     suite: bee
@@ -1343,6 +1344,7 @@ entries:
   security:
     policies: [bee.tests.gov:app_database_test_policy]
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     harness: bee.tests.gov:delivery_harness
@@ -1661,6 +1663,7 @@ entries:
   meta:
     type: test_support
   source: file://activation_recovery_cases.lua
+  modules: [sql]
   imports:
     test: wippy.test:test
     artifact: bee.gov.types:artifact
@@ -1668,6 +1671,7 @@ entries:
     plan_store: bee.gov.persist:plan_store
     activation_store: bee.gov.persist:activation_store
     activation_owner: bee.gov.binding:activation_owner
+    activation_uninstall: bee.gov.binding:activation_uninstall
     support: bee.tests.gov:activation_owner_fixture
 - name: activation_migration_cases
   kind: library.lua
@@ -1775,6 +1779,7 @@ entries:
     - bee.tests.gov:app_database_test_policy
     - bee.tests.support.principals:application_scope_policy
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     client: bee.node:client

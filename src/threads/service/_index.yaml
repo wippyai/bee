@@ -128,6 +128,13 @@ entries:
     seam: bee.process:seam
     recovery: bee.threads.service:recovery
     cancellation: bee.threads.service:cancellation
+    peer: bee.threads.service:peer
+- name: peer
+  kind: library.lua
+  source: file://peer.lua
+  modules: [funcs, security]
+  imports:
+    protocol: bee.hive:protocol
 - name: service
   meta:
     title: "Threads \xB7 owner"

@@ -306,3 +306,64 @@ entries:
     resources: '*'
     expression: (action == "funcs.call" && resource == "bee.node.service:launch") || (action == "funcs.security" && resource == "security")
     effect: allow
+
+- name: display_operations
+  kind: security.policy
+  meta:
+    comment: A display shows a node's desktops, attaches to and arranges their windows, relays the person's answers and
+      manages desktops and workspaces for the person
+  policy:
+    actions: [bee.hive.call.node.list, bee.hive.call.node.watch, bee.hive.call.node.show, bee.hive.call.node.leave, bee.hive.call.node.open, bee.hive.call.node.attach, bee.hive.call.node.close,
+      bee.hive.call.node.move, bee.hive.call.node.answer, bee.hive.call.node.command, bee.hive.call.node.desktop_create, bee.hive.call.node.desktop_rename,
+      bee.hive.call.node.desktop_workspace, bee.hive.call.node.desktop_confirmation, bee.hive.call.node.desktop_close, bee.hive.call.node.workspace_add,
+      bee.hive.call.node.workspace_remove, bee.hive.call.node.machine_rename, bee.hive.call.node.workspaces]
+    resources: '*'
+    effect: allow
+- name: appearance_operations
+  kind: security.policy
+  meta:
+    comment: Reads a node's state and installed themes and sets its appearance
+  policy:
+    actions: [bee.hive.call.node.list, bee.hive.call.node.themes, bee.hive.call.node.appearance]
+    resources: '*'
+    effect: allow
+- name: process_operations
+  kind: security.policy
+  meta:
+    comment: Reads a node's state and runtime numbers and closes its apps
+  policy:
+    actions: [bee.hive.call.node.list, bee.hive.call.node.stats, bee.hive.call.node.close]
+    resources: '*'
+    effect: allow
+- name: state_operation
+  kind: security.policy
+  meta:
+    comment: Reads a node's state
+  policy:
+    actions: [bee.hive.call.node.list]
+    resources: '*'
+    effect: allow
+- name: workspaces_operation
+  kind: security.policy
+  meta:
+    comment: Lists a node's workspaces and its home workspace
+  policy:
+    actions: [bee.hive.call.node.workspaces]
+    resources: '*'
+    effect: allow
+- name: present_operation
+  kind: security.policy
+  meta:
+    comment: Opens an application for an agent on the desktops a display shows for the agent's workspace
+  policy:
+    actions: [bee.hive.call.node.present]
+    resources: '*'
+    effect: allow
+- name: session_window_operations
+  kind: security.policy
+  meta:
+    comment: Finds the windows of an application and closes them
+  policy:
+    actions: [bee.hive.call.node.instances, bee.hive.call.node.close]
+    resources: '*'
+    effect: allow

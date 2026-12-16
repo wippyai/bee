@@ -10,6 +10,7 @@ local binary_identity = require("binary_identity")
 local native_compat = require("native_compat")
 local requirements = require("requirements")
 local semver = require("semver")
+local policy_groups = require("policy_groups")
 local M = {}
 type Request = {action: string, component: string, version: string, parameters: {requirements.Parameter}, migration_policy: string}
 type Module = {component: string, version: string, previous_version: string, digest: string,
@@ -18,32 +19,21 @@ type Migration = {id: string, component: string, target_db: string, timestamp: s
 -- One security policy the plan adds, replaces with a new package version, or
 -- removes with its departing package, summarized from the policy definition.
 type PolicyChange = {id: string, component: string, change: string, actions: {string}, resources: {string},
-    expression: boolean}
+    groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
     modules: {Module}, missing: {string}, migrations: {Migration}, starts: {string}, capabilities: {string},
     policy_changes: {PolicyChange}, ready: boolean, conversion: inventory.Conversion?}
 type Prepared = {plan: Plan, resolved: graph.Result, installed: inventory.Result, baseline: unknown}
 
-local POLICY_KINDS: {[string]: boolean} = {["security.policy"] = true, ["security.policy.expr"] = true}
-
-local function names(raw: unknown): {string}
-    if type(raw) == "string" then return {raw} end
-    local result: {string} = {}
-    if type(raw) ~= "table" then return result end
-    for _, item in ipairs(raw) do
-        if type(item) == "string" then result[#result + 1] = item end
-    end
-    return result
-end
-
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange
     local body = bounds.object(data)
     local definition = body and bounds.object(body.policy) or nil
     if not definition then
-        return {id = id, component = component, change = change, actions = {}, resources = {}, expression = false}
+        return {id = id, component = component, change = change, actions = {}, resources = {}, groups = policy_groups.groups(id, data),
+            expression = false}
     end
-    return {id = id, component = component, change = change, actions = names(definition.actions),
-        resources = names(definition.resources), expression = definition.expression ~= nil}
+    return {id = id, component = component, change = change, actions = policy_groups.names(definition.actions),
+        resources = policy_groups.names(definition.resources), groups = policy_groups.groups(id, data), expression = definition.expression ~= nil}
 end
 
 function M.decode(raw: unknown): (Request?, string?)
@@ -77,7 +67,9 @@ function M.root_id(component: string): (string?, string?)
     return "bee.hub.deps:" .. digest, nil
 end
 
-local function target_error(holes: requirements.Result, targets: {[string]: boolean}): string?
+-- The runtime writes a requirement's value into each target entry at link
+-- time, so an incoming package's requirement targets only entries it owns.
+local function target_error(holes: requirements.Result, targets: {[string]: string}, component: string?): string?
     for _, hole in ipairs(holes.requirements) do
         local namespace = hole.id:match("^([^:]+):")
         if not namespace then return "requirement has no namespace: " .. hole.id end
@@ -85,6 +77,9 @@ local function target_error(holes: requirements.Result, targets: {[string]: bool
             local destination = target.entry
             if not destination:find(":", 1, true) then destination = namespace .. ":" .. destination end
             if not targets[destination] then return "requirement target does not resolve: " .. hole.id .. " -> " .. destination end
+            if component and targets[destination] ~= component then
+                return "requirement " .. hole.id .. " targets " .. destination .. ", an entry its package does not own"
+            end
         end
     end
     return nil
@@ -345,6 +340,16 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         owners[id] = owner
     end
     if owners[root_id] ~= nil and not existing then return nil, "dependency destination is already occupied" end
+    local namespace_owners: {[string]: {[string]: boolean}} = {}
+    local function own(id: string, owner: string)
+        local namespace = id:match("^([^:]*):") or ""
+        local set = namespace_owners[namespace] or {}
+        namespace_owners[namespace], set[owner] = set, true
+    end
+    for id, owner in pairs(owners) do own(id, owner) end
+    for _, item in ipairs(resolved.packages) do
+        for _, entry in ipairs(item.entries) do own(entry.id, item.component) end
+    end
     local by_name: {[string]: inventory.Module} = {}
     for _, item in ipairs(installed.modules) do by_name[item.component] = item end
     local modules: {Module} = {}
@@ -399,7 +404,15 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         for _, entry in ipairs(item.entries) do
             local owner = owners[entry.id]
             if owner ~= nil and owner ~= item.component then return nil, "package would replace another owner's entry: " .. entry.id end
-            if POLICY_KINDS[entry.kind] then
+            if policy_groups.KINDS[entry.kind] then
+                if change ~= "keep" and not self_update then
+                    local refusal = policy_groups.refusal(entry.id, policy_groups.groups(entry.id, entry.data), function(namespace: string): boolean
+                        local set = namespace_owners[namespace] or {}
+                        local first = next(set)
+                        return first == item.component and next(set, first) == nil
+                    end)
+                    if refusal then return nil, refusal end
+                end
                 capabilities[#capabilities + 1] = entry.id
                 proposed_policies[entry.id] = true
                 if change ~= "keep" then
@@ -434,23 +447,24 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         local entry = bounds.object(raw_entry)
         local id = entry and bounds.id(entry.id) or nil
         local owner = id and owners[id] or nil
-        if entry and id and owner and changed_components[owner] and POLICY_KINDS[tostring(entry.kind)]
+        if entry and id and owner and changed_components[owner] and policy_groups.KINDS[tostring(entry.kind)]
             and not proposed_policies[id] then
             policy_changes[#policy_changes + 1] = policy_change(id, owner, "remove", entry.data)
         end
     end
-    local targets: {[string]: boolean} = {}
+    local targets: {[string]: string} = {}
     for _, raw in ipairs(raw_state.entries) do
         local entry = bounds.object(raw)
         local id = entry and bounds.id(entry.id) or nil
-        if id and not changed_components[owners[id]] then targets[id] = true end
+        if id and not changed_components[owners[id]] then targets[id] = owners[id] end
     end
-    for _, item in ipairs(resolved.packages) do for _, entry in ipairs(item.entries) do targets[entry.id] = true end end
+    for _, item in ipairs(resolved.packages) do for _, entry in ipairs(item.entries) do targets[entry.id] = item.component end end
     for _, root in ipairs(installed.conversion and installed.conversion.roots or {}) do
-        if request.action ~= "uninstall" or root.id ~= root_id then targets[root.id] = true end
+        if request.action ~= "uninstall" or root.id ~= root_id then targets[root.id] = owners[root.id] or "" end
     end
     for _, item in ipairs(resolved.packages) do
-        local problem = target_error(item.requirements, targets)
+        local judged = changed_components[item.component] and not self_update
+        local problem = target_error(item.requirements, targets, judged and item.component or nil)
         if problem then return nil, problem end
     end
     for _, raw in ipairs(raw_state.entries) do

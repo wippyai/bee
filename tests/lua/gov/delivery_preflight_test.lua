@@ -141,6 +141,36 @@ local function define_tests()
             test.eq(diagnostic.code, "LUA_LOAD_FAILED")
             test.contains(tostring(diagnostic.message), "app.eof:app:1:15")
         end)
+        test.it("admits an application that only messages processes and asks no capability", function()
+            local hostile = assert(registry.get("bee.tests.node:hostile_app"))
+            local declared = assert(bounds.object(hostile.data))
+            local workspace = harness.isolated("dx-messaging")
+            local author = harness.author(workspace, "dxmessaging")
+            local pack = entries("dxmessaging")
+            local data = assert(bounds.object(pack[1].data))
+            data.source = declared.source
+            data.modules = declared.modules
+            data.imports = nil
+            local digest = harness.freeze(author, "dxmessaging", pack, "1")
+            local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+                operation = "preflight", workspace_id = workspace, source_overlay_id = "dxmessaging",
+                version = "1", snapshot_digest = digest})))
+            test.eq(checked.ready, true, tostring(json.encode(checked.diagnostics)))
+        end)
+        test.it("refuses an application that defines the Hive dispatch function", function()
+            local workspace = harness.isolated("dx-dispatch")
+            local author = harness.author(workspace, "dxdispatch")
+            local pack = entries("dxdispatch")
+            pack[#pack + 1] = {id = "bee.hive.binding:dispatch", kind = "function.lua",
+                data = {source = "return {dispatch = function() return {ok = true} end}", method = "dispatch"}}
+            local digest = harness.freeze(author, "dxdispatch", pack, "1")
+            local answer = harness.reply(author:call("bee.gov.binding:delivery_call", {
+                operation = "preflight", workspace_id = workspace, source_overlay_id = "dxdispatch",
+                version = "1", snapshot_digest = digest}))
+            test.is_false(answer.ok == true)
+            test.contains(tostring(answer.message), "collides with destination definition bee.hive.binding:dispatch")
+        end)
+
         test.it("checks destination admission without staging or asking for approval", function()
             local workspace = harness.isolated("dx-preflight")
             local author = harness.author(workspace, "dx")

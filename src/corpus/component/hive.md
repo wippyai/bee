@@ -1,11 +1,13 @@
 # bee.hive
 
-The cross-node call protocol. Every node runs one supervisor; a caller on any
-node sends it a request and waits for the reply on a topic of its own. The
-supervisor authorizes application operations against live admission, installed
-exposure and the authenticated peer-node audience, then executes them inside
-the installed application scope. Legacy service routes pass the caller's
-authenticated PID to the destination service for domain authorization. `bee hive init` joins the Bee
+The cross-node call protocol. Every node runs one supervisor. A caller hands an
+operation to the dispatch function, which runs with the caller's own authority
+and sends it only when the caller holds `bee.hive.call.<op>`, the action named
+after the operation, on the target node; the caller waits for the reply on a topic of its
+own. A supervisor accepts operations only from a dispatch function: its own node's, or another node's, which speaks for that node. The supervisor authorizes
+application operations against live admission, installed exposure and the
+sending peer-node audience, then executes them inside the installed
+application scope. `bee hive init` joins the Bee
 nodes on a machine into one hive; `bee hive invite` on one machine and
 `bee hive join TOKEN` on another join their hives. Each machine has a name, its host name
 until `bee hive rename NAME` or the Bees window's `M` renames it, and the hive keeps the names of its
@@ -21,17 +23,19 @@ remember the addresses of the other machine's nodes and use them as seeds.
 |---|---|
 | `bee.hive:hive` | The granted app-facing `hive.call` facade; no registry lookup grant is needed |
 | `bee.hive.binding:call` | The protected host function behind the bounded `hive.call` capability |
-| `bee.hive:protocol` | The wire values and helpers: `call`, `decode_reply`, `ready`, `forwarded`, `forward`, `ok`, `fail`, `supervisor_name`, `node_of`, `clustered` |
+| `bee.hive.binding:dispatch` | The one way an operation reaches a supervisor: checks the caller's grant, then sends; it declares no security of its own |
+| `bee.hive:protocol` | The wire values and helpers: `call`, `admitted`, `decode_reply`, `ready`, `forwarded`, `forward`, `ok`, `fail`, `supervisor_name`, `node_of`, `clustered` |
 | `bee.hive.service:supervisor` | The supervisor process, run as `bee.hive.service:supervisor_service` on `bee:workers` under the actor `bee.hive.supervisor` |
-| `bee.hive.security` | Policies `supervisor`, `routing`, `routing_changes`, `caller` and `messaging` |
+| `bee.hive.security` | Policies `supervisor`, `routing`, `routing_changes`, `caller` (which may call the dispatch function) and `messaging` |
 
 ## Protocol
 
-- `protocol.call(node, op, args, timeout)` resolves the supervisor of `node` (this node's through its node-local name `bee.hive.supervisor`, another node's through the mesh-wide name `bee.hive.supervisor/<node>`) and sends it a `bee.hive.call` request `{op, args, reply_topic, ttl, deadline_ns?}`. The reply is `{ok, value?, error?}`; a missing reply within `timeout` returns an error. The additive fifth argument enables supervisor-sender verification and bounded reply decoding; the application facade always enables it and reports timeout as outcome unknown. The source deadline accompanies its remaining TTL; the receiver takes the earlier deadline, so queueing does not renew the caller’s wait. Older requests carrying only TTL retain their receiver-relative deadline. Across machines, clock skew can shorten the wait; the receiver never extends its TTL ceiling.
-- An operation name is `<prefix>.<op>`. The supervisor reads `registry.entry` entries of `meta.type: bee.hive.route` with `data: {prefix, name}`, and hands `<op>` to the process registered node-locally as `name`. Routes follow registry commits. Stock routes: `node` to `bee.node`, `threads` to `bee.threads`, `sync` to `bee.sync` (marked `meta.sync: receiver`), and `approvals` to `bee.approvals`. Approvals uses an explicit operation map and destination approver authorization, with owner revision and digest checks retained.
+- `protocol.call(node, op, args, timeout)` hands the dispatch function `{node, op, args, caller, reply_topic, ttl, deadline_ns}`, where `caller` is the PID the reply and any events go to. The dispatch function refuses an operation the caller's grants do not cover, with the refusal as the call's error; otherwise it resolves the supervisor of `node`, in a hive by waiting up to the TTL for its mesh-wide name `bee.hive.supervisor/<node>` (a command started with its node waits for that supervisor to serve), outside a hive through the node-local name `bee.hive.supervisor`, sends the request there and returns that supervisor's PID, the only sender whose reply a verified call accepts. The reply is `{ok, value?, error?}`; a missing reply within `timeout` returns an error. The additive fifth argument enables supervisor-sender verification and bounded reply decoding; the application facade always enables it and reports timeout as outcome unknown. The source deadline accompanies its remaining TTL; the receiver takes the earlier deadline, so queueing does not renew the caller’s wait. Older requests carrying only TTL retain their receiver-relative deadline. Across machines, clock skew can shorten the wait; the receiver never extends its TTL ceiling.
+- An operation name is `<prefix>.<op>`. The supervisor reads `registry.entry` entries of `meta.type: bee.hive.route` with `data: {prefix, name}`, and hands `<op>` to the process registered node-locally as `name`. Operation `<prefix>.<op>` is guarded by the action `bee.hive.call.<prefix>.<op>`, so `node.list` needs `bee.hive.call.node.list` and `application.call` needs `bee.hive.call.application.call`; holding an owner action such as `bee.approvals.decide` never grants dispatching the operation of that name; an operation nobody holds the action for is refused at dispatch, and one the service does not serve is refused by the service. Two route entries claiming one prefix serve neither, and the supervisor logs both. Only the host declares routes: installed content carrying a route is refused. Routes follow registry commits. Stock routes: `node` to `bee.node`, `threads` to `bee.threads`, `sync` to `bee.sync` (marked `meta.sync: receiver`), and `approvals` to `bee.approvals`. Approvals uses an explicit operation map and destination approver authorization, with owner revision and digest checks retained.
 - A routed service announces readiness with `protocol.ready(name)`; the supervisor accepts the announcement only from the process holding `name` on its node and monitors it. Requests for a service that is not running wait (up to 64 per service) until it announces; requests whose caller stopped waiting are dropped.
-- The service receives the operation on the topic `bee.hive.forward` as `{op, args, caller, reply_topic, expires}`. `protocol.forwarded(from, data)` accepts it only from this node's supervisor and returns `nil` otherwise. The service answers with `process.send(caller, reply_topic, protocol.ok(value))` or `protocol.fail(message)`.
-- `protocol.node_of(pid, local_node)` is the node a PID belongs to; the mesh authenticates the node of a remote sender's PID.
+- The service receives the operation on the topic `bee.hive.forward` as `{op, args, caller, reply_topic, expires, peer?}`; `peer` names the node whose dispatch function sent it and is absent for an operation of this node's own callers. `protocol.forwarded(from, data)` accepts it only from this node's supervisor and returns `nil` otherwise. The approvals, threads and sync routes serve peers only. The service answers with `process.send(caller, reply_topic, protocol.ok(value))` or `protocol.fail(message)`.
+- `protocol.node_of(pid)` is the node and host a PID names; the runtime names a function invocation's host `<function id>#lua.<generation>`. `protocol.admitted(from, node)` admits a sender whose host is `bee.hive.binding:dispatch#lua.<generation>`, with the sender's node as `peer` when it is another node.
+- Trust: a node's runtime stamps the sender of every message its processes send, and another node receives that sender as stamped; the mesh does not bind a sender's node to the connection it arrived on. An invited machine's runtime is trusted; its apps are not.
 
 ## Application operations
 

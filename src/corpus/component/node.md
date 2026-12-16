@@ -87,7 +87,9 @@ scope. The backend verifies workspace admission and, for overlay delivery,
 caller ownership before planning. It plans the tests, writes the run (workspace, actor, application, plan) as a row of
 `bee_node_test_runs` and demand-wakes the runner. A message to the runner
 is only a hint that a row waits: the runner reads the request from the row, trusts
-no message field, and a forged message starts nothing.
+no message field, and a forged message starts nothing. A test another node asks
+for records its caller and the peer node it runs as; the runner authorizes it
+as that peer again before it runs.
 
 A run starts at once and returns `run_id`; the runner executes the entries one
 after another, each as the application: the actor and the exact scope

@@ -72,6 +72,7 @@ entries:
     - bee.apps.settings:edit_policy_read
     - bee.hive.security:caller
     - bee.hive.security:messaging
+    - bee.node.security:appearance_operations
     - bee.apps.settings:hub_client
     - bee.apps.settings:hub_updates
     - bee.apps.settings:registry_commits

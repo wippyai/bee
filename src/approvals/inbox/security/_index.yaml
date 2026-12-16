@@ -26,6 +26,16 @@ entries:
     - bee.approvals.inbox.app:sources
     effect: allow
 
+- name: peer_operations
+  kind: security.policy
+  meta:
+    comment: The inbox reads, watches and decides the requests of a workspace another node owns through that node's approvals route
+  policy:
+    actions: [bee.hive.call.approvals.feed_snapshot, bee.hive.call.approvals.feed_read_after, bee.hive.call.approvals.read, bee.hive.call.approvals.decide,
+      bee.hive.call.approvals.decide_batch, bee.hive.call.approvals.withdraw, bee.hive.call.approvals.watch]
+    resources: '*'
+    effect: allow
+
 - name: display_discovery_policy
   kind: security.policy
   meta:

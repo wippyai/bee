@@ -102,6 +102,28 @@ function M.define()
         test.not_nil(prepared)
     end)
 
+    test.it("refuses applying a pack pinned to a newer Bee native commit onto the running 0.2.1-alpha.33 binary", function()
+        local deployment = {id = "bee:deployment", kind = "ns.dependency", registry = {owner = "", root = true},
+            data = {component = "bee/bee", version = "0.2.1-alpha.33", parameters = {}}}
+        local runtime = "v0.1.14-0.20261209172228-5d760f5ac34e"
+        local released = "v0.0.0-20261209220939-85cbb2fb9d96"
+        local pinned = "v0.0.0-20261216120000-0123456789ab"
+        local function identity(version: string): {[string]: unknown}
+            local entry = binary_identity("github.com/wippyai/bee/native", version)
+            local data = assert(entry.data) :: {[string]: unknown}
+            data.runtime_commit = runtime
+            return entry
+        end
+        local installed = state({deployment, identity(released)}, {{name = "bee/bee", version = "0.2.1-alpha.33", source = "hub"}})
+        local prepared, problem = plan.prepare(installed, 12,
+            request({action = "update", component = "bee/bee", version = "0.2.1-alpha.34"}),
+            source({["bee/bee@0.2.1-alpha.34"] = package("bee/bee", "0.2.1-alpha.34", "d", {identity(pinned)})}),
+            baked_identity(released, runtime))
+        test.is_nil(prepared)
+        test.eq(problem, "needs a newer Bee binary: bee/bee pack set requires native component github.com/wippyai/bee/native "
+            .. pinned .. "; this binary has " .. released)
+    end)
+
     test.it("refuses a Bee root pack built for a newer native manifest", function()
         local deployment = {id = "bee:deployment", kind = "ns.dependency", registry = {owner = "", root = true},
             data = {component = "bee/bee", version = "0.1.0", parameters = {}}}

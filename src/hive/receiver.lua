@@ -61,10 +61,9 @@ type Subject = {actor: security.Actor, exposure: security.Scope, scope: security
 -- subject asks the exposure's authorizer once for the caller and builds the
 -- security context every operation of the exposure is evaluated in. An
 -- inspection without an operation maps the caller for the whole exposure.
-local function subject(selected: Object, asked: Request, operation: string?, caller: string, node: string, inspection: boolean): (Subject?, string?)
+local function subject(selected: Object, asked: Request, operation: string?, caller: string, peer: string, inspection: boolean): (Subject?, string?)
     local authorizer = bounds.id(selected.authorizer)
     if not authorizer then return nil, "invalid host exposure" end
-    local peer = protocol.node_of(caller, node)
     local executor = funcs.new():with_context({["bee.hive.caller"] = {node = peer, pid = caller}})
     seam.call("bee.hive.receiver.authorizer_called")
     local raw, err = executor:call(authorizer, {workspace_id = asked.workspace_id, operation = operation, arguments = asked.arguments, origin = asked.origin, inspection = inspection})
@@ -97,7 +96,7 @@ local function invocation_of(selected: Object, held: Subject, operation: operati
         owner_receipts = selected.owner_receipts == true}, nil
 end
 
-local function host_exposure(asked: Request, caller: string, node: string, inspection: boolean?): (boolean, Invocation?, string?)
+local function host_exposure(asked: Request, caller: string, peer: string, inspection: boolean?): (boolean, Invocation?, string?)
     local selected, selected_error = host_selection(asked.application)
     if selected_error then return true, nil, selected_error end
     if not selected then return false, nil, nil end
@@ -119,7 +118,7 @@ local function host_exposure(asked: Request, caller: string, node: string, inspe
     end
     local input_error = schemas.validate(operation.input, asked.arguments)
     if not inspection and input_error then return true, nil, input_error end
-    local held, held_error = subject(selected, asked, asked.operation, caller, node, inspection == true)
+    local held, held_error = subject(selected, asked, asked.operation, caller, peer, inspection == true)
     if not held then return true, nil, held_error end
     local invocation, refusal = invocation_of(selected, held, operation, asked, caller)
     return true, invocation, refusal
@@ -133,12 +132,12 @@ end
 -- exposed authorizes caller once for a host exposure and returns the
 -- invocation of each of its operations the caller may inspect, with the
 -- aliases the operations declare.
-function M.exposed(selected: Object, caller: string, node: string): ({{alias: string, invocation: Invocation}}?, string?)
+function M.exposed(selected: Object, caller: string, peer: string): ({{alias: string, invocation: Invocation}}?, string?)
     local app = bounds.id(selected.application_ref)
     local refs = bounds.ids(selected.operations, true)
     if not app or not bounds.id(selected.authorizer) or not refs then return nil, "invalid host exposure" end
     local asked = inspected(app, "", "", "")
-    local held = subject(selected, asked, nil, caller, node, true)
+    local held = subject(selected, asked, nil, caller, peer, true)
     if not held then return {}, nil end
     local found: {{alias: string, invocation: Invocation}} = {}
     for _, ref in ipairs(refs) do
@@ -155,10 +154,10 @@ function M.exposed(selected: Object, caller: string, node: string): ({{alias: st
     return found, nil
 end
 
-function M.authorize(raw: unknown, caller: string, node: string, inspection: boolean?): (Invocation?, string?)
+function M.authorize(raw: unknown, caller: string, peer: string, inspection: boolean?): (Invocation?, string?)
     local asked, decode_error = request(raw)
     if not asked then return nil, decode_error end
-    local host, invocation, host_error = host_exposure(asked, caller, node, inspection)
+    local host, invocation, host_error = host_exposure(asked, caller, peer, inspection)
     if host then return invocation, host_error end
     if asked.workspace_id == "" then return nil, "application call requires workspace_id" end
     local binding, admission, admission_error = application.admission(asked.application, asked.workspace_id)
@@ -193,7 +192,6 @@ function M.authorize(raw: unknown, caller: string, node: string, inspection: boo
         end
     end
     if not selected then return nil, "unknown exposed operation" end
-    local peer = protocol.node_of(caller, node)
     local exposed, audience = false, false
     for _, grant in ipairs(record.capabilities) do
         if grant.capability == "hive.expose" and grant.resource == selected.mode then

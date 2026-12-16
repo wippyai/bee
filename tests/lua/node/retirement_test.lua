@@ -13,6 +13,7 @@ local funcs = require("funcs")
 local uuid = require("uuid")
 local workspaces = require("workspaces")
 local client = require("client")
+local desktops = require("desktops")
 local NODE = "bee.node.service:owner_service"
 local THREADS = "bee.threads.service:service"
 local RETIRE = "bee.threads.binding:retire_app_alias"
@@ -73,7 +74,7 @@ local function define_tests()
             assert(process.registry.register("bee.test.retired.cancel"))
             local replies = channel.new(1)
             coroutine.spawn(function()
-                local value, err = client.call(assert(system.node.id()), "desktop_close", {id = desktop})
+                local value, err = desktops.close(desktop)
                 replies:send({value = value, error = err})
             end)
             assert((held:receive()))

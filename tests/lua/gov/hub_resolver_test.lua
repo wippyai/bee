@@ -9,6 +9,7 @@ local KERNEL: {revision: integer, super_edit: {string}, entries: {string}} =
 local artifact = require("artifact")
 local resolver = require("hub_resolver")
 local preflight = require("preflight")
+local registry = require("registry")
 
 type Object = {[string]: unknown}
 type Spec = {owner_node: string, source_node: string, artifact_bytes: string, artifact_digest: string,
@@ -180,6 +181,109 @@ local function define_tests()
             test.eq(#resolved.candidate.requirements, 0)
         end)
 
+        test.it("admits the fs module a Hub app's workspace file capability needs and refuses it without the capability", function()
+            local function checked(capabilities: {Object}): preflight.Report
+                local deps, spec, observed = deps_fixture(nil)
+                local captured = assert(observed.captured)
+                local shipped = assert(registry.get("bee.capability:catalog"))
+                captured.entries[#captured.entries + 1] = {id = shipped.id, kind = shipped.kind, meta = shipped.meta,
+                    data = shipped.data, registry = {owner = "host/base"}}
+                local entries: {Object} = {
+                    {id = "app.notes:app", kind = "process.lua", meta = {type = "bee.application", application = {
+                        capabilities = capabilities}},
+                        data = {source = "return {main = function() end}", method = "main", modules = {"fs"}}},
+                }
+                local made = assert(artifact.create(entries))
+                spec.artifact_bytes, spec.artifact_digest = made.bytes, made.digest
+                captured.preview = function(_: Object): (resolver.RegistryPlan?, string?)
+                    local changes: {resolver.RegistryChange} = {}
+                    for _, raw in ipairs(entries) do
+                        local value: Object = {}
+                        for key, child in pairs(raw) do value[key] = child end
+                        value.registry = {owner = "acme/notes"}
+                        changes[#changes + 1] = {op = "create", entry = value}
+                    end
+                    return {digest = SHA, changes = changes,
+                        resolution = {modules = {{name = "acme/notes", version = "1.0.0", digest = SHA}}}}, nil
+                end
+                deps.root = function(_: unknown): (resolver.Root?, string?)
+                    return {component = "acme/notes", version = "1.0.0", parameters = {}}, nil
+                end
+                deps.folder = function(): (unknown?, string?)
+                    return {root_ref = "bee.resources:capability_check", directory = ".", subpath = ""}, nil
+                end
+                spec.workspace_id, spec.source_workspace = "workspace", "hub:acme/notes"
+                deps.policy = function(_: unknown, _: unknown, _: unknown): (Policy?, string?)
+                    return {node_id = "node-destination", policy_digest = SHA, base_policy_digest = SHA,
+                        packages = {["acme/notes"] = true}, namespaces = {["app.notes"] = true},
+                        kinds = {["process.lua"] = true}, databases = {}, grants = {}, modules = {json = true},
+                        applied = {}, migration_barrier = true, workspace_application = true, applications = {{policies = {}}},
+                        workspace_id = "workspace", overlay_owner = "bee.gov.hub:workspace.notes",
+                        source_node = "node-source", source_workspace = "hub:acme/notes"} :: Policy, nil
+                end
+                local resolved = facts(deps, spec)
+                return assert(preflight.check(resolved.candidate, resolved.context))
+            end
+            local granted = checked({{capability = "workspace.files.read", parameters = {subpath = "notes"}, reason = "Read notes"}})
+            for _, item in ipairs(granted.diagnostics) do test.neq(item.code, "MODULE_DENIED", item.message) end
+            local denied = checked({})
+            local refusal: preflight.Diagnostic? = nil
+            for _, item in ipairs(denied.diagnostics) do if item.code == "MODULE_DENIED" then refusal = item end end
+            test.contains(assert(refusal).message, "unadmitted runtime module fs")
+            test.contains(assert(refusal).remedy, "workspace.files.read")
+        end)
+
+        test.it("measures the authority a Hub entry declares in its registry data", function()
+            local deps, spec, observed = deps_fixture(nil)
+            local captured = assert(observed.captured)
+            local entries: {Object} = {
+                {id = "app:worker", kind = "function.lua", meta = {}, data = {
+                    source = "return {handler = function() end}", method = "handler",
+                    modules = {"exec", "registry", "security"},
+                    security = {policies = {"bee.hive.security:application_dispatch"},
+                        actor = {id = "bee.node.owner"}, groups = {"bee.node.security:application"}}}},
+                {id = "app:service", kind = "process.service", meta = {}, data = {
+                    process = "app:worker", host = "host:db", lifecycle = {auto_start = true}}},
+                {id = "app:everything", kind = "security.policy", meta = {}, data = {
+                    groups = {"bee.node.security:application", "readers"},
+                    policy = {actions = "*", resources = "*", effect = "allow"}}},
+            }
+            local made = assert(artifact.create(entries))
+            spec.artifact_bytes, spec.artifact_digest = made.bytes, made.digest
+            captured.preview = function(_: Object): (resolver.RegistryPlan?, string?)
+                local changes: {resolver.RegistryChange} = {}
+                for _, raw in ipairs(entries) do
+                    local value: Object = {}
+                    for key, child in pairs(raw) do value[key] = child end
+                    value.registry = {owner = "vendor/app"}
+                    changes[#changes + 1] = {op = "create", entry = value}
+                end
+                return {digest = SHA, changes = changes,
+                    resolution = {modules = {{name = "vendor/app", version = "1.2.0", digest = SHA}}}}, nil
+            end
+            captured.entries = {captured.entries[1], captured.entries[5], captured.entries[6], captured.entries[7]}
+            local resolved = facts(deps, spec)
+            local worker = assert(find_entry(resolved.candidate.entries, "app:worker"))
+            test.eq(table.concat(worker.modules, ","), "exec,registry,security")
+            test.eq(worker.grants[1], "bee.hive.security:application_dispatch")
+            test.is_true(worker.security_actor == true)
+            test.is_true(worker.security_groups == true)
+            test.is_true(assert(find_entry(resolved.candidate.entries, "app:service")).auto_start)
+            test.eq(table.concat(assert(assert(find_entry(resolved.candidate.entries, "app:everything")).groups), ","),
+                "bee.node.security:application,app:readers")
+            resolved.context.kinds["process.service"] = true
+            resolved.context.kinds["security.policy"] = true
+            local report = assert(preflight.check(resolved.candidate, resolved.context))
+            local codes: {[string]: integer} = {}
+            for _, item in ipairs(report.diagnostics) do codes[item.code] = (codes[item.code] or 0) + 1 end
+            test.is_false(report.ready)
+            test.eq(codes.MODULE_DENIED, 3)
+            test.eq(codes.GRANT_DENIED, 1)
+            test.eq(codes.SECURITY_DENIED, 1)
+            test.eq(codes.AUTO_START_DENIED, 1)
+            test.eq(codes.GROUP_DENIED, 1)
+        end)
+
         test.it("accepts the runtime's initial registry revision", function()
             local deps, spec, observed = deps_fixture(nil)
             local captured = observed.captured
@@ -334,6 +438,18 @@ local function define_tests()
             test.is_true(candidate == nil)
             test.is_true(context == nil)
             test.is_true(err ~= nil)
+        end)
+
+        test.it("refuses a stored artifact declaring a host type as a refusal", function()
+            local deps, spec = deps_fixture(nil)
+            local declared = source_artifact()
+            declared.entries[#declared.entries + 1] = {id = "app:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {}}
+            local bytes = assert(artifact.encode(declared.entries))
+            spec.artifact_bytes, spec.artifact_digest = bytes, assert(artifact.digest(bytes))
+            local candidate, _, err, refused = resolver.resolve_with(deps, spec)
+            test.is_nil(candidate)
+            test.contains(tostring(err), "bee.hive.route")
+            test.is_true(refused == true)
         end)
 
         test.it("keeps the host policy authoritative over package claims", function()

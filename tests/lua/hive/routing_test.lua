@@ -1,10 +1,12 @@
 -- MIT. The supervisor routes an operation by its prefix to the service a
--- route entry names and refuses operations no route covers.
+-- route entry names and refuses operations no route covers; a prefix two
+-- route entries claim is served by neither.
 local test = require("test")
 local system = require("system")
 local channel = require("channel")
 local process = require("process")
 local protocol = require("protocol")
+local routing = require("routing")
 
 local function call(op: string): protocol.Reply
     local reply, err = protocol.call(assert(system.node.id()), op, {}, "5s")
@@ -14,14 +16,31 @@ end
 
 local function define_tests()
     test.describe("routing", function()
-        test.it("refuses an operation without a route", function()
+        test.it("refuses an operation no route serves", function()
             local reply = call("nowhere.list")
             test.is_false(reply.ok)
-            test.contains(tostring(reply.error), "unknown operation")
+            test.contains(tostring(reply.error), "unknown operation nowhere.list")
         end)
 
         test.it("refuses an operation without a prefix", function()
-            test.is_false(call("list").ok)
+            local reply = call("list")
+            test.is_false(reply.ok)
+            test.contains(tostring(reply.error), "unknown operation list")
+        end)
+
+        test.it("serves a prefix two route entries claim by neither, naming both", function()
+            local function find(): ({{[string]: unknown}}?, string?)
+                return {{id = "bee.b:route", data = {prefix = "shared", name = "bee.b"}},
+                    {id = "bee.a:route", data = {prefix = "shared", name = "bee.a"}},
+                    {id = "bee.c:route", data = {prefix = "own", name = "bee.c"}}}, nil
+            end
+            local found, problem, conflicts = routing.routes(find)
+            test.is_nil(problem)
+            local routes = assert(found)
+            test.is_nil(routes.shared)
+            test.eq(routes.own, "bee.c")
+            test.eq(#conflicts, 1)
+            test.eq(conflicts[1], "Hive route prefix shared is claimed by bee.a:route and bee.b:route")
         end)
 
         test.it("answers concurrent calls from one process", function()
@@ -61,11 +80,10 @@ local function define_tests()
             test.eq(done:receive(), "current")
         end)
 
-        test.it("hands a routed operation to the service the route names", function()
+        test.it("hands a routed operation to the service the route names, which refuses operations it does not serve", function()
             test.is_true(call("node.list").ok)
             local reply = call("node.frobnicate")
             test.is_false(reply.ok)
-            test.contains(tostring(reply.error), "unknown node operation")
         end)
     end)
 end

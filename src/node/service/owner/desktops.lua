@@ -159,14 +159,15 @@ local function desktop_target(state: State, id: string): {[string]: unknown}?
 end
 
 -- confirmation opens the person's confirmation that closing a desktop
--- needs, or withdraws it.
-function M.confirmation(state: State, args: {[string]: unknown}): protocol.Reply
+-- needs on the watching display that asks, or withdraws it for that display.
+function M.confirmation(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id = args.id
     if type(id) ~= "string" then return protocol.fail("confirmation needs a desktop") end
+    if not state.watchers[display] then return protocol.fail("a desktop close is confirmed on a watching display") end
     if args.operation == "cancel" then
-        local review = type(args.approval_id) == "string" and state.desktop_reviews[args.approval_id] or nil
-        if not review then return protocol.fail("no such desktop confirmation") end
-        local canceled, err = confirmation.cancel(review)
+        local pending = type(args.approval_id) == "string" and state.desktop_reviews[args.approval_id] or nil
+        if not pending or pending.display ~= display then return protocol.fail("no such desktop confirmation") end
+        local canceled, err = confirmation.cancel(pending.review)
         if not canceled then return protocol.fail(err or "withdrawal failed") end
         state.desktop_reviews[tostring(args.approval_id)] = nil
         return protocol.ok({})
@@ -178,30 +179,28 @@ function M.confirmation(state: State, args: {[string]: unknown}): protocol.Reply
     local opened, err = confirmation.open(review, "desktop.close", target, "dialog", "Close desktop", "Close " .. desktop.title .. " and stop its apps?")
     if not opened then return protocol.fail(err or "confirmation failed") end
     local approval_id = assert(review.pending).view.approval_id
-    state.desktop_reviews[tostring(approval_id)] = review
+    state.desktop_reviews[tostring(approval_id)] = {review = review, display = display, desktop = id}
     return protocol.ok({approval_id = approval_id})
 end
 
--- confirm accepts a desktop close confirmation with the person's gesture.
-function M.confirm(state: State, args: {[string]: unknown}): protocol.Reply
+-- close stops a desktop's apps and removes it once the person confirmed it
+-- with a gesture on the display that asked, for this desktop; a desktop a
+-- display shows stays.
+function M.close(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id, approval_id, gesture = args.id, args.approval_id, args.gesture
-    if type(id) ~= "string" or type(approval_id) ~= "string" then return protocol.fail("confirmation identity is invalid") end
-    local review, target = state.desktop_reviews[approval_id], desktop_target(state, id)
-    if not review or not target then return protocol.fail("desktop confirmation is unavailable") end
-    if gesture ~= "enter" and gesture ~= "space" and gesture ~= "click" then return protocol.fail("confirmation gesture is invalid") end
-    local accepted, err = confirmation.accept(review, target, gesture)
-    if not accepted then return protocol.fail(err or "confirmation failed") end
-    state.desktop_reviews[approval_id] = nil
-    return protocol.ok({})
-end
-
--- close stops a desktop's apps and removes it; a desktop a display shows
--- stays.
-function M.close(state: State, id: unknown): protocol.Reply
     if type(id) ~= "string" or not workspaces.desktop(id) then return protocol.fail("no such desktop") end
     for _, desktop in pairs(state.watchers) do
         if desktop == id then return protocol.fail("a display shows that desktop") end
     end
+    if type(approval_id) ~= "string" then return protocol.fail("closing a desktop needs the person's confirmation") end
+    local pending, target = state.desktop_reviews[approval_id], desktop_target(state, id)
+    if not pending or not target or pending.display ~= display or pending.desktop ~= id then
+        return protocol.fail("desktop confirmation is unavailable")
+    end
+    if gesture ~= "enter" and gesture ~= "space" and gesture ~= "click" then return protocol.fail("confirmation gesture is invalid") end
+    local accepted, accept_error = confirmation.accept(pending.review, target, gesture)
+    if not accepted then return protocol.fail(accept_error or "confirmation failed") end
+    state.desktop_reviews[approval_id] = nil
     for _, instance in pairs(state.instances) do
         if instance.desktop == id then
             local stopped = apps.stop(state, instance)

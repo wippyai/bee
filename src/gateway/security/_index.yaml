@@ -12,6 +12,14 @@ entries:
     revoked_field: revoked_at
     sealed_field: sealed_at
     metadata_key: binding_id
+- name: pairing_operations
+  kind: security.policy
+  meta:
+    comment: Asks a node to pair an outside MCP client and waits for the person's decision
+  policy:
+    actions: [bee.hive.call.mcp.connect, bee.hive.call.mcp.wait]
+    resources: '*'
+    effect: allow
 - name: store_policy
   kind: security.policy
   groups: [external_owner]

@@ -40,6 +40,28 @@ local function unit()
             end
             db:release()
         end)
+        test.it("removes the remote test runs an earlier release stored without their peer",function()
+            migrate("test_runs")
+            local db = assert(sql.get(DATABASE))
+            local insert = "INSERT INTO bee_node_test_runs (run_id, workspace_id, actor_id, overlay, application, plan_json, state, created_ms) "
+                .. "VALUES (?, 'w', 'a', 'o', 'app', ?, ?, 0)"
+            local hive = '{"caller":"{n2@bee:workers|0x00001}","%s":"n1","service":"svc","operation":"op"}'
+            local function plan(field: string?): string
+                return '[{"id":"a:b","suite":"s","timeout":"30s"' .. (field and (',"hive":' .. string.format(hive, field)) or "") .. '}]'
+            end
+            assert(db:execute(insert,{"earlier-remote",plan("node"),"pending"}))
+            assert(db:execute(insert,{"earlier-finished",plan("node"),"complete"}))
+            assert(db:execute(insert,{"current-remote",plan("peer"),"pending"}))
+            assert(db:execute(insert,{"earlier-local",plan(nil),"pending"}))
+            db:release()
+            migrate("test_run_peers")
+            db = assert(sql.get(DATABASE))
+            local rows = assert(db:query("SELECT run_id FROM bee_node_test_runs ORDER BY run_id"))
+            db:release()
+            test.eq(#rows,2)
+            test.eq(rows[1].run_id,"current-remote")
+            test.eq(rows[2].run_id,"earlier-local")
+        end)
     end)
 end
 local function restart()

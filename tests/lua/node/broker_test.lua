@@ -224,7 +224,11 @@ local function define_tests()
             test.eq(dialog.title, "Name?")
             test.eq(dialog.initial, "draft")
             local listed = false
-            for _, item in ipairs((call("watch", {}).dialogs or {}) :: {Object}) do
+            local shown = ""
+            for _, instance in ipairs(assert(client.state(call("list", {}))).running) do
+                if instance.id == id then shown = instance.desktop end
+            end
+            for _, item in ipairs((call("watch", {desktop = shown}).dialogs or {}) :: {Object}) do
                 if item.id == id and item.request_id == dialog.request_id then listed = true end
             end
             test.is_true(listed)

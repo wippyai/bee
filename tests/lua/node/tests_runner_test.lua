@@ -276,14 +276,21 @@ local function define_tests()
 
         test.it("reads planned tests with their Hive fields", function()
             local plan = assert(tests.plan({{id = "a:b", suite = "s", timeout = "30s",
-                hive = {caller = "peer", node = "n1", service = "svc", operation = "op"}}, {id = "a:c", suite = "other", timeout = "30s"}}))
+                hive = {caller = "peer", peer = "n1", service = "svc", operation = "op"}}, {id = "a:c", suite = "other", timeout = "30s"}}))
             test.eq(#plan, 2)
             test.eq(assert(plan[1].hive).operation, "op")
+            test.eq(assert(plan[1].hive).peer, "n1")
             test.is_nil(plan[2].hive)
-            local _, forged = tests.plan({{id = "a:b", suite = "s", timeout = "30s", hive = {caller = "peer", node = "n1"}}})
+            local _, forged = tests.plan({{id = "a:b", suite = "s", timeout = "30s", hive = {caller = "peer", peer = "n1"}}})
             test.not_nil(forged)
             local _, sparse = tests.plan({[2] = {id = "a:b", suite = "s", timeout = "30s"}})
             test.not_nil(sparse)
+        end)
+
+        test.it("refuses a remote run queued with the node field an earlier release stored", function()
+            local _, earlier = tests.plan({{id = "a:b", suite = "s", timeout = "30s",
+                hive = {caller = "peer", node = "n1", service = "svc", operation = "op"}}})
+            test.not_nil(earlier)
         end)
 
         test.it("reads the backend request strictly", function()

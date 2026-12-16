@@ -30,6 +30,8 @@ entries:
         subpath: relative_subpath
       text: Read workspace files under {subpath}
       confirm: standard
+      modules:
+      - fs
       policies:
       - operation: files.read
         resource: workspace
@@ -46,6 +48,7 @@ entries:
       text: Watch files under {subpath} for changes, with read-only access to them
       confirm: standard
       modules:
+      - fs
       - ioevents
       policies:
       - operation: files.watch
@@ -65,6 +68,8 @@ entries:
         subpath: relative_subpath
       text: Write workspace files under {subpath}
       confirm: explicit
+      modules:
+      - fs
       policies:
       - operation: files.write
         resource: workspace
@@ -80,6 +85,8 @@ entries:
         name: name
       text: Use an isolated application database named {name}
       confirm: standard
+      modules:
+      - sql
       policies:
       - operation: database.use
         resource: $name

@@ -172,7 +172,7 @@ local function proceed(run: Run)
         if entry.hive then
             local invocation, denied = receiver.authorize({application = run.definition.process, workspace_id = run.workspace_id,
                 service = entry.hive.service, operation = entry.hive.operation, arguments = {}},
-                tostring(entry.hive.caller), tostring(entry.hive.node), true)
+                tostring(entry.hive.caller), tostring(entry.hive.peer), true)
             if not invocation or invocation.operation.ref ~= entry.id then scoped, authorization_error = nil, denied or "remote test ownership changes"
             elseif scoped then scoped = scoped:with_context({["bee.hive.caller"] = invocation.caller}) end
         end

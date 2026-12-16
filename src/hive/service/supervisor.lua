@@ -1,15 +1,19 @@
 -- MIT. The node's Hive supervisor: holds the node's mesh-wide supervisor name
--- and hands every operation to the node-local service its prefix routes to,
--- with the caller's authenticated PID. It reaches each service by the PID the
--- service announced when it became ready (or, for services already running
+-- and accepts operations only from a dispatch function, which sent them once
+-- the caller held their action: this node's, or another node's, which speaks
+-- for its node. It hands each operation to the node-local service its prefix
+-- routes to, with the caller's PID and, for another node's, the peer node. It
+-- reaches each service by the PID the service announced when it became ready
+-- (or, for services already running
 -- when the supervisor starts, the PID their name resolves to then) and
 -- monitors it; a service that exits is forgotten until it announces again.
 -- A request for a service that is not running (starting or restarting)
 -- waits, up to PARKED per service, until the service tells the supervisor it
 -- is ready. A request the caller stopped waiting for is dropped, never
--- delivered. Routes are registry entries of type protocol.ROUTE, so any
--- installed module can expose operations on the Hive. Core upgrades retain
--- the supervisor identity and routed queues after active invocations finish.
+-- delivered. Routes are registry entries of type protocol.ROUTE, which only
+-- the host declares. Core upgrades retain the supervisor identity and routed
+-- queues after active invocations finish; operations queued by code that
+-- admitted none are refused with a reply to retry.
 local process = require("process")
 local channel = require("channel")
 local system = require("system")
@@ -24,16 +28,15 @@ local cdc = require("cdc")
 local demand = require("demand")
 local demand_owner = require("demand_owner")
 local route_catalog = require("route_catalog")
+local upgrade = require("upgrade")
 local seam = require("seam")
-
-type Saved = {parked: {[string]: {protocol.Forwarded}}, supervised_callers: {[string]: integer},
-    applications: {protocol.Forwarded}, services: {[string]: string}, names: {[string]: string}, demanded: demand_owner.Owners}
+local release = require("release")
 
 type Completion = {request: protocol.Forwarded, reply: protocol.Reply?, complete: boolean}
 
 local PARKED = 64
 
-local function main(saved: Saved?)
+local function main(saved: upgrade.Saved?)
     assert(process.set_options({upgradable = true}))
     local node = assert(system.node.id())
     local registered, register_error = process.registry.register(protocol.SUPERVISOR)
@@ -51,9 +54,10 @@ local function main(saved: Saved?)
     local calls = assert(process.listen(protocol.CALL, {message = true}))
     local readiness = assert(process.listen(protocol.READY, {message = true}))
     local events = assert(process.events())
-    local parked: {[string]: {protocol.Forwarded}} = saved and saved.parked or {}
-    local supervised_callers: {[string]: integer} = saved and saved.supervised_callers or {}
-    local applications: {protocol.Forwarded} = saved and saved.applications or {}
+    local restored = upgrade.restore(saved)
+    for _, refused in ipairs(restored.refused) do process.send(refused.caller, refused.reply_topic, protocol.fail(upgrade.RETRY)) end
+    local parked = restored.parked
+    local applications = restored.applications
     local active = 0
     local upgrading = false
     local completions: channel.Channel<Completion> = channel.new(receiver.MAX_ACTIVE * 2)
@@ -64,8 +68,13 @@ local function main(saved: Saved?)
     -- The routes, read again when a registry change commits.
     local registry_subscription = assert(eventbus.subscribe("registry", "registry.commit"))
     local registry_changes = registry_subscription:channel()
-    local routing = assert(route_catalog.routes())
-    local demanded = assert(demand_owner.discover(saved and saved.demanded))
+    local function routes(): ({[string]: string}?, string?)
+        local found, problem, conflicts = route_catalog.routes()
+        for _, conflict in ipairs(conflicts) do logger:error(conflict .. "; none of them serves it") end
+        return found, problem
+    end
+    local routing = assert(routes())
+    local demanded = assert(demand_owner.discover(restored.demanded))
     local feed_subscription = assert(eventbus.subscribe("bee.sync", "feed.changed"))
     local feeds = feed_subscription:channel()
     local demands = assert(process.listen(demand.TOPIC, {message = true}))
@@ -91,9 +100,11 @@ local function main(saved: Saved?)
             end
             active = active + 1
             local output = channel.new(1)
+            local origin = request.peer or node
             coroutine.spawn(function()
-                local handler = request.op == "application.discover" and remote.discover or remote.tests
-                local ok, reply = pcall(handler, request.args, request.caller, node)
+                local ok, reply
+                if request.op == "application.discover" then ok, reply = pcall(remote.discover, request.args, request.caller, origin)
+                else ok, reply = pcall(remote.tests, request.args, request.caller, origin, node) end
                 output:send(ok and reply or protocol.fail(tostring(reply)))
             end)
             coroutine.spawn(function()
@@ -110,7 +121,7 @@ local function main(saved: Saved?)
             end)
             return
         end
-        local invocation, admission_error = receiver.authorize(request.args, request.caller, node)
+        local invocation, admission_error = receiver.authorize(request.args, request.caller, request.peer or node)
         if not invocation then
             process.send(request.caller, request.reply_topic, protocol.fail(tostring(admission_error)))
             return
@@ -185,7 +196,7 @@ local function main(saved: Saved?)
         if expired(request) then return end
         local pid = services[name]
         if demanded[name] and demand_owner.available(demanded, name) then
-            demand_owner.wake(demanded, name, {caller = request.caller, data = {hive = request}})
+            demand_owner.wake(demanded, name, {caller = request.caller, data = nil, hive = request})
             return
         end
         if pid and not demanded[name] then
@@ -200,11 +211,6 @@ local function main(saved: Saved?)
         if #waiting >= PARKED then
             process.send(request.caller, request.reply_topic, protocol.fail(name .. " is not running"))
             return
-        end
-        if request.expires == 0 then
-            local count = supervised_callers[request.caller] or 0
-            if count == 0 and not process.monitor(request.caller) then return end
-            supervised_callers[request.caller] = count + 1
         end
         waiting[#waiting + 1] = request
         parked[name] = waiting
@@ -222,14 +228,7 @@ local function main(saved: Saved?)
         demand_owner.ready(demanded, data.name, from)
         local waiting = parked[data.name]
         parked[data.name] = nil
-        for _, request in ipairs(waiting or {}) do
-            if request.expires == 0 then
-                local count = (supervised_callers[request.caller] or 1) - 1
-                supervised_callers[request.caller] = count > 0 and count or nil
-                if count == 0 and not names[request.caller] then process.unmonitor(request.caller) end
-            end
-            deliver(data.name, request)
-        end
+        for _, request in ipairs(waiting or {}) do deliver(data.name, request) end
         seam.call("bee.hive.service.supervisor.announced", {name = data.name, owner = demanded[data.name], parked = #(parked[data.name] or {})})
     end
 
@@ -266,7 +265,7 @@ local function main(saved: Saved?)
             feed_subscription:close()
             supervision:close()
             if backlog_stream then backlog_stream:close() end
-            process.upgrade("", {parked = parked, supervised_callers = supervised_callers,
+            process.upgrade("", {admission = upgrade.ADMISSION, parked = parked,
                 applications = applications, services = services, names = names, demanded = demanded})
             return
         end
@@ -313,9 +312,9 @@ local function main(saved: Saved?)
             if type(event) == "table" and type(event.path) == "string" then demand_owner.feed(demanded, event.path) end
         elseif selected.channel == registry_changes then
             local discovered, discovery_error = demand_owner.discover(demanded)
-            local routes, routes_error = route_catalog.routes()
-            if discovered and routes then
-                demanded, routing = discovered, routes
+            local found, routes_error = routes()
+            if discovered and found then
+                demanded, routing = discovered, found
                 adopt()
                 rescan_backlog()
             else
@@ -327,18 +326,7 @@ local function main(saved: Saved?)
             if event.kind == process.event.CANCEL then return end
             if event.kind == process.event.OUTDATED then upgrading = true end
             if event.kind == process.event.EXIT or event.kind == process.event.MONITOR_DOWN then
-                local caller = tostring(event.from)
-                if supervised_callers[caller] then
-                    supervised_callers[caller] = nil
-                    for name, waiting in pairs(parked) do
-                        local remaining: {protocol.Forwarded} = {}
-                        for _, request in ipairs(waiting) do
-                            if request.caller ~= caller then remaining[#remaining + 1] = request end
-                        end
-                        parked[name] = remaining
-                    end
-                end
-                forget(caller)
+                forget(tostring(event.from))
                 demand_owner.exit(demanded, tostring(event.from))
             end
         elseif selected.channel == readiness then
@@ -346,25 +334,37 @@ local function main(saved: Saved?)
             ready(tostring(message:from()), message:payload():data())
         elseif selected.channel == calls then
             local message = selected.value
-            local caller = tostring(message:from())
+            local from = tostring(message:from())
+            local admitted, peer = protocol.admitted(from, node)
             local data: unknown = message:payload():data()
-            if type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"
-                and type(data.ttl) == "number" then
+            if not admitted then
+                -- A Bee release before dispatch sends its operations here
+                -- itself; its sender learns what this node needs.
+                local topic = type(data) == "table" and bounds.line(data.reply_topic, 160) or nil
+                if topic then
+                    process.send(from, topic, protocol.fail("this machine needs operations from Bee "
+                        .. release.version .. " or newer: update Bee on both machines"))
+                end
+                logger:warn("Hive supervisor refused an operation no dispatch function sent", {from = from})
+            elseif type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"
+                and type(data.caller) == "string" and type(data.node) == "string" and type(data.ttl) == "number" then
+                local caller = data.caller
                 local args: {[string]: unknown} = {}
                 if type(data.args) == "table" then args = data.args end
-                local supervised = data.supervised == true and data.ttl == 0 and data.deadline_ns == nil
-                    and protocol.node_of(caller, node) == node
                 local expires, deadline_error = protocol.deadline(math.floor(time.now():unix_nano()), data.ttl, data.deadline_ns)
-                if supervised then expires, deadline_error = 0, nil end
-                if not expires then
+                if protocol.node_of(caller) ~= (peer or node) then
+                    logger:warn("Hive supervisor refused an operation naming a caller outside its origin node", {from = from, caller = caller})
+                elseif not expires then
                     process.send(caller, data.reply_topic, protocol.fail(deadline_error or "invalid Hive deadline"))
+                elseif data.node ~= node then
+                    process.send(caller, data.reply_topic, protocol.fail("operation names node " .. data.node .. ", not " .. node))
                 elseif data.op == receiver.CALL or data.op == "application.discover" or data.op == "application.tests" then
-                    local extra = bounds.fields(data, {"op", "args", "reply_topic", "ttl", "deadline_ns"})
-                    if supervised or extra or data.ttl ~= data.ttl or data.ttl <= 0 or data.ttl > receiver.MAX_TTL then
-                        process.send(caller, data.reply_topic, protocol.fail(supervised and "application calls require a caller deadline bound" or extra or "application deadline exceeds its bound"))
+                    local extra = bounds.fields(data, {"node", "op", "args", "caller", "reply_topic", "ttl", "deadline_ns"})
+                    if extra or data.ttl ~= data.ttl or data.ttl <= 0 or data.ttl > receiver.MAX_TTL then
+                        process.send(caller, data.reply_topic, protocol.fail(extra or "application deadline exceeds its bound"))
                     else
                         application_call({op = data.op, args = args, caller = caller, reply_topic = data.reply_topic,
-                            expires = expires})
+                            expires = expires, peer = peer})
                     end
                 else
                     local prefix, op = data.op:match("^([^.]+)%.(.+)$")
@@ -372,9 +372,11 @@ local function main(saved: Saved?)
                     if not name or not op then
                         process.send(caller, data.reply_topic, protocol.fail("unknown operation " .. data.op))
                     else
-                        deliver(name, {op = op, args = args, caller = caller, reply_topic = data.reply_topic, expires = expires})
+                        deliver(name, {op = op, args = args, caller = caller, reply_topic = data.reply_topic, expires = expires, peer = peer})
                     end
                 end
+            else
+                logger:warn("Hive supervisor refused a malformed operation", {from = from})
             end
         else
             local completed = selected.value

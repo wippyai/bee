@@ -115,8 +115,8 @@ local function main()
                 else process.send(from, topic, {items = items()}) end
             end
         elseif source == notices then
-            local node = protocol.node_of(tostring(selected.value:from()), local_node)
-            if node ~= local_node then read(node) end
+            local node = protocol.node_of(tostring(selected.value:from()))
+            if node and node ~= local_node then read(node) end
         elseif source == joins then
             local node = bounds.id(selected.value.path)
             if node and node ~= local_node then read(node) end
@@ -133,8 +133,8 @@ local function main()
             events.send(listing.EVENTS, "local", local_node)
             tell(listing.SESSIONS)
         elseif source == sessions_notices then
-            local node = protocol.node_of(tostring(selected.value:from()), local_node)
-            if node ~= local_node then events.send(listing.EVENTS, "peer", node) end
+            local node = protocol.node_of(tostring(selected.value:from()))
+            if node and node ~= local_node then events.send(listing.EVENTS, "peer", node) end
         else
             changed = true
         end

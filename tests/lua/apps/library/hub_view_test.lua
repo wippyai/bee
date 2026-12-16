@@ -32,7 +32,8 @@ local function define_tests()
                         {id = "example:new-migration", target_db = "example:db"}},
                     migration_runs = policy == "up" and {{id = "example:new-migration", target_db = "example:db"}} or {},
                     starts = {"example:worker"}, capabilities = {"example:unchanged-policy", "example:changed-policy"},
-                    policy_changes = {{id = "example:changed-policy", change = "update", actions = {"read"}, resources = {"example:*"}}},
+                    policy_changes = {{id = "example:changed-policy", change = "update", actions = {"read"}, resources = {"example:*"},
+                        groups = {"example:readers"}}},
                     other_entries = 397,
                     request = {action = "update", component = "bee/example", version = "2.0.0", parameters = {}, migration_policy = policy},
                 }})
@@ -41,6 +42,7 @@ local function define_tests()
                 test.contains(text, "1.0.0 → 2.0.0")
                 test.contains(text, "397 other updated entries")
                 test.contains(text, "example:changed-policy")
+                test.contains(text, "Groups: example:readers")
                 test.is_nil((text:find("example:unchanged-policy", 1, true)))
                 test.is_nil((text:find("example:already-applied", 1, true)))
                 if policy == "none" then test.contains(text, "None"); test.is_nil((text:find("example:new-migration", 1, true)))

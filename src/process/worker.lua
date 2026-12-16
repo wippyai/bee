@@ -28,7 +28,6 @@ type Options = {
     pass: Pass,
     demand: boolean?,
     active: (() -> boolean)?,
-    dispatch: ((string, unknown) -> ())?,
     -- exits runs a pass when a process the worker monitors exits.
     exits: boolean?,
 }
@@ -93,12 +92,6 @@ function M.run(options: Options)
                 if not supervisor or tostring(message:from()) ~= tostring(supervisor)
                     or type(value) ~= "table" or type(value.generation) ~= "number" then goto continue end
                 generation = math.floor(value.generation)
-                if options.dispatch and type(value.requests) == "table" then
-                    for _, request in ipairs(value.requests) do
-                        if type(request.caller) == "string" then options.dispatch(request.caller, request.data) end
-                    end
-                    if #value.requests > 0 then goto continue end
-                end
             end
             if selected.channel == due_wake then due_wake = nil end
             retrying = not pass()

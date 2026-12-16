@@ -62,6 +62,7 @@ entries:
   imports:
     test: wippy.test:test
     protocol: bee.hive:protocol
+    routing: bee.hive.service:routing
 - name: park_route
   kind: registry.entry
   meta:
@@ -110,3 +111,33 @@ entries:
   modules: [process, system]
   imports:
     controllers: bee.tests.support:controllers
+- name: sender
+  kind: function.lua
+  source: file://sender.lua
+  method: send
+  modules: [process]
+  meta: {type: test_support}
+- name: sender_test
+  kind: function.lua
+  source: file://sender_test.lua
+  method: run
+  modules: [process, channel, funcs, system, time]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+- name: admission_test
+  kind: function.lua
+  source: file://admission_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    protocol: bee.hive:protocol
+- name: upgrade_test
+  kind: function.lua
+  source: file://upgrade_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    upgrade: bee.hive.service:upgrade

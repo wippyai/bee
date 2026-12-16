@@ -9,7 +9,6 @@ local bounds = require("bounds")
 local application_admission = require("application_admission")
 local protected_kernel = require("protected_kernel")
 local preflight = require("preflight")
-local lists = require("lists")
 local resolution = require("resolution")
 local requirement = require("requirement")
 local capability_model = require("capability_model")
@@ -17,7 +16,7 @@ local application_capabilities = require("application_capabilities")
 local hub_package = require("hub_package")
 local graph = require("graph")
 
-local source_check = require("source_check")
+local entry_measure = require("entry_measure")
 local comparison = require("comparison")
 local M = {}
 type Object = {[string]: unknown}
@@ -158,35 +157,6 @@ local function closure(root: string, edges: {[string]: {[string]: boolean}}, mod
     return selected, nil
 end
 
-
-local function measured_entry(entry: Entry, package: string, installed: boolean?, snapshot_entries: {Entry}?): (preflight.Entry?, string?)
-    local clean: Entry = {}
-    for field, value in pairs(entry) do if field ~= "registry" then clean[field] = value end end
-    local id, kind = bounds.id(clean.id), bounds.id(clean.kind)
-    if not id or not kind then return nil, "resolved entry identity is invalid" end
-    local encoded, encode_error = canonical.encode(clean, artifact.MAX_BYTES)
-    if not encoded then return nil, "encode resolved entry: " .. tostring(encode_error or "unknown error") end
-    local digest, digest_error = hash.sha256(encoded)
-    if not digest then return nil, tostring(digest_error or "measure resolved entry") end
-    local refs, references_error = requirement.references(clean, snapshot_entries)
-    if not refs then return nil, id .. ": " .. tostring(references_error) end
-    local modules, modules_error = lists.strings(clean.modules, "entry modules", 32)
-    if not modules then return nil, modules_error end
-    local config_objects, config_lists, config_empty, shapes_error = artifact.config_shapes(clean)
-    if not config_objects or not config_lists or not config_empty then return nil, tostring(shapes_error or "measure entry configuration shapes") end
-    local security = object(clean.security)
-    local grants, grants_error = lists.strings(security and security.policies or nil, "entry policies", 32)
-    if not grants then return nil, grants_error end
-    local lifecycle = object(clean.lifecycle)
-    return {id = id, kind = kind, package = package, digest = digest,
-        load_error = not installed and source_check.check(clean) or nil,
-        references = refs, auto_start = lifecycle ~= nil and lifecycle.auto_start == true,
-        application_checkpoint_invalid = artifact.application_problem(clean) ~= nil,
-        application_problem = artifact.application_problem(clean),
-        application_unplaced = artifact.application_unplaced(clean),
-        grants = grants, modules = modules, config_objects = config_objects, config_lists = config_lists,
-        config_empty = config_empty}, nil
-end
 
 local function migration(entry: Entry): (preflight.Migration?, string?)
     local meta = object(entry.meta)
@@ -334,7 +304,7 @@ local function prepare(captured: Captured, root: Root, spec: Object, expected: {
                 namespace_set[namespace], owned_namespaces[namespace] = true, true
                 namespaces[#namespaces + 1] = namespace
             end
-            local measured, measured_error = measured_entry(entry, package)
+            local measured, measured_error = entry_measure.entry(entry, package)
             if not measured then return nil, measured_error end
             candidate_entries[#candidate_entries + 1] = measured
             if entry.kind == "ns.requirement" then
@@ -409,6 +379,8 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
         if not decoded then return nil, nil, artifact_error end
         expected = decoded
     end
+    local declared = artifact.host_problem(expected)
+    if declared then return nil, nil, declared, true end
     local root, root_error = deps.root(spec, expected)
     local component = root and bounds.text(root.component, 160) or nil
     local selected_version = root and bounds.text(root.version, 128) or nil
@@ -474,7 +446,7 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
         if relevant_ids[id] or (namespace and owned_namespaces[namespace]) then
             local measured = raw.digest and raw or nil
             if not measured then
-                local value, measured_error = measured_entry(assert(current_raw[id]), raw.package, true, captured.entries)
+                local value, measured_error = entry_measure.entry(assert(current_raw[id]), raw.package, true, captured.entries)
                 if not value then return nil, nil, measured_error end
                 measured, current[id] = value, value
             end

@@ -5,7 +5,7 @@ local sql = require("sql")
 local harness = require("harness")
 
 local TABLES = {"bee_thread_actions", "bee_thread_app_alias", "bee_thread_app_alias_retirements", "bee_thread_attempts", "bee_thread_inbox_epochs", "bee_thread_inbox_items",
-    "bee_thread_inbox_rules", "bee_thread_carrier_events", "bee_thread_carriers", "bee_thread_cancel_intents",
+    "bee_thread_carrier_events", "bee_thread_carriers", "bee_thread_cancel_intents",
     "bee_thread_claim_batches", "bee_thread_commands", "bee_thread_deliveries", "bee_thread_dispatches", "bee_thread_heads", "bee_thread_members",
     "bee_thread_notices", "bee_thread_obligations", "bee_thread_owner", "bee_thread_projections", "bee_thread_records", "bee_thread_settlements",
     "bee_thread_subscription_pages", "bee_thread_subscriptions", "bee_thread_turns"}

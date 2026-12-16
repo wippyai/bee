@@ -338,7 +338,6 @@
   "bee.tests.threads:hooks_muse_test": 1.634,
   "bee.tests.threads:hooks_replay_test": 18.297,
   "bee.tests.threads:hooks_test": 8.015,
-  "bee.tests.threads:inbox_test": 1.039,
   "bee.tests.threads:ledger_test": 1.014,
   "bee.tests.threads:lifecycle_test": 1.461,
   "bee.tests.threads:listen_test": 11.199,

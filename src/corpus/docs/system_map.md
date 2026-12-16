@@ -40,7 +40,7 @@ Aggregates and caches are projections an owner can rebuild.
 | `apps` | `bee.apps.*` | The stock applications: Help, Library, Processes, Settings, Terminal |
 | `hive` | `bee.hive` | The call protocol between nodes: one supervisor per node routes an operation by its prefix to the node-local service that serves it |
 | `sync` | `bee.sync` | Typed projection feeds and replicas between nodes |
-| `threads` | `bee.threads` | Durable thread records, membership, delivery, notices, action inboxes, carrier checkpoints and the Sessions work journal |
+| `threads` | `bee.threads` | Durable thread records, membership, delivery, notices, session inboxes, carrier checkpoints and the Sessions work journal |
 | `threads/sessions` | `bee.threads.sessions` | The Sessions contract, client and protocol over the journal |
 | `approvals` | `bee.approvals` | Owner-scoped approval requests, decisions, policy, the feed and the Needs you app (`bee.approvals.inbox.app`) |
 | `capability` | `bee.capability` | The capability catalog and the model that compares grants |

@@ -43,7 +43,7 @@ contract; it does not read another node's tables.
 | `bee.threads` | Contracts, `types` and `record_types`. |
 | `bee.drivers.records` | Typed decoders, thread capacities, sequence checks and canonical record envelopes; no I/O. |
 | `bee.threads.binding` | The functions that implement the contracts, and the local contract bindings. |
-| `bee.threads.service` | The `threads` owner process, authority, access, lifecycle, notices, action inbox, owner-qualified send and the Sessions work store. |
+| `bee.threads.service` | The `threads` owner process, authority, access, lifecycle, notices, session inbox, owner-qualified send and the Sessions work store. |
 | `bee.threads.delivery` | Recipient obligations, claim batches, dispatch, waits and subscriptions. |
 | `bee.threads.projection` | Record-derived recap and status. |
 | `bee.threads.carrier` | Attempt carrier epochs, provenance, stream records and checkpoints. |
@@ -204,50 +204,13 @@ The service advances the owner incarnation each time it starts. Confirmed
 deliveries survive a restart; unacknowledged claims need reconciliation and old
 claim controls fail with `CONFLICT`. Durable cursors survive; leases are rebound.
 
-## Action inboxes
+## Session inbox
 
-An admitted action has a durable inbox on its own thread. `inbox_send` commits a
-request record and the action's next inbox sequence in one transaction. The
-sender is not enrolled as a member. Inbox items are separate from obligations.
-`inbox_list` pages the caller's own action by inbox sequence and `inbox_ack`
-records its acknowledgment; both check the admitted principal and workspace.
-
-The recipient thread owner calls `inbox_accept` with an exact `sender_id` or a
-`sender_class` (the actor id before its first colon), `allow`, `expected_epoch`
-and an idempotency key. Each change advances the recipient action's
-`grant_epoch`. A send needs the current epoch, the recipient's acceptance, and
-the action `bee.sessions.send` on the resource
-`<workspace_id>/<node_id>/<action_id>`. The owner checks these, the source
-action's admitted principal, both threads' workspace and inbox capacity in the
-transaction. A stale epoch is `CONFLICT`; a missing grant or acceptance is
-`DENIED`.
-
-The owner stores the SHA-256 digest of the canonical `{message_id, content}` with
-each item. Retrying the same actor, destination thread and key with the same
-request returns the stored receipt; a different request conflicts. An action
-holds at most 2,048 inbox items. The target carrier's `inbox_offer` takes only
-the oldest outstanding item under its attempt and carrier epoch; a replacement
-carrier reoffers the same record id and digest. `inbox_transport` records that
-the transport accepted the offered input. The agent's own `inbox_ack` or a
-correlated reply advances the item to `acknowledged` or `replied`. Transport
-acceptance does not claim delivery to a running model.
-
-Each item reports a `delivery_status`. A send to an action with no live attempt
-is `waiting_for_restart`; a send to an ended action is `undeliverable`. The
-committed record and inbox sequence stay intact; a later carrier offer clears the
-restart blocker. The item `state` follows `committed`, `offered`,
-`transport_accepted`, then `acknowledged` or `replied`.
-
-`inbox_reply` commits a reply in the original sender's action inbox and marks the
-referenced request `replied` in the same local transaction; its `in_reply_to`
-names the request record and the owner verifies both actions. An ordinary `record`
-reply settles only same-thread obligations. `inbox_describe` returns an action
-address with workspace, grant epoch, attempt state and latest delivery state; a
-caller describes another action only with `bee.sessions.discover` on its address,
-which grants neither content nor send authority. `inbox_resolve` answers a
-node-qualified `{node_id, action_id}` with the thread, workspace and epoch that
-action names on this node, behind the same gate. An inbox commit wakes waiters on
-the thread.
+A Sessions work request commits a `request` message on the session's own
+thread, addressed to the session's action, together with the work and its
+inbox sequence. Settling or cancelling the work commits the correlated `reply`
+whose `in_reply_to` names that request. A session holds at most 2,048 inbox
+items.
 
 ## Owner-qualified send
 
@@ -301,7 +264,7 @@ bounded record prefix and commits the checkpoint and cursor together.
 | Active members, actions, attempts or turns per thread | 128 |
 | Recipient obligations per thread | 2,048 |
 | Subscriptions per thread | 128 |
-| Inbox items per action | 2,048 |
+| Inbox items per session | 2,048 |
 | Pending notices per watcher | 64 |
 | Extension JSON depth | 16 |
 | Thread title | 512 bytes |

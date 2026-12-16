@@ -442,7 +442,6 @@ function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
         "DELETE FROM bee_thread_cancel_intents WHERE thread_id = ?1",
         "DELETE FROM bee_thread_notices WHERE watcher_thread_id = ?1 OR target_thread_id = ?1",
         "DELETE FROM bee_thread_inbox_items WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_inbox_rules WHERE thread_id = ?1",
         "DELETE FROM bee_thread_inbox_epochs WHERE thread_id = ?1",
         "DELETE FROM bee_thread_settlements WHERE thread_id = ?1",
         "DELETE FROM bee_thread_turns WHERE thread_id = ?1",

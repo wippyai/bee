@@ -67,7 +67,6 @@ entries:
     transaction: bee.threads.persist:transaction
     authority: bee.threads.service:authority
     record_bounds: bee.drivers.records:bounds
-    inbox: bee.threads.service:inbox
 - name: sends
   kind: library.lua
   source: file://send.lua
@@ -154,13 +153,10 @@ entries:
   source: file://inbox.lua
   modules:
   - sql
-  - system
   - json
   imports:
     bounds: bee.drivers.values:bounds
-    access: bee.threads.service:access
     message: bee.drivers.records:message
-    record: bee.drivers.records:record
     reader: bee.threads.persist:reader
     transaction: bee.threads.persist:transaction
     authority: bee.threads.service:authority

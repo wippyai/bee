@@ -391,20 +391,6 @@ entries:
   imports:
     test: wippy.test:test
     app_identity: bee.drivers.records:app_identity
-- name: inbox_test
-  kind: function.lua
-  source: file://inbox_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  modules:
-  - system
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    harness: bee.tests.threads:harness
-    sends: bee.threads.service:sends
 - name: work_store_test
   kind: function.lua
   source: file://work_store_test.lua
@@ -433,15 +419,6 @@ entries:
     - bee.threads.sessions.summary
     resources:
     - node
-    effect: allow
-- name: inbox_send_policy
-  kind: security.policy
-  meta:
-    type: test_support
-  policy:
-    actions:
-    - bee.sessions.send
-    resources: '*'
     effect: allow
 - name: sessions_other_workspace_policy
   kind: security.policy

@@ -1,6 +1,6 @@
 -- MIT. Drop the thread tables no Threads operation uses: the cross-node
--- forwarding outbox.
-local TABLES = {"bee_thread_inbox_outbox"}
+-- forwarding outbox and the action inbox acceptance rules.
+local TABLES = {"bee_thread_inbox_outbox", "bee_thread_inbox_rules"}
 
 return require("migration").define(function()
     migration("Drop the retired thread tables", function()

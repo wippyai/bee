@@ -186,11 +186,9 @@ entries:
     actions:
     - funcs.call
     - bee.harness.launch
-    - bee.sessions.send
-    - bee.sessions.discover
     resources: '*'
     effect: allow
-    expression: action in ["funcs.call", "bee.harness.launch", "bee.sessions.send", "bee.sessions.discover"]
+    expression: action in ["funcs.call", "bee.harness.launch"]
 - name: person_allowance_policy
   kind: security.policy.expr
   policy:

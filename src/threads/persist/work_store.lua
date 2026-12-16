@@ -525,8 +525,6 @@ function M.turn_accept(db: sql.DB, actor: string, request: unknown): Result
         if update_turn_error then return failure("CONFLICT", update_turn_error) end
         local start_error = journal.start_budget(tx, now_ms(), session.session_ref)
         if start_error then return failure("INTERNAL", start_error) end
-        local inbox_error = inbox.session_accepted(tx, session.thread_id, work.work_ref)
-        if inbox_error then return inbox_error end
         local update_work_error = journal.accept_work(tx, work.work_ref)
         if update_work_error then return failure("CONFLICT", update_work_error) end
         local receipt = {session = session.session_ref, work = work.work_ref, turn = turn.turn_ref, state = "accepted",

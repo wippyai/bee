@@ -340,8 +340,9 @@ local function main(saved: upgrade.Saved?)
             if not admitted then
                 -- A Bee release before dispatch sends its operations here
                 -- itself; its sender learns what this node needs.
-                if type(data) == "table" and type(data.reply_topic) == "string" then
-                    process.send(from, data.reply_topic, protocol.fail("this machine needs operations from Bee "
+                local topic = type(data) == "table" and bounds.line(data.reply_topic, 160) or nil
+                if topic then
+                    process.send(from, topic, protocol.fail("this machine needs operations from Bee "
                         .. release.version .. " or newer: update Bee on both machines"))
                 end
                 logger:warn("Hive supervisor refused an operation no dispatch function sent", {from = from})

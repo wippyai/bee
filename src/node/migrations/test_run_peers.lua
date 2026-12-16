@@ -1,6 +1,7 @@
 -- MIT. A remote test run stores the peer node it runs as. Runs an earlier
 -- release stored name this node in that place instead, so they cannot be
--- authorised as their peer and are removed.
+-- authorised as their peer and are removed, completed ones and their results
+-- included.
 return require("migration").define(function()
     migration("Remove remote test runs that name no peer", function()
         database("sqlite", function()

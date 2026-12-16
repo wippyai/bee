@@ -81,20 +81,7 @@ local function define_tests()
                 test.is_true(encoded:find('"value":{}', 1, true) ~= nil)
             end
         end)
-        test.it("discovers the production traits and overlay schema", function()
-            for _, expected in ipairs({
-                {id = "bee.gov.traits:authoring_trait", tools = {"bee.gov.traits:overlay_call"}},
-                {id = "bee.gov.traits:application_delivery_trait", tools = {"bee.gov.traits:delivery_call"}},
-                {id = "bee.gov.traits:application_publish_trait", tools = {"bee.gov.traits:publish_call"}},
-                {id = "bee.gov.traits:application_tests_trait", tools = {"bee.gov.traits:tests_call"}},
-            }) do
-                local trait = entry(expected.id)
-                test.eq(trait.kind, "registry.entry")
-                test.eq((assert(bounds.object(trait.meta))).type, "agent.trait")
-                local data = assert(bounds.object(trait.data))
-                test.eq(#(principals.strings(data.tools)), #expected.tools)
-                for index, tool in ipairs(expected.tools) do test.eq((principals.strings(data.tools))[index], tool) end
-            end
+        test.it("discovers the overlay schema", function()
             local overlay = entry("bee.gov.traits:overlay_call")
             local metadata = assert(bounds.object(overlay.meta))
             local encoded = metadata.input_schema

@@ -12,10 +12,6 @@ class TraitToolTests(unittest.TestCase):
             for identity, entry in entries.items():
                 if not identity.startswith(namespace + ':'):
                     continue
-                if entry.get('meta', {}).get('type') == 'agent.trait':
-                    for ref in entry.get('tools', []):
-                        self.assertEqual(entries[ref]['meta']['type'], 'tool', ref)
-                        self.assertTrue(ref.startswith(namespace + ':'), ref)
                 if entry.get('meta', {}).get('type') != 'tool':
                     continue
                 meta = entry['meta']

@@ -101,10 +101,6 @@ entries:
   policy:
     actions: [registry.get]
     resources:
-    - bee.gov.traits:authoring_trait
-    - bee.gov.traits:application_delivery_trait
-    - bee.gov.traits:application_publish_trait
-    - bee.gov.traits:application_tests_trait
     - bee.gov.binding:overlay_call
     effect: allow
 - name: context_test

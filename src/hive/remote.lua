@@ -121,7 +121,7 @@ local function planned(selected: Selection, caller: string, peer: string, filter
                 local meta = bounds.object(entry.meta) or {}
                 plan[#plan + 1] = {id = entry.id, suite = bounds.line(meta.suite, 160) or "other",
                     timeout = bounds.line(meta.timeout, 32) or tests.DEFAULT_TIMEOUT,
-                    hive = {caller = caller, node = peer, service = invocation.operation.service, operation = invocation.operation.name}}
+                    hive = {caller = caller, peer = peer, service = invocation.operation.service, operation = invocation.operation.name}}
             end
         end
     end

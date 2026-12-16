@@ -23,7 +23,8 @@ type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
 type Request = {operation: string, application: string?, filter: string?, run_id: string?, node: string?, idempotency_key: string?}
-type Hive = {caller: string, node: string, service: string, operation: string}
+-- Hive names the remote caller of a planned test and the peer node it runs as.
+type Hive = {caller: string, peer: string, service: string, operation: string}
 type Planned = {id: string, suite: string, timeout: string, hive: Hive?}
 type Backend = {operation: string, workspace_id: string, actor_id: string, application: string?, owned: {[string]: boolean},
     filter: string?, run_id: string?}
@@ -78,12 +79,12 @@ end
 local function hive_of(raw: unknown): (Hive?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "stored Hive fields are invalid" end
-    local caller, node = bounds.id(value.caller), bounds.id(value.node)
+    local caller, peer = bounds.id(value.caller), bounds.id(value.peer)
     local service, operation = bounds.id(value.service), bounds.id(value.operation)
-    if bounds.fields(value, {"caller", "node", "service", "operation"}) or not (caller and node and service and operation) then
+    if bounds.fields(value, {"caller", "peer", "service", "operation"}) or not (caller and peer and service and operation) then
         return nil, "stored Hive fields are invalid"
     end
-    return {caller = caller, node = node, service = service, operation = operation}, nil
+    return {caller = caller, peer = peer, service = service, operation = operation}, nil
 end
 
 -- plan reads a stored plan: a dense list of at most MAX_TESTS planned tests.

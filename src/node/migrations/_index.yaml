@@ -71,3 +71,13 @@ entries:
   method: run
   imports:
     migration: wippy.migration:migration
+- name: test_run_peers
+  kind: function.lua
+  meta:
+    type: migration
+    target_db: bee:db
+    timestamp: '2026-12-16T00:00:00Z'
+  source: file://test_run_peers.lua
+  method: run
+  imports:
+    migration: wippy.migration:migration

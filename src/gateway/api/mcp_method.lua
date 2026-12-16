@@ -11,6 +11,7 @@ local security = require("security")
 local registry = require("registry")
 local gateway = require("gateway")
 local mcp = require("mcp")
+local tool_arguments = require("tool_arguments")
 local catalog = require("catalog")
 local context = require("context")
 local session_tools = require("session_tools")
@@ -422,31 +423,31 @@ local function handle(): nil
     if not recorded.ok then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(recorded, nil))); return nil end
     local arguments: Object? = nil
     local argument_error: string? = nil
-    if tool.name == "thread_read" then arguments, argument_error = mcp.read_arguments(parameters)
-    elseif tool.name == "thread_message" then arguments, argument_error = mcp.message_arguments(parameters)
+    if tool.name == "thread_read" then arguments, argument_error = tool_arguments.read_arguments(parameters)
+    elseif tool.name == "thread_message" then arguments, argument_error = tool_arguments.message_arguments(parameters)
     elseif session_tools.is_session_tool(tool.name) then arguments, argument_error = session_tools.decode(tool.name, parameters)
-    elseif tool.name == "capabilities" then arguments, argument_error = mcp.capabilities_arguments(parameters)
-    elseif tool.name == "elevation" then arguments, argument_error = mcp.elevation_arguments(parameters)
-    elseif tool.name == "process_run" then arguments, argument_error = mcp.process_run_arguments(parameters)
-    elseif tool.name == "http_request" then arguments, argument_error = mcp.http_request_arguments(parameters)
-    elseif tool.name == "overlay" then arguments, argument_error = mcp.overlay_arguments(parameters)
-    elseif tool.name == "docs" then arguments, argument_error = mcp.docs_arguments(parameters)
-    elseif tool.name == "components" then arguments, argument_error = mcp.components_arguments(parameters)
-    elseif tool.name == "hub_install" then arguments, argument_error = mcp.hub_install_arguments(parameters)
-    elseif tool.name == "hub_publish" then arguments, argument_error = mcp.hub_publish_arguments(parameters)
+    elseif tool.name == "capabilities" then arguments, argument_error = tool_arguments.capabilities_arguments(parameters)
+    elseif tool.name == "elevation" then arguments, argument_error = tool_arguments.elevation_arguments(parameters)
+    elseif tool.name == "process_run" then arguments, argument_error = tool_arguments.process_run_arguments(parameters)
+    elseif tool.name == "http_request" then arguments, argument_error = tool_arguments.http_request_arguments(parameters)
+    elseif tool.name == "overlay" then arguments, argument_error = tool_arguments.overlay_arguments(parameters)
+    elseif tool.name == "docs" then arguments, argument_error = tool_arguments.docs_arguments(parameters)
+    elseif tool.name == "components" then arguments, argument_error = tool_arguments.components_arguments(parameters)
+    elseif tool.name == "hub_install" then arguments, argument_error = tool_arguments.hub_install_arguments(parameters)
+    elseif tool.name == "hub_publish" then arguments, argument_error = tool_arguments.hub_publish_arguments(parameters)
     elseif tool.name == "profile" then arguments, argument_error = mcp.profile_arguments(tool, parameters)
-    elseif tool.name == "delivery" then arguments, argument_error = mcp.delivery_arguments(parameters, binding.workspace_id)
-    elseif tool.name == "publish" then arguments, argument_error = mcp.publish_arguments(parameters, binding.workspace_id)
-    elseif tool.name == "application_open" then arguments, argument_error = mcp.open_arguments(parameters)
-    elseif tool.name == "tests" then arguments, argument_error = mcp.tests_arguments(parameters)
-    elseif tool.name == "app_tools" then arguments, argument_error = mcp.app_tools_arguments(parameters)
+    elseif tool.name == "delivery" then arguments, argument_error = tool_arguments.delivery_arguments(parameters, binding.workspace_id)
+    elseif tool.name == "publish" then arguments, argument_error = tool_arguments.publish_arguments(parameters, binding.workspace_id)
+    elseif tool.name == "application_open" then arguments, argument_error = tool_arguments.open_arguments(parameters)
+    elseif tool.name == "tests" then arguments, argument_error = tool_arguments.tests_arguments(parameters)
+    elseif tool.name == "app_tools" then arguments, argument_error = tool_arguments.app_tools_arguments(parameters)
     else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
     if arguments and session_tools.is_session_tool(tool.name) then
         argument_error = session_tools.resolve_node(arguments, machines.read())
         if argument_error then arguments = nil end
     end
     if arguments and (tool.name == "delivery" or tool.name == "publish") then
-        argument_error = mcp.bound_workspace(arguments, binding.workspace_id)
+        argument_error = tool_arguments.bound_workspace(arguments, binding.workspace_id)
         if argument_error then arguments = nil end
     end
     if not arguments then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, argument_error or "invalid arguments")); return nil end

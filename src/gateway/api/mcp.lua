@@ -17,26 +17,7 @@ local requirements = require("requirements")
 local tool_folds = require("tool_folds")
 local M = {}
 local part_arguments = require("part_arguments")
-M.MAX_WORKSPACE_TEXT_BYTES = part_arguments.MAX_WORKSPACE_TEXT_BYTES
-M.MAX_WORKSPACE_BASE64_BYTES = part_arguments.MAX_WORKSPACE_BASE64_BYTES
 type Object = part_arguments.Object
-M.read_arguments = part_arguments.read_arguments
-M.message_arguments = part_arguments.message_arguments
-M.elevation_arguments = part_arguments.elevation_arguments
-M.process_run_arguments = part_arguments.process_run_arguments
-M.http_request_arguments = part_arguments.http_request_arguments
-M.hub_install_arguments = part_arguments.hub_install_arguments
-M.hub_publish_arguments = part_arguments.hub_publish_arguments
-M.capabilities_arguments = part_arguments.capabilities_arguments
-M.delivery_arguments = part_arguments.delivery_arguments
-M.publish_arguments = part_arguments.publish_arguments
-M.bound_workspace = part_arguments.bound_workspace
-M.open_arguments = part_arguments.open_arguments
-M.app_tools_arguments = part_arguments.app_tools_arguments
-M.tests_arguments = part_arguments.tests_arguments
-M.docs_arguments = part_arguments.docs_arguments
-M.overlay_arguments = part_arguments.overlay_arguments
-M.components_arguments = part_arguments.components_arguments
 function M.is_retired_tool(name: string): boolean
     return tool_folds.fold(name) ~= nil or name == "thread_launch" or name == "run_status" or name == "run_wait" or name == "run_cancel"
         or name == "session_directory" or name == "session_inbox" or name == "session_ack" or name == "session_reply"
@@ -145,7 +126,7 @@ local TOOLS: {Tool} = {
     {name = "overlay", description = "Read-only guide index, sections and worked example (guide names no overlay_id; without section it returns the short index, with section one section, with include_example the entries JSON), or create, list files in, read, put, append, remove or freeze a caller-owned overlay. List files in overlay requires overlay_id; without one list returns your own overlay IDs. For files over 65,536 bytes, put the first chunk then append bounded chunks with the exact byte offset. The owner returns the file's SHA-256 digest; put and append take result_digest as an optional assertion of the resulting file's digest. Reads change nothing; creates, puts, appends, removes and freezes change the overlay.",
         operation = "bee.gov.traits:overlay_call",
         policies = {TOOL_POLICY_REFS.overlay}, annotations = WRITE_ANNOTATIONS,
-        schema = workspace_protocol.overlay_schema(M.MAX_WORKSPACE_TEXT_BYTES, M.MAX_WORKSPACE_BASE64_BYTES)},
+        schema = workspace_protocol.overlay_schema(part_arguments.MAX_WORKSPACE_TEXT_BYTES, part_arguments.MAX_WORKSPACE_BASE64_BYTES)},
     {name = "docs", description = "Read the platform documentation that ships inside Bee, offline: list the corpus by topic (at most 64 per page), search it for a phrase (at most 16 matches per page), or read one bounded window of one document by stable id (at most 16,384 bytes per window, honoring offset after section selection). For anything the bundled corpus does not cover, web_search, web_read, web_toc and web_index read the live documentation site the corpus is selected from (search results, one page by path, the table of contents, the curated llms.txt index), each as one window with next_offset. Use it to look up how the runtime modules an application author calls work (process, channel, tty, registry, sql, fs, http, events), Bee's own contracts (application, threads, hive and cross-node subscriptions, placement, gateway, storage, UI) and the terminal toolkit for drawing, layout, styles and input.", operation = "bee.docs.traits:call",
         policies = {TOOL_POLICY_REFS.docs}, annotations = READ_ANNOTATIONS,
         schema = docs_protocol.schema()},

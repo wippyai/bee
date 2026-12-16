@@ -619,19 +619,15 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    configuration: bee.gateway.env:configuration
     mcp: bee.gateway.api:mcp
-    surface: bee.gateway.catalog:surface
     catalog: bee.gateway.catalog:catalog
     surface_store: bee.gateway.persist:surface_store
     grant_store: bee.approvals.grants:store
     binding_store: bee.gateway.persist:binding_store
     external_store: bee.gateway.persist:external_store
     subject_call: bee.gateway.security:subject_call
-    access: bee.gateway.security:access
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
-    part_surfaces: bee.gateway.binding:surfaces
 - name: gateway
   kind: library.lua
   source: file://gateway.lua

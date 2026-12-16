@@ -61,11 +61,11 @@ function M.pinned_trait(id: string, recorded: unknown): boolean
     return live ~= nil and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
         and pin.digest == live.digest and canonical.encode(pin.tools) == canonical.encode(live.tools)
 end
-function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): ({string}?, Fault?)
-    if declaration.authority_grant_id == nil then return {}, nil end
-    local record, err = M.profile_authority(tx, binding_id, workspace, declaration, now)
-    if not record then return nil, err end
-    if record.domain ~= "profile_choices" or record.provenance.kind ~= "consent" then return {}, nil end
+-- consented returns the traits a saved profile consent record covers that the
+-- declaration still offers active and selectable: a host trait, or an
+-- application trait whose installation is the one the person saw.
+local function consented(record: authority.Grant, declaration: {[string]: unknown}, hosts: {agent_trait.Declaration}): {string}
+    if record.domain ~= "profile_choices" or record.provenance.kind ~= "consent" then return {} end
     local parameters = bounds.object(record.scope.parameters)
     local configuration = parameters and bounds.object(parameters.configuration)
     local saved = configuration and bounds.ids(configuration.active_traits, true) or {}
@@ -75,8 +75,6 @@ function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: str
     local selectable = bounds.ids(declaration.selectable_traits, true) or {}
     local consent: {string} = {}
     local pinned = bounds.object(parameters and parameters.trait_consents) or {}
-    local hosts, hosts_error = surface.hosts(declaration)
-    if not hosts then return nil, fault("STORAGE", tostring(hosts_error)) end
     local host: {[string]: boolean} = {}
     for _, trait in ipairs(hosts) do host[trait.id] = true end
     for _, id in ipairs(saved) do
@@ -85,7 +83,15 @@ function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: str
             consent[#consent + 1] = id
         end
     end
-    return consent, nil
+    return consent
+end
+function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): ({string}?, Fault?)
+    if declaration.authority_grant_id == nil then return {}, nil end
+    local record, err = M.profile_authority(tx, binding_id, workspace, declaration, now)
+    if not record then return nil, err end
+    local hosts, hosts_error = surface.hosts(declaration)
+    if not hosts then return nil, fault("STORAGE", tostring(hosts_error)) end
+    return consented(record, declaration, hosts), nil
 end
 local function reviewed(grant: authority.Grant, id: string, name: string?): boolean
     local proposal = bounds.object(grant.scope.parameters)
@@ -100,9 +106,11 @@ local function reviewed(grant: authority.Grant, id: string, name: string?): bool
 end
 function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, name: string, now: integer, live_traits: {agent_trait.Declaration}?, live_access: unknown?): (string?, Fault?)
     local id = bounds.id(declaration.authority_grant_id)
-    if id then
-        local record, err = M.profile_authority(tx,binding_id,workspace,declaration,now)
-        if not record then return nil,err end
+    local record: authority.Grant? = nil
+    if declaration.authority_grant_id ~= nil then
+        local found, err = M.profile_authority(tx,binding_id,workspace,declaration,now)
+        if not found then return nil,err end
+        record = found
     end
     local access = bounds.object(live_access or declaration.access)
     local requested = access and bounds.ids(access.traits,true) or {}
@@ -145,9 +153,7 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
                     if not contains then return nil, fault("DENIED", "tool is outside the person's trait consent") end
                     return selected.grant_id, nil
                 end
-                local saved, saved_error = M.saved_consent(tx, binding_id, workspace, declaration, now)
-                if not saved then return nil, saved_error end
-                if bounds.member(trait, saved) then return id, nil end
+                if record and bounds.member(trait, consented(record, declaration, hosts)) then return id, nil end
                 local receipt, err = M.runtime_grant(tx,binding_id,trait,now,name)
                 if not receipt then return nil,err or fault("DENIED","access grant no longer admits calls") end
                 return receipt.approval_id .. ":grant",nil

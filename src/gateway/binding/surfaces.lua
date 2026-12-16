@@ -34,7 +34,9 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     if not tx or tx_error then db:release(); return nil, fail("STORAGE", "open surface read") end
     local stored, read_error = surface_store.read(tx, binding.binding_id)
     local granted, grant_error = surface_store.grants(tx, binding.binding_id,now_ms())
-    local declaration = stored and bounds.object(json.decode(stored.surface_json))
+    local raw, raw_error = nil, nil
+    if stored then raw, raw_error = json.decode(stored.surface_json) end
+    local declaration = bounds.object(raw)
     local saved: {string} = {}
     if declaration then
         local consent, err = surface_store.saved_consent(tx, binding.binding_id, binding.workspace_id, declaration, now_ms())
@@ -47,7 +49,6 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     if not granted then return nil, fail("STORAGE", grant_error and grant_error.message or "read grants") end
     local digest, digest_error = hash.sha256(stored.surface_json)
     if not digest then return nil, fail("STORAGE", tostring(digest_error)) end
-    local raw, raw_error = json.decode(stored.surface_json)
     local active, active_error = json.decode(stored.active_json)
     local dynamic, dynamic_error = json.decode(stored.context_json)
     if raw_error or active_error or dynamic_error then return nil, fail("STORAGE", "binding surface JSON is corrupt") end

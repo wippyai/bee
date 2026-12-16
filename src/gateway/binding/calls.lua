@@ -5,18 +5,14 @@ local uuid = require("uuid")
 local json = require("json")
 local bounds = require("bounds")
 local canonical = require("canonical")
-local configuration = require("configuration")
 local mcp = require("mcp")
-local surface = require("surface")
 local catalog = require("catalog")
 local surface_store = require("surface_store")
 local grant_store = require("grant_store")
 local binding_store = require("binding_store")
 local external_store = require("external_store")
 local subject_call = require("subject_call")
-local access = require("access")
 local part_model = require("part_model")
-local part_surfaces = require("part_surfaces")
 local part_values = require("part_values")
 local M = {}
 type Reply = part_model.Reply
@@ -26,9 +22,9 @@ local succeed = part_values.succeed
 local now_ms = part_values.now_ms
 local stamp = part_values.stamp
 local open = part_values.open
-function M.admit_call(binding: Binding, name: string): Reply
-    local current, failure = part_surfaces.surface(binding)
-    if not current then return failure or fail("DENIED", "call surface unavailable") end
+-- admit_call admits one call of name against current, the binding's surface
+-- as the caller read it for this request.
+function M.admit_call(binding: Binding, current: part_model.BoundSurface, name: string): Reply
     local selected = catalog.select(current.configuration.catalog, current.configuration.ceiling,
         current.configuration.base_tools, current.configuration.allowed_traits, current.selection.active)
     local active = false

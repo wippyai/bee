@@ -33,6 +33,7 @@ local upgrade = require("upgrade")
 local seam = require("seam")
 
 type Completion = {request: protocol.Forwarded, reply: protocol.Reply?, complete: boolean}
+type Admission = {from: string, data: unknown, peer: string?}
 
 local PARKED = 64
 
@@ -61,6 +62,8 @@ local function main(saved: upgrade.Saved?)
     local active = 0
     local upgrading = false
     local completions: channel.Channel<Completion> = channel.new(receiver.MAX_ACTIVE * 2)
+    local admissions: channel.Channel<Admission> = channel.new(PARKED)
+    local awaiting = 0
     -- services holds the PID serving each routed service name, and names the
     -- service name each monitored PID serves.
     local services: {[string]: string} = saved and saved.services or {}
@@ -239,6 +242,69 @@ local function main(saved: upgrade.Saved?)
         seam.call("bee.hive.service.supervisor.announced", {name = data.name, owner = demanded[data.name], parked = #(parked[data.name] or {})})
     end
 
+    -- operation serves an operation this node's dispatch function or the
+    -- supervisor of node peer sent.
+    local function operation(from: string, peer: string?, data: unknown)
+        if type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"
+            and type(data.caller) == "string" and type(data.node) == "string" and type(data.ttl) == "number" then
+            local caller = data.caller
+            local args: {[string]: unknown} = {}
+            if type(data.args) == "table" then args = data.args end
+            local expires, deadline_error = protocol.deadline(math.floor(time.now():unix_nano()), data.ttl, data.deadline_ns)
+            if protocol.node_of(caller) ~= (peer or node) then
+                logger:warn("Hive supervisor refused an operation naming a caller outside its origin node", {from = from, caller = caller})
+            elseif not expires then
+                process.send(caller, data.reply_topic, protocol.fail(deadline_error or "invalid Hive deadline"))
+            elseif data.node ~= node then
+                local target = registered(data.node)
+                if peer then
+                    process.send(caller, data.reply_topic, protocol.fail("a relayed operation names another node"))
+                elseif not target then
+                    process.send(caller, data.reply_topic, protocol.fail("no supervisor on node " .. data.node))
+                else
+                    process.send(target, protocol.CALL, {node = data.node, op = data.op, args = args, caller = caller,
+                        reply_topic = data.reply_topic, ttl = data.ttl, deadline_ns = data.deadline_ns})
+                end
+            elseif data.op == receiver.CALL or data.op == "application.discover" or data.op == "application.tests" then
+                local extra = bounds.fields(data, {"node", "op", "args", "caller", "reply_topic", "ttl", "deadline_ns"})
+                if extra or data.ttl ~= data.ttl or data.ttl <= 0 or data.ttl > receiver.MAX_TTL then
+                    process.send(caller, data.reply_topic, protocol.fail(extra or "application deadline exceeds its bound"))
+                else
+                    application_call({op = data.op, args = args, caller = caller, reply_topic = data.reply_topic,
+                        expires = expires, peer = peer})
+                end
+            else
+                local prefix, op = data.op:match("^([^.]+)%.(.+)$")
+                local name = prefix and routing[prefix]
+                if not name or not op then
+                    process.send(caller, data.reply_topic, protocol.fail("unknown operation " .. data.op))
+                else
+                    deliver(name, {op = op, args = args, caller = caller, reply_topic = data.reply_topic, expires = expires, peer = peer})
+                end
+            end
+        else
+            logger:warn("Hive supervisor refused a malformed operation", {from = from})
+        end
+    end
+
+    -- await admits an operation from another node whose supervisor name has
+    -- not reached this node yet: the registry wakes the wait when the name
+    -- arrives, and the operation's own deadline ends it.
+    local function await(from: string, sender: string, data: unknown)
+        local expires = type(data) == "table" and type(data.ttl) == "number"
+            and protocol.deadline(math.floor(time.now():unix_nano()), data.ttl, data.deadline_ns) or nil
+        if not expires or awaiting >= PARKED then
+            logger:warn("Hive supervisor refused an operation from a node whose supervisor it does not know", {from = from})
+            return
+        end
+        awaiting = awaiting + 1
+        coroutine.spawn(function()
+            local remaining = tostring(math.max(1, math.floor(expires - time.now():unix_nano()))) .. "ns"
+            local pid = process.registry.lookup(protocol.supervisor_name(sender), process.registry.EVENTUAL, {timeout = remaining})
+            admissions:send({from = from, data = data, peer = pid and tostring(pid) == from and sender or nil})
+        end)
+    end
+
     adopt()
     -- The backlog stream observes the durable demand queues. A change source
     -- that refuses the subscription (starting, replacing or stopping) leaves
@@ -267,7 +333,7 @@ local function main(saved: upgrade.Saved?)
         application_call(assert(table.remove(applications, 1)))
     end
     while true do
-        if upgrading and active == 0 then
+        if upgrading and active == 0 and awaiting == 0 then
             registry_subscription:close()
             feed_subscription:close()
             supervision:close()
@@ -278,7 +344,7 @@ local function main(saved: upgrade.Saved?)
         end
         local retry = demand_owner.deadline(demanded)
         local cases = {calls:case_receive(), readiness:case_receive(), events:case_receive(),
-            registry_changes:case_receive(), feeds:case_receive(), completions:case_receive(), demands:case_receive(), supervised:case_receive()}
+            registry_changes:case_receive(), feeds:case_receive(), completions:case_receive(), demands:case_receive(), supervised:case_receive(), admissions:case_receive()}
         if backlog then cases[#cases + 1] = backlog:case_receive() end
         if seam.call("bee.hive.service.supervisor.defer_readiness", {demanded = demanded}) == true then table.remove(cases, 2) end
         if retry then cases[#cases + 1] = retry:case_receive() end
@@ -343,48 +409,18 @@ local function main(saved: upgrade.Saved?)
             local message = selected.value
             local from = tostring(message:from())
             local admitted, peer = protocol.admitted(from, node, registered)
-            local data: unknown = message:payload():data()
-            if not admitted then
-                logger:warn("Hive supervisor refused an operation that neither the dispatch function nor a peer supervisor sent", {from = from})
-            elseif type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"
-                and type(data.caller) == "string" and type(data.node) == "string" and type(data.ttl) == "number" then
-                local caller = data.caller
-                local args: {[string]: unknown} = {}
-                if type(data.args) == "table" then args = data.args end
-                local expires, deadline_error = protocol.deadline(math.floor(time.now():unix_nano()), data.ttl, data.deadline_ns)
-                if protocol.node_of(caller) ~= (peer or node) then
-                    logger:warn("Hive supervisor refused an operation naming a caller outside its origin node", {from = from, caller = caller})
-                elseif not expires then
-                    process.send(caller, data.reply_topic, protocol.fail(deadline_error or "invalid Hive deadline"))
-                elseif data.node ~= node then
-                    local target = registered(data.node)
-                    if peer then
-                        process.send(caller, data.reply_topic, protocol.fail("a relayed operation names another node"))
-                    elseif not target then
-                        process.send(caller, data.reply_topic, protocol.fail("no supervisor on node " .. data.node))
-                    else
-                        process.send(target, protocol.CALL, {node = data.node, op = data.op, args = args, caller = caller,
-                            reply_topic = data.reply_topic, ttl = data.ttl, deadline_ns = data.deadline_ns})
-                    end
-                elseif data.op == receiver.CALL or data.op == "application.discover" or data.op == "application.tests" then
-                    local extra = bounds.fields(data, {"node", "op", "args", "caller", "reply_topic", "ttl", "deadline_ns"})
-                    if extra or data.ttl ~= data.ttl or data.ttl <= 0 or data.ttl > receiver.MAX_TTL then
-                        process.send(caller, data.reply_topic, protocol.fail(extra or "application deadline exceeds its bound"))
-                    else
-                        application_call({op = data.op, args = args, caller = caller, reply_topic = data.reply_topic,
-                            expires = expires, peer = peer})
-                    end
-                else
-                    local prefix, op = data.op:match("^([^.]+)%.(.+)$")
-                    local name = prefix and routing[prefix]
-                    if not name or not op then
-                        process.send(caller, data.reply_topic, protocol.fail("unknown operation " .. data.op))
-                    else
-                        deliver(name, {op = op, args = args, caller = caller, reply_topic = data.reply_topic, expires = expires, peer = peer})
-                    end
-                end
+            local sender = protocol.node_of(from)
+            if admitted then operation(from, peer, message:payload():data())
+            elseif sender and sender ~= node and not registered(sender) then await(from, sender, message:payload():data())
             else
-                logger:warn("Hive supervisor refused a malformed operation", {from = from})
+                logger:warn("Hive supervisor refused an operation that neither the dispatch function nor a peer supervisor sent", {from = from})
+            end
+        elseif selected.channel == admissions then
+            local admission = selected.value
+            awaiting = awaiting - 1
+            if admission.peer then operation(admission.from, admission.peer, admission.data)
+            else
+                logger:warn("Hive supervisor refused an operation from a process that is not its node's supervisor", {from = admission.from})
             end
         else
             local completed = selected.value

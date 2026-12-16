@@ -100,12 +100,16 @@ local function local_supervisor(): (string?, string?)
     return tostring(pid), nil
 end
 
--- supervisor resolves the supervisor of node: this node's through its local
--- name, another node's through its mesh-wide name, waiting up to timeout for
--- that name to reach this node.
+-- supervisor resolves the supervisor of node. In a hive it waits up to
+-- timeout for node's mesh-wide name, which a supervisor publishes once it
+-- serves, so a caller started with its node waits for this node's supervisor
+-- as it waits for another's; outside a hive only this node's local name
+-- resolves.
 local function supervisor(node: string, timeout: string): (string?, string?)
-    if node == system.node.id() then return local_supervisor() end
-    if not M.clustered() then return nil, "this node is not part of a hive" end
+    if not M.clustered() then
+        if node == system.node.id() then return local_supervisor() end
+        return nil, "this node is not part of a hive"
+    end
     local pid, lookup_error = process.registry.lookup(M.supervisor_name(node), process.registry.EVENTUAL, {timeout = timeout})
     if not pid then return nil, "no supervisor on node " .. node .. ": " .. tostring(lookup_error) end
     return tostring(pid), nil
@@ -191,7 +195,9 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
     local expires = time.now():unix_nano() + wait:nanoseconds()
     local pid, resolve_error = supervisor(node, timeout)
     if not pid then return nil, resolve_error end
-    local relay = local_supervisor()
+    local relay, relay_error = pid, nil
+    if node ~= system.node.id() then relay, relay_error = supervisor(assert(system.node.id()), timeout) end
+    if not relay then return nil, relay_error end
     local remaining = math.floor(expires - time.now():unix_nano())
     if remaining <= 0 then return nil, "Hive deadline reached before dispatch" end
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())

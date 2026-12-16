@@ -139,7 +139,8 @@ end
 
 -- Each applied activation says which application it runs; one that cannot be
 -- read says nothing. A wanted activation whose application is not running
--- because a folder its grant opens is missing says so as left_out.
+-- because a folder its grant opens is missing, or that recovery could not
+-- restore at this start, says why as left_out.
 local function annotate(store: activations.Store, listing: Result): Result
     local value = listing.ok and bounds.object(listing.value) or nil
     local rows = value and value.activations
@@ -158,7 +159,7 @@ local function annotate(store: activations.Store, listing: Result): Result
             if intent then application, title = M.application_of(intent.artifact_bytes, intent.artifact_digest) end
             if observed then row.application, row.title = application, title end
             if intent and chosen and application and wanted(row) and registry.get(application) == nil then
-                row.left_out = missing_folder(chosen, intent)
+                row.left_out = missing_folder(chosen, intent) or activations.left_out(store, tostring(row.intent_id))
             end
         end
         if row and chosen and source_node and source_workspace then

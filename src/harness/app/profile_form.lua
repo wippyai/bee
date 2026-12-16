@@ -349,6 +349,8 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local entries, trait_error = pinned:find({["meta.type"] = "agent.trait"})
     if not entries or trait_error then return nil, "Trait catalog is unavailable" end
     local requestable = bounds.ids(access.traits, true) or {}
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return nil, hosts_error end
     for _, entry in ipairs(entries) do
         if offered[entry.id] then
             local meta = bounds.object(entry.meta) or {}
@@ -356,7 +358,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
             local carried = bounds.ids(data.tools, true) or {}
             local backed = meta.application_ref ~= nil
             for _, name in ipairs(carried) do if bounds.member(name, tools) then backed = true end end
-            if trait_access.marker(entry.id) then
+            if trait_access.expands(hosts, entry.id) then
                 local installed, err = app_traits.catalog(workspace)
                 if not installed then return nil, err end
                 for _, trait in ipairs(installed.traits) do

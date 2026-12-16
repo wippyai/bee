@@ -162,9 +162,11 @@ function M.admit(value: unknown): Reply
     if selected_surface == nil then
         selected_surface = {tools = {}, traits = {}, base_tools = tools, active_traits = {}, fixed_context = {}, dynamic_keys = {}}
     end
-    local prepared, initial, surface_error = surface.prepare(selected_surface, mcp.TOOLS, tools, workspace_id)
+    local resolved_surface, resolve_error = surface.resolve(selected_surface)
+    if not resolved_surface then return fail("INVALID", resolve_error or "invalid MCP surface") end
+    local prepared, initial, surface_error = surface.prepare(resolved_surface, mcp.TOOLS, tools, workspace_id)
     if not prepared or not initial then return fail("INVALID", surface_error or "invalid MCP surface") end
-    local surface_json, surface_encode_error = json.encode(selected_surface)
+    local surface_json, surface_encode_error = json.encode(resolved_surface)
     if not surface_json or surface_encode_error or #surface_json > 131072 then return fail("INVALID", "MCP surface exceeds storage bound") end
     table.sort(tools)
     -- Hook events the binding admits, from the closed catalog; a binding
@@ -226,7 +228,7 @@ function M.admit(value: unknown): Reply
             local binding, decode_error = binding_of(stored)
             if not binding then return fail("STORAGE", decode_error or "binding is corrupt") end
             if stored.request_digest ~= request_digest then return fail("CONFLICT", "idempotency key reused with a different request") end
-            return admission_reply(binding, selected_surface, true)
+            return admission_reply(binding, resolved_surface, true)
         end
     end
     local binding_id, id_error = uuid.v7()
@@ -260,7 +262,7 @@ function M.admit(value: unknown): Reply
         local binding, decode_error = binding_of(stored)
         if not binding then return fail("STORAGE", decode_error or "binding is corrupt") end
         if stored.request_digest ~= request_digest then return fail("CONFLICT", "attempt " .. attempt_id .. " already holds a different binding under carrier epoch " .. tostring(carrier_epoch)) end
-        return admission_reply(binding, selected_surface, true)
+        return admission_reply(binding, resolved_surface, true)
     end
     if workspace_id then
         local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch)
@@ -281,7 +283,7 @@ function M.admit(value: unknown): Reply
         json.encode(tools), json.encode(admitted_hooks), binding_epoch, stamp(created + ttl), ttl, idempotency_key, request_digest, stamp(created),
         policy_ref or "", workspace_id or "", workspace_name, origin_json)
     if insert_error then tx:rollback(); db:release(); return fail("STORAGE", "record binding") end
-    local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,assert(bounds.object(selected_surface)),policy_ref)
+    local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,resolved_surface,policy_ref)
     if not authorized_surface then tx:rollback(); db:release(); return fail("STORAGE",authority_error and authority_error.message or "record surface authority") end
     surface_json = authorized_surface
     if workspace_id and subject:match("^bs:") then
@@ -290,7 +292,7 @@ function M.admit(value: unknown): Reply
         if not carried then tx:rollback(); db:release(); return fail(carry_error and carry_error.code or "STORAGE", carry_error and carry_error.message or "carry session access") end
         for _, id in ipairs(carried) do if not bounds.member(id, initial.active) then initial.active[#initial.active + 1] = id end end
     end
-    local saved, saved_error = surface_store.saved_consent(tx, binding_id, workspace_id, assert(bounds.object(selected_surface)), created)
+    local saved, saved_error = surface_store.saved_consent(tx, binding_id, workspace_id, resolved_surface, created)
     if not saved then tx:rollback(); db:release(); return fail("DENIED", saved_error and saved_error.message or "read saved consent") end
     for _, id in ipairs(saved) do if not bounds.member(id, initial.active) then initial.active[#initial.active + 1] = id end end
     local initialized, initialize_error = surface_store.initialize(tx, binding_id, surface_json, json.encode(initial.active) or "[]", "{}")
@@ -300,6 +302,6 @@ function M.admit(value: unknown): Reply
     if commit_error then return fail("STORAGE", "commit admission") end
     local binding: Binding = {binding_id = binding_id, subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation,
         carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, epoch = epoch, credential_generation = 0, expires_at = stamp(created + ttl), revoked = false, sealed = false, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view}
-    return admission_reply(binding, selected_surface, false)
+    return admission_reply(binding, resolved_surface, false)
 end
 return M

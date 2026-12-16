@@ -53,6 +53,7 @@ entries:
 - name: surface
   kind: library.lua
   source: file://surface.lua
+  modules: [registry]
   imports:
     app_traits: bee.node:app_traits
     trait_access: bee.gateway.security:traits

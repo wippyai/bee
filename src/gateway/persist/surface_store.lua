@@ -11,6 +11,7 @@ local mcp = require("mcp")
 local agent_trait = require("agent_trait")
 local session_traits = require("session_traits")
 local trait_access = require("trait_access")
+local surface = require("surface")
 local M = {}
 type State = {surface_json: string, active_json: string, context_json: string, revision: integer}
 type Fault = {code: string, message: string}
@@ -74,9 +75,13 @@ function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: str
     local selectable = bounds.ids(declaration.selectable_traits, true) or {}
     local consent: {string} = {}
     local pinned = bounds.object(parameters and parameters.trait_consents) or {}
+    local hosts, hosts_error = surface.hosts(declaration)
+    if not hosts then return nil, fault("STORAGE", tostring(hosts_error)) end
+    local host: {[string]: boolean} = {}
+    for _, trait in ipairs(hosts) do host[trait.id] = true end
     for _, id in ipairs(saved) do
         if bounds.member(id, active) and bounds.member(id, offered or {}) and bounds.member(id, selectable)
-            and (trait_access.host(id) ~= nil or M.pinned_trait(id, pinned[id])) then
+            and (host[id] or M.pinned_trait(id, pinned[id])) then
             consent[#consent + 1] = id
         end
     end
@@ -102,6 +107,9 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
     local access = bounds.object(live_access or declaration.access)
     local requested = access and bounds.ids(access.traits,true) or {}
     local traits: {[string]: {string}} = {}
+    local hosts, hosts_error = surface.hosts(declaration)
+    if not hosts then return nil, fault("STORAGE", tostring(hosts_error)) end
+    for _, trait in ipairs(hosts) do traits[trait.id] = trait.tools end
     local extensions: {[string]: boolean} = {}
     for _, raw in ipairs(bounds.array(live_traits or declaration.traits,64) or {}) do
         local trait = bounds.object(raw)
@@ -118,10 +126,6 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
         end
     end
     for _, trait in ipairs(requested or {}) do
-        if not traits[trait] then
-            local host = trait_access.host(trait)
-            if host then traits[trait] = host.tools end
-        end
         for _, tool in ipairs(traits[trait] or {}) do
             if tool == name then
                 if extensions[trait] then

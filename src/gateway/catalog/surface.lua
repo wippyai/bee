@@ -1,4 +1,5 @@
 -- MIT. The host's MCP configuration and one binding's current selection.
+local registry = require("registry")
 local bounds = require("bounds")
 local catalog = require("catalog")
 local agent_trait = require("agent_trait")
@@ -15,6 +16,83 @@ type Grant = context.ResourceGrant
 type Surface = {authority_grant_id: string?, resource_grants: {Grant}?, profile: profile_access.Bee?, catalog: catalog.Catalog, ceiling: {string}, base_tools: {string},
     allowed_traits: {string}, fixed_context: context.Values, dynamic_keys: {string}, access: Access?}
 type Selection = {active: {string}, context: context.Values}
+type Trait = catalog.Trait
+
+-- A surface stored before surfaces carried their host traits names these: the
+-- built-in traits the gateway then supplied to every surface.
+local STORED_HOSTS: {Trait} = {
+    {id = "bee.app:runtime", title = "Open apps on your desktop",
+        prompt = "Open an installed app on the person's desktop with application_open. Only apps applied and admitted in this workspace open, in a window the person sees like any app they start.",
+        tools = {"application_open"}},
+    {id = "bee.app:tools", title = "Application tools",
+        prompt = "Inspect application tool metadata. Application tool execution requires selection and consent of the application's own trait.",
+        tools = {"app_tools"}},
+    {id = "bee.app:share", title = "Share with your hive",
+        prompt = "Share the installed version of an application made on this bee with the hive, so the bees of the hive see it in Shared.",
+        tools = {"publish"}},
+    {id = "bee.hub:library", title = "Hub and Library",
+        prompt = "Browse Hub packages and request installation or removal in this workspace. Each change waits for your separate approval in Needs you; application packages use the Library governed review.",
+        tools = {"components", "hub_install"}},
+}
+
+-- hosts returns the host traits a surface carries: the declarations resolved
+-- when it was admitted, or the stored built-in traits for a surface admitted
+-- before surfaces carried them.
+function M.hosts(value: {[string]: unknown}): ({Trait}?, string?)
+    if value.host_traits == nil then return STORED_HOSTS, nil end
+    local listed, list_error = bounds.array(value.host_traits, 64)
+    if not listed then return nil, "host_traits: " .. tostring(list_error) end
+    local found: {Trait} = {}
+    for _, raw in ipairs(listed) do
+        local trait, trait_error = agent_trait.declaration(raw)
+        if not trait then return nil, "host_traits: " .. tostring(trait_error) end
+        if trait.application_ref or agent_trait.extension(trait) then return nil, trait.id .. " is no host trait" end
+        found[#found + 1] = trait
+    end
+    return found, nil
+end
+
+local function named(value: {[string]: unknown}): {string}
+    local ids: {string} = {}
+    local access = bounds.object(value.access)
+    for _, list in ipairs({access and access.traits, value.selectable_traits, value.active_traits}) do
+        for _, id in ipairs(bounds.ids(list, true) or {}) do
+            if not bounds.member(id, ids) then ids[#ids + 1] = id end
+        end
+    end
+    return ids
+end
+
+-- resolve returns a copy of a surface carrying the declarations of the host
+-- traits it names, read from one registry snapshot. A surface is resolved once,
+-- when it is admitted; the declarations it carries are the approved snapshot.
+function M.resolve(raw: unknown): ({[string]: unknown}?, string?)
+    local value = bounds.object(raw)
+    if not value then return nil, "MCP surface must be an object" end
+    local pinned, pin_error = registry.snapshot()
+    if not pinned then return nil, tostring(pin_error) end
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return nil, hosts_error end
+    local carried: {unknown} = {}
+    local ids = named(value)
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        if hosts[id] then carried[#carried + 1] = hosts[id] end
+    end
+    local resolved: {[string]: unknown} = {}
+    for key, item in pairs(value) do resolved[key] = item end
+    resolved.host_traits = carried
+    return resolved, nil
+end
+
+local function carrier(hosts: {Trait}, tool: string): string?
+    local ids: {string} = {}
+    for _, trait in ipairs(hosts) do
+        if bounds.member(tool, trait.tools) then ids[#ids + 1] = trait.id end
+    end
+    table.sort(ids)
+    return ids[1]
+end
 
 local function decode_access(raw: unknown): (Access?, string?)
     if raw == nil then return nil, nil end
@@ -35,7 +113,7 @@ end
 function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, workspace: string?): (Surface?, Selection?, string?)
     local value = bounds.object(raw)
     if not value then return nil, nil, "MCP surface must be an object" end
-    local extra = bounds.fields(value, {"tools", "traits", "base_tools", "active_traits", "fixed_context", "dynamic_keys", "access", "profile", "resource_grants", "authority_grant_id", "selectable_traits"})
+    local extra = bounds.fields(value, {"tools", "traits", "base_tools", "active_traits", "fixed_context", "dynamic_keys", "access", "profile", "resource_grants", "authority_grant_id", "selectable_traits", "host_traits"})
     if extra then return nil, nil, extra end
     local profile: profile_access.Bee? = nil
     if value.profile ~= nil then
@@ -56,10 +134,12 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     local combined: {catalog.Tool} = {}
     for _, tool in ipairs(builtins) do combined[#combined + 1] = tool end
     for _, tool in ipairs(configured.tools) do combined[#combined + 1] = tool end
+    local hosts, hosts_error = M.hosts(value)
+    if not hosts then return nil, nil, hosts_error end
     local declared_traits = value.traits
     if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
     local app_catalog: app_traits.Catalog? = nil
-    local marker: string? = nil
+    local marker = carrier(hosts, "app_tools")
     local home = workspace or app_traits.workspace()
     if not home then
         for _, id in ipairs(bounds.ids(value.selectable_traits or value.active_traits, true) or {}) do
@@ -70,12 +150,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if home and bounds.member("app_tools", ceiling) then
         local found, err = app_traits.catalog(home)
         if not found then return nil, nil, err end
-        if #found.traits > 0 then
-            app_catalog = found
-            for _, list in ipairs({access and access.traits or {}, bounds.ids(value.selectable_traits, true) or {}, bounds.ids(value.active_traits, true) or {}}) do
-                for _, id in ipairs(list) do if not marker and trait_access.marker(id) then marker = id end end
-            end
-        end
+        if #found.traits > 0 then app_catalog = found end
         local copied: {unknown} = {}
         for _, trait in ipairs(declared_traits :: {unknown}) do copied[#copied + 1] = trait end
         declared_traits = copied
@@ -114,19 +189,20 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         end
     end
     if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
-    local admitted_tools: {[string]: boolean} = {}
-    for _, name in ipairs(ceiling) do admitted_tools[name] = true end
+    -- A tool that needs the person belongs only to the host traits carrying it.
     local traits: {unknown} = {}
-    local carried: {[string]: boolean} = {}
     for _, raw in ipairs(declared_traits) do
         traits[#traits + 1] = raw
         local trait = bounds.object(raw)
-        local id = trait and bounds.id(trait.id)
-        if id then carried[id] = true end
+        for _, name in ipairs(trait and bounds.ids(trait.tools, true) or {}) do
+            local tool = mcp.tool(name)
+            if tool and tool.consent then return nil, nil, name .. " belongs only to " .. (carrier(hosts, name) or "a host trait") end
+        end
     end
-    for _, id in ipairs(access and access.traits or {}) do
-        local trait = not carried[id] and trait_access.host(id) or nil
-        if trait then
+    local admitted_tools: {[string]: boolean} = {}
+    for _, name in ipairs(ceiling) do admitted_tools[name] = true end
+    for _, trait in ipairs(hosts) do
+        if not (app_catalog and trait.id == marker) then
             local tools: {string} = {}
             for _, name in ipairs(trait.tools) do if admitted_tools[name] then tools[#tools + 1] = name end end
             if #tools > 0 then traits[#traits + 1] = {id = trait.id, title = trait.title, prompt = trait.prompt, tools = tools} end
@@ -147,6 +223,18 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if access then
         for _, id in ipairs(access.traits) do requestable[id] = true end
     end
+    -- Opening an app is admitted per call through an approved access receipt,
+    -- so a surface offers application_open only through requestable access.
+    if admitted_tools.application_open then
+        local offered = false
+        for _, trait in ipairs(complete.traits) do
+            if requestable[trait.id] and bounds.member("application_open", trait.tools) then offered = true end
+        end
+        if not offered then
+            local host = carrier(hosts, "application_open")
+            return nil, nil, "application_open requires " .. (host and host .. " access" or "requestable access")
+        end
+    end
     for _, tool in ipairs(complete.tools) do
         if tool.consent and admitted_tools[tool.name] and not bounds.member(tool.name, base) and not (app_catalog and tool.name == "app_tools") then
             local offered = false
@@ -154,7 +242,7 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
                 if requestable[trait.id] and bounds.member(tool.name, trait.tools) then offered = true end
             end
             if not offered then
-                return nil, nil, tool.name .. " needs a person: enable it in the profile or offer " .. (trait_access.carrier(tool.name) or "its trait") .. " as requestable access"
+                return nil, nil, tool.name .. " needs a person: enable it in the profile or offer " .. (carrier(hosts, tool.name) or "its trait") .. " as requestable access"
             end
         end
     end

@@ -103,11 +103,15 @@ local function access_surface(raw: unknown, tools: {string}, seeds: {string}?): 
     local approver = bounds.id(declared.policy)
     local traits, traits_error = bounds.ids(declared.traits, true)
     if not approver or not traits or #traits == 0 then return nil, traits_error or "names no approver policy or trait" end
+    local pinned, pin_error = registry.snapshot()
+    if not pinned then return nil, tostring(pin_error) end
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return nil, hosts_error end
     local seen: {[string]: boolean} = {}
     local applications = false
     for _, id in ipairs(traits) do
         seen[id] = true
-        if trait_access.marker(id) then applications = true end
+        if trait_access.expands(hosts, id) then applications = true end
     end
     for _, id in ipairs(seeds or {}) do
         if not seen[id] and applications and app_traits.load(id) then
@@ -118,7 +122,7 @@ local function access_surface(raw: unknown, tools: {string}, seeds: {string}?): 
     local extensions: {unknown} = {}
     local offered: {[string]: boolean} = {}
     for _, id in ipairs(traits) do
-        if not trait_access.host(id) then
+        if not hosts[id] then
             local trait, err = trait_access.load(id)
             if not trait then return nil, err end
             extensions[#extensions + 1] = trait
@@ -353,7 +357,9 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
             for _, id in ipairs(selected.requestable or {}) do if not bounds.member(id, allowed) then allowed[#allowed + 1] = id end end
             gateway_surface.selectable_traits = allowed
         end
-        local configured, _, err = surface.prepare(gateway_surface, mcp.TOOLS, declared.base_tools == nil and gateway_tools or admitted_tools)
+        local resolved, resolve_error = surface.resolve(gateway_surface)
+        if not resolved then return nil, ref .. ": gateway_surface: " .. tostring(resolve_error) end
+        local configured, _, err = surface.prepare(resolved, mcp.TOOLS, declared.base_tools == nil and gateway_tools or admitted_tools)
         if not configured then return nil, ref .. ": gateway_surface: " .. tostring(err) end
     elseif selected and (#(selected.active_traits or {}) > 0 or #(selected.requestable or {}) > 0) then
         return nil, ref .. ": trait outside launch ceiling: " .. ((selected.active_traits or {})[1] or (selected.requestable or {})[1])

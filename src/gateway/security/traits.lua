@@ -11,9 +11,8 @@ type Declaration = agent_trait.Declaration
 function M.session(binding: {subject: string, action_id: string}): string
     return binding.subject:match("^bs:") and binding.subject or binding.action_id
 end
--- load returns a trait's declaration: an agent.trait entry, or an installed
--- application's trait. An entry naming no application is a host trait whose
--- tools are gateway tool names.
+-- load returns an installed application's trait: an agent.trait entry naming
+-- its application, or a trait an admitted application declares.
 function M.load(ref: string): (Declaration?, string?)
     local pinned, err = registry.snapshot()
     if not pinned then return nil, tostring(err) end
@@ -22,7 +21,7 @@ function M.load(ref: string): (Declaration?, string?)
     local trait, trait_error = agent_trait.registry(ref, entry)
     if not trait then return nil, trait_error end
     local app = trait.application_ref
-    if not app then return {id = ref, title = trait.title, prompt = trait.prompt, tools = trait.tool_refs, digest = trait.digest}, nil end
+    if not app then return nil, "trait has no application_ref: " .. ref end
     local application, app_error = pinned:get(app)
     local meta = application and bounds.object(application.meta)
     local declared = meta and descriptor.decode(app, meta.application)
@@ -32,29 +31,65 @@ function M.load(ref: string): (Declaration?, string?)
     return {id = ref, title = trait.title, prompt = trait.prompt, tools = trait.tool_refs, listens = trait.listens, hooks = trait.hooks,
         application_ref = app, application_revision = declared.definition_revision, digest = trait.digest}, nil
 end
--- host returns the registry's host trait for an ID a surface names without
--- carrying it. A declaration the surface carries is the snapshot the person
--- approved and is read as such; the registry is the source of every other.
-function M.host(id: string): Declaration?
-    local trait = M.load(id)
-    if trait and trait.application_ref == nil then return trait end
-    return nil
-end
--- carrier returns the host trait that carries a gateway tool.
-function M.carrier(tool: string): string?
-    local entries = registry.find({[".kind"] = "registry.entry", ["meta.type"] = "agent.trait"})
-    local ids: {string} = {}
-    for _, entry in ipairs(entries or {}) do
-        local meta, data = bounds.object(entry.meta), bounds.object(entry.data)
-        if meta and meta.application_ref == nil and data and bounds.member(tool, bounds.ids(data.tools, true) or {}) then ids[#ids + 1] = entry.id end
+-- The host surfaces are Bee's own MCP surfaces, read by exact registry ID.
+M.HOST_SURFACE_TYPE = "bee.gateway.host_surface"
+M.HOST_SURFACES = {"bee.gateway:window", "bee.gateway:batch", "bee.gateway:external"}
+type HostSurface = {approver: string?, active: {string}, requestable: {string}, tools: {string}?}
+function M.host_surface(pinned: registry.Snapshot, ref: string): (HostSurface?, string?)
+    local entry = pinned:get(ref)
+    local meta = entry and bounds.object(entry.meta)
+    local data = entry and bounds.object(entry.data)
+    if not entry or entry.kind ~= "registry.entry" or not meta or meta.type ~= M.HOST_SURFACE_TYPE or not data then
+        return nil, "host surface unavailable: " .. ref
     end
-    table.sort(ids)
-    return ids[1]
+    local extra = bounds.fields(data, {"approver", "active", "requestable", "tools"})
+    if extra then return nil, ref .. ": " .. extra end
+    local active, active_error = bounds.ids(data.active or {}, true)
+    local requestable, requestable_error = bounds.ids(data.requestable or {}, true)
+    if not active or not requestable then return nil, ref .. ": " .. tostring(active_error or requestable_error) end
+    local approver: string? = nil
+    if data.approver ~= nil then
+        approver = bounds.id(data.approver)
+        if not approver then return nil, ref .. ": approver is not an identifier" end
+    end
+    if #requestable > 0 and not approver then return nil, ref .. ": requestable traits need an approver" end
+    local tools: {string}? = nil
+    if data.tools ~= nil then
+        local listed, tools_error = bounds.ids(data.tools, true)
+        if not listed then return nil, ref .. ": tools: " .. tostring(tools_error) end
+        tools = listed
+    end
+    return {approver = approver, active = active, requestable = requestable, tools = tools}, nil
 end
--- marker reports whether id names the host trait that stands for the
--- workspace's installed application traits: the one carrying app_tools.
-function M.marker(id: string): boolean
-    local trait = M.host(id)
+-- hosts returns the host traits, every trait a host surface names, read from
+-- one registry snapshot. A host trait names no application, listens to no
+-- events and hooks nothing.
+function M.hosts(pinned: registry.Snapshot): ({[string]: Declaration}?, string?)
+    local found: {[string]: Declaration} = {}
+    for _, ref in ipairs(M.HOST_SURFACES) do
+        local host, host_error = M.host_surface(pinned, ref)
+        if not host then return nil, host_error end
+        for _, list in ipairs({host.active, host.requestable}) do
+            for _, id in ipairs(list) do
+                if not found[id] then
+                    local entry = pinned:get(id)
+                    if not entry then return nil, "host trait unavailable: " .. id end
+                    local trait, trait_error = agent_trait.registry(id, entry)
+                    if not trait then return nil, trait_error end
+                    if trait.application_ref or #(trait.listens or {}) > 0 or #(trait.hooks or {}) > 0 then
+                        return nil, id .. " names an application, events or hooks and is no host trait"
+                    end
+                    found[id] = {id = id, title = trait.title, prompt = trait.prompt, tools = trait.tool_refs}
+                end
+            end
+        end
+    end
+    return found, nil
+end
+-- expands reports whether id names the host trait that stands for the
+-- workspace's installed application traits: the host trait carrying app_tools.
+function M.expands(hosts: {[string]: Declaration}, id: string): boolean
+    local trait = hosts[id]
     return trait ~= nil and bounds.member("app_tools", trait.tools) ~= nil
 end
 function M.review(declared: Declaration): (Declaration?, string?)

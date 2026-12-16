@@ -494,3 +494,29 @@ entries:
     external: bee.gateway.binding:external
     gateway: bee.gateway.binding:gateway
     bounds: bee.drivers.values:bounds
+- name: package_trait
+  kind: registry.entry
+  meta: {type: agent.trait, title: Package consent tools, comment: An agent.trait entry a package ships without naming an application}
+  data: {prompt: "Publish, install and open apps.", tools: [publish, hub_install, app_tools, application_open]}
+- name: host_traits_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy: {actions: [db.get, registry.get, registry.find, registry.snapshot, funcs.call, security.actor.create, security.scope.create, security.policy.get], resources: '*', effect: allow}
+- name: host_call_probe
+  kind: function.lua
+  source: file://host_call_probe.lua
+  method: run
+  modules: [sql]
+  meta: {type: test_support}
+  imports: {bounds: 'bee.drivers.values:bounds', clock: 'bee.drivers.values:clock', store: 'bee.gateway.persist:surface_store',
+    surface: 'bee.gateway.catalog:surface', mcp: 'bee.gateway.api:mcp'}
+- name: host_traits_test
+  kind: function.lua
+  source: file://host_traits_test.lua
+  method: run
+  modules: [sql, security, funcs]
+  meta: {type: test, suite: bee}
+  security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy, bee.tests.gateway:host_traits_policy]}
+  imports: {clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store',
+    traits: 'bee.gateway.security:traits', surface: 'bee.gateway.catalog:surface', mcp: 'bee.gateway.api:mcp', external_profile: 'bee.gateway.catalog:external',
+    bounds: 'bee.drivers.values:bounds', test: 'wippy.test:test'}

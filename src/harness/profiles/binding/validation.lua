@@ -71,10 +71,12 @@ function M.ceiling(pinned: registry.Snapshot, profile: protocol.Profile, parent:
     local surface = bounds.object(policy.gateway_surface) or {}
     local access = bounds.object(surface.access) or {}
     local allowed: {[string]: boolean} = {}
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return hosts_error end
     local applications = false
     for _, id in ipairs(bounds.ids(access.traits, true) or {}) do
         allowed[id] = true
-        if trait_access.marker(id) then applications = true end
+        if trait_access.expands(hosts, id) then applications = true end
     end
     for _, raw in ipairs(bounds.array(surface.traits, 64) or {}) do
         local trait = bounds.object(raw)

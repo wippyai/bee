@@ -331,7 +331,12 @@ local function handle(): nil
         if not bounds.member(id, trait_ceiling) then trait_ceiling[#trait_ceiling + 1] = id end
     end
     local described: {Object} = {}
-    local application_tools = app_tools.discover(binding.workspace_id or "")
+    -- Discovery reads the workspace's admitted applications; only an
+    -- application tool's description comes from it.
+    local application_tools: app_tools.Discovery? = nil
+    for _, item in ipairs(available) do
+        if item.application then application_tools = app_tools.discover(binding.workspace_id or ""); break end
+    end
     for _, item in ipairs(available) do
         local description: Object = {name = item.name, description = item.description,
             inputSchema = item.schema, outputSchema = mcp.OUTPUT_SCHEMAS[item.name], annotations = item.annotations}

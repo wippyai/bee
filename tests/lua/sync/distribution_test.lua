@@ -16,6 +16,7 @@ local uuid = require("uuid")
 local hash = require("hash")
 local base64 = require("base64")
 local hive = require("hive")
+local peer_route = require("peer_route")
 local sync = require("sync")
 local replicas = require("replicas")
 local cursors = require("cursors")
@@ -142,9 +143,11 @@ local function distributed(inbox: unknown, routes: {string}, reached: integer)
     end)
 end
 
+-- receive serves a replica receipt as this node's supervisor hands it over
+-- when another node's supervisor relays it; the test speaks for its own node.
 local function receive(input: {[string]: unknown}): {[string]: unknown}
-    local reply, err = hive.call(node(), "sync.receive", input, "5s")
-    if not reply then error(tostring(err)) end
+    local reply = peer_route.receive({op = "receive", args = input, caller = "{" .. node() .. "@bee:workers|0x1}",
+        reply_topic = "bee.tests.sync.relayed", expires = 0, peer = node()})
     if not reply.ok then error(tostring(reply.error)) end
     return reply.value or {}
 end
@@ -210,6 +213,9 @@ local function define_tests()
         end)
 
         test.it("accepts over its route only versions the calling node owns", function()
+            local local_caller = assert(hive.call(node(), "sync.receive", {action = "status"}, "5s"))
+            test.is_false(local_caller.ok)
+            test.contains(tostring(local_caller.error), "peer nodes only")
             local foreign = receive({action = "begin", descriptor = descriptor("another-node", "tests.sync.foreign", "k", "content"), source_cursor = 0})
             test.is_false(foreign.ok)
             test.eq(foreign.code, "DENIED")

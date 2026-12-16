@@ -152,6 +152,7 @@ entries:
     policies:
     - bee.hive.security:caller
     - bee.hive.security:messaging
+    - bee.node.security:session_window_operations
 - name: windows
   kind: library.lua
   source: file://windows.lua

@@ -38,16 +38,13 @@ local alias_retirements = require("alias_retirements")
 local seam = require("seam")
 local recovery = require("recovery")
 local cancellation = require("cancellation")
+local peer = require("peer")
 
 local CHANGES = "bee:changes"
 local NAME = "bee.threads"
-local PEER_ACTOR = "bee.threads.peer."
-local PEER_POLICY = "bee.threads.security:peer"
-local OPERATION = "bee.threads.binding:"
 -- MAX_FORWARDED bounds the forwarded operations in flight; a watch holds one
 -- for up to its wait.
 local MAX_FORWARDED = 32
-local PEER_OPERATIONS: {[string]: boolean} = {send = true, send_status = true, notify = true, watch = true, inbox_send = true, inbox_reply = true, inbox_resolve = true, inbox_describe = true}
 
 -- changes opens the capture of records committed to thread stores.
 local function changes()
@@ -82,26 +79,6 @@ local store = {
         return nil
     end,
 }
-
-local function forward(request: protocol.Forwarded, node: string): protocol.Reply
-    if not PEER_OPERATIONS[request.op] then return protocol.fail("unknown threads operation " .. request.op) end
-    local peer = protocol.node_of(request.caller, node)
-    local args: {[string]: unknown} = {}
-    for name, value in pairs(request.args) do args[name] = value end
-    if args.caller_node_id ~= nil and args.caller_node_id ~= peer then
-        return protocol.fail("caller_node_id does not match the authenticated caller node")
-    end
-    args.caller_node_id = peer
-    local policy, policy_error = security.policy(PEER_POLICY)
-    if not policy then return protocol.fail("peer policy unavailable: " .. tostring(policy_error)) end
-    local caller = funcs.new():with_actor(security.new_actor(PEER_ACTOR .. peer, {node = peer}))
-        :with_scope(security.new_scope({policy}))
-    local reply, call_error = caller:call(OPERATION .. request.op, args)
-    if call_error or type(reply) ~= "table" then
-        return protocol.fail("thread owner outcome is unknown; read durable status before retrying")
-    end
-    return protocol.ok(reply)
-end
 
 -- idle keeps a client's Threads service without serving: a client keeps no
 -- thread store of its own.
@@ -177,7 +154,7 @@ local function run(active: () -> boolean, stopped: channel.Channel<boolean>)
                     else
                         inflight = inflight + 1
                         coroutine.spawn(function()
-                            local handled, outcome = pcall(forward, request, node)
+                            local handled, outcome = pcall(peer.serve, request)
                             if not handled then
                                 logger:error("Threads forwarded operation failed", {error = tostring(outcome)})
                                 outcome = protocol.fail("forward failed: " .. tostring(outcome))

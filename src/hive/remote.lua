@@ -45,15 +45,15 @@ local function selections(): ({Selection}?, string?)
     return found, nil
 end
 
-function M.inspect(ref: string, selected: Selection, caller: string, node: string): receiver.Invocation?
+function M.inspect(ref: string, selected: Selection, caller: string, peer: string): receiver.Invocation?
     local entry = registry.get(ref)
     local operation = entry and operations.decode(entry) or nil
     if not operation or operation.application_ref ~= selected.application then return nil end
     return receiver.authorize({application = selected.application, workspace_id = selected.workspace,
-        service = operation.service, operation = operation.name, arguments = {}}, caller, node, true)
+        service = operation.service, operation = operation.name, arguments = {}}, caller, peer, true)
 end
 
-function M.discover(raw: unknown, caller: string, node: string): protocol.Reply
+function M.discover(raw: unknown, caller: string, peer: string): protocol.Reply
     local request = bounds.object(raw)
     if not request then return protocol.fail("discovery requires an object") end
     local extra = bounds.fields(request, {})
@@ -68,7 +68,7 @@ function M.discover(raw: unknown, caller: string, node: string): protocol.Reply
         if not found then return protocol.fail("tool discovery failed: " .. tostring(found_error)) end
         for _, tool in ipairs(found.tools) do
             if tool.definition_id == selected.application then
-                local invocation = M.inspect(tool.ref, selected, caller, node)
+                local invocation = M.inspect(tool.ref, selected, caller, peer)
                 if invocation then
                     local operation = invocation.operation
                     if seen[tool.alias] then collisions[tool.alias] = true end
@@ -84,7 +84,7 @@ function M.discover(raw: unknown, caller: string, node: string): protocol.Reply
     for _, entry in ipairs(application.host_entries("bee.hive.host_exposure")) do
         local data = bounds.object(entry.data)
         local app = data and bounds.id(data.application_ref)
-        local exposed = data and app and receiver.exposed(data, caller, node)
+        local exposed = data and app and receiver.exposed(data, caller, peer)
         for _, item in ipairs(exposed or {}) do
             local invocation, alias = item.invocation, item.alias
             local op = invocation.operation
@@ -104,7 +104,7 @@ function M.discover(raw: unknown, caller: string, node: string): protocol.Reply
     return reply
 end
 
-local function planned(selected: Selection, caller: string, node: string, filter: string?): ({test_runs.Planned}?, string?)
+local function planned(selected: Selection, caller: string, peer: string, filter: string?): ({test_runs.Planned}?, string?)
     local overlay, overlay_error = open_overlay(selected.owner)
     if not overlay then return nil, "overlay " .. selected.owner .. " cannot be opened: " .. tostring(overlay_error) end
     local rows, rows_error = overlay:entries()
@@ -116,12 +116,12 @@ local function planned(selected: Selection, caller: string, node: string, filter
     local plan: {test_runs.Planned} = {}
     for _, entry in ipairs(found) do
         if not filter or entry.id:find(filter, 1, true) then
-            local invocation = M.inspect(entry.id, selected, caller, node)
+            local invocation = M.inspect(entry.id, selected, caller, peer)
             if invocation then
                 local meta = bounds.object(entry.meta) or {}
                 plan[#plan + 1] = {id = entry.id, suite = bounds.line(meta.suite, 160) or "other",
                     timeout = bounds.line(meta.timeout, 32) or tests.DEFAULT_TIMEOUT,
-                    hive = {caller = caller, node = node, service = invocation.operation.service, operation = invocation.operation.name}}
+                    hive = {caller = caller, node = peer, service = invocation.operation.service, operation = invocation.operation.name}}
             end
         end
     end
@@ -129,16 +129,16 @@ local function planned(selected: Selection, caller: string, node: string, filter
     return plan, nil
 end
 
-local function handle_tests(raw: unknown, caller: string, node: string): protocol.Reply
+local function handle_tests(raw: unknown, caller: string, peer: string, node: string): protocol.Reply
     local request, invalid = tests.decode(raw)
     if not request then return protocol.fail(invalid or "invalid tests request") end
     if request.node ~= nil then return protocol.fail("receiver does not accept a caller-selected node") end
-    local actor = "bee.hive.peer:" .. protocol.node_of(caller, node)
+    local actor = "bee.hive.peer:" .. peer
     if request.operation == "status" then
         local row, row_error = test_runs.get(assert(request.run_id), nil, actor)
         if not row then return protocol.fail(row_error or "no remote run for this authenticated peer") end
         for _, test in ipairs(row.plan) do
-            if not M.inspect(test.id, {workspace = row.workspace_id, application = row.application, owner = row.overlay}, caller, node) then
+            if not M.inspect(test.id, {workspace = row.workspace_id, application = row.application, owner = row.overlay}, caller, peer) then
                 return protocol.fail("test exposure or application admission is revoked")
             end
         end
@@ -153,7 +153,7 @@ local function handle_tests(raw: unknown, caller: string, node: string): protoco
     if not candidates then return protocol.fail(tostring(candidates_error)) end
     for _, candidate in ipairs(candidates) do
         if candidate.application == request.application then
-            local allowed, allowed_error = planned(candidate, caller, node, request.filter)
+            local allowed, allowed_error = planned(candidate, caller, peer, request.filter)
             if not allowed then return protocol.fail(tostring(allowed_error)) end
             if #allowed > 0 then
                 if selected then return protocol.fail("remote application is ambiguous across workspaces") end
@@ -169,13 +169,13 @@ local function handle_tests(raw: unknown, caller: string, node: string): protoco
         return protocol.ok({node = node, application = selected.application, tests = listed})
     end
     if not request.idempotency_key then return protocol.fail("remote test run requires an idempotency key") end
-    local invocation = assert(M.inspect(plan[1].id, selected, caller, node))
+    local invocation = assert(M.inspect(plan[1].id, selected, caller, peer))
     invocation.operation.effect = "mutation"
     invocation.request.service = "application.tests"
     invocation.request.operation = "run"
     local fingerprint: {Object} = {}
     for _, item in ipairs(plan) do
-        local approved = assert(M.inspect(item.id, selected, caller, node))
+        local approved = assert(M.inspect(item.id, selected, caller, peer))
         fingerprint[#fingerprint + 1] = {id = item.id, revision = approved.operation.revision,
             input = approved.operation.input, output = approved.operation.output}
     end
@@ -191,8 +191,8 @@ local function handle_tests(raw: unknown, caller: string, node: string): protoco
     value.node = node
     return receiver.save(invocation, protocol.ok(value))
 end
-function M.tests(raw: unknown, caller: string, node: string): protocol.Reply
-    local result = handle_tests(raw, caller, node)
+function M.tests(raw: unknown, caller: string, peer: string, node: string): protocol.Reply
+    local result = handle_tests(raw, caller, peer, node)
     local reply = result.ok and tests.succeed(result.value) or tests.fail("DENIED", result.error or "remote tests failed")
     local envelope = protocol.ok({reply = reply})
     if not canonical.encode(envelope, protocol.MAX_BYTES) then return protocol.fail("remote tests reply exceeds its byte bound") end

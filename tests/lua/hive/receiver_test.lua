@@ -656,12 +656,16 @@ end}]], {type = "object"})
                 local data = assert(bounds.object(message:payload():data()))
                 workers[#workers + 1] = assert(bounds.id(data.pid))
             end
-            local supervisor = tostring(assert(process.registry.lookup(protocol.SUPERVISOR, process.registry.LOCAL)))
-            assert(process.send(supervisor, protocol.CALL, {op = "application.call", reply_topic = "bee.tests.hive.queued",
-                ttl = 5000000000, args = {application = APP, workspace_id = WORKSPACE, service = "test-sdk", operation = "run",
-                    arguments = {configuration = "queued", notify = pid}}}))
-            assert(process.send(supervisor, protocol.CALL, {op = "node.list", reply_topic = "bee.tests.hive.barrier",
-                ttl = 5000000000, args = {}}))
+            local node = assert(system.node.id())
+            local function dispatch(op: string, topic: string, args: Object)
+                local deadline = math.floor(time.now():unix_nano()) + 5000000000
+                local sent = assert(bounds.object(funcs.call(protocol.DISPATCH, {node = node, op = op, args = args, caller = pid,
+                    reply_topic = topic, ttl = 5000000000, deadline_ns = deadline})))
+                assert(sent.ok == true, tostring(sent.error))
+            end
+            dispatch("application.call", "bee.tests.hive.queued", {application = APP, workspace_id = WORKSPACE, service = "test-sdk",
+                operation = "run", arguments = {configuration = "queued", notify = pid}})
+            dispatch("node.list", "bee.tests.hive.barrier", {})
             assert((barrier:receive()))
             local changes = assert(registry.snapshot()):changes()
             changes:delete(ADMISSION)

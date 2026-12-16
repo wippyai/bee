@@ -10,15 +10,17 @@ local sends = require("sends")
 local owner = require("owner")
 local transaction = require("transaction")
 local protocol = require("protocol")
+local peer_route = require("peer_route")
 
 type Object = {[string]: unknown}
 
 local PEER = "bee.threads.peer."
 
+-- forward serves op as this node's supervisor hands it over when another
+-- node's supervisor relays it; the test speaks for its own node.
 local function forward(op: string, args: Object): protocol.Reply
-    local reply, err = protocol.call(assert(system.node.id()), op, args, "10s")
-    if not reply then error(op .. ": " .. tostring(err)) end
-    return reply
+    return peer_route.serve({op = assert(op:match("^threads%.(.+)$")), args = args, caller = "{" .. assert(system.node.id()) .. "@bee:workers|0x1}",
+        reply_topic = "bee.tests.threads.relayed", expires = 0, peer = assert(system.node.id())})
 end
 
 -- The thread owner's reply the route carries back.
@@ -97,6 +99,12 @@ local function define_tests()
             local reply = forward("threads.send", {thread_id = thread_id, idempotency_key = "k", caller_node_id = "node-elsewhere", payload_digest = digest, message = message})
             test.is_false(reply.ok)
             test.contains(tostring(reply.error), "does not match the authenticated caller node")
+        end)
+
+        test.it("serves no caller on this node", function()
+            local reply = assert(protocol.call(assert(system.node.id()), "threads.send_status", {thread_id = "t", idempotency_key = "k"}, "10s"))
+            test.is_false(reply.ok)
+            test.contains(tostring(reply.error), "peer nodes only")
         end)
 
         test.it("refuses operations a peer may not call", function()

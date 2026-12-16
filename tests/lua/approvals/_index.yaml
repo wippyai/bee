@@ -68,13 +68,28 @@ entries:
   meta: {type: test, suite: bee, timeout: "60s"}
   modules: [registry, system, process, channel, time]
   security:
-    policies: [bee.tests.approvals:apply_test_policy, bee.tests.approvals:client_test_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy]
+    policies: [bee.tests.approvals:apply_test_policy, bee.tests.approvals:client_test_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.tests.approvals:peer_route_test_policy, bee.hive.security:caller]
   imports:
     support: bee.tests.approvals:test_principals
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     protocol: bee.hive:protocol
+    peer_route: bee.approvals.service:peer
+- name: watch_test_policy
+  kind: security.policy
+  meta: {type: test_support, comment: The watch test follows the owner's attention events and watches as a peer inbox}
+  policy:
+    actions: [events.subscribe, process.monitor, process.unmonitor]
+    resources: '*'
+    effect: allow
+- name: peer_route_test_policy
+  kind: security.policy
+  meta: {type: test_support, comment: The approvals route test serves relayed operations as the service does and reads approvals over the route}
+  policy:
+    actions: [security.policy.get, security.actor.create, security.scope.create, bee.approvals.decide]
+    resources: '*'
+    effect: allow
 - name: service_fixture
   kind: library.lua
   source: file://service_fixture.lua
@@ -182,10 +197,11 @@ entries:
   method: run
   meta: {type: test, suite: bee, timeout: "60s"}
   security:
-    policies: [bee.tests.approvals:commits_test_policy, bee.tests.approvals:attention_test_policy, bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_owner_policy, bee.security.approvals:session_relay_policy, bee.hive.security:caller, bee.hive.security:messaging]
+    policies: [bee.tests.approvals:commits_test_policy, bee.tests.approvals:attention_test_policy, bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_owner_policy, bee.security.approvals:session_relay_policy, bee.hive.security:caller, bee.hive.security:messaging, bee.tests.approvals:peer_route_test_policy, bee.tests.approvals:watch_test_policy]
   modules: [time, channel, events, funcs, json, process, system]
   imports:
     protocol: bee.hive:protocol
+    peer_route: bee.approvals.service:peer
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     service: bee.approvals.binding:service

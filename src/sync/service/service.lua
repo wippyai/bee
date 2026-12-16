@@ -20,8 +20,6 @@ local process = require("process")
 local channel = require("channel")
 local system = require("system")
 local env = require("env")
-local funcs = require("funcs")
-local security = require("security")
 local logger = require("logger")
 local machines = require("machines")
 local eventbus = require("events")
@@ -30,6 +28,7 @@ local protocol = require("protocol")
 local distributor = require("distributor")
 local replica_protocol = require("replica_protocol")
 local seam = require("seam")
+local peer = require("peer")
 
 type Worker = {destination: distributor.Destination, name: string, wake: channel.Channel, stopped: boolean}
 
@@ -52,27 +51,6 @@ local function load(): ({[string]: distributor.Export}?, string?)
     local exports: {[string]: distributor.Export} = {}
     for _, export in ipairs(listed) do exports[export.feed] = export end
     return exports, nil
-end
-
-local OPERATION = "bee.sync.binding:replica_receive"
-local PEER_POLICY = "bee.sync.security:replica_peer"
-
-local function receive(request: protocol.Forwarded, node: string): protocol.Reply
-    if request.op ~= "receive" then return protocol.fail("unknown sync operation " .. request.op) end
-    local peer = protocol.node_of(request.caller, node)
-    local policy, policy_error = security.policy(PEER_POLICY)
-    if not policy then return protocol.fail("replica receipt policy unavailable: " .. tostring(policy_error)) end
-    local caller = funcs.new():with_actor(security.new_actor("bee.sync.peer." .. peer, {node = peer}))
-        :with_scope(security.new_scope({policy}))
-    local reply, call_error = caller:call(OPERATION, request.args)
-    if call_error or type(reply) ~= "table" then
-        return protocol.fail("replica owner outcome is unknown; read durable status before retrying")
-    end
-    local arguments = request.args
-    if reply.ok == true and type(arguments) == "table" and arguments.action == "finish" and type(arguments.feed) == "string" then
-        eventbus.send("bee.sync", "feed.changed", arguments.feed, {source_owner = arguments.source_owner, version_key = arguments.version_key})
-    end
-    return protocol.ok(reply)
 end
 
 -- idle keeps an in-memory client's Sync service without serving: a client keeps
@@ -216,7 +194,7 @@ local function main()
             local message = selected.value
             local request = protocol.forwarded(tostring(message:from()), message:payload():data())
             if request then
-                local handled, outcome = pcall(receive, request, node)
+                local handled, outcome = pcall(peer.receive, request)
                 if not handled then
                     logger:error("Sync replica receipt failed", {error = tostring(outcome)})
                     outcome = protocol.fail("receive failed: " .. tostring(outcome))

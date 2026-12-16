@@ -498,6 +498,15 @@ entries:
   data:
     prefix: threads
     name: bee.threads
+    actions:
+      send: bee.threads.send
+      send_status: bee.threads.send_status
+      notify: bee.threads.notify
+      watch: bee.threads.watch
+      inbox_send: bee.threads.inbox_send
+      inbox_reply: bee.threads.inbox_reply
+      inbox_resolve: bee.threads.inbox_resolve
+      inbox_describe: bee.threads.inbox_describe
 - name: kernel
   kind: registry.entry
   meta:

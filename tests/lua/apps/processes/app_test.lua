@@ -9,7 +9,7 @@ local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
 local function call(operation: string, request: {[string]: unknown}): {[string]: unknown}
-    local reply = assert(protocol.await(assert(system.node.id()), "node." .. operation, request))
+    local reply = assert(protocol.call(assert(system.node.id()), "node." .. operation, request, "60s"))
     assert(reply.ok, reply.error)
     return reply.value or {}
 end

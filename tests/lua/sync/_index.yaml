@@ -112,6 +112,7 @@ entries:
   imports:
     test: wippy.test:test
     hive: bee.hive:protocol
+    peer_route: bee.sync.service:peer
     sync: bee.sync.persist:store
     replicas: bee.sync.persist:replicas
     cursors: bee.sync.persist:distribution_store
@@ -133,6 +134,8 @@ entries:
   data:
     prefix: syncpeer
     name: bee.tests.sync.peer
+    actions:
+      receive: bee.sync.replica.receive
 - name: second_peer_route
   kind: registry.entry
   meta:
@@ -140,6 +143,8 @@ entries:
   data:
     prefix: syncsecond
     name: bee.tests.sync.second
+    actions:
+      receive: bee.sync.replica.receive
 - name: peer
   kind: process.lua
   source: file://peer.lua

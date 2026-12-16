@@ -69,6 +69,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
+    - bee.hive.security:application_discovery_operations
 - name: tests_backend
   kind: function.lua
   meta:
@@ -109,6 +110,8 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
+    - bee.hive.security:application_discovery_operations
+    - bee.hive.security:application_call_operation
 - name: app_tool_call
   kind: function.lua
   meta:
@@ -147,6 +150,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
+    - bee.node.security:present_operation
 - name: tests_backend_library
   kind: library.lua
   meta:

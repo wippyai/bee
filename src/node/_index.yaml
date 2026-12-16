@@ -23,6 +23,31 @@ entries:
   data:
     prefix: node
     name: bee.node
+    actions:
+      list: bee.node.list
+      watch: bee.node.watch
+      show: bee.node.show
+      leave: bee.node.leave
+      open: bee.node.open
+      present: bee.node.present
+      attach: bee.node.attach
+      close: bee.node.close
+      answer: bee.node.answer
+      command: bee.node.command
+      stats: bee.node.stats
+      instances: bee.node.instances
+      move: bee.node.move
+      themes: bee.node.themes
+      appearance: bee.node.appearance
+      machine_rename: bee.node.machine_rename
+      desktop_workspace: bee.node.desktop_workspace
+      workspace_add: bee.node.workspace_add
+      workspace_remove: bee.node.workspace_remove
+      desktop_create: bee.node.desktop_create
+      desktop_rename: bee.node.desktop_rename
+      desktop_confirmation: bee.node.desktop_confirmation
+      desktop_close: bee.node.desktop_close
+      workspaces: bee.node.workspace.read
 - name: headless
   kind: process.lua
   source: file://headless.lua

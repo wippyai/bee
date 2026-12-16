@@ -22,6 +22,14 @@ entries:
   - process
   imports:
     service: bee.approvals.binding:service
+- name: peer
+  kind: library.lua
+  source: file://peer.lua
+  modules: [process, funcs, security]
+  imports:
+    protocol: bee.hive:protocol
+    part_model: bee.approvals.binding:model
+    bounds: bee.drivers.values:bounds
 - name: hive
   kind: process.lua
   source: file://hive.lua
@@ -31,15 +39,13 @@ entries:
   - channel
   - system
   - env
-  - funcs
-  - security
   - logger
   - events
   imports:
     protocol: bee.hive:protocol
     worker: bee.process:worker
     bounds: bee.drivers.values:bounds
-    part_model: bee.approvals.binding:model
+    peer: bee.approvals.service:peer
 - name: hive_route
   kind: registry.entry
   meta:
@@ -48,6 +54,15 @@ entries:
   data:
     prefix: approvals
     name: bee.approvals
+    actions:
+      feed_snapshot: bee.approvals.decide
+      feed_read_after: bee.approvals.decide
+      read: bee.approvals.decide
+      decide: bee.approvals.decide
+      decide_batch: bee.approvals.decide
+      withdraw: bee.approvals.decide
+      grant_window: bee.approvals.decide
+      watch: bee.approvals.decide
 - name: authority_service
   meta:
     title: "Approvals \xB7 authority"

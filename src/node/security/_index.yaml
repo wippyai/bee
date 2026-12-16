@@ -306,3 +306,56 @@ entries:
     resources: '*'
     expression: (action == "funcs.call" && resource == "bee.node.service:launch") || (action == "funcs.security" && resource == "security")
     effect: allow
+
+- name: display_operations
+  kind: security.policy
+  meta:
+    comment: A display shows a node's desktops, attaches to and arranges their windows, relays the person's answers and
+      manages desktops and workspaces for the person
+  policy:
+    actions: [bee.node.list, bee.node.watch, bee.node.show, bee.node.leave, bee.node.open, bee.node.attach, bee.node.close,
+      bee.node.move, bee.node.answer, bee.node.command, bee.node.desktop_create, bee.node.desktop_rename,
+      bee.node.desktop_workspace, bee.node.desktop_confirmation, bee.node.desktop_close, bee.node.workspace_add,
+      bee.node.workspace_remove, bee.node.machine_rename, bee.node.workspace.read]
+    resources: '*'
+    effect: allow
+- name: appearance_operations
+  kind: security.policy
+  meta:
+    comment: Reads a node's state and installed themes and sets its appearance
+  policy:
+    actions: [bee.node.list, bee.node.themes, bee.node.appearance]
+    resources: '*'
+    effect: allow
+- name: process_operations
+  kind: security.policy
+  meta:
+    comment: Reads a node's state and runtime numbers and closes its apps
+  policy:
+    actions: [bee.node.list, bee.node.stats, bee.node.close]
+    resources: '*'
+    effect: allow
+- name: state_operation
+  kind: security.policy
+  meta:
+    comment: Reads a node's state
+  policy:
+    actions: [bee.node.list]
+    resources: '*'
+    effect: allow
+- name: present_operation
+  kind: security.policy
+  meta:
+    comment: Opens an application for an agent on the desktops a display shows for the agent's workspace
+  policy:
+    actions: [bee.node.present]
+    resources: '*'
+    effect: allow
+- name: session_window_operations
+  kind: security.policy
+  meta:
+    comment: Finds the windows of an application and closes them
+  policy:
+    actions: [bee.node.instances, bee.node.close]
+    resources: '*'
+    effect: allow

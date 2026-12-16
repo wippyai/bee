@@ -69,6 +69,9 @@ entries:
   data:
     prefix: parked
     name: bee.tests.parked
+    actions:
+      never: bee.tests.parked
+      ping: bee.tests.parked
 - name: parked_service
   kind: process.lua
   source: file://parked_service.lua
@@ -110,3 +113,25 @@ entries:
   modules: [process, system]
   imports:
     controllers: bee.tests.support:controllers
+- name: sender
+  kind: function.lua
+  source: file://sender.lua
+  method: send
+  modules: [process]
+  meta: {type: test_support}
+- name: sender_test
+  kind: function.lua
+  source: file://sender_test.lua
+  method: run
+  modules: [process, channel, funcs, system, time]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+- name: admission_test
+  kind: function.lua
+  source: file://admission_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    protocol: bee.hive:protocol

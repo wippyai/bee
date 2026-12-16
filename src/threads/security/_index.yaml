@@ -374,6 +374,16 @@ entries:
     actions: [registry.get]
     resources: [bee.threads.service:service]
     effect: allow
+- name: pump_delivery
+  kind: security.policy.expr
+  groups: [pump_scope]
+  meta:
+    comment: The outbox pump hands each delivery to the dispatch function as an inbox send on the destination node
+  policy:
+    actions: [funcs.call, bee.threads.inbox_send]
+    resources: '*'
+    expression: (action == "funcs.call" && resource in ["bee.hive.binding:dispatch", "bee.hive.binding:route"]) || action == "bee.threads.inbox_send"
+    effect: allow
 - name: pump_round
   kind: security.policy
   groups: [pump_scope]

@@ -1,15 +1,19 @@
 -- MIT. The Hive call protocol: every node runs one supervisor registered under
--- a mesh-wide name; a caller on any node sends it a request and waits for the
--- reply on a topic of its own.
+-- a mesh-wide name. A caller hands an operation to the dispatch function,
+-- which checks the caller holds the action that guards it and passes it to
+-- this node's supervisor; the supervisor serves it here or relays it to the
+-- target node's supervisor. The caller waits for the reply on a topic of its
+-- own.
 local process = require("process")
 local channel = require("channel")
+local funcs = require("funcs")
 local time = require("time")
 local uuid = require("uuid")
 local system = require("system")
 local bounds = require("bounds")
 local canonical = require("canonical")
 
-type Request = {op: string, args: {[string]: unknown}, reply_topic: string, ttl: integer, deadline_ns: integer?}
+type Request = {node: string, op: string, args: {[string]: unknown}, caller: string, reply_topic: string, ttl: integer, deadline_ns: integer}
 type Reply = {ok: boolean, value: {[string]: unknown}?, error: string?}
 
 local M = {}
@@ -19,15 +23,23 @@ M.SUPERVISOR = "bee.hive.supervisor"
 -- FORWARD is the topic the supervisor uses to hand a routed operation to a
 -- node-local service, with the authenticated caller.
 M.FORWARD = "bee.hive.forward"
--- ROUTE is the registry type of entries that route operations: an entry with
--- data {prefix = "node", name = "bee.node"} sends op "node.list" as "list" to
--- the process registered under bee.node on the called node.
+-- ROUTE is the registry type of entries that route operations: an entry whose
+-- prefix is node, whose name is bee.node and whose actions map list to
+-- bee.node.list sends op node.list as list to the process registered under
+-- bee.node on the called node, for a caller holding bee.node.list on it.
 M.ROUTE = "bee.hive.route"
 -- READY is the topic a routed service uses to tell its node's supervisor it
 -- serves requests; requests that arrived while it was not running wait for it.
 M.READY = "bee.hive.ready"
 
-type Forwarded = {op: string, args: {[string]: unknown}, caller: string, reply_topic: string, expires: integer}
+-- DISPATCH is the function every operation reaches a supervisor through; the
+-- runtime names the sender of its messages by its registry ID.
+M.DISPATCH = "bee.hive.binding:dispatch"
+
+-- A forwarded operation names the caller's PID, where the reply and any
+-- events go, and peer, the node whose supervisor relayed it; peer is absent
+-- for an operation this node's dispatch admitted.
+type Forwarded = {op: string, args: {[string]: unknown}, caller: string, reply_topic: string, expires: integer, peer: string?}
 
 function M.deadline(now: integer, ttl: number, source: unknown): (integer?, string?)
     local duration = math.tointeger(ttl)
@@ -51,10 +63,25 @@ function M.fail(message: string): Reply
     return {ok = false, value = nil, error = message}
 end
 
--- node_of is the node a PID belongs to, or local_node for a PID without one.
--- The mesh authenticates the node of a remote sender's PID.
-function M.node_of(pid: string, local_node: string): string
-    return pid:match("^{([^@|{}]+)@") or local_node
+-- node_of is the node and host a PID names. The mesh authenticates the node
+-- of a remote sender's PID; the runtime names a function invocation's host by
+-- the function's registry ID and its pool generation, ID#lua.N.
+function M.node_of(pid: string): (string?, string?)
+    local node, host = pid:match("^{([^@|{}]+)@([^|{}]+)|[^{}]*}$")
+    return node, host
+end
+
+-- admitted decides whether the supervisor of local_node accepts an operation
+-- sent by from: an operation this node's dispatch function sent, or one the
+-- supervisor registered for another node in the hive relayed. registered
+-- resolves the PID holding a node's mesh-wide supervisor name. It returns
+-- whether from is admitted and, for a relay, the node it speaks for.
+function M.admitted(from: string, local_node: string, registered: (string) -> string?): (boolean, string?)
+    local node, host = M.node_of(from)
+    if not node or not host then return false, nil end
+    if node == local_node then return host:match("^(.+)#lua%.%d+$") == M.DISPATCH, nil end
+    if registered(node) ~= from then return false, nil end
+    return true, node
 end
 
 -- clustered reports whether this node is part of a mesh.
@@ -117,7 +144,9 @@ function M.forwarded(from: string, data: unknown): Forwarded?
     end
     if type(data) ~= "table" or type(data.op) ~= "string" or type(data.caller) ~= "string"
         or type(data.reply_topic) ~= "string" or type(data.args) ~= "table" or type(data.expires) ~= "number" then return nil end
-    return {op = data.op, args = data.args, caller = data.caller, reply_topic = data.reply_topic, expires = math.floor(data.expires)}
+    if data.peer ~= nil and type(data.peer) ~= "string" then return nil end
+    return {op = data.op, args = data.args, caller = data.caller, reply_topic = data.reply_topic, expires = math.floor(data.expires),
+        peer = data.peer}
 end
 
 -- supervisor_pid is the supervisor this process last announced itself to or
@@ -141,40 +170,8 @@ function M.decode_reply(raw: unknown, from: string, expected: string?): (Reply?,
     return {ok = false, value = nil, error = message}, nil
 end
 
--- Local routed calls may belong to a supervised lifecycle instead of a caller deadline.
 function M.expired(expires: integer): boolean
-    return expires ~= 0 and expires <= time.now():unix_nano()
-end
-
-function M.await(node: string, op: string, args: {[string]: unknown}): (Reply?, string?)
-    if node ~= system.node.id() then return nil, "supervised Hive calls require the local node" end
-    local pid, resolve_error = local_supervisor()
-    if not pid then return nil, resolve_error end
-    local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
-    local replies = assert(process.listen(reply_topic, {message = true}))
-    local events = assert(process.events())
-    local monitored, monitor_error = process.monitor(pid)
-    if not monitored then process.unlisten(replies); return nil, tostring(monitor_error) end
-    local ok, result, problem = pcall(function(): (Reply?, string?)
-        local sent, send_error = process.send(pid, M.CALL, {op = op, args = args, reply_topic = reply_topic,
-            ttl = 0, supervised = true})
-        if not sent then return nil, tostring(send_error) end
-        while true do
-            local selected = channel.select({replies:case_receive(), events:case_receive()})
-            if not selected.ok then return nil, "supervised Hive observation closed" end
-            if selected.channel == replies then
-                return M.decode_reply(selected.value:payload():data(), tostring(selected.value:from()), nil)
-            end
-            local event = selected.value
-            if event.kind == process.event.CANCEL then return nil, "supervised Hive caller cancelled" end
-            if (event.kind == process.event.EXIT or event.kind == process.event.MONITOR_DOWN)
-                and tostring(event.from) == pid then return nil, "Hive supervisor exited before reply" end
-        end
-    end)
-    process.unmonitor(pid)
-    process.unlisten(replies)
-    if not ok then error(tostring(result)) end
-    return result, problem
+    return expires <= time.now():unix_nano()
 end
 
 function M.call(node: string, op: string, args: {[string]: unknown}, timeout: string, verified: boolean?): (Reply?, string?)
@@ -187,11 +184,13 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
     if remaining <= 0 then return nil, "Hive deadline reached before dispatch" end
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
     local replies = assert(process.listen(reply_topic, {message = true}))
-    local request: Request = {op = op, args = args, reply_topic = reply_topic, ttl = remaining, deadline_ns = math.floor(expires)}
-    local sent, send_error = process.send(pid, M.CALL, request)
-    if not sent then
+    local request: Request = {node = node, op = op, args = args, caller = tostring(process.pid()), reply_topic = reply_topic,
+        ttl = remaining, deadline_ns = math.floor(expires)}
+    local raw, send_error = funcs.call(M.DISPATCH, request)
+    local sent = bounds.object(raw)
+    if send_error or not sent or sent.ok ~= true then
         process.unlisten(replies)
-        return nil, "send to " .. node .. ": " .. tostring(send_error)
+        return nil, tostring(send_error or (sent and sent.error) or "Hive dispatch failed")
     end
     remaining = math.floor(math.max(1, expires - time.now():unix_nano()))
     local deadline = assert(time.after(tostring(remaining) .. "ns"))

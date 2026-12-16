@@ -46,6 +46,8 @@ entries:
   data:
     prefix: transaction
     name: bee.test.transaction.owner
+    actions:
+      serve: bee.tests.transaction
     service: bee.tests.process:transaction_service
 - name: demand_runtime
   kind: library.lua

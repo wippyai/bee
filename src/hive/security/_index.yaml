@@ -48,12 +48,14 @@ entries:
     resources: [bee.sync]
     effect: allow
 - name: caller
-  kind: security.policy
+  kind: security.policy.expr
   meta:
-    comment: A caller checks this node's cluster membership and resolves a supervisor
+    comment: A caller checks this node's cluster membership, resolves a supervisor and hands its operations to the
+      dispatch function, which sends only those the caller's own grants name
   policy:
-    actions: [system.read]
-    resources: [cluster, node]
+    actions: [system.read, funcs.call]
+    resources: [cluster, node, bee.hive.binding:dispatch, bee.hive.binding:route]
+    expression: (action == "system.read" && resource in ["cluster", "node"]) || (action == "funcs.call" && resource in ["bee.hive.binding:dispatch", "bee.hive.binding:route"])
     effect: allow
 - name: messaging
   kind: security.policy
@@ -80,4 +82,28 @@ entries:
   policy:
     actions: [cdc.subscribe]
     resources: [bee:changes]
+    effect: allow
+- name: routes_read
+  kind: security.policy
+  meta:
+    comment: Reads the route entries that name the action guarding each Hive operation
+  policy:
+    actions: [registry.find, registry.get]
+    resources: '*'
+    effect: allow
+- name: application_call_operation
+  kind: security.policy
+  meta:
+    comment: Calls an exposed application operation on a node; the outbound grants of the call binding decide which
+  policy:
+    actions: [bee.application.call]
+    resources: '*'
+    effect: allow
+- name: application_discovery_operations
+  kind: security.policy
+  meta:
+    comment: Discovers the applications a node exposes and runs their tests there
+  policy:
+    actions: [bee.application.discover, bee.application.tests]
+    resources: '*'
     effect: allow

@@ -18,6 +18,14 @@ entries:
     actions: [bee.sync.replica.receive]
     resources: '*'
     effect: allow
+- name: replica_delivery
+  kind: security.policy
+  meta:
+    comment: Sync delivers the replicas this node owns to the receivers of other nodes
+  policy:
+    actions: [bee.sync.replica.receive]
+    resources: '*'
+    effect: allow
 - name: node
   kind: security.policy
   meta:

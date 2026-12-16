@@ -125,7 +125,7 @@ entries:
       short: Open the shell of this folder's node, or with an app command name (bee claude) that app full-pane
       security:
         actor: {id: bee.shell}
-        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive]
+        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive, bee.node.security:display_operations]
 - name: client
   kind: process.lua
   source: file://shell.lua
@@ -152,7 +152,7 @@ entries:
       short: Display a node's apps from an in-memory client node
       security:
         actor: {id: bee.shell}
-        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive]
+        policies: [bee.hive.security:caller, bee.hive.security:messaging, bee.shell:display, bee.shell:hive, bee.node.security:display_operations]
 - name: display
   kind: security.policy
   meta:

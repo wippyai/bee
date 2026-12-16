@@ -69,6 +69,7 @@ entries:
     - bee.approvals.inbox.security:session_names_policy
     - bee.approvals.inbox.security:grants_policy
     - bee.node.security:workspace_catalog_read_policy
+    - bee.node.security:state_operation
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.threads.sessions.security:person_allowance_policy

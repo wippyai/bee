@@ -503,8 +503,8 @@ entries:
 - name: hive_authorize_probe
   kind: function.lua
   source: "local receiver = require(\"receiver\")\nreturn {handle = function(args: {request: unknown, caller: string, node:\
-    \ string})\n local invocation, err = receiver.authorize(args.request, args.caller, args.node)\n return {ok = invocation\
-    \ ~= nil, error = err}\nend}"
+    \ string})\n local peer = assert(args.caller:match(\"^{([^@|{}]+)@\"))\n local invocation, err = receiver.authorize(args.request,\
+    \ args.caller, peer)\n return {ok = invocation ~= nil, error = err}\nend}"
   method: handle
   imports:
     receiver: bee.hive:receiver

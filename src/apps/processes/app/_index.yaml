@@ -35,6 +35,7 @@ entries:
     policies:
     - bee.hive.security:caller
     - bee.hive.security:messaging
+    - bee.node.security:process_operations
     - bee.security.approvals:confirmation_client
     - bee.security.approvals:confirmation_authority
     - bee.apps.processes:observe

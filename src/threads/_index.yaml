@@ -202,12 +202,6 @@ entries:
     - {format: application/schema+json, definition: {"type":"object","properties":{"session":{"type":"string"},"cursor":{},"limit":{"type":"integer"}},"additionalProperties":true,"description":"Page immutable work inputs for a session"}}
     output_schemas:
     - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
-  - name: work_scan
-    description: Scan the next queued work and unsettled turn of a session
-    input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","properties":{"session":{"type":"string"},"limit":{"type":"integer"},"include_hooks":{"type":"boolean"}},"additionalProperties":true,"description":"Scan the next queued work and unsettled turn of a session"}}
-    output_schemas:
-    - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
   - name: turn_reserve
     description: Reserve the FIFO eligible work, or the named queued work, under a fenced owner epoch
     input_schemas:
@@ -266,12 +260,6 @@ entries:
     description: Read an exact caller-scoped operation receipt
     input_schemas:
     - {format: application/schema+json, definition: {"type":"object","properties":{"operation":{"type":"string"}},"additionalProperties":true,"description":"Read an exact caller-scoped operation receipt"}}
-    output_schemas:
-    - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
-  - name: feed_read
-    description: Read canonical session events after an owner-local sequence
-    input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","properties":{"session":{"type":"string"},"after_sequence":{"type":"integer"},"limit":{"type":"integer"}},"additionalProperties":true,"description":"Read canonical session events after an owner-local sequence"}}
     output_schemas:
     - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
 - name: delivery

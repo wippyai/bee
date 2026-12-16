@@ -503,23 +503,6 @@ entries:
   security:
     policies:
     - bee.threads.security:store
-- name: capabilities
-  kind: function.lua
-  source: file://capabilities_method.lua
-  method: handle
-  imports:
-    capabilities: bee.threads.binding:capabilities_report
-- name: capabilities_report
-  kind: library.lua
-  source: file://capabilities.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-    claims: bee.threads.delivery:claims
-    subscriptions: bee.threads.delivery:subscriptions
-    commits: bee.threads.delivery:commits
-    recap: bee.threads.projection:recap
-    notices: bee.threads.service:notices
-    record_bounds: bee.drivers.records:bounds
 - name: authority_local
   kind: contract.binding
   contracts:
@@ -773,18 +756,6 @@ entries:
     policies:
     - bee.threads.security:store
     - bee.threads.security:node_identity
-- name: work_scan
-  kind: function.lua
-  source: file://work_store_method.lua
-  method: work_scan
-  imports:
-    boundary: bee.threads.service:boundary
-    work_store: bee.threads.persist:work_store
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
-    - bee.threads.security:node_identity
 - name: turn_reserve
   kind: function.lua
   source: file://work_store_method.lua
@@ -905,30 +876,6 @@ entries:
     policies:
     - bee.threads.security:store
     - bee.threads.security:node_identity
-- name: feed_read
-  kind: function.lua
-  source: file://work_store_method.lua
-  method: feed_read
-  imports:
-    boundary: bee.threads.service:boundary
-    work_store: bee.threads.persist:work_store
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
-    - bee.threads.security:node_identity
-- name: node_summary
-  kind: function.lua
-  source: file://work_store_method.lua
-  method: node_summary
-  imports:
-    boundary: bee.threads.service:boundary
-    work_store: bee.threads.persist:work_store
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
-    - bee.threads.security:node_identity
 - name: journal_local
   kind: contract.binding
   contracts:
@@ -947,7 +894,6 @@ entries:
       work_describe: bee.threads.binding:work_describe
       work_await: bee.threads.binding:work_await
       work_history: bee.threads.binding:work_history
-      work_scan: bee.threads.binding:work_scan
       turn_reserve: bee.threads.binding:turn_reserve
       turn_recover: bee.threads.binding:turn_recover
       turn_pull: bee.threads.binding:turn_pull
@@ -958,7 +904,6 @@ entries:
       work_cancel: bee.threads.binding:work_cancel
       operation_lookup: bee.threads.binding:operation_lookup
       operation_describe: bee.threads.binding:operation_describe
-      feed_read: bee.threads.binding:feed_read
 
 - name: search
   kind: function.lua

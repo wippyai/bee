@@ -33,9 +33,9 @@ require a fresh query. Listening alone does not authorize either operation.
 |---|---|
 | `bee.threads` | Contracts (`authority`, `lifecycle`, `delivery`, `projection`, `carrier`, `approvals`, `journal`), the `types` and `record_types` libraries |
 | `bee.drivers.records` | Pure typed decoders for the record families, capacity and sequence checks and canonical record envelopes; no I/O |
-| `bee.threads.binding` | The local contract bindings (`authority_local`, `lifecycle_local`, `delivery_local`, `projection_local`, `approvals_local`, `carrier_local`, `journal_local`), their method functions and `capabilities`: the implementation report (schema revisions, bound contracts, enforced limits) that grants nothing |
+| `bee.threads.binding` | The local contract bindings (`authority_local`, `lifecycle_local`, `delivery_local`, `projection_local`, `approvals_local`, `carrier_local`, `journal_local`) and their method functions |
 | `bee.threads.service` | The `threads` owner process (service `service`) and the libraries behind the methods: access, authority, lifecycle, notices, sends, inbox, app alias and the Sessions `work_store` |
-| `bee.threads.delivery` | Recipient obligations: claim batches, dispatch intent, acknowledgment, release, expiry, reconciliation; subscriptions with one outstanding page; `wait`; the session delivery helpers |
+| `bee.threads.delivery` | Recipient obligations: claim batches, dispatch intent, acknowledgment, release, expiry, reconciliation; subscriptions with one outstanding page; `wait` |
 | `bee.threads.projection` | The recap and status checkpoints folded from records and committed with their cursor |
 | `bee.threads.carrier` | `claim`: a fenced carrier epoch per live attempt; `commit`: derived records and the next checkpoint in one transaction under epoch and revision; `checkpoint`: read |
 | `bee.threads.approvals` | `ingress`: approval records |
@@ -69,18 +69,3 @@ and changed requests conflict. Capacity for the terminal records still owed is
 reserved before new work is admitted.
 
 An interactive Session may use an existing workspace thread only when its authenticated application has active owner or participant membership, including a live broker-attested application family. Observer membership and workspace visibility alone do not authorize attachment.
-
-Pull scans exclude settled Work, including Work with retained cancellation records, so cancellation does not block later intake.
-
-The counts-only `bee.threads.binding:node_summary` accepts an empty object and
-requires `bee.threads.sessions.summary` on `node`. It returns
-`{ok=true,value={running_sessions=N}}` for sessions with accepted execution in
-the current owner epoch, excluding closed sessions and unreconciled old claims.
-It exposes no session identities, prompts or work records.
-
-The existing owner-only journal `work_scan` accepts optional
-`include_hooks = true` for component drain evidence. It includes hook-delivered
-work and returns `interactive_active` when a nonclosed hook Session remains,
-even with no current Work. The ordinary pull scan retains its existing shape
-and filtering. This reads the existing session/work store in one transaction;
-no schema or persisted identity changes.

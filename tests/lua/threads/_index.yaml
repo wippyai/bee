@@ -77,7 +77,6 @@ entries:
     - bee.threads.binding:status_read
     - bee.threads.binding:status_update
     - bee.threads.binding:status_rebuild
-    - bee.threads.binding:capabilities
     - bee.threads.binding:claim
     - bee.threads.binding:commit
     - bee.threads.binding:checkpoint
@@ -103,7 +102,6 @@ entries:
     - bee.threads.binding:session_rename
     - bee.threads.binding:work_send
     - bee.threads.binding:work_describe
-    - bee.threads.binding:work_scan
     - bee.threads.binding:turn_reserve
     - bee.threads.binding:turn_pull
     - bee.threads.binding:turn_accept
@@ -112,8 +110,6 @@ entries:
     - bee.threads.binding:work_cancel
     - bee.threads.binding:operation_lookup
     - bee.threads.binding:operation_describe
-    - bee.threads.binding:feed_read
-    - bee.threads.binding:node_summary
     effect: allow
 - name: harness
   kind: library.lua
@@ -124,6 +120,7 @@ entries:
   - funcs
   - security
   - sql
+  - json
   - uuid
   - events
   - channel
@@ -243,23 +240,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     recap: bee.threads.projection:recap
-- name: capabilities_test
-  kind: function.lua
-  source: file://capabilities_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  modules:
-  - funcs
-  - registry
-  - security
-  imports:
-    test: wippy.test:test
-    capabilities: bee.threads.binding:capabilities_report
-    bounds: bee.drivers.values:bounds
-    commits: bee.threads.delivery:commits
-    record_bounds: bee.drivers.records:bounds
 - name: carrier_test
   kind: function.lua
   source: file://carrier_test.lua
@@ -293,17 +273,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     sends: bee.threads.service:sends
-- name: session_test
-  kind: function.lua
-  source: file://session_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    session: bee.threads.delivery:session
 - name: addressing_test
   kind: function.lua
   source: file://addressing_test.lua
@@ -410,16 +379,6 @@ entries:
     harness: bee.tests.threads:harness
     owner: bee.threads.persist:owner
     bounds: bee.drivers.values:bounds
-- name: summary_policy
-  kind: security.policy
-  meta:
-    type: test_support
-  policy:
-    actions:
-    - bee.threads.sessions.summary
-    resources:
-    - node
-    effect: allow
 - name: sessions_other_workspace_policy
   kind: security.policy
   meta:

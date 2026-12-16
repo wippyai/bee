@@ -3354,14 +3354,6 @@
     0.091,
     0.078
   ],
-  "bee.tests.threads:capabilities_test": [
-    0.999,
-    0.079,
-    0.087,
-    0.1,
-    0.084,
-    0.081
-  ],
   "bee.tests.threads:carrier_test": [
     1.142,
     0.293,
@@ -3555,14 +3547,6 @@
     0.097,
     0.109,
     0.087
-  ],
-  "bee.tests.threads:session_test": [
-    0.976,
-    0.18,
-    0.089,
-    0.077,
-    0.104,
-    0.073
   ],
   "bee.tests.threads:status_test": [
     1.148,

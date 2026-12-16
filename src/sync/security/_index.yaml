@@ -25,7 +25,7 @@ entries:
   policy:
     actions: '*'
     resources: '*'
-    expression: action matches "^bee[.][A-Za-z0-9_-]+[.]receive$"
+    expression: action matches "^bee[.]hive[.]call[.][A-Za-z0-9_-]+[.]receive$"
     effect: allow
 - name: node
   kind: security.policy

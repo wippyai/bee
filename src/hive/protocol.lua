@@ -29,9 +29,8 @@ M.SUPERVISOR = "bee.hive.supervisor"
 -- node-local service, with the authenticated caller.
 M.FORWARD = "bee.hive.forward"
 -- ROUTE is the registry type of entries that route operations: an entry whose
--- prefix is node, whose name is bee.node and whose actions map list to
--- bee.node.list sends op node.list as list to the process registered under
--- bee.node on the called node, for a caller holding bee.node.list on it.
+-- prefix is node and whose name is bee.node sends op node.list as list to the
+-- process registered under bee.node on the called node.
 M.ROUTE = "bee.hive.route"
 -- READY is the topic a routed service uses to tell its node's supervisor it
 -- serves requests; requests that arrived while it was not running wait for it.

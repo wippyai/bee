@@ -88,7 +88,7 @@ entries:
   meta:
     comment: Calls an exposed application operation on a node; the outbound grants of the call binding decide which
   policy:
-    actions: [bee.application.call]
+    actions: [bee.hive.call.application.call]
     resources: '*'
     effect: allow
 - name: application_discover_operation
@@ -96,7 +96,7 @@ entries:
   meta:
     comment: Discovers the applications a node exposes
   policy:
-    actions: [bee.application.discover]
+    actions: [bee.hive.call.application.discover]
     resources: '*'
     effect: allow
 - name: application_tests_operation
@@ -104,6 +104,6 @@ entries:
   meta:
     comment: Runs the tests of an application a node exposes there
   policy:
-    actions: [bee.application.tests]
+    actions: [bee.hive.call.application.tests]
     resources: '*'
     effect: allow

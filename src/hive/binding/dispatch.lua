@@ -1,6 +1,7 @@
 -- MIT. The one way an operation reaches a Hive supervisor. It runs in the
--- caller's security context: the caller must hold bee.<op>, the action that
--- guards the operation, on the target node, or the operation is refused here
+-- caller's security context: the caller must hold bee.hive.call.<op>, the
+-- action that guards the operation, on the target node, or the operation is
+-- refused here
 -- and never reaches a supervisor. It sends the operation to the target node's
 -- supervisor, which accepts operations only from this function. caller is the
 -- PID on this node the reply and any events go to.
@@ -28,7 +29,7 @@ local function dispatch(raw: unknown): Result
         return refuse("Hive operation is malformed")
     end
     if protocol.node_of(caller) ~= system.node.id() then return refuse("the caller of a Hive operation runs on this node") end
-    if not security.can("bee." .. op, node) then return refuse("not permitted: " .. op) end
+    if not security.can("bee.hive.call." .. op, node) then return refuse("not permitted: " .. op) end
     local supervisor, lookup_error
     if node == system.node.id() then supervisor, lookup_error = process.registry.lookup(protocol.SUPERVISOR, process.registry.LOCAL)
     else supervisor, lookup_error = process.registry.lookup(protocol.supervisor_name(node), process.registry.EVENTUAL) end

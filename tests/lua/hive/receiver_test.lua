@@ -165,6 +165,19 @@ end
 local function define_tests()
     test.describe("Hive receiver authorization", function()
         test.after_all(withdraw_allowance_requests)
+        test.it("refuses dispatching an operation to a holder of only the owner action of the same name", function()
+            local actor = assert(security.new_actor("approvals-confirmer", {}))
+            local scope = security.new_scope({assert(security.policy("bee.security.approvals:confirmation_authority")),
+                assert(security.policy("bee.hive.security:caller"))})
+            local confirmer = funcs.new():with_actor(actor):with_scope(scope)
+            local deadline = math.floor(time.now():unix_nano()) + 5000000000
+            local sent = assert(bounds.object(confirmer:call(protocol.DISPATCH, {node = "node-peer", op = "approvals.decide",
+                args = {}, caller = tostring(process.pid()), reply_topic = "bee.tests.hive.decide", ttl = 5000000000,
+                deadline_ns = deadline})))
+            test.is_false(sent.ok)
+            test.eq(sent.error, "not permitted: approvals.decide")
+        end)
+
         test.it("runs an explicitly associated operation under its admitted application's scope", function()
             install(assert(system.node.id()))
             local reply = call()

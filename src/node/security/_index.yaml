@@ -313,10 +313,10 @@ entries:
     comment: A display shows a node's desktops, attaches to and arranges their windows, relays the person's answers and
       manages desktops and workspaces for the person
   policy:
-    actions: [bee.node.list, bee.node.watch, bee.node.show, bee.node.leave, bee.node.open, bee.node.attach, bee.node.close,
-      bee.node.move, bee.node.answer, bee.node.command, bee.node.desktop_create, bee.node.desktop_rename,
-      bee.node.desktop_workspace, bee.node.desktop_confirmation, bee.node.desktop_close, bee.node.workspace_add,
-      bee.node.workspace_remove, bee.node.machine_rename, bee.node.workspaces]
+    actions: [bee.hive.call.node.list, bee.hive.call.node.watch, bee.hive.call.node.show, bee.hive.call.node.leave, bee.hive.call.node.open, bee.hive.call.node.attach, bee.hive.call.node.close,
+      bee.hive.call.node.move, bee.hive.call.node.answer, bee.hive.call.node.command, bee.hive.call.node.desktop_create, bee.hive.call.node.desktop_rename,
+      bee.hive.call.node.desktop_workspace, bee.hive.call.node.desktop_confirmation, bee.hive.call.node.desktop_close, bee.hive.call.node.workspace_add,
+      bee.hive.call.node.workspace_remove, bee.hive.call.node.machine_rename, bee.hive.call.node.workspaces]
     resources: '*'
     effect: allow
 - name: appearance_operations
@@ -324,7 +324,7 @@ entries:
   meta:
     comment: Reads a node's state and installed themes and sets its appearance
   policy:
-    actions: [bee.node.list, bee.node.themes, bee.node.appearance]
+    actions: [bee.hive.call.node.list, bee.hive.call.node.themes, bee.hive.call.node.appearance]
     resources: '*'
     effect: allow
 - name: process_operations
@@ -332,7 +332,7 @@ entries:
   meta:
     comment: Reads a node's state and runtime numbers and closes its apps
   policy:
-    actions: [bee.node.list, bee.node.stats, bee.node.close]
+    actions: [bee.hive.call.node.list, bee.hive.call.node.stats, bee.hive.call.node.close]
     resources: '*'
     effect: allow
 - name: state_operation
@@ -340,7 +340,7 @@ entries:
   meta:
     comment: Reads a node's state
   policy:
-    actions: [bee.node.list]
+    actions: [bee.hive.call.node.list]
     resources: '*'
     effect: allow
 - name: workspaces_operation
@@ -348,7 +348,7 @@ entries:
   meta:
     comment: Lists a node's workspaces and its home workspace
   policy:
-    actions: [bee.node.workspaces]
+    actions: [bee.hive.call.node.workspaces]
     resources: '*'
     effect: allow
 - name: present_operation
@@ -356,7 +356,7 @@ entries:
   meta:
     comment: Opens an application for an agent on the desktops a display shows for the agent's workspace
   policy:
-    actions: [bee.node.present]
+    actions: [bee.hive.call.node.present]
     resources: '*'
     effect: allow
 - name: session_window_operations
@@ -364,6 +364,6 @@ entries:
   meta:
     comment: Finds the windows of an application and closes them
   policy:
-    actions: [bee.node.instances, bee.node.close]
+    actions: [bee.hive.call.node.instances, bee.hive.call.node.close]
     resources: '*'
     effect: allow

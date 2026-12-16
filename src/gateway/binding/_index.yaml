@@ -628,6 +628,7 @@ entries:
     subject_call: bee.gateway.security:subject_call
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
+    part_surfaces: bee.gateway.binding:surfaces
 - name: gateway
   kind: library.lua
   source: file://gateway.lua

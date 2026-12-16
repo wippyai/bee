@@ -14,6 +14,7 @@ local external_store = require("external_store")
 local subject_call = require("subject_call")
 local part_model = require("part_model")
 local part_values = require("part_values")
+local part_surfaces = require("part_surfaces")
 local M = {}
 type Reply = part_model.Reply
 type Binding = part_model.Binding
@@ -22,9 +23,11 @@ local succeed = part_values.succeed
 local now_ms = part_values.now_ms
 local stamp = part_values.stamp
 local open = part_values.open
--- admit_call admits one call of name against current, the binding's surface
--- as the caller read it for this request.
-function M.admit_call(binding: Binding, current: part_model.BoundSurface, name: string): Reply
+-- admit admits one call of name against current, the binding's surface as
+-- the caller read it for this request. Admission decides on the surface its
+-- transaction reads: a surface changed since current was read is read once
+-- more and admission decides on that; reread marks the second reading.
+local function admit(binding: Binding, current: part_model.BoundSurface, name: string, reread: boolean): Reply
     local selected = catalog.select(current.configuration.catalog, current.configuration.ceiling,
         current.configuration.base_tools, current.configuration.allowed_traits, current.selection.active)
     local active = false
@@ -39,6 +42,13 @@ function M.admit_call(binding: Binding, current: part_model.BoundSurface, name: 
     local now = now_ms()
     if not row or row.revoked_at ~= nil or row.sealed_at ~= nil or row.credential_generation ~= binding.credential_generation or type(row.expires_at) ~= "string" or row.expires_at <= stamp(now) then tx:rollback(); db:release(); return fail("DENIED","binding no longer admits calls") end
     local stored, stored_error = surface_store.read(tx,binding.binding_id)
+    if stored and (stored.revision ~= current.revision or hash.sha256(stored.surface_json) ~= current.digest) then
+        tx:rollback(); db:release()
+        if reread then return fail("CONFLICT","binding surface changed during call admission; retry the call") end
+        local fresh, fresh_failure = part_surfaces.surface(binding)
+        if not fresh then return fresh_failure or fail("DENIED","call surface unavailable") end
+        return admit(binding, fresh, name, true)
+    end
     local declaration = stored and bounds.object(json.decode(stored.surface_json))
     if not declaration then tx:rollback(); db:release(); return fail("STORAGE",stored_error and stored_error.message or "invalid call surface") end
     local id, authority_error = surface_store.call_authority(tx,binding.binding_id,binding.workspace_id,declaration,name,now,
@@ -58,6 +68,9 @@ function M.admit_call(binding: Binding, current: part_model.BoundSurface, name: 
     db:release()
     if commit_error then return fail("STORAGE","commit call admission") end
     return succeed({grant_id = id})
+end
+function M.admit_call(binding: Binding, current: part_model.BoundSurface, name: string): Reply
+    return admit(binding, current, name, false)
 end
 function M.record_external_call(binding: Binding, name: string): Reply
     local db, failure = open()

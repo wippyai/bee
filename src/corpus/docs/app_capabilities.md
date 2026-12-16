@@ -142,7 +142,7 @@ Grants:
 app.database: Use an isolated application database named {name}. Risk class: standard. Template revision: 1.
 
 Parameters: name: name.
-Runtime modules admitted by this capability: none.
+Runtime modules admitted by this capability: sql.
 Agent tools for an approved attempt: none.
 
 Grants:

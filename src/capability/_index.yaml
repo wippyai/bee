@@ -80,6 +80,8 @@ entries:
         name: name
       text: Use an isolated application database named {name}
       confirm: standard
+      modules:
+      - sql
       policies:
       - operation: database.use
         resource: $name

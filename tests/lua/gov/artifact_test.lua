@@ -42,7 +42,7 @@ local function define_tests()
                 data = {bindings = {{definition_id = "private.sdk:app", policies = {"bee.hive.security:application_dispatch"}}}}}
             local made, err = artifact.create(input)
             test.is_nil(made)
-            test.contains(tostring(err), "host application admission")
+            test.contains(tostring(err), "host type bee.node.application_admission")
         end)
         test.it("refuses portable content that claims a host-approved Hive address", function()
             local input = sdk()
@@ -52,7 +52,30 @@ local function define_tests()
                     identity = {source_node = "source", source_workspace = "project", component = "vendor/sdk"}}}
             local made, err = artifact.create(input)
             test.is_nil(made)
-            test.contains(tostring(err), "host Hive application address")
+            test.contains(tostring(err), "host type bee.hive.application_address")
+        end)
+        test.it("refuses portable content declaring what only Bee or the host declares", function()
+            for _, host in ipairs({"bee.hive.route", "bee.hive.host_exposure", "bee.process.demand", "bee.kernel",
+                "bee.governance-capability-grants@1", "bee.governance-application-admission@1", "bee.approvals.display",
+                "bee.approvals.owner-actor", "bee.approvals.grant-policy", "bee.approvals.grant-context",
+                "bee.approvals.grant-revocation-effect", "bee.approvals.grant-adapter", "bee.approvals.effect-consumer",
+                "bee.approvals.scope", "bee.gateway.effect_scope", "bee.gateway.external_profile", "bee.threads.owner",
+                "bee.sessions.forget", "bee.sync.exports", "bee.node.roots", "bee.hub_operation", "bee.docker_environment"}) do
+                local input = sdk()
+                input[#input + 1] = {id = "private.sdk:planted", kind = "registry.entry", meta = {type = host}, data = {}}
+                local made, err = artifact.create(input)
+                test.is_nil(made, host)
+                test.contains(tostring(err), "host type " .. host)
+            end
+        end)
+        test.it("keeps the types applications and drivers ship", function()
+            for _, shipped in ipairs({"agent.trait", "tool", "bee.menu", "bee.ui.theme", "bee.app_command", "bee.launch_definition",
+                "bee.session.hook", "bee.driver_hooks", "bee.credential_source", "test"}) do
+                local input = sdk()
+                input[#input + 1] = {id = "private.sdk:shipped", kind = "registry.entry", meta = {type = shipped}, data = {}}
+                local made, err = artifact.create(input)
+                test.not_nil(made, shipped .. ": " .. tostring(err))
+            end
         end)
         test.it("refuses partial, malformed or unnamed Hive declarations", function()
             local invalid: {unknown} = {false, "run", {}, {name = "run", revision = "1", input = false, output = {}},

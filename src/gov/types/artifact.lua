@@ -122,6 +122,21 @@ local function copy(value: unknown, depth: integer, active: {[table]: boolean}, 
     return result, nil
 end
 
+-- HOST_TYPES are the registry types only Bee or the host composition
+-- declares: privileged code discovers them by type and grants, routes, runs
+-- or admits what they name.
+local HOST_TYPES: {[unknown]: boolean} = {
+    ["bee.node.application_admission"] = true, ["bee.hive.application_address"] = true, ["bee.hive.route"] = true,
+    ["bee.hive.host_exposure"] = true, ["bee.process.demand"] = true, ["bee.kernel"] = true,
+    ["bee.governance-capability-grants@1"] = true, ["bee.governance-application-admission@1"] = true,
+    ["bee.approvals.display"] = true, ["bee.approvals.owner-actor"] = true, ["bee.approvals.grant-policy"] = true,
+    ["bee.approvals.grant-context"] = true, ["bee.approvals.grant-revocation-effect"] = true,
+    ["bee.approvals.grant-adapter"] = true, ["bee.approvals.effect-consumer"] = true, ["bee.approvals.scope"] = true,
+    ["bee.gateway.effect_scope"] = true, ["bee.gateway.external_profile"] = true, ["bee.threads.owner"] = true,
+    ["bee.sessions.forget"] = true, ["bee.sync.exports"] = true, ["bee.node.roots"] = true, ["bee.hub_operation"] = true,
+    ["bee.docker_environment"] = true,
+}
+
 local function entries(value: unknown): ({Entry}?, string?)
     if type(value) ~= "table" then return nil, "artifact entries must be a list" end
     local source = value
@@ -147,11 +162,8 @@ local function entries(value: unknown): ({Entry}?, string?)
         if not object(item.data) then return nil, "entries[" .. tostring(index) .. "] requires a registry data object" end
         if item.meta ~= nil and not object(item.meta) then return nil, "entries[" .. tostring(index) .. "] metadata must be an object" end
         local meta = object(item.meta)
-        if meta and meta.type == "bee.node.application_admission" then
-            return nil, "portable artifact cannot declare a host application admission"
-        end
-        if meta and meta.type == "bee.hive.application_address" then
-            return nil, "portable artifact cannot declare a host Hive application address"
+        if meta and HOST_TYPES[meta.type] then
+            return nil, "portable artifact cannot declare the host type " .. tostring(meta.type)
         end
         local id = identifier(item.id)
         local entry_kind = kind(item.kind)

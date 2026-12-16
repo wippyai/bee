@@ -81,8 +81,8 @@ local function hostile(desktop: string): Hostile
 end
 
 -- try asks the hostile app to run op through the Hive and returns what it got.
-local function try(app: Hostile, op: string, args: Object, key: string?, script: {Object}?): Report
-    assert(process.send(app.pid, "bee.tests.hostile.run", {op = op, args = args, key = key, script = script}))
+local function try(app: Hostile, op: string, args: Object, key: string?, script: {Object}?, reply_topic: string?): Report
+    assert(process.send(app.pid, "bee.tests.hostile.run", {op = op, args = args, key = key, script = script, reply_topic = reply_topic}))
     local deadline = time.after("10s")
     local selected = channel.select({app.reports:case_receive(), deadline:case_receive()})
     assert(selected.channel ~= deadline, "the hostile app did not report " .. op)
@@ -132,9 +132,15 @@ local function define_tests()
 
         test.it("tells an app sending the supervisor an operation itself which Bee its operations need", function()
             local report = try(assert(app), "node.list", {})
-            test.eq(report.error, "this machine needs operations from Bee " .. release.version
-                .. " or newer: update Bee on both machines")
+            test.eq(report.error, "update Bee on both machines (this one needs operations from Bee " .. release.version
+                .. " or newer)")
             test.is_nil(report.value)
+        end)
+
+        test.it("answers a refused operation only on a reply topic within the bound dispatch uses", function()
+            local bounded = "bee.tests.hostile." .. string.rep("b", 160 - #"bee.tests.hostile.")
+            test.contains(tostring(try(assert(app), "node.list", {}, nil, nil, bounded).error), "update Bee on both machines")
+            test.eq(try(assert(app), "node.list", {}, nil, nil, bounded .. "x").error, "no reply")
         end)
 
         test.it("refuses an app listing the node's state, running apps and dialogs", function()

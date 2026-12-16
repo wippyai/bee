@@ -8,7 +8,8 @@
 -- that was allowed; asked to dispatch, it calls the Hive dispatch function
 -- itself; asked to forward, it hands the node owner an operation as if the
 -- supervisor had; asked to demand, it sends the supervisor a demand signal
--- and reports any reply.
+-- and reports any reply. A request naming its own reply topic waits on that
+-- topic.
 local process = require("process")
 local channel = require("channel")
 local tty = require("tty")
@@ -19,12 +20,12 @@ local CALL = "bee.hive.call"
 local REPLY = "bee.tests.hostile.reply"
 
 type Step = {wait: string, key_type: string, key: string?}
-type Request = {op: string, args: {[string]: unknown}, key: string?, script: {Step}?}
+type Request = {op: string, args: {[string]: unknown}, key: string?, script: {Step}?, reply_topic: string?}
 
-local function hive(op: string, args: {[string]: unknown}, replies: channel.Channel<process.Message>): {[string]: unknown}
+local function hive(op: string, args: {[string]: unknown}, replies: channel.Channel<process.Message>, topic: string): {[string]: unknown}
     local supervisor = process.registry.lookup("bee.hive.supervisor", process.registry.LOCAL)
     if not supervisor then return {sent = false, error = "no supervisor"} end
-    local sent, send_error = process.send(tostring(supervisor), CALL, {op = op, args = args, reply_topic = REPLY, ttl = 5000000000})
+    local sent, send_error = process.send(tostring(supervisor), CALL, {op = op, args = args, reply_topic = topic, ttl = 5000000000})
     if not sent then return {sent = false, error = tostring(send_error)} end
     local selected = channel.select({replies:case_receive(), time.after("2s"):case_receive()})
     if selected.channel ~= replies then return {sent = true, ok = false, error = "no reply"} end
@@ -124,8 +125,12 @@ local function main()
                 local result = type(raw) == "table" and raw or {}
                 report = {sent = true, ok = call_error == nil and result.ok == true, value = raw,
                     error = call_error and tostring(call_error) or (result.error and tostring(result.error)) or nil}
+            elseif request.reply_topic then
+                local own = assert(process.listen(request.reply_topic, {message = true}))
+                report = hive(request.op, request.args, own, request.reply_topic)
+                process.unlisten(own)
             else
-                report = hive(request.op, request.args, replies)
+                report = hive(request.op, request.args, replies, REPLY)
             end
             local value = report.value
             if request.op == "node.attach" and report.ok and type(value) == "table" and type(value.ref) == "string" then

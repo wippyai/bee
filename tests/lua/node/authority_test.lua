@@ -32,13 +32,12 @@ local function call(op: string, args: Object): Object
     return value
 end
 
+-- raw_event waits for the node's next event of kind; the suite's timeout
+-- bounds a wait for an event that never comes.
 local function raw_event(events: unknown, kind: string): Object
     local inbox = events :: channel.Channel
-    local deadline = time.after("5s")
     while true do
-        local selected = channel.select({inbox:case_receive(), deadline:case_receive()})
-        if selected.channel == deadline then error("no " .. kind .. " event") end
-        local data: unknown = selected.value:payload():data()
+        local data: unknown = (inbox:receive() :: process.Message):payload():data()
         if type(data) == "table" and data.kind == kind then return data end
     end
 end

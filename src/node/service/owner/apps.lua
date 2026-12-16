@@ -27,6 +27,7 @@ local M = {}
 type Dialog = part_handover.Dialog
 type AppAlias = part_handover.AppAlias
 type Instance = part_handover.Instance
+type Request = part_handover.Request
 type State = node_state.State
 local words = part_handover.words
 local saved_dialog = part_handover.saved_dialog
@@ -123,7 +124,8 @@ function M.reopen(state: State)
     local kept, err = workspaces.instances()
     if not kept then logger:warn("Kept apps unreadable", {error = err}); return end
     for _, item in ipairs(kept) do
-        local _, problem = start(state, item.id, item.app, item.desktop_id, item.args, item.workspace_id)
+        local instance, problem = start(state, item.id, item.app, item.desktop_id, item.args, item.workspace_id)
+        if instance then instance.request = item.request end
         if problem then
             logger:warn("Kept app not reopened, its record ends", {id = item.id, app = item.app, error = problem})
             local forgotten, forget_error = workspaces.forget(item.id)
@@ -140,14 +142,25 @@ end
 
 -- open starts app on desktop; attention marks an app opened to ask for the
 -- person, which displays bring forward without taking the keyboard;
--- request names the agent open request that starts it.
-function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: string?): protocol.Reply
+-- request names the agent open request that starts it, and a repeated
+-- request returns the window the first one opened.
+function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?): protocol.Reply
     if type(app) ~= "string" then return protocol.fail("open needs an app id") end
     if type(desktop) ~= "string" then return protocol.fail("open needs a desktop") end
     local opened_args: {[string]: unknown} = {}
     if app_args ~= nil then
         if type(app_args) ~= "table" then return protocol.fail("open args must be a table") end
         opened_args = app_args
+    end
+    if request then
+        for _, running in pairs(state.instances) do
+            local earlier = running.request
+            if earlier and earlier.opener == request.opener and earlier.key == request.key and running.desktop == desktop then
+                local value = describe(running)
+                value.existing = true
+                return protocol.ok(value)
+            end
+        end
     end
     -- A singleton app already running on the desktop is the one opened;
     -- the arguments it is opened with reach it as navigation.
@@ -167,10 +180,12 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
     if not instance then return protocol.fail(problem or "open failed") end
     instance.request = request
     local kept, keep_error = workspaces.keep({id = instance.id, desktop_id = instance.desktop, workspace_id = instance.workspace,
-        app = instance.app, args = opened_args})
+        app = instance.app, args = opened_args, request = request})
     if not kept then logger:warn("App instance not kept", {id = instance.id, error = keep_error}) end
     node_state.broadcast(state, {kind = "opened", instance = describe(instance), attention = attention == true or nil})
-    return protocol.ok(describe(instance))
+    local value = describe(instance)
+    value.existing = false
+    return protocol.ok(value)
 end
 
 function M.attach(state: State, caller: string, id: unknown): protocol.Reply
@@ -223,11 +238,15 @@ end
 
 -- close stops an app; an app that negotiates its close is asked first and
 -- answers with accept, cancel or a confirmation for the person. force
--- stops it without asking.
-function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown): protocol.Reply
+-- stops it without asking. An agent's close names the agent (opener) and
+-- closes only a window that agent's request opened.
+function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown, opener: unknown): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("close needs an instance id") end
     local instance = state.instances[id]
     if not instance then return protocol.ok({id = id}) end
+    if opener ~= nil and (not instance.request or instance.request.opener ~= opener) then
+        return protocol.fail("window " .. id .. " was not opened by this agent")
+    end
     if expected_execution ~= nil and expected_execution ~= instance.execution_id then return protocol.fail("application execution changed") end
     if force == true or not instance.negotiate then return M.stop(state, instance) end
     if not instance.closing then
@@ -422,7 +441,7 @@ function M.update_instances(state: State)
             instance.update_target = digest
             instance.relaunch = true
             node_state.update_problem(state, instance, instance.title .. " is waiting to finish its live update")
-            local stopped = M.close(state, instance.id, false, nil)
+            local stopped = M.close(state, instance.id, false, nil, nil)
             if not stopped.ok then
                 instance.relaunch = nil
                 node_state.update_problem(state, instance, instance.title .. " could not update: " .. tostring(stopped.error))

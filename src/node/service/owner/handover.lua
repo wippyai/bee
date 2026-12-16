@@ -14,14 +14,16 @@ type Dialog = {request_id: string, client_request_id: string, kind: string, titl
 -- token is the launch token the app's broker messages carry; negotiate marks
 -- an app that answers close requests; closing is the close request it is
 -- answering; args are what it was opened with, kept with its checkpoint;
--- request is the agent open request that started it, so a retry finds it.
+-- request is the agent open request that started it: the agent that asked
+-- (opener) and its key, so a retry finds it and only that agent closes it.
+type Request = {opener: string, key: string}
 type AppAlias = {stable: string, instance: string, workspace_id: string, definition_id: string}
 type Instance = {review: client.Review?, id: string, app: string, title: string, desktop: string, workspace: string, view: tty.Viewport, pid: string, terminal: boolean,
     execution_id: string, token: string, negotiate: boolean, closing: string?, dialog: Dialog?, args: {[string]: unknown}, resume_schema: string,
-    singleton: boolean, revision: string?, definition: string?, update_target: string?, relaunch: boolean?, alias: AppAlias, request: string?}
+    singleton: boolean, revision: string?, definition: string?, update_target: string?, relaunch: boolean?, alias: AppAlias, request: Request?}
 type SavedInstance = {review: client.Review?, id: string, app: string, title: string, desktop: string, workspace: string, handle: string, pid: string, terminal: boolean,
     execution_id: string, token: string, negotiate: boolean, closing: string?, dialog: Dialog?, args: {[string]: unknown}, resume_schema: string,
-    singleton: boolean, revision: string?, definition: string?, update_target: string?, relaunch: boolean?, alias: AppAlias?, request: string?}
+    singleton: boolean, revision: string?, definition: string?, update_target: string?, relaunch: boolean?, alias: AppAlias?, request: Request?}
 type SavedWatcher = {pid: string, desktop: string}
 type UpdateProblem = {app: string, definition: string?, reason: string}
 type Saved = {instances: {SavedInstance}, watchers: {SavedWatcher}, revision: integer, alerts: {client.Alert}, update_problems: {[string]: UpdateProblem}}
@@ -64,6 +66,12 @@ local function saved_dialog(value: unknown): (Dialog?, boolean)
         closing = value.closing, target = target, confirmation = pending}, true
 end
 
+-- request decodes an agent request a predecessor handed over.
+function M.request(value: unknown): Request?
+    if type(value) ~= "table" or type(value.opener) ~= "string" or type(value.key) ~= "string" then return nil end
+    return {opener = value.opener, key = value.key}
+end
+
 -- restored is the instance a predecessor handed over as item, reattached to
 -- view under alias with its decoded dialog.
 local function restored(item: {[string]: unknown}, view: tty.Viewport, alias: AppAlias, dialog: Dialog?): Instance
@@ -78,12 +86,13 @@ local function restored(item: {[string]: unknown}, view: tty.Viewport, alias: Ap
         singleton = item.singleton == true, revision = type(item.revision) == "string" and item.revision or nil,
         definition = type(item.definition) == "string" and item.definition or nil,
         update_target = type(item.update_target) == "string" and item.update_target or nil,
-        relaunch = item.relaunch == true or nil, alias = alias, request = type(item.request) == "string" and item.request or nil}
+        relaunch = item.relaunch == true or nil, alias = alias, request = M.request(item.request)}
 end
 
 -- describe is the wire form of an instance.
 local function describe(instance: Instance): {[string]: unknown}
-    return {review = instance.review, id = instance.id, app = instance.app, title = instance.title, desktop = instance.desktop, pid = instance.pid, execution_id = instance.execution_id}
+    return {review = instance.review, id = instance.id, app = instance.app, title = instance.title, desktop = instance.desktop, pid = instance.pid, execution_id = instance.execution_id,
+        opener = instance.request and instance.request.opener}
 end
 
 -- dialog_of is the wire form of an instance's pending dialog.

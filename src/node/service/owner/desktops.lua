@@ -108,9 +108,9 @@ function M.remove_workspace(state: State, id: unknown): protocol.Reply
     return protocol.ok({workspace = id})
 end
 
--- create_desktop adds a desktop working in workspace_id, or in the folder
--- the node runs in.
-function M.create(state: State, workspace_id: unknown, title: unknown): protocol.Reply
+-- create adds a desktop working in workspace_id, or in the folder the node
+-- runs in; an agent's repeated request returns the desktop the first made.
+function M.create(state: State, workspace_id: unknown, title: unknown, request: workspaces.Request?): protocol.Reply
     local folder = state.home_id
     if workspace_id ~= nil then
         if type(workspace_id) ~= "string" or not workspaces.workspace(workspace_id) then return protocol.fail("no such workspace") end
@@ -118,10 +118,10 @@ function M.create(state: State, workspace_id: unknown, title: unknown): protocol
     end
     local name: string? = nil
     if type(title) == "string" and title ~= "" then name = title end
-    local desktop, err = workspaces.create_desktop(folder, name)
+    local desktop, err, existing = workspaces.create_desktop(folder, name, request)
     if not desktop then return protocol.fail(err or "desktop not added") end
-    node_state.announce_workspaces(state)
-    return protocol.ok({desktop = desktop.id, title = desktop.title})
+    if not existing then node_state.announce_workspaces(state) end
+    return protocol.ok({desktop = desktop.id, title = desktop.title, workspace = desktop.workspace_id, existing = existing == true})
 end
 
 -- use_workspace makes desktop id work in workspace_id; apps opened on it

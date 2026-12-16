@@ -105,16 +105,22 @@ local function main(saved: unknown)
         return protocol.ok({app = launch.definition_id, arguments = launch.arguments, fullscreen = launch.fullscreen})
     end
 
+    -- agent_request is the request an agent's open or desktop names: the agent
+    -- (opener) and its key.
+    local function agent_request(args: {[string]: unknown}): part_handover.Request?
+        return part_handover.request({opener = args.opener, key = args.request})
+    end
+
     local function handle(request: protocol.Forwarded): protocol.Reply
         local op, args = request.op, request.args
         if op == "list" then return protocol.ok(node_state.snapshot(state, request.caller)) end
         if op == "watch" then return desktops.watch(state, request.caller, args.desktop) end
         if op == "show" then return desktops.show(state, request.caller, args.desktop) end
         if op == "leave" then return desktops.leave(state, request.caller) end
-        if op == "open" then return apps.open(state, args.app, args.desktop, args.args) end
+        if op == "open" then return apps.open(state, args.app, args.desktop, args.args, false, agent_request(args)) end
         if op == "present" then return attention_events.open_requested(state, args.workspace, args.app, args.arguments, args.request) end
         if op == "attach" then return apps.attach(state, request.caller, args.id) end
-        if op == "close" then return apps.close(state, args.id, args.force, args.execution_id) end
+        if op == "close" then return apps.close(state, args.id, args.force, args.execution_id, args.opener) end
         if op == "answer" then return apps.answer(state, request.caller, args) end
         if op == "command" then return resolve_command(args.name, args.arguments, request.caller) end
         if op == "stats" then return stats() end
@@ -134,7 +140,7 @@ local function main(saved: unknown)
         if op == "desktop_workspace" then return desktops.use_workspace(state, args.id, args.workspace) end
         if op == "workspace_add" then return desktops.add_workspace(state, args.path, args.label) end
         if op == "workspace_remove" then return desktops.remove_workspace(state, args.id) end
-        if op == "desktop_create" then return desktops.create(state, args.workspace, args.title) end
+        if op == "desktop_create" then return desktops.create(state, args.workspace, args.title, agent_request(args)) end
         if op == "desktop_rename" then return desktops.rename(state, args.id, args.title) end
         if op == "desktop_confirmation" then return desktops.confirmation(state, request.caller, args) end
         if op == "desktop_close" then return desktops.close(state, request.caller, args) end

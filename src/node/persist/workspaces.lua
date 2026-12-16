@@ -11,9 +11,11 @@ local alias_retirements = require("alias_retirements")
 type Alias = alias_retirements.Alias
 
 type Desktop = {id: string, workspace_id: string, title: string}
+-- An agent's request names the agent (opener) and its key.
+type Request = {opener: string, key: string}
 type Workspace = {id: string, path: string, label: string}
 -- workspace_id is the workspace an instance was opened in.
-type Instance = {id: string, desktop_id: string, workspace_id: string, app: string, args: {[string]: unknown}}
+type Instance = {id: string, desktop_id: string, workspace_id: string, app: string, args: {[string]: unknown}, request: Request?}
 
 local M = {}
 M.DB = "bee:db"
@@ -203,10 +205,20 @@ function M.desktop(id: string): (Desktop?, string?)
 end
 
 -- create_desktop adds a desktop working in workspace_id, titled title or
--- with the first desktop number no desktop uses.
-function M.create_desktop(workspace_id: string, title: string?): (Desktop?, string?)
+-- with the first desktop number no desktop uses. A desktop an agent's request
+-- already made is returned as it is, with existing set.
+function M.create_desktop(workspace_id: string, title: string?, request: Request?): (Desktop?, string?, boolean?)
     local db, err = open()
     if not db then return nil, err end
+    if request then
+        local rows, query_err = db:query("SELECT id, workspace_id, title FROM bee_node_desktops WHERE opener = ? AND request = ?",
+            {request.opener, request.key})
+        if not rows then db:release(); return nil, tostring(query_err) end
+        if rows[1] then
+            db:release()
+            return {id = tostring(rows[1].id), workspace_id = tostring(rows[1].workspace_id), title = tostring(rows[1].title)}, nil, true
+        end
+    end
     local titles, titles_err = db:query("SELECT title FROM bee_node_desktops")
     if not titles then db:release(); return nil, tostring(titles_err) end
     local name = title
@@ -218,11 +230,11 @@ function M.create_desktop(workspace_id: string, title: string?): (Desktop?, stri
         name = "Desktop " .. tostring(number)
     end
     local id = tostring(uuid.v7())
-    local _, insert_err = db:execute("INSERT INTO bee_node_desktops (id, workspace_id, title, created_at) VALUES (?, ?, ?, ?)",
-        {id, workspace_id, name, now()})
+    local _, insert_err = db:execute("INSERT INTO bee_node_desktops (id, workspace_id, title, created_at, opener, request) VALUES (?, ?, ?, ?, ?, ?)",
+        {id, workspace_id, name, now(), request and request.opener or sql.NULL, request and request.key or sql.NULL})
     db:release()
     if insert_err then return nil, tostring(insert_err) end
-    return {id = id, workspace_id = workspace_id, title = name}, nil
+    return {id = id, workspace_id = workspace_id, title = name}, nil, false
 end
 
 -- use_workspace makes desktop id work in workspace_id.
@@ -262,8 +274,9 @@ function M.keep(instance: Instance): (boolean, string?)
     if not db then return false, err end
     local encoded, encode_err = json.encode(instance.args)
     if not encoded then db:release(); return false, tostring(encode_err) end
-    local _, exec_err = db:execute("INSERT INTO bee_node_instances (id, desktop_id, workspace_id, app, args, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        {instance.id, instance.desktop_id, instance.workspace_id, instance.app, encoded, now()})
+    local request = instance.request
+    local _, exec_err = db:execute("INSERT INTO bee_node_instances (id, desktop_id, workspace_id, app, args, created_at, opener, request) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        {instance.id, instance.desktop_id, instance.workspace_id, instance.app, encoded, now(), request and request.opener or sql.NULL, request and request.key or sql.NULL})
     db:release()
     if exec_err then return false, tostring(exec_err) end
     return true, nil
@@ -321,7 +334,7 @@ end
 function M.instances(): ({Instance}?, string?)
     local db, err = open()
     if not db then return nil, err end
-    local rows, query_err = db:query("SELECT id, desktop_id, workspace_id, app, args FROM bee_node_instances ORDER BY created_at, id")
+    local rows, query_err = db:query("SELECT id, desktop_id, workspace_id, app, args, opener, request FROM bee_node_instances ORDER BY created_at, id")
     db:release()
     if not rows then return nil, tostring(query_err) end
     local found: {Instance} = {}
@@ -329,8 +342,10 @@ function M.instances(): ({Instance}?, string?)
         local decoded: unknown = json.decode(tostring(row.args))
         local args: {[string]: unknown} = {}
         if type(decoded) == "table" then args = decoded end
+        local request: Request? = nil
+        if type(row.opener) == "string" and type(row.request) == "string" then request = {opener = row.opener, key = row.request} end
         found[#found + 1] = {id = tostring(row.id), desktop_id = tostring(row.desktop_id), workspace_id = tostring(row.workspace_id),
-            app = tostring(row.app), args = args}
+            app = tostring(row.app), args = args, request = request}
     end
     return found, nil
 end

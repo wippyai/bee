@@ -15,12 +15,13 @@ local node_state = require("node_state")
 local apps = require("apps")
 local M = {}
 type State = node_state.State
+type Request = part_handover.Request
 local APPROVALS_ROLE = "approvals"
 
 -- present opens app with arguments on every desktop a display shows that
 -- works in workspace_id and asks those displays to bring it forward; it
 -- returns what it opened and why an open failed.
-local function present(state: State, workspace_id: string, app: string, arguments: {string}, pending: {count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?}?, request: string?): ({{[string]: unknown}}, string?)
+local function present(state: State, workspace_id: string, app: string, arguments: {string}, pending: {count: integer, title: string, approval_id: string, failed: boolean?, installed: boolean?}?, request: Request?): ({{[string]: unknown}}, string?)
     local presented: {{[string]: unknown}} = {}
     local problem: string? = nil
     local seen: {[string]: boolean} = {}
@@ -53,15 +54,17 @@ end
 
 -- open_requested serves an agent's open request: what an earlier attempt
 -- started, else app presented on the desktops shown for workspace_id.
-function M.open_requested(state: State, workspace_id: unknown, app: unknown, given: unknown, request: unknown): protocol.Reply
-    if type(workspace_id) ~= "string" or type(app) ~= "string" or type(request) ~= "string" then
+function M.open_requested(state: State, workspace_id: unknown, app: unknown, given: unknown, raw_request: unknown): protocol.Reply
+    local request = part_handover.request(raw_request)
+    if type(workspace_id) ~= "string" or type(app) ~= "string" or not request then
         return protocol.fail("present needs a workspace, an app and a request")
     end
     local literal = arguments.decode(given)
     if not literal then return protocol.fail("present arguments must be literal strings") end
     local earlier: {{[string]: unknown}} = {}
     for _, instance in pairs(state.instances) do
-        if instance.request == request and instance.workspace == workspace_id and instance.app == app then
+        local earlier = instance.request
+        if earlier and earlier.opener == request.opener and earlier.key == request.key and instance.workspace == workspace_id and instance.app == app then
             local value = part_handover.describe(instance)
             value.existing = true
             earlier[#earlier + 1] = value

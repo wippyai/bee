@@ -17,16 +17,16 @@ local function fail(code: string, message: string): Reply
     return {ok = false, value = nil, error = {code = code, message = message}}
 end
 
--- request is the owner's name for this agent's open: one per binding and
+-- request is the owner's name for this agent's open: the binding and the
 -- idempotency key, so a retry finds what the first attempt opened.
-local function request(key: string): (string?, string?)
+local function request(key: string): ({opener: string, key: string}?, string?)
     local attribution = bounds.object(ctx.get(GATEWAY_BINDING))
     local binding = attribution and bounds.id(attribution.binding_id) or nil
     local runtime = attribution and bounds.object(attribution.application_runtime) or nil
     if not binding or not runtime or runtime.binding_id ~= binding or not bounds.id(runtime.access_approval_id) then
         return nil, "the call is not bound to an approved application runtime"
     end
-    return binding .. "/" .. key, nil
+    return {opener = binding, key = key}, nil
 end
 
 local function handle(raw: unknown): Reply

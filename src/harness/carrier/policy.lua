@@ -374,7 +374,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
             for _, id in ipairs(selected.requestable or {}) do if not bounds.member(id, allowed) then allowed[#allowed + 1] = id end end
             gateway_surface.selectable_traits = allowed
         end
-        local resolved, resolve_error = surface.resolve(gateway_surface)
+        local resolved, resolve_error = surface.resolve(gateway_surface, pinned)
         if not resolved then return nil, ref .. ": gateway_surface: " .. tostring(resolve_error) end
         local synthesized = host ~= nil or (bounds.object(data.gateway_surface) or {}).base_tools == nil
         local configured, _, err = surface.prepare(resolved, mcp.TOOLS, synthesized and gateway_tools or admitted_tools)

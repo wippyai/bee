@@ -20,7 +20,7 @@ function M.current(): (Configuration?, string?)
     local host, host_error = surface.host(pinned, ref)
     if not host then return nil, host_error end
     local declared: {[string]: unknown} = {tools = {}, traits = {}, base_tools = host.base_tools, active_traits = {}, fixed_context = {}, dynamic_keys = {}, access = host.access}
-    local resolved, resolve_error = surface.resolve(declared)
+    local resolved, resolve_error = surface.resolve(declared, pinned)
     if not resolved then return nil, resolve_error end
     local configured, initial, invalid = surface.prepare(resolved, mcp.TOOLS, host.tools)
     if not configured or not initial then return nil, invalid end

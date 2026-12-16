@@ -44,10 +44,15 @@ function M.hosts(value: {[string]: unknown}): ({Trait}?, string?)
     if not listed then return nil, "host_traits: " .. tostring(list_error) end
     local found: {Trait} = {}
     for _, raw in ipairs(listed) do
-        local trait, trait_error = agent_trait.declaration(raw)
-        if not trait then return nil, "host_traits: " .. tostring(trait_error) end
-        if trait.application_ref or agent_trait.extension(trait) then return nil, trait.id .. " is no host trait" end
-        found[#found + 1] = trait
+        local trait = bounds.object(raw)
+        local id = trait and bounds.id(trait.id)
+        local title = trait and bounds.line(trait.title, 256)
+        local prompt = trait and bounds.text(trait.prompt, 16384)
+        local tools = trait and bounds.ids(trait.tools, true)
+        if not trait or bounds.fields(trait, {"id", "title", "prompt", "tools"}) or not id or not title or not prompt or not tools then
+            return nil, "host_traits: a host trait carries exactly an id, title, prompt and tools"
+        end
+        found[#found + 1] = {id = id, title = title, prompt = prompt, tools = tools}
     end
     return found, nil
 end
@@ -67,12 +72,14 @@ local function named(value: {[string]: unknown}): {string}
 end
 
 -- resolve returns a copy of a surface carrying the declarations of the host
--- traits it names, read from one registry snapshot. A surface is resolved once,
--- when it is admitted; the declarations it carries are the approved snapshot.
-function M.resolve(raw: unknown): ({[string]: unknown}?, string?)
+-- traits it names, read from the caller's registry snapshot or a new one. A
+-- surface is resolved once, when it is admitted; the declarations it carries
+-- are the approved snapshot.
+function M.resolve(raw: unknown, snapshot: registry.Snapshot?): ({[string]: unknown}?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "MCP surface must be an object" end
-    local pinned, pin_error = registry.snapshot()
+    local pinned, pin_error = snapshot, nil
+    if not pinned then pinned, pin_error = registry.snapshot() end
     if not pinned then return nil, tostring(pin_error) end
     local hosts, hosts_error = trait_access.hosts(pinned)
     if not hosts then return nil, hosts_error end
@@ -298,15 +305,15 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
             access = expanded_access
         end
     end
-    if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
     -- A tool that needs the person belongs only to the host traits carrying it.
+    local consent: {[string]: boolean} = {}
+    for _, tool in ipairs(builtins) do if tool.consent then consent[tool.name] = true end end
     local traits: {unknown} = {}
     for _, raw in ipairs(declared_traits) do
         traits[#traits + 1] = raw
         local trait = bounds.object(raw)
         for _, name in ipairs(trait and bounds.ids(trait.tools, true) or {}) do
-            local tool = mcp.tool(name)
-            if tool and tool.consent then return nil, nil, name .. " belongs only to " .. (carrier(hosts, name) or "a host trait") end
+            if consent[name] then return nil, nil, name .. " belongs only to " .. (carrier(hosts, name) or "a host trait") end
         end
     end
     local admitted_tools: {[string]: boolean} = {}

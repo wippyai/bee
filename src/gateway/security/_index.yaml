@@ -154,6 +154,7 @@ entries:
     - bee.security.gateway:gateway_tool_session_policy
     - bee.security.gateway:gateway_tool_question_policy
     - bee.security.gateway:gateway_tool_hub_publish_policy
+    - bee.security.gateway:gateway_tool_workspace_policy
     effect: allow
 - name: tool_policy_reference_policy
   kind: security.policy
@@ -177,6 +178,7 @@ entries:
     - bee.gateway.env:tool_app_tools_policy_ref
     - bee.gateway.env:tool_install_policy_ref
     - bee.gateway.env:tool_session_policy_ref
+    - bee.gateway.env:tool_workspace_policy_ref
     effect: allow
 - name: session_contract_policy
   kind: security.policy

@@ -440,14 +440,14 @@ local function handle(): nil
     elseif tool.name == "components" then arguments, argument_error = tool_arguments.components_arguments(parameters)
     elseif tool.name == "hub_install" then arguments, argument_error = tool_arguments.hub_install_arguments(parameters)
     elseif tool.name == "hub_publish" then arguments, argument_error = tool_arguments.hub_publish_arguments(parameters)
-    elseif tool.name == "profile" then arguments, argument_error = mcp.profile_arguments(tool, parameters)
+    elseif tool.name == "profile" or tool.name == "workspace" then arguments, argument_error = mcp.folded_arguments(tool, parameters)
     elseif tool.name == "delivery" then arguments, argument_error = tool_arguments.delivery_arguments(parameters, binding.workspace_id)
     elseif tool.name == "publish" then arguments, argument_error = tool_arguments.publish_arguments(parameters, binding.workspace_id)
     elseif tool.name == "application_open" then arguments, argument_error = tool_arguments.open_arguments(parameters)
     elseif tool.name == "tests" then arguments, argument_error = tool_arguments.tests_arguments(parameters)
     elseif tool.name == "app_tools" then arguments, argument_error = tool_arguments.app_tools_arguments(parameters)
     else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
-    if arguments and session_tools.is_session_tool(tool.name) then
+    if arguments and (session_tools.is_session_tool(tool.name) or tool.name == "workspace") then
         argument_error = session_tools.resolve_node(arguments, machines.read())
         if argument_error then arguments = nil end
     end

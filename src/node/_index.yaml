@@ -71,6 +71,11 @@ entries:
   kind: fs.directory
   directory: /
   auto_init: false
+- name: workspace
+  kind: registry.entry
+  meta: {type: agent.trait, title: Arrange folders, desktops and windows}
+  prompt: See this machine's folders, desktops and windows and arrange them with the workspace tool, on another machine of the hive too once its person allows it. A repeated setup with the same keys changes nothing; you close only windows you opened.
+  tools: [workspace]
 - name: roots
   kind: registry.entry
   meta:

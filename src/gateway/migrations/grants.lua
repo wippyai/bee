@@ -2,7 +2,9 @@ local grants = require("grants")
 local bounds = require("bounds")
 local json = require("json")
 local canonical = require("canonical")
-local mcp = require("mcp")
+-- The gateway tools that reached an agent only with the person's consent when
+-- this migration was written.
+local CONSENT_TOOLS = {"app_tools", "publish", "components", "hub_install"}
 local STATEMENTS = {
     [[ALTER TABLE bee_gateway_access_grants RENAME TO bee_gateway_access_receipts]],
     [[ALTER TABLE bee_gateway_access_receipts ADD COLUMN grant_id TEXT REFERENCES bee_approval_grants(grant_id)]],
@@ -24,7 +26,7 @@ return require("migration").define(function()
                     local configuration = assert(bounds.object(json.decode(row.surface_json)))
                     local base = assert(bounds.ids(configuration.base_tools,true))
                     local consent = configuration.profile ~= nil
-                    for _, trait in ipairs(mcp.CONSENT_TRAITS) do for _, name in ipairs(trait.tools) do for _, tool in ipairs(base) do if tool == name then consent = true end end end end
+                    for _, name in ipairs(CONSENT_TOOLS) do for _, tool in ipairs(base) do if tool == name then consent = true end end end
                     if consent then
                         local workspace = row.workspace_id or "legacy:unscoped"
                         local id = grants.identity("gateway_access","legacy:gateway",workspace,row.binding_id .. ":surface")

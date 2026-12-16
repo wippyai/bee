@@ -2,8 +2,11 @@ local json = require("json")
 local hash = require("hash")
 local bounds = require("bounds")
 local canonical = require("canonical")
-local mcp = require("mcp")
 local rewrites = require("rewrites")
+-- The consent traits and their tools when this migration was written, in the
+-- order it activates them.
+local CONSENT_TRAITS = {{id = "bee.app:tools", tools = {"app_tools"}}, {id = "bee.app:share", tools = {"publish"}},
+    {id = "bee.hub:library", tools = {"components", "hub_install"}}}
 return require("migration").define(function()
     migration("Represent saved consent tools as active profile traits", function()
         database("sqlite", function()
@@ -30,7 +33,7 @@ return require("migration").define(function()
                             local tool = item and bounds.id(item.tool)
                             if tool then chosen[tool] = true end
                         end
-                        for _, trait in ipairs(mcp.CONSENT_TRAITS) do
+                        for _, trait in ipairs(CONSENT_TRAITS) do
                             for _, name in ipairs(trait.tools) do
                                 if chosen[name] then active[#active + 1] = trait.id; break end
                             end

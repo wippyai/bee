@@ -32,7 +32,6 @@ entries:
     rewrites: bee.persist:rewrites
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    mcp: bee.gateway.api:mcp
 - name: driver_options
   kind: function.lua
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-21T00:00:00Z'}

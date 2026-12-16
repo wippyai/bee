@@ -41,8 +41,8 @@ M.READY = "bee.hive.ready"
 M.DISPATCH = "bee.hive.binding:dispatch"
 
 -- A forwarded operation names the caller's PID, where the reply and any
--- events go, and peer, the node whose supervisor relayed it; peer is absent
--- for an operation this node's dispatch admitted.
+-- events go, and peer, the node whose dispatch function sent it; peer is
+-- absent for an operation this node's dispatch sent.
 type Forwarded = {op: string, args: {[string]: unknown}, caller: string, reply_topic: string, expires: integer, peer: string?}
 
 function M.deadline(now: integer, ttl: number, source: unknown): (integer?, string?)
@@ -105,7 +105,7 @@ end
 -- serves, so a caller started with its node waits for this node's supervisor
 -- as it waits for another's; outside a hive only this node's local name
 -- resolves.
-local function supervisor(node: string, timeout: string): (string?, string?)
+function M.supervisor(node: string, timeout: string): (string?, string?)
     if not M.clustered() then
         if node == system.node.id() then return local_supervisor() end
         return nil, "this node is not part of a hive"
@@ -189,10 +189,7 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
     local wait, duration_error = time.parse_duration(timeout)
     if not wait or wait:nanoseconds() <= 0 then return nil, "invalid Hive deadline: " .. tostring(duration_error) end
     local expires = time.now():unix_nano() + wait:nanoseconds()
-    local pid, resolve_error = supervisor(node, timeout)
-    if not pid then return nil, resolve_error end
     local remaining = math.floor(expires - time.now():unix_nano())
-    if remaining <= 0 then return nil, "Hive deadline reached before dispatch" end
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
     local replies = assert(process.listen(reply_topic, {message = true}))
     local request: Request = {node = node, op = op, args = args, caller = tostring(process.pid()), reply_topic = reply_topic,
@@ -203,6 +200,7 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
         process.unlisten(replies)
         return nil, tostring(send_error or (sent and sent.error) or "Hive dispatch failed")
     end
+    local pid = tostring(sent.supervisor)
     remaining = math.floor(math.max(1, expires - time.now():unix_nano()))
     local deadline = assert(time.after(tostring(remaining) .. "ns"))
     while true do

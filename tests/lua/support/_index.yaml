@@ -171,3 +171,10 @@ entries:
   meta: {type: test_support, comment: The areas tests/runner/boot.py binds its seam binding to}
   imports:
     node: bee.tests.node:seams
+- name: desktops
+  kind: library.lua
+  source: file://desktops.lua
+  meta: {type: test_support}
+  modules: [system]
+  imports:
+    client: bee.node:client

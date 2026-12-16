@@ -1,6 +1,7 @@
 -- MIT. Library installation from a verified fixture catalog through governance.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
+local desktops = require("desktops")
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")
@@ -121,8 +122,10 @@ local function define_tests()
             local node = assert(system.node.id())
             local desktop = assert(client.call(node, "desktop_create", {workspace = workspace, title = "Hub fixture"})).desktop
             local catalog = assert(client.call(node, "watch", {desktop = desktop}))
+            local elsewhere = assert(client.state(assert(client.call(node, "watch", {})))).desktop
+            test.neq(elsewhere, desktop)
+            assert(desktops.close(desktop))
             assert(client.call(node, "leave", {}))
-            assert(client.call(node, "desktop_close", {id = desktop}))
             local placed = false
             for _, raw in ipairs(catalog.apps :: {unknown}) do
                 local app = assert(bounds.object(raw))

@@ -1343,6 +1343,7 @@ entries:
   security:
     policies: [bee.tests.gov:app_database_test_policy]
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     harness: bee.tests.gov:delivery_harness
@@ -1775,6 +1776,7 @@ entries:
     - bee.tests.gov:app_database_test_policy
     - bee.tests.support.principals:application_scope_policy
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     client: bee.node:client

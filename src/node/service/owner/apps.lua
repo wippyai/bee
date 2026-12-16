@@ -337,11 +337,14 @@ function M.app_message(state: State, topic: string, from: string, data: unknown)
 end
 
 -- answer applies a display's answer to the dialog an app waits on.
-function M.answer(state: State, args: {[string]: unknown}): protocol.Reply
+-- answer relays the person's answer to an instance's dialog; it comes from
+-- the display that shows the instance's desktop.
+function M.answer(state: State, display: string, args: {[string]: unknown}): protocol.Reply
     local id = args.id
     if type(id) ~= "string" then return protocol.fail("answer needs an instance id") end
     local instance = state.instances[id]
     if not instance then return protocol.fail("no running instance " .. id) end
+    if state.watchers[display] ~= instance.desktop then return protocol.fail("an answer comes from the display showing " .. id) end
     local dialog = instance.dialog
     if not dialog or args.request_id ~= dialog.request_id then return protocol.fail("no such dialog for " .. id) end
     local action = args.action

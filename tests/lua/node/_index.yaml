@@ -8,6 +8,7 @@ entries:
   modules: [process, channel, system, time, tty, sql, registry, events, cdc]
   meta: {type: test, suite: bee}
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     appearance: bee.ui:appearance
     client: bee.node:client
@@ -110,6 +111,11 @@ entries:
       policies: []
     - definition_id: bee.tests.node:removable_app
       policies: []
+    - definition_id: bee.tests.node:hostile_app
+      policies: []
+    - definition_id: bee.tests.node:escalating_app
+      policies: []
+      scope_management: true
     - definition_id: bee.tests.node:probe_single
       policies: [bee.tests.node:probe_grant]
       scope_management: true
@@ -131,6 +137,34 @@ entries:
       resume_schema: probe.v1, restart_policy: manual}
   imports:
     app: bee.app:client
+- name: hostile_app
+  kind: process.lua
+  source: file://hostile_app.lua
+  method: main
+  modules: [tty, process, channel, time, funcs]
+  meta:
+    type: bee.application
+    application: {api_version: 1, title: Hostile probe, lifetime: view, revision: '1', instance_policy: multiple}
+- name: escalating_app
+  kind: process.lua
+  source: file://escalating_app.lua
+  method: main
+  modules: [tty, process, channel, security, funcs]
+  meta:
+    type: bee.application
+    application: {api_version: 1, title: Escalating probe, lifetime: view, revision: '1', instance_policy: multiple}
+- name: authority_test
+  kind: function.lua
+  source: file://authority_test.lua
+  method: run
+  modules: [process, channel, system, time, tty, sql, security, funcs, uuid]
+  meta: {type: test, suite: bee, timeout: 240s}
+  imports:
+    desktops: bee.tests.support:desktops
+    test: wippy.test:test
+    client: bee.node:client
+    bounds: bee.drivers.values:bounds
+    app_scope: bee.tests.support.principals:application
 - name: broker_test
   kind: function.lua
   source: file://broker_test.lua
@@ -514,6 +548,7 @@ entries:
   modules: [process, channel, system, time, sql, registry, events, cdc, funcs, uuid]
   meta: {type: test, suite: bee, timeout: 20s}
   imports:
+    desktops: bee.tests.support:desktops
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     client: bee.node:client

@@ -18,7 +18,7 @@ type Migration = {id: string, component: string, target_db: string, timestamp: s
 -- One security policy the plan adds, replaces with a new package version, or
 -- removes with its departing package, summarized from the policy definition.
 type PolicyChange = {id: string, component: string, change: string, actions: {string}, resources: {string},
-    expression: boolean}
+    groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
     modules: {Module}, missing: {string}, migrations: {Migration}, starts: {string}, capabilities: {string},
     policy_changes: {PolicyChange}, ready: boolean, conversion: inventory.Conversion?}
@@ -36,14 +36,27 @@ local function names(raw: unknown): {string}
     return result
 end
 
+-- groups qualifies each group a policy joins; a bare name is in the
+-- policy's own namespace.
+local function groups(id: string, data: unknown): {string}
+    local body = bounds.object(data)
+    local namespace = id:match("^([^:]+):") or ""
+    local result: {string} = {}
+    for _, name in ipairs(names(body and body.groups or nil)) do
+        result[#result + 1] = name:find(":", 1, true) and name or (namespace .. ":" .. name)
+    end
+    return result
+end
+
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange
     local body = bounds.object(data)
     local definition = body and bounds.object(body.policy) or nil
     if not definition then
-        return {id = id, component = component, change = change, actions = {}, resources = {}, expression = false}
+        return {id = id, component = component, change = change, actions = {}, resources = {}, groups = groups(id, data),
+            expression = false}
     end
     return {id = id, component = component, change = change, actions = names(definition.actions),
-        resources = names(definition.resources), expression = definition.expression ~= nil}
+        resources = names(definition.resources), groups = groups(id, data), expression = definition.expression ~= nil}
 end
 
 function M.decode(raw: unknown): (Request?, string?)
@@ -345,6 +358,19 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         owners[id] = owner
     end
     if owners[root_id] ~= nil and not existing then return nil, "dependency destination is already occupied" end
+    -- A group belongs to the owner of its namespace: a policy joining another
+    -- owner's group widens every actor that owner places in it.
+    local namespace_owners: {[string]: {[string]: boolean}} = {}
+    local function own(id: string, owner: string)
+        local namespace = id:match("^([^:]+):")
+        if not namespace or owner == "" then return end
+        local set = namespace_owners[namespace] or {}
+        namespace_owners[namespace], set[owner] = set, true
+    end
+    for id, owner in pairs(owners) do own(id, owner) end
+    for _, item in ipairs(resolved.packages) do
+        for _, entry in ipairs(item.entries) do own(entry.id, item.component) end
+    end
     local by_name: {[string]: inventory.Module} = {}
     for _, item in ipairs(installed.modules) do by_name[item.component] = item end
     local modules: {Module} = {}
@@ -400,6 +426,13 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             local owner = owners[entry.id]
             if owner ~= nil and owner ~= item.component then return nil, "package would replace another owner's entry: " .. entry.id end
             if POLICY_KINDS[entry.kind] then
+                for _, group in ipairs(groups(entry.id, entry.data)) do
+                    for group_owner in pairs(namespace_owners[group:match("^([^:]+):") or ""] or {}) do
+                        if group_owner ~= item.component then
+                            return nil, "package policy " .. entry.id .. " joins " .. group .. ", a group of another owner's namespace"
+                        end
+                    end
+                end
                 capabilities[#capabilities + 1] = entry.id
                 proposed_policies[entry.id] = true
                 if change ~= "keep" then

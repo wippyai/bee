@@ -130,6 +130,7 @@ local function policy_line(item: Object): string?
     local verb = VERBS[tostring(item.change)]
     if not id or not verb then return nil end
     local shown = verb .. ": " .. id .. " allows " .. joined(item.actions) .. " on " .. joined(item.resources)
+    if type(item.groups) == "table" and #item.groups > 0 then shown = shown .. " for every member of " .. joined(item.groups) end
     if item.expression == true then shown = shown .. " where its expression holds" end
     return shown
 end

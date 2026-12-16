@@ -427,6 +427,8 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
             local actions, resources = permission_values(policy.actions), permission_values(policy.resources)
             if actions then item("Actions: " .. actions) end
             if resources then item("Resources: " .. resources) end
+            local joined_groups = permission_values(policy.groups)
+            if joined_groups and joined_groups ~= "" then item("Groups: " .. joined_groups) end
             if policy.expression == true then item("Conditional permission · open Details") end
         end
         heading("Other changes")

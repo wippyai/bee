@@ -131,7 +131,7 @@ local function hub_of(fixture: Hub): ((Object, boolean) -> Object)
                 modules = {{component = request.component, version = version, previous_version = "",
                     change = request.action == "uninstall" and "remove" or "install"}},
                 policy_changes = {{id = "acme.tool:files", component = request.component, change = "add",
-                    actions = {"fs.get"}, resources = {"acme.tool:data"}, expression = false}},
+                    actions = {"fs.get"}, resources = {"acme.tool:data"}, groups = {"acme.tool:readers"}, expression = false}},
                 migrations = {}, starts = {}, capabilities = {"acme.tool:files"}, missing = {}}}
         end
         if value.operation == "status" then
@@ -219,7 +219,7 @@ local function define_tests()
                 test.eq(payload.binding_id, binding.binding_id)
                 test.eq(payload.plan_digest, DIGEST)
                 test.eq((principals.strings(payload.dependency_changes))[1], "install acme/tool 1.1.0")
-                test.eq((principals.strings(payload.permission_changes))[1], "added: acme.tool:files allows fs.get on acme.tool:data")
+                test.eq((principals.strings(payload.permission_changes))[1], "added: acme.tool:files allows fs.get on acme.tool:data for every member of acme.tool:readers")
                 call(APPROVER, workspace, "bee.approvals.binding:decide", {approval_id = request_id,
                     expected_revision = read.revision, decision = "approved", proposal_digest = read.proposal_digest, reviewed_digest = read.reviewed_digest})
                 local drained, drain_error = drain(fixture)

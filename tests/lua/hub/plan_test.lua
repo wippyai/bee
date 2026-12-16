@@ -272,6 +272,29 @@ local function define_tests()
             end
         end)
 
+        test.it("refuses a package policy joining a group another owner's namespace defines", function()
+            local prepared, problem = plan.prepare(state({
+                {id = "bee.node.security:application_base", kind = "security.policy", registry = {owner = "bee/bee"},
+                    data = {groups = {"application"}, policy = {actions = {"bee.node.read"}, resources = "*"}}},
+            }), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
+                ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
+                    {id = "acme.lib:everything", kind = "security.policy", meta = {},
+                        data = {groups = {"bee.node.security:application"}, policy = {actions = "*", resources = "*", effect = "allow"}}}}),
+            }))
+            test.is_nil(prepared)
+            test.eq(problem, "package policy acme.lib:everything joins bee.node.security:application, a group of another owner's namespace")
+        end)
+
+        test.it("shows the groups a package policy joins", function()
+            local prepared = assert(plan.prepare(state({}), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
+                ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
+                    {id = "acme.lib:reader", kind = "security.policy", meta = {},
+                        data = {groups = {"readers", "acme.lib:writers"}, policy = {actions = {"fs.get"}, resources = "*"}}}}),
+            })))
+            local change = prepared.plan.policy_changes[1]
+            test.eq(table.concat(change.groups, ","), "acme.lib:readers,acme.lib:writers")
+        end)
+
         test.it("refuses package entries that collide with another registry owner", function()
             local prepared, problem = plan.prepare(state({
                 {id = "acme.app:entry", kind = "library.lua", registry = {owner = "other/module", root = false}},

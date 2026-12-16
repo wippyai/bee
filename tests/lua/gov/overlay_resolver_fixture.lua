@@ -3,6 +3,17 @@
 local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
+local registry = require("registry")
+
+-- ceiling_types are the platform types the host ceiling name admits.
+local function ceiling_types(name: string): {[string]: boolean}
+    local entry = assert(registry.get("bee.gov:activation_profiles"))
+    local rule = assert(bounds.object(assert(bounds.object(entry.data))[name]))
+    local admitted: {[string]: boolean} = {}
+    for _, value in ipairs(assert(bounds.array(rule.types, 64))) do admitted[tostring(value)] = true end
+    return admitted
+end
+
 local artifact = require("artifact")
 local resolver = require("overlay_resolver")
 local capability_grants = require("capability_grants")
@@ -128,6 +139,7 @@ local function driver_fixture(target_path: string?, action: string?, base: strin
         return {node_id = "node-destination", policy_digest = SHA, packages = {[name] = true},
             namespaces = {[name .. ".binding"] = true, [name .. ".descriptor"] = true, [name .. ".security"] = true},
             kinds = {["contract.binding"] = true, ["registry.entry"] = true, ["ns.requirement"] = true, ["security.policy"] = true},
+            types = ceiling_types("workspace_drivers"),
             databases = {}, grants = {[name .. ".security:access"] = true}, modules = {}, applied = {}, migration_barrier = false}, nil
     end
     spec.artifact_bytes, spec.artifact_digest = made.bytes, made.digest
@@ -135,4 +147,5 @@ local function driver_fixture(target_path: string?, action: string?, base: strin
 end
 
 
-return {SHA = SHA, proposal = proposal, admission = admission, entry = entry, fixture = fixture, resolve = resolve, changes = changes, driver_fixture = driver_fixture}
+return {SHA = SHA, proposal = proposal, admission = admission, entry = entry, fixture = fixture, resolve = resolve, changes = changes,
+    driver_fixture = driver_fixture, ceiling_types = ceiling_types}

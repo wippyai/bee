@@ -233,6 +233,7 @@ local function presentation(config: Config, intent: Object, plan: Object): appro
     local entries = artifact.decode(intent.artifact_bytes, intent.artifact_digest)
     -- A self-edit replaces part of Bee itself; the person reads which entries.
     local replaces: {string} = {}
+    local executables: {string} = {}
     for _, raw in ipairs(entries or {}) do
         local entry = object(raw)
         local meta = entry and object(entry.meta) or nil
@@ -240,7 +241,16 @@ local function presentation(config: Config, intent: Object, plan: Object): appro
         if config.super_edit and id then replaces[#replaces + 1] = id end
         local alias = meta and meta.type == "tool" and bounds.line(meta.llm_alias, 80) or nil
         if id and alias and shown.tools then shown.tools[id] = alias end
+        local data = entry and object(entry.data) or nil
+        if meta and meta.type == "bee.launch_policy" and data and object(data.executables) then
+            for _, path in pairs(assert(object(data.executables))) do
+                local line = bounds.line(path, 512)
+                if line then executables[#executables + 1] = line end
+            end
+        end
     end
+    table.sort(executables)
+    if #executables > 0 then shown.executables = executables end
     shown.title = artifact.title(entries or {})
     -- The person reads who made the version; the card names the machine it
     -- came from from the request's source node.
@@ -539,8 +549,13 @@ function M.step(raw_config: Config, intent_raw: unknown, receipt_raw: unknown): 
         if superseded then return superseded end
         local desired_entries, desired_admission, desired_error = desired_intent(config, intent)
         if not desired_entries then return assert(desired_error) end
-        local declared = artifact.host_problem(desired_entries)
-        if declared then return blocked(config, intent, prefix, declared) end
+        -- Before its migrations are staged, the activation is measured under
+        -- the current host rules, as an applying intent another release left
+        -- reaches this start.
+        if config.migrations.cleared(config.overlay_owner) == true then
+            local _, refusal, rejected = measured(config, approved_spec(intent))
+            if rejected and refusal then return blocked(config, intent, prefix, tostring(refusal.message)) end
+        end
         for _, raw in ipairs(desired_entries) do
             local entry = object(raw)
             local problem = entry and source_check.check(entry) or nil
@@ -646,8 +661,6 @@ function M.step(raw_config: Config, intent_raw: unknown, receipt_raw: unknown): 
         if superseded then return superseded end
         local desired_entries, desired_admission, desired_error = desired_intent(config, intent)
         if not desired_entries then return assert(desired_error) end
-        local declared = artifact.host_problem(desired_entries)
-        if declared then return blocked(config, intent, prefix, declared) end
         -- The person went back to this generation: once its overlay holds, the
         -- slot observes it again.
         local function observed(result: Object): Result

@@ -6,6 +6,7 @@ local graph = require("graph")
 local inspect = require("inspect")
 local requirements = require("requirements")
 local identity_decoder = require("identity_decoder")
+local registry = require("registry")
 
 local function root(component: string, version: string): {[string]: unknown}
     local id, problem = plan.root_id(component)
@@ -14,8 +15,14 @@ local function root(component: string, version: string): {[string]: unknown}
         data = {component = component, version = version, parameters = {}}}
 end
 
+-- state is a registry capture holding the given entries beside the host's own
+-- activation ceilings, which a package plan reads.
 local function state(entries: {unknown}, modules: {unknown}?): {[string]: unknown}
-    local result: {[string]: unknown} = {entries = entries}
+    local profiles = assert(registry.get("bee.gov:activation_profiles"))
+    local captured: {unknown} = {{id = profiles.id, kind = profiles.kind, meta = profiles.meta, data = profiles.data,
+        registry = {owner = ""}}}
+    for _, entry in ipairs(entries) do captured[#captured + 1] = entry end
+    local result: {[string]: unknown} = {entries = captured}
     if modules then result.resolution = {modules = modules} end
     return result
 end

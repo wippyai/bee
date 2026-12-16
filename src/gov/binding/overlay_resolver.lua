@@ -66,7 +66,7 @@ local function policy_context(policy: Policy, captured: Captured, base_digest: s
     end
     local context: preflight.Context = {node_id = policy.node_id, registry_revision = captured.revision, registry_digest = base_digest,
         policy_digest = policy.policy_digest, packages = policy.packages, namespaces = policy.namespaces,
-        kinds = policy.kinds, databases = policy.databases, grants = policy.grants, modules = policy.modules,
+        kinds = policy.kinds, types = policy.types, claims = entry_measure.held(captured.entries, current), databases = policy.databases, grants = policy.grants, modules = policy.modules,
         database_bindings = bindings, entries = current, installed_entries = installed, applied = policy.applied,
         applied_databases = policy.applied_databases or {}, generated_databases = generated,
         exact_expansion = true,

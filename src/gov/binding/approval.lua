@@ -19,7 +19,9 @@ type Fault = {code: string, message: string, value: Object?}
 type Migration = {id: string, target_db: string}
 -- How the person knows what they install: the application's own title, who
 -- made it and where it came from, and the names its tools go by for agents.
-type Presentation = {title: string?, maker: string?, tools: {[string]: string}?, requesting_session: string?, replaces: {string}?}
+-- executables are the absolute programs a driver's launch policies run.
+type Presentation = {title: string?, maker: string?, tools: {[string]: string}?, requesting_session: string?, replaces: {string}?,
+    executables: {string}?}
 -- A self-edit names at most this many of the entries it replaces.
 local MAX_REPLACED = 32
 
@@ -200,6 +202,10 @@ local function activation_prompt(item: Object, changes: {string}?, migrations: {
     if driver_owned(item.overlay_owner) then
         subject = "agent driver " .. tostring(item.source_workspace)
         login = " Its sessions may use your machine login for its own provider."
+        local executables = shown and shown.executables or {}
+        if #executables > 0 then
+            login = " It runs " .. table.concat(executables, ", ") .. " with your user's access." .. login
+        end
     end
     local maker = shown and shown.maker and (" (" .. shown.maker .. ")") or ""
     local replaces = shown and shown.replaces

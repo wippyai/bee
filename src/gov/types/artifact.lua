@@ -122,23 +122,6 @@ local function copy(value: unknown, depth: integer, active: {[table]: boolean}, 
     return result, nil
 end
 
--- HOST_TYPES are the registry types only Bee or the host composition
--- declares: privileged code discovers them by type and grants, routes, runs
--- or admits what they name. Creating an artifact and admitting or activating
--- one refuse them; decoding checks integrity and shape only, so a stored
--- artifact that declares one stays readable and removable.
-local HOST_TYPES: {[unknown]: boolean} = {
-    ["bee.node.application_admission"] = true, ["bee.hive.application_address"] = true, ["bee.hive.route"] = true,
-    ["bee.hive.host_exposure"] = true, ["bee.process.demand"] = true, ["bee.kernel"] = true,
-    ["bee.governance-capability-grants@1"] = true, ["bee.governance-application-admission@1"] = true,
-    ["bee.approvals.display"] = true, ["bee.approvals.owner-actor"] = true, ["bee.approvals.grant-policy"] = true,
-    ["bee.approvals.grant-context"] = true, ["bee.approvals.grant-revocation-effect"] = true,
-    ["bee.approvals.grant-adapter"] = true, ["bee.approvals.effect-consumer"] = true, ["bee.approvals.scope"] = true,
-    ["bee.gateway.effect_scope"] = true, ["bee.gateway.external_profile"] = true, ["bee.threads.owner"] = true,
-    ["bee.sessions.forget"] = true, ["bee.sync.exports"] = true, ["bee.node.roots"] = true, ["bee.hub_operation"] = true,
-    ["bee.docker_environment"] = true,
-}
-
 local function entries(value: unknown): ({Entry}?, string?)
     if type(value) ~= "table" then return nil, "artifact entries must be a list" end
     local source = value
@@ -267,25 +250,9 @@ function M.digest(value: unknown): (string?, string?)
     return measured, nil
 end
 
--- host_problem names, in the person's words, the first entry among items of a
--- type only Bee declares; nil when there is none.
-function M.host_problem(items: {Entry}): string?
-    for _, raw in ipairs(items) do
-        local entry = object(raw)
-        local meta = entry and object(entry.meta) or nil
-        if entry and meta and HOST_TYPES[meta.type] then
-            return (M.title(items) or tostring(entry.id)) .. " declares " .. tostring(meta.type)
-                .. ", which only Bee may declare; remove it or install a corrected version"
-        end
-    end
-    return nil
-end
-
 function M.create(value: unknown): (Artifact?, string?)
     local copied, encoded, encode_error = encode_entries(value)
     if not copied or not encoded then return nil, encode_error end
-    local declared = M.host_problem(copied)
-    if declared then return nil, declared end
     local measured, measure_error = M.digest(encoded)
     if not measured then return nil, measure_error end
     return {schema_revision = M.SCHEMA, entries = copied, bytes = encoded, digest = measured}, nil

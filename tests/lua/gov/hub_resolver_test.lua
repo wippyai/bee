@@ -244,6 +244,7 @@ local function define_tests()
                         actor = {id = "bee.node.owner"}, groups = {"bee.node.security:application"}}}},
                 {id = "app:service", kind = "process.service", meta = {}, data = {
                     process = "app:worker", host = "host:db", lifecycle = {auto_start = true}}},
+                {id = "app:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {}},
                 {id = "app:everything", kind = "security.policy", meta = {}, data = {
                     groups = {"bee.node.security:application", "readers"},
                     policy = {actions = "*", resources = "*", effect = "allow"}}},
@@ -273,6 +274,7 @@ local function define_tests()
                 "bee.node.security:application,app:readers")
             resolved.context.kinds["process.service"] = true
             resolved.context.kinds["security.policy"] = true
+            resolved.context.kinds["registry.entry"] = true
             local report = assert(preflight.check(resolved.candidate, resolved.context))
             local codes: {[string]: integer} = {}
             for _, item in ipairs(report.diagnostics) do codes[item.code] = (codes[item.code] or 0) + 1 end
@@ -282,6 +284,7 @@ local function define_tests()
             test.eq(codes.SECURITY_DENIED, 1)
             test.eq(codes.AUTO_START_DENIED, 1)
             test.eq(codes.GROUP_DENIED, 1)
+            test.eq(codes.TYPE_DENIED, 1)
         end)
 
         test.it("accepts the runtime's initial registry revision", function()
@@ -438,18 +441,6 @@ local function define_tests()
             test.is_true(candidate == nil)
             test.is_true(context == nil)
             test.is_true(err ~= nil)
-        end)
-
-        test.it("refuses a stored artifact declaring a host type as a refusal", function()
-            local deps, spec = deps_fixture(nil)
-            local declared = source_artifact()
-            declared.entries[#declared.entries + 1] = {id = "app:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {}}
-            local bytes = assert(artifact.encode(declared.entries))
-            spec.artifact_bytes, spec.artifact_digest = bytes, assert(artifact.digest(bytes))
-            local candidate, _, err, refused = resolver.resolve_with(deps, spec)
-            test.is_nil(candidate)
-            test.contains(tostring(err), "bee.hive.route")
-            test.is_true(refused == true)
         end)
 
         test.it("keeps the host policy authoritative over package claims", function()

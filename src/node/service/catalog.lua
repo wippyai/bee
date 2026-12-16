@@ -20,20 +20,35 @@ type CatalogApp = {id: string, title: string, menus: {Menu}, singleton: boolean,
 type Theme = appearance.Theme
 
 local MENU_TYPE = "bee.menu"
--- role_app is the installed app declaring role, the first by id.
+-- role_app is the admitted app Bee declares for role. Only Bee assigns a
+-- role: governance refuses it in delivered content, so an app declaring one
+-- from a governed overlay is a defect, logged with both ids and never chosen.
 local function role_app(role: string, workspace_id: string): (string?, string?)
+    local host: {[string]: boolean} = {}
+    for _, entry in ipairs(application.host_entries(descriptor.TYPE, "process.lua")) do host[tostring(entry.id)] = true end
     local entries, find_error = find_registered({[".kind"] = "process.lua", ["meta.type"] = descriptor.TYPE})
     if not entries then return nil, "installed apps cannot be read: " .. tostring(find_error) end
     local found: string? = nil
+    local others: {string} = {}
     for _, entry in ipairs(entries) do
         local declared = descriptor.decode(entry.id, entry.meta.application)
         if declared and declared.role == role then
-            local binding, _, err = application.admission(entry.id, workspace_id)
-            if err then return nil, err end
-            if binding and (found == nil or entry.id < found) then found = entry.id end
+            if not host[entry.id] then
+                others[#others + 1] = entry.id
+            elseif found then
+                return nil, "apps " .. found .. " and " .. entry.id .. " both declare role " .. role
+            else
+                found = entry.id
+            end
         end
     end
-    return found, nil
+    for _, other in ipairs(others) do
+        logger:error("An installed app declares a role only Bee assigns", {role = role, app = other, bee = found})
+    end
+    if not found then return nil, nil end
+    local binding, _, err = application.admission(found, workspace_id)
+    if err then return nil, err end
+    return binding and found or nil, nil
 end
 
 -- menus returns the installed menus, registry entries of type MENU_TYPE whose

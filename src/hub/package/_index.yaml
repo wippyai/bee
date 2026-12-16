@@ -33,6 +33,9 @@ entries:
 - name: policy_groups
   kind: library.lua
   source: file://policy_groups.lua
+- name: incoming
+  kind: library.lua
+  source: file://incoming.lua
 - name: binary_identity
   kind: library.lua
   source: file://binary_identity.lua
@@ -70,6 +73,7 @@ entries:
     inventory: bee.hub.package:inventory
     native_compat: bee.hub.package:native_compat
     policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
     requirements: bee.hub.package:requirements
     semver: bee.hub.package:semver
 - name: inventory_reader

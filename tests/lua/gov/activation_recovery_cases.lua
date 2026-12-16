@@ -18,6 +18,7 @@ local approvals = support.approvals
 local sql = require("sql")
 local uninstall = require("activation_uninstall")
 local lossy_approvals = support.lossy_approvals
+local entry_measure = require("entry_measure")
 local function recovery_tests()
     test.describe("Destination activation recovery", function()
         test.it("reconciles lost consume and apply replies without following a newer plan", function()
@@ -373,6 +374,21 @@ local function recovery_tests()
                 assert(db:execute("UPDATE bee_governance_activation_intents SET artifact_bytes = ?, artifact_digest = ? WHERE workspace_id = ? AND intent_id = ?",
                     {stored, assert(artifact.digest(stored)), workspace, "intent-" .. workspace}))
                 db:release()
+                -- The next start measures every stored entry under the host's rules.
+                local base = config.resolver
+                config.resolver = {resolve = function(_self: owner.Resolver, plan: unknown): (preflight.Candidate?, preflight.Context?, string?, boolean?)
+                    local candidate, measured_context, problem, rejected = base:resolve(plan)
+                    if not candidate or not measured_context then return candidate, measured_context, problem, rejected end
+                    local context: preflight.Context = measured_context
+                    local measured: {preflight.Entry} = {}
+                    for _, entry in ipairs(entries) do
+                        measured[#measured + 1] = assert(entry_measure.entry(entry, "demo/app"))
+                        context.kinds[tostring(entry.kind)] = true
+                    end
+                    candidate.entries = measured
+                    context.types = {["bee.application"] = true}
+                    return candidate, context, problem, rejected
+                end}
                 state.applied, state.restored = false, false
                 return config, state
             end
@@ -385,7 +401,8 @@ local function recovery_tests()
             local clean, clean_state = installed("workspace-host-clean", {run})
             local left_out = ok(owner.recover(routed, "boot-route"))
             test.eq(left_out.outcome, "blocked")
-            test.eq(left_out.diagnostics, "Route App declares bee.hive.route, which only Bee may declare; remove it or install a corrected version")
+            test.contains(tostring(left_out.diagnostics), "TYPE_DENIED")
+            test.contains(tostring(left_out.diagnostics), "demo:route: declares bee.hive.route")
             test.is_false(routed_state.restored)
             test.is_true(ok(owner.recover(clean, "boot-clean")).recovered == true)
             test.is_true(clean_state.restored)
@@ -395,6 +412,14 @@ local function recovery_tests()
                 cleared = function(): (boolean?, string?) return emptied, nil end}, "remove-route"))
             test.eq(removed.intent_id, "intent-workspace-host-route")
             test.eq(activation_store.desired(routed.activations, routed.overlay_owner).code, "NOT_FOUND")
+            -- A start that cannot read the package leaves the app out, still installed, for a later start.
+            local offline, offline_state = installed("workspace-host-offline", {run})
+            offline.resolver = {resolve = function(_self: owner.Resolver, _plan: unknown): (preflight.Candidate?, preflight.Context?, string?, boolean?)
+                return nil, nil, "the package is not cached and Hub is unreachable", nil
+            end}
+            expect_code(owner.recover(offline, "boot-offline"), "BLOCKED")
+            test.is_false(offline_state.restored)
+            test.eq(ok(activation_store.get(offline.activations, "intent-workspace-host-offline")).outcome, "applied")
         end)
 
         test.it("measures an installed app again at the next start, restoring what host policy admits and leaving out, with the reason, what it denies", function()

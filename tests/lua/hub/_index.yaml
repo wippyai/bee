@@ -342,6 +342,7 @@ entries:
   meta:
     type: test_support
   source: file://plan_fixture.lua
+  modules: [registry]
   imports:
     test: wippy.test:test
     plan: bee.hub.package:plan

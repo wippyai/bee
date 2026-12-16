@@ -1672,6 +1672,7 @@ entries:
     activation_store: bee.gov.persist:activation_store
     activation_owner: bee.gov.binding:activation_owner
     activation_uninstall: bee.gov.binding:activation_uninstall
+    entry_measure: bee.gov.binding:entry_measure
     support: bee.tests.gov:activation_owner_fixture
 - name: activation_migration_cases
   kind: library.lua
@@ -1715,6 +1716,7 @@ entries:
   source: file://overlay_resolver_fixture.lua
   modules:
   - hash
+  - registry
   imports:
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
@@ -1887,3 +1889,17 @@ entries:
     library: bee.apps.library.app:model
     governed: bee.gov.client:governed
     workspace_applications: bee.gov.types:workspace_applications
+- name: allowlist_guard_test
+  kind: function.lua
+  source: file://allowlist_guard_test.lua
+  method: run
+  modules: [registry, fs]
+  meta: {type: test, suite: bee}
+  security: {policies: [bee.security.docs:docs_policy]}
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    corpus: bee.docs.binding:corpus
+    resources: bee.docs.env:resources
+    incoming: bee.hub.package:incoming
+    guide: bee.gov.traits:guide

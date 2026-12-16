@@ -467,6 +467,7 @@ entries:
     application_admission: bee.gov.types:governed_application_admission
     capability_grants: bee.gov.types:capability_grants
     policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
 - name: headless_revert
   kind: library.lua
   source: file://headless_revert.lua
@@ -545,6 +546,7 @@ entries:
     preflight: bee.gov.binding:preflight
     lists: bee.gov.types:lists
     policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
 - name: hub_resolver
   kind: library.lua
   source: file://hub_resolver.lua

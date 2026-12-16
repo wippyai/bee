@@ -35,49 +35,18 @@ local function define_tests()
             test.eq(operation.hive_operation.name, "run")
             test.eq(operation.application_ref, "private.sdk:app")
         end)
-        test.it("refuses portable content that claims to be a host application admission", function()
-            local input = sdk()
-            input[#input + 1] = {id = "private.sdk:admission", kind = "registry.entry",
-                meta = {type = "bee.node.application_admission"},
-                data = {bindings = {{definition_id = "private.sdk:app", policies = {"bee.hive.security:application_dispatch"}}}}}
-            local made, err = artifact.create(input)
-            test.is_nil(made)
-            test.contains(tostring(err), "Project SDK declares bee.node.application_admission, which only Bee may declare")
-        end)
-        test.it("refuses portable content that claims a host-approved Hive address", function()
-            local input = sdk()
-            input[#input + 1] = {id = "private.sdk:address", kind = "registry.entry",
-                meta = {type = "bee.hive.application_address"}, data = {workspace_id = "workspace",
-                    application = "private.sdk:app", overlay_owner = "author-owned",
-                    identity = {source_node = "source", source_workspace = "project", component = "vendor/sdk"}}}
-            local made, err = artifact.create(input)
-            test.is_nil(made)
-            test.contains(tostring(err), "Project SDK declares bee.hive.application_address, which only Bee may declare")
-        end)
-        test.it("refuses portable content declaring what only Bee or the host declares", function()
-            for _, host in ipairs({"bee.hive.route", "bee.hive.host_exposure", "bee.process.demand", "bee.kernel",
-                "bee.governance-capability-grants@1", "bee.governance-application-admission@1", "bee.approvals.display",
-                "bee.approvals.owner-actor", "bee.approvals.grant-policy", "bee.approvals.grant-context",
-                "bee.approvals.grant-revocation-effect", "bee.approvals.grant-adapter", "bee.approvals.effect-consumer",
-                "bee.approvals.scope", "bee.gateway.effect_scope", "bee.gateway.external_profile", "bee.threads.owner",
-                "bee.sessions.forget", "bee.sync.exports", "bee.node.roots", "bee.hub_operation", "bee.docker_environment"}) do
+        test.it("carries content of any type exactly, leaving what a host admits to preflight", function()
+            for _, declared in ipairs({"bee.node.application_admission", "bee.hive.application_address", "bee.hive.route"}) do
                 local input = sdk()
-                input[#input + 1] = {id = "private.sdk:planted", kind = "registry.entry", meta = {type = host}, data = {}}
-                local made, err = artifact.create(input)
-                test.is_nil(made, host)
-                test.contains(tostring(err), "declares " .. host .. ", which only Bee may declare; remove it or install a corrected version")
+                input[#input + 1] = {id = "private.sdk:planted", kind = "registry.entry", meta = {type = declared}, data = {}}
+                local made = assert(artifact.create(input))
+                local planted: {[string]: unknown}? = nil
+                for _, entry in ipairs(assert(artifact.decode(made.bytes, made.digest))) do
+                    if entry.id == "private.sdk:planted" then planted = entry end
+                end
+                local meta = assert(planted).meta
+                test.eq(type(meta) == "table" and meta.type or nil, declared)
             end
-        end)
-        test.it("decodes a stored artifact that declares a host-only type and names the type, leaving the refusal to admission", function()
-            local input = sdk()
-            input[#input + 1] = {id = "private.sdk:route", kind = "registry.entry", meta = {type = "bee.hive.route"},
-                data = {prefix = "node", name = "private.sdk"}}
-            local bytes = assert(artifact.encode(input))
-            local decoded, err = artifact.decode(bytes, assert(artifact.digest(bytes)))
-            test.is_nil(err)
-            test.eq(artifact.host_problem(assert(decoded)),
-                "Project SDK declares bee.hive.route, which only Bee may declare; remove it or install a corrected version")
-            test.is_nil(artifact.host_problem(assert(artifact.decode(assert(artifact.create(sdk())).bytes, assert(artifact.create(sdk())).digest))))
         end)
         test.it("keeps the types applications and drivers ship", function()
             for _, shipped in ipairs({"agent.trait", "tool", "bee.menu", "bee.ui.theme", "bee.app_command", "bee.launch_definition",

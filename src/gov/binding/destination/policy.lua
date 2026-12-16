@@ -36,13 +36,13 @@ type DatabaseBindings = {[string]: DatabaseBinding}
 type PolicyIds = {string}
 type Profile = {workspace_id: string, source_node: string, source_workspace: string,
     component: string, overlay_owner: string, approval_policy: string, resolver: string, parameters: {unknown},
-    packages: Set, namespaces: Set, kinds: Set, databases: Set, grants: Set, modules: Set,
+    packages: Set, namespaces: Set, kinds: Set, types: Set, databases: Set, grants: Set, modules: Set,
     database_bindings: DatabaseBindings?, migration_policies: PolicyIds?, applications: {Object}?,
     auto_start: boolean, super_edit: boolean, expires_at: string, policy_digest: string}
 type Configuration = activation_profiles.Configuration
 type ResolverRoot = {component: string, version: string, parameters: {unknown}}
 type ResolverPolicy = {node_id: string, policy_digest: string, packages: Set,
-    namespaces: Set, kinds: Set, databases: Set, grants: Set, modules: Set,
+    namespaces: Set, kinds: Set, types: Set?, databases: Set, grants: Set, modules: Set,
     database_bindings: DatabaseBindings?, applied: {[string]: preflight.Migration},
     applied_databases: {[string]: preflight.DatabaseEvidence},
     migration_barrier: boolean, auto_start: boolean, super_edit: boolean, applications: {Object}?, workspace_id: string?, overlay_owner: string?,
@@ -329,7 +329,7 @@ local function destination_resolver(config: Configuration, profile_value: Profil
             end
         end
         return {node_id = node_id, policy_digest = profile_value.policy_digest,
-            packages = profile_value.packages, namespaces = profile_value.namespaces, kinds = profile_value.kinds,
+            packages = profile_value.packages, namespaces = profile_value.namespaces, kinds = profile_value.kinds, types = profile_value.types,
             databases = profile_value.databases, grants = profile_value.grants, modules = profile_value.modules,
             database_bindings = profile_value.database_bindings,
             applications = profile_value.applications, workspace_id = profile_value.workspace_id,

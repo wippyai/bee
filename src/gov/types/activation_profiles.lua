@@ -19,7 +19,7 @@ type DatabaseBindings = {[string]: DatabaseBinding}
 type PolicyIds = {string}
 type DecodedProfile = {workspace_id: string, source_node: string, source_workspace: string,
     component: string, overlay_owner: string, approval_policy: string, resolver: string, parameters: {unknown},
-    packages: Set, namespaces: Set, kinds: Set, databases: Set, grants: Set, modules: Set,
+    packages: Set, namespaces: Set, kinds: Set, types: Set, databases: Set, grants: Set, modules: Set,
     database_bindings: DatabaseBindings?, migration_policies: PolicyIds?, applications: {Object}?,
     auto_start: boolean, super_edit: boolean, expires_at: string}
 -- The host's rule for applications a workspace's own agents deliver to it:
@@ -33,13 +33,13 @@ type DecodedProfile = {workspace_id: string, source_node: string, source_workspa
 type PackageApplication = {component: string, definition_id: string, capabilities: {string},
     policies: {string}, appearance_write: boolean, application_stop: boolean,
     scope_management: boolean, close_grace_ms: integer, thread_access: string}
-type Template = {approval_policy: string, kinds: {string}, modules: {string}, policies: {string},
+type Template = {approval_policy: string, kinds: {string}, types: {string}, modules: {string}, policies: {string},
     thread_access: string, hive: boolean, applications: {PackageApplication}?}
 type DecodedConfiguration = {profiles: {DecodedProfile}, workspace_applications: Template?,
     packages: Template?, workspace_drivers: Template?}
 type Profile = {workspace_id: string, source_node: string, source_workspace: string,
     component: string, overlay_owner: string, approval_policy: string, resolver: string, parameters: {unknown},
-    packages: Set, namespaces: Set, kinds: Set, databases: Set, grants: Set, modules: Set,
+    packages: Set, namespaces: Set, kinds: Set, types: Set, databases: Set, grants: Set, modules: Set,
     database_bindings: DatabaseBindings?, migration_policies: PolicyIds?, applications: {Object}?,
     auto_start: boolean, super_edit: boolean, expires_at: string, policy_digest: string}
 type Configuration = {node_id: string, profiles: {Profile}, workspace_applications: Template?,
@@ -171,7 +171,7 @@ local function profile(raw: unknown): (DecodedProfile?, Object?, string?)
     end
     local expires_at, super_edit, expiry_error = super_edit_expiry(value.expires_at)
     if expiry_error then return nil, nil, expiry_error end
-    local allow_extra = bounds.fields(allow, {"packages", "namespaces", "kinds", "databases", "grants", "modules", "auto_start"})
+    local allow_extra = bounds.fields(allow, {"packages", "namespaces", "kinds", "types", "databases", "grants", "modules", "auto_start"})
     if allow_extra then return nil, nil, "activation allowlist: " .. allow_extra end
     -- A host row admits entries that start themselves unless it withholds it.
     if allow.auto_start ~= nil and type(allow.auto_start) ~= "boolean" then
@@ -188,11 +188,12 @@ local function profile(raw: unknown): (DecodedProfile?, Object?, string?)
     local packages, packages_error = set(allow.packages or {}, "allowed packages")
     local namespaces, namespaces_error = set(allow.namespaces or {}, "allowed namespaces")
     local kinds, kinds_error = set(allow.kinds or {}, "allowed kinds")
+    local types, types_error = set(allow.types or {}, "allowed types")
     local databases, databases_error = set(allow.databases or {}, "allowed databases")
     local grants, grants_error = set(allow.grants or {}, "allowed grants")
     local modules, modules_error = set(allow.modules or {}, "allowed modules")
-    if not packages or not namespaces or not kinds or not databases or not grants or not modules then
-        return nil, nil, packages_error or namespaces_error or kinds_error or databases_error or grants_error or modules_error
+    if not packages or not namespaces or not kinds or not types or not databases or not grants or not modules then
+        return nil, nil, packages_error or namespaces_error or kinds_error or types_error or databases_error or grants_error or modules_error
     end
     if super_edit then
         for grant in pairs(grants) do
@@ -222,7 +223,7 @@ local function profile(raw: unknown): (DecodedProfile?, Object?, string?)
     return {workspace_id = workspace_id, source_node = source_node, source_workspace = source_workspace,
         component = component, overlay_owner = overlay_owner, approval_policy = approval_policy,
         resolver = resolver_kind,
-        parameters = parameters, packages = packages, namespaces = namespaces, kinds = kinds,
+        parameters = parameters, packages = packages, namespaces = namespaces, kinds = kinds, types = types,
         databases = databases, grants = grants, modules = modules,
         database_bindings = bindings, migration_policies = migration_policies,
         applications = applications, auto_start = auto_start, super_edit = super_edit,
@@ -282,7 +283,7 @@ local function template(raw: unknown): (Template?, string?)
     if raw == nil then return nil, nil end
     local value = bounds.object(raw)
     if not value then return nil, "workspace applications profile must be an object" end
-    local extra = bounds.fields(value, {"approval_policy", "kinds", "modules", "policies", "thread_access",
+    local extra = bounds.fields(value, {"approval_policy", "kinds", "types", "modules", "policies", "thread_access",
         "hive", "applications"})
     if extra then return nil, "workspace applications profile: " .. extra end
     local approval_policy = bounds.id(value.approval_policy)
@@ -292,7 +293,8 @@ local function template(raw: unknown): (Template?, string?)
     end
     local kinds, kinds_error = sorted_set(value.kinds, "workspace application kinds")
     local modules, modules_error = sorted_set(value.modules, "workspace application modules")
-    if not kinds or not modules then return nil, kinds_error or modules_error end
+    local types, types_error = sorted_set(value.types or {}, "workspace application types")
+    if not kinds or not modules or not types then return nil, kinds_error or modules_error or types_error end
     if #kinds == 0 then return nil, "workspace applications profile admits no entry kind" end
     local granted, grant_error = application_admission.grant(value.policies, value.thread_access)
     if not granted then return nil, "workspace application admission: " .. tostring(grant_error) end
@@ -314,7 +316,7 @@ local function template(raw: unknown): (Template?, string?)
             applications[#applications + 1] = entry
         end
     end
-    return {approval_policy = approval_policy, kinds = kinds, modules = modules,
+    return {approval_policy = approval_policy, kinds = kinds, types = types, modules = modules,
         policies = granted.policies, thread_access = granted.thread_access,
         hive = value.hive ~= false, applications = applications}, nil
 end
@@ -334,7 +336,7 @@ local function driver_profile(rule: Template?, workspace_id: string, source_node
         source_workspace = identity.name, component = identity.component,
         overlay_owner = identity.overlay_owner, approval_policy = rule.approval_policy,
         resolver = "overlay", parameters = empty_list(), allow = {
-            packages = {identity.component}, namespaces = identity.namespaces, kinds = rule.kinds,
+            packages = {identity.component}, namespaces = identity.namespaces, kinds = rule.kinds, types = rule.types,
             databases = empty_list(), grants = empty_list(),
             modules = rule.modules, auto_start = false}})
 end
@@ -391,7 +393,7 @@ local function instantiate(rule: Template, workspace_id: string, source_node: st
     local selected, policy, profile_error = profile({workspace_id = workspace_id, source_node = source_node, source_workspace = identity.name,
         component = identity.component, overlay_owner = identity.overlay_owner,
         approval_policy = rule.approval_policy, resolver = hub_identity and "hub" or "overlay", parameters = empty_list(),
-        allow = {packages = {identity.component}, namespaces = hub_identity and empty_list() or {identity.namespace}, kinds = rule.kinds,
+        allow = {packages = {identity.component}, namespaces = hub_identity and empty_list() or {identity.namespace}, kinds = rule.kinds, types = rule.types,
             databases = empty_list(), grants = allowed, modules = rule.modules, auto_start = false},
         applications = nil})
     if not selected or not policy then return nil, nil, profile_error end
@@ -460,7 +462,7 @@ local function instantiate_package(rule: Template, entry: PackageApplication, wo
     return profile({workspace_id = workspace_id, source_node = source_node,
         source_workspace = entry.component, component = entry.component, overlay_owner = owner,
         approval_policy = rule.approval_policy, resolver = "overlay", parameters = empty_list(),
-        allow = {packages = {entry.component}, namespaces = {entry.component}, kinds = rule.kinds,
+        allow = {packages = {entry.component}, namespaces = {entry.component}, kinds = rule.kinds, types = rule.types,
             databases = empty_list(), grants = allowed, modules = rule.modules, auto_start = false},
         applications = {{definition_id = entry.definition_id, policies = policies,
             thread_access = access, appearance_write = entry.appearance_write,
@@ -510,6 +512,7 @@ local function measure(decoded_profile: DecodedProfile, policy: Object, node_id:
         overlay_owner = decoded_profile.overlay_owner, approval_policy = decoded_profile.approval_policy,
         resolver = decoded_profile.resolver, parameters = decoded_profile.parameters,
         packages = decoded_profile.packages, namespaces = decoded_profile.namespaces, kinds = decoded_profile.kinds,
+        types = decoded_profile.types,
         databases = decoded_profile.databases, grants = decoded_profile.grants, modules = decoded_profile.modules,
         database_bindings = decoded_profile.database_bindings,
         migration_policies = decoded_profile.migration_policies, applications = decoded_profile.applications,

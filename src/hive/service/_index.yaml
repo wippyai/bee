@@ -23,6 +23,7 @@ entries:
     route_catalog: bee.hive.service:routing
     upgrade: bee.hive.service:upgrade
     seam: bee.process:seam
+    release: bee.env.identity:state_writer_version
 - name: upgrade
   kind: library.lua
   source: file://upgrade.lua

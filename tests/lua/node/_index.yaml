@@ -165,6 +165,7 @@ entries:
     client: bee.node:client
     bounds: bee.drivers.values:bounds
     app_scope: bee.tests.support.principals:application
+    release: bee.env.identity:state_writer_version
 - name: broker_test
   kind: function.lua
   source: file://broker_test.lua

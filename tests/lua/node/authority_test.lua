@@ -16,6 +16,7 @@ local funcs = require("funcs")
 local uuid = require("uuid")
 local bounds = require("bounds")
 local app_scope = require("app_scope")
+local release = require("release")
 
 local HOSTILE = "bee.tests.node:hostile_app"
 local PROBE = "bee.tests.node:probe_app"
@@ -127,6 +128,13 @@ local function define_tests()
                 process.unlisten(opened.reports)
             end
             if events then process.unlisten(events) end
+        end)
+
+        test.it("tells an app sending the supervisor an operation itself which Bee its operations need", function()
+            local report = try(assert(app), "node.list", {})
+            test.eq(report.error, "this machine needs operations from Bee " .. release.version
+                .. " or newer: update Bee on both machines")
+            test.is_nil(report.value)
         end)
 
         test.it("refuses an app listing the node's state, running apps and dialogs", function()

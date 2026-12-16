@@ -30,6 +30,7 @@ local demand_owner = require("demand_owner")
 local route_catalog = require("route_catalog")
 local upgrade = require("upgrade")
 local seam = require("seam")
+local release = require("release")
 
 type Completion = {request: protocol.Forwarded, reply: protocol.Reply?, complete: boolean}
 
@@ -337,6 +338,12 @@ local function main(saved: upgrade.Saved?)
             local admitted, peer = protocol.admitted(from, node)
             local data: unknown = message:payload():data()
             if not admitted then
+                -- A Bee release before dispatch sends its operations here
+                -- itself; its sender learns what this node needs.
+                if type(data) == "table" and type(data.reply_topic) == "string" then
+                    process.send(from, data.reply_topic, protocol.fail("this machine needs operations from Bee "
+                        .. release.version .. " or newer: update Bee on both machines"))
+                end
                 logger:warn("Hive supervisor refused an operation no dispatch function sent", {from = from})
             elseif type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"
                 and type(data.caller) == "string" and type(data.node) == "string" and type(data.ttl) == "number" then

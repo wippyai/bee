@@ -10,6 +10,7 @@ local funcs = require("funcs")
 local time = require("time")
 local uuid = require("uuid")
 local system = require("system")
+local logger = require("logger")
 local bounds = require("bounds")
 local canonical = require("canonical")
 
@@ -135,16 +136,22 @@ function M.forward(pid: string, request: Forwarded): (boolean, string?)
 end
 
 -- forwarded decodes an operation handed over by this node's supervisor and
--- refuses any other sender.
+-- refuses, with a log record, any other sender and a malformed operation.
 function M.forwarded(from: string, data: unknown): Forwarded?
     if from ~= known then
         local current = local_supervisor()
-        if current ~= from then return nil end
+        if current ~= from then
+            logger:warn("Hive service refused an operation its supervisor did not hand over", {from = from})
+            return nil
+        end
         known = current
     end
     if type(data) ~= "table" or type(data.op) ~= "string" or type(data.caller) ~= "string"
-        or type(data.reply_topic) ~= "string" or type(data.args) ~= "table" or type(data.expires) ~= "number" then return nil end
-    if data.peer ~= nil and type(data.peer) ~= "string" then return nil end
+        or type(data.reply_topic) ~= "string" or type(data.args) ~= "table" or type(data.expires) ~= "number"
+        or (data.peer ~= nil and type(data.peer) ~= "string") then
+        logger:error("Hive service refused a malformed operation from its supervisor", {from = from})
+        return nil
+    end
     return {op = data.op, args = data.args, caller = data.caller, reply_topic = data.reply_topic, expires = math.floor(data.expires),
         peer = data.peer}
 end
@@ -155,9 +162,13 @@ function M.supervisor_pid(): string?
     return known
 end
 
-function M.decode_reply(raw: unknown, from: string, expected: string?): (Reply?, string?)
-    if expected and from ~= expected then return nil, "untrusted Hive reply sender" end
+-- decode_reply reads a reply sent by from. With expected, it accepts only a
+-- reply expected sent and a refusal this node's supervisor sent.
+function M.decode_reply(raw: unknown, from: string, expected: string?, supervisor: string?): (Reply?, string?)
     local data = bounds.object(raw)
+    if expected and from ~= expected and not (from == supervisor and data and data.ok == false) then
+        return nil, "untrusted Hive reply sender"
+    end
     if not data or bounds.fields(data, {"ok", "value", "error"}) or type(data.ok) ~= "boolean"
         or not canonical.encode(data, M.MAX_BYTES) then return nil, "malformed or oversized Hive reply" end
     if data.ok then
@@ -180,6 +191,7 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
     local expires = time.now():unix_nano() + wait:nanoseconds()
     local pid, resolve_error = supervisor(node, timeout)
     if not pid then return nil, resolve_error end
+    local relay = local_supervisor()
     local remaining = math.floor(expires - time.now():unix_nano())
     if remaining <= 0 then return nil, "Hive deadline reached before dispatch" end
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
@@ -202,8 +214,8 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
             return nil, "no reply from " .. node .. " within " .. timeout .. (verified and "; outcome unknown" or "")
         end
         local from = tostring(selected.value:from())
-        if not verified or from == pid then
-            local reply, err = M.decode_reply(selected.value:payload():data(), from, verified and pid or nil)
+        local reply, err = M.decode_reply(selected.value:payload():data(), from, verified and pid or nil, relay)
+        if not verified or from == pid or reply then
             process.unlisten(deadline)
             process.unlisten(replies)
             return reply, err

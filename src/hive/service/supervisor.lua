@@ -382,6 +382,8 @@ local function main(saved: Saved?)
                         deliver(name, {op = op, args = args, caller = caller, reply_topic = data.reply_topic, expires = expires, peer = peer})
                     end
                 end
+            else
+                logger:warn("Hive supervisor refused a malformed operation", {from = from})
             end
         else
             local completed = selected.value

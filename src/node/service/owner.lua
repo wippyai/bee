@@ -197,8 +197,6 @@ local function main(saved: unknown)
                     reply = protocol.fail(request.op .. " failed: " .. tostring(reply))
                 end
                 process.send(request.caller, request.reply_topic, reply)
-            else
-                logger:warn("Node ignored a request that did not come from the node supervisor", {from = tostring(message:from())})
             end
         end
     end

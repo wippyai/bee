@@ -9,15 +9,35 @@ local preferences = require("preferences")
 local placement_profiles = require("placement_profiles")
 local trait_access = require("trait_access")
 local app_traits = require("app_traits")
-local gateway_protocol = require("gateway_protocol")
+local gateway_surface = require("gateway_surface")
 local M = {}
+-- policy returns the launch policy a profile's definition names, with the
+-- tools and host surface it offers.
+local function policy_of(pinned: registry.Snapshot, profile: protocol.Profile): ({[string]: unknown}?, gateway_surface.Host?, string?)
+    local definition = pinned:get(profile.definition_ref)
+    local definition_data = definition and bounds.object(definition.data)
+    local ref = definition_data and bounds.id(definition_data.policy_ref)
+    local entry = ref and pinned:get(ref)
+    local declared = entry and bounds.object(entry.data)
+    if not declared then return nil, nil, "Driver launch ceiling is unavailable" end
+    return gateway_surface.expand(pinned, declared, true)
+end
 function M.check(pinned: registry.Snapshot, profile: protocol.Profile, decoded: descriptors.Descriptor?): string?
     local requested: {string} = {}
     for _, ref in ipairs(profile.active_traits or {}) do requested[#requested + 1] = ref end
     for _, ref in ipairs(profile.requestable or {}) do requested[#requested + 1] = ref end
     local chosen: {string} = {}
     for _, item in ipairs(profile.bee.mcp or {}) do chosen[#chosen + 1] = item.tool end
-    local unbacked = gateway_protocol.unbacked_trait(requested, chosen)
+    local policy, host = policy_of(pinned, profile)
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return hosts_error end
+    local surface = policy and host == nil and bounds.object(policy.gateway_surface) or {}
+    local access = host and host.access or bounds.object(surface.access) or {}
+    local consent: {[string]: string} = {}
+    for name, trait in pairs(gateway_surface.gated(hosts, bounds.ids(access.traits, true) or {})) do
+        if not trait_access.expands(hosts, trait) then consent[name] = trait end
+    end
+    local unbacked = gateway_surface.unbacked(consent, requested, chosen)
     if unbacked then return unbacked end
     for _, ref in ipairs(requested) do
         local entry = pinned:get(ref)
@@ -47,12 +67,8 @@ function M.check(pinned: registry.Snapshot, profile: protocol.Profile, decoded: 
     return nil
 end
 function M.ceiling(pinned: registry.Snapshot, profile: protocol.Profile, parent: {string}?, person: boolean?): string?
-    local definition = pinned:get(profile.definition_ref)
-    local definition_data = definition and bounds.object(definition.data)
-    local ref = definition_data and bounds.id(definition_data.policy_ref)
-    local entry = ref and pinned:get(ref)
-    local policy = entry and bounds.object(entry.data)
-    if not policy then return "Driver launch ceiling is unavailable" end
+    local policy, host, policy_error = policy_of(pinned, profile)
+    if not policy then return policy_error end
     if profile.placement and profile.placement.kind == "docker" and not bounds.member(profile.placement.profile_ref, bounds.ids(policy.placement_profiles, true) or {}) then
         return "Driver launch ceiling does not admit this placement profile"
     end
@@ -68,11 +84,11 @@ function M.ceiling(pinned: registry.Snapshot, profile: protocol.Profile, parent:
     local _, err = preferences.apply(policy, selected, descriptor, option_placement)
     if err then return err end
     if person then return nil end
-    local surface = bounds.object(policy.gateway_surface) or {}
-    local access = bounds.object(surface.access) or {}
-    local allowed: {[string]: boolean} = {}
+    local surface = host == nil and bounds.object(policy.gateway_surface) or {}
+    local access = host and host.access or bounds.object(surface.access) or {}
     local hosts, hosts_error = trait_access.hosts(pinned)
     if not hosts then return hosts_error end
+    local allowed: {[string]: boolean} = {}
     local applications = false
     for _, id in ipairs(bounds.ids(access.traits, true) or {}) do
         allowed[id] = true

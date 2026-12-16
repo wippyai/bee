@@ -252,6 +252,7 @@ entries:
   - funcs
   - env
   imports:
+    gateway_surface: bee.gateway.catalog:surface
     canonical: bee.drivers.values:canonical
     seam: bee.process:seam
     bounds: bee.drivers.values:bounds

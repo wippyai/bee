@@ -44,9 +44,10 @@ saving a gated trait cannot activate it. The editor offers Role, trait choices
 (active, requestable or off, with gated traits marked "asks you"), and scalar
 Context rows. Opening an agent also accepts a name, role and folder.
 
-Launch policies declare gateway tools, trait access and fixed context through
-`gateway_surface`. An access declaration inside that surface is normalized with
-the host's tools; the former `gateway_access` policy field is refused.
+Launch policies name a host surface in `gateway_surface`, or declare gateway
+tools, trait access and fixed context in a `gateway_surface` object. An access
+declaration inside that object is normalized with the host's tools; the former
+`gateway_access` policy field is refused.
 
 ## Installed application traits
 

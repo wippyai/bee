@@ -13,6 +13,7 @@ local profiles = require("profiles")
 local preferences = require("preferences")
 local placement_profiles = require("placement_profiles")
 local configuration_check = require("configuration_check")
+local gateway_surface = require("gateway_surface")
 local M = {}
 type Plan = {placement_profile_ref: string?, binding_ref: string, policy_ref: string, profile_id: string, mode: string, effective_profile: unknown}
 type Memo = {[string]: unknown}
@@ -42,9 +43,11 @@ function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
     if not target then return nil, target_error end
     local entry, entry_error = resolver.entry(pinned, plan.policy_ref)
     if entry_error then return nil, entry_error end
-    local data = entry and bounds.object(entry.data)
-    if not data then return nil, "Agent configuration policy is unavailable." end
+    local declared = entry and bounds.object(entry.data)
+    if not declared then return nil, "Agent configuration policy is unavailable." end
     local effective = bounds.object(plan.effective_profile)
+    local data, _, surface_error = gateway_surface.expand(pinned, declared, effective ~= nil)
+    if not data then return nil, surface_error end
     local private = true
     local placement = effective and bounds.object(effective.placement)
     if placement and placement.kind == "native" then private = placement.home == "private" end

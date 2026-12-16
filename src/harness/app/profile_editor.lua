@@ -7,7 +7,7 @@
 local bounds = require("bounds")
 local preferences = require("preferences")
 local protocol = require("protocol")
-local gateway_protocol = require("gateway_protocol")
+local gateway_surface = require("gateway_surface")
 local mcp = require("mcp")
 
 local json = require("json")
@@ -180,7 +180,7 @@ local function result_for(draft: Draft): (Profile?, string?)
     local held: {string} = {}
     for _, id in ipairs(profile.active_traits or {}) do held[#held + 1] = id end
     for _, id in ipairs(profile.requestable or {}) do held[#held + 1] = id end
-    local unbacked = gateway_protocol.unbacked_trait(held, chosen_tools(profile.bee))
+    local unbacked = gateway_surface.unbacked(draft._allowed.consent or {}, held, chosen_tools(profile.bee))
     if unbacked then return nil, unbacked end
     if M.placement_ref(profile) and not bounds.member(M.placement_ref(profile), draft._allowed.placements or {}) then return nil, "this launch does not admit that placement profile" end
     if profile.placement and profile.placement.kind == "native" and profile.placement.home == "machine" and not draft._allowed.host_home then return nil, "Machine home is not admitted by this host" end
@@ -297,7 +297,7 @@ function M.cycle_trait(draft: Draft, id: string): (boolean, string?)
     for index, selected in ipairs(requestable) do
         if selected == id then table.remove(requestable, index); draft.requestable = requestable; return true, nil end
     end
-    local unbacked = gateway_protocol.unbacked_trait({id}, chosen_tools(draft.bee))
+    local unbacked = gateway_surface.unbacked(draft._allowed.consent or {}, {id}, chosen_tools(draft.bee))
     if unbacked then return false, unbacked end
     if #active >= 16 then return false, "At most 16 active traits" end
     active[#active + 1] = id; draft.active_traits = active
@@ -451,8 +451,8 @@ function M.toggle_tool(draft: Draft, tool: string): (boolean, string?)
         if item.tool == tool then
             table.remove(mcp, index); draft.bee.mcp = mcp
             -- Clearing the last tool behind a consent trait clears the trait.
-            local trait = gateway_protocol.CONSENT_TOOLS[tool]
-            if trait and gateway_protocol.unbacked_trait({trait}, chosen_tools(draft.bee)) then
+            local trait = (draft._allowed.consent or {})[tool]
+            if trait and gateway_surface.unbacked(draft._allowed.consent or {}, {trait}, chosen_tools(draft.bee)) then
                 draft.active_traits, draft.requestable = without(draft.active_traits, trait), without(draft.requestable, trait)
             end
             return true, nil

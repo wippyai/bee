@@ -366,6 +366,7 @@ entries:
     environment: {}
     prepare_options:
       permission_mode: dontAsk
+    gateway_surface: bee.gateway:window
     gateway_tools:
     - thread_read
     - capabilities
@@ -444,6 +445,7 @@ entries:
     environment: {}
     prepare_options:
       permission_mode: dontAsk
+    gateway_surface: bee.gateway:window
     gateway_tools:
     - thread_read
     - thread_message
@@ -468,6 +470,7 @@ entries:
     environment: {}
     prepare_options:
       permission_mode: dontAsk
+    gateway_surface: bee.gateway:window
     gateway_tools:
     - thread_read
     - capabilities
@@ -491,6 +494,7 @@ entries:
     environment: {}
     prepare_options:
       permission_mode: dontAsk
+    gateway_surface: bee.gateway:window
     gateway_tools:
     - thread_read
     - capabilities
@@ -521,6 +525,7 @@ entries:
     prepare_options:
       sandbox: read-only
     provider_ref: bee.tests.harness:codex_fixture_provider
+    gateway_surface: bee.gateway:window
     gateway_tools:
     - thread_read
     - capabilities

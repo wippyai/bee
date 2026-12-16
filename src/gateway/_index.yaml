@@ -23,56 +23,9 @@ entries:
   meta:
     type: bee.gateway.external_profile
   data:
-    gateway_tools:
-    - thread_read
-    - docs
-    - capabilities
-    - thread_message
-    - question
-    - app_tools
-    - publish
-    - application_open
-    - session_catalog
-    - session_open
-    - session_run
-    - session_send
-    - session_await
-    - session_join
-    - session_get
-    - session_list
-    - session_cancel
-    - session_manage
-    - overlay
-    - delivery
-    - components
-    - tests
-    - hub_install
-    - hub_publish
-    - elevation
-    - process_run
-    - http_request
+    gateway_surface: bee.gateway:external
     pairing_traits:
     - bee.mcp:read
-    gateway_surface:
-      tools: []
-      traits: []
-      base_tools: []
-      active_traits: []
-      fixed_context: {}
-      dynamic_keys: []
-      access:
-        policy: agent-access
-        traits:
-        - bee.mcp:read
-        - bee.mcp:notes
-        - bee.app:tools
-        - bee.app:share
-        - bee.app:runtime
-        - bee.hub:library
-        - bee.mcp:sessions
-        - bee.mcp:authoring
-        - bee.mcp:packages
-        - bee.mcp:capabilities
 - name: window
   kind: registry.entry
   meta:

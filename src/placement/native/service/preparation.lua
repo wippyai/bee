@@ -19,6 +19,7 @@ local preferences = require("preferences")
 local writable_roots = require("writable_roots")
 local launch_checks = require("launch_checks")
 local gateway_protocol = require("gateway_protocol")
+local gateway_surface = require("gateway_surface")
 local service_reply = require("service_reply")
 local credential_protocol = require("credential_protocol")
 local resource_resolution = require("resource_resolution")
@@ -246,6 +247,9 @@ local function configuration_input(pinned: registry.Snapshot, request: types.Lau
     local policy_meta = policy_entry and bounds.object(policy_entry.meta) or {}
     local data = policy_entry and bounds.object(policy_entry.data) or nil
     if not policy_entry or policy_meta.type ~= types.LAUNCH_POLICY_TYPE or not data then return nil, nil, "policy_ref is not a host launch policy" end
+    local expanded, _, surface_error = gateway_surface.expand(pinned, data, request.preferences ~= nil)
+    if not expanded then return nil, nil, "launch policy " .. tostring(surface_error) end
+    data = expanded
     local descriptor = profile_values.schema(request.binding_ref)
     local option_placement, option_placement_error = placement_profiles.placement(request.placement_profile_ref)
     if not option_placement then return nil, nil, option_placement_error or "placement profile unavailable" end
@@ -295,7 +299,6 @@ local function configuration_input(pinned: registry.Snapshot, request: types.Lau
     if not hooks then return nil, nil, "launch policy gateway_hooks: " .. tostring(hooks_error) end
     hooks = resolver.select_hooks(selected_profile, hooks)
     table.sort(tools)
-    tools = gateway_protocol.offered_tools(tools, data, request.preferences ~= nil)
     local gateway: configuration_types.GatewayInput? = nil
     if #tools > 0 or #hooks > 0 then
         local endpoint, endpoint_error = gateway_configuration.endpoint()

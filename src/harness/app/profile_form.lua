@@ -15,7 +15,7 @@ local json = require("json")
 local canonical = require("canonical")
 local readiness = require("readiness")
 local trait_access = require("trait_access")
-local gateway_protocol = require("gateway_protocol")
+local gateway_surface = require("gateway_surface")
 local app_traits = require("app_traits")
 local M = {}
 -- What a profile form opens: a definition for a new profile, or a saved
@@ -201,22 +201,29 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     if not decoded then return repair_only(decode_error) end
     if profile and profile.driver_binding_ref ~= decoded.binding_ref then return repair_only("Saved driver differs from the current definition") end
     local policy_entry = catalog.entry(pinned, decoded.policy_ref)
-    local policy_data = policy_entry and bounds.object(policy_entry.data) or nil
-    if not policy_data then return repair_only("Agent policy could not be read") end
+    local declared_policy = policy_entry and bounds.object(policy_entry.data) or nil
+    if not declared_policy then return repair_only("Agent policy could not be read") end
+    local policy_data, host, surface_error = gateway_surface.expand(pinned, declared_policy, true)
+    if not policy_data then return repair_only(surface_error) end
     local tools, tools_error = bounds.ids(policy_data.gateway_tools or {}, true)
     if not tools then return repair_only(tools_error) end
     local mcp: {protocol.Mcp} = {}
     for _, tool in ipairs(tools) do mcp[#mcp + 1] = {tool = tool, scope = {}} end
-    -- A consent tool is gated in this launch when the policy offers its trait
-    -- as requestable access; a new profile offers it the same way. The
-    -- application tools marker is host-managed: the form presents the
-    -- installed applications' own traits in its place.
-    local access_traits = gateway_protocol.access_traits(policy_data)
+    -- A tool a requestable trait of the host surface gates is gated in this
+    -- launch; a new profile offers it the same way. The application tools
+    -- trait is host-managed: the form presents the installed applications'
+    -- own traits in its place.
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return nil, hosts_error end
+    local surface = host == nil and bounds.object(policy_data.gateway_surface) or {}
+    local access = host and host.access or bounds.object(surface.access) or {}
+    local requestable = bounds.ids(access.traits, true) or {}
+    local gated = gateway_surface.gated(hosts, requestable)
     local consent: {[string]: string} = {}
     local consent_traits: {string} = {}
     for _, tool in ipairs(tools) do
-        local trait = gateway_protocol.CONSENT_TOOLS[tool]
-        if trait and trait ~= gateway_protocol.APPLICATION_TOOLS_TRAIT_ID and bounds.member(trait, access_traits) then
+        local trait = gated[tool]
+        if trait and not trait_access.expands(hosts, trait) then
             consent[tool] = trait
             if not bounds.member(trait, consent_traits) then consent_traits[#consent_traits + 1] = trait end
         end
@@ -338,19 +345,14 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local credential_choices = definition.credential_names(decoded, base.placement and base.placement.kind or "native",
         base.placement and base.placement.kind == "native" and base.placement.home == "private" or base.placement == nil and default_private)
     local traits: {TraitRow} = {}
-    local surface = bounds.object(policy_data.gateway_surface) or {}
-    local access = bounds.object(surface.access) or {}
     local offered: {[string]: boolean} = {}
-    for _, id in ipairs(bounds.ids(access.traits, true) or {}) do offered[id] = true end
+    for _, id in ipairs(requestable) do offered[id] = true end
     for _, raw in ipairs(bounds.array(surface.traits, 64) or {}) do
         local trait = bounds.object(raw)
         if trait and type(trait.id) == "string" then offered[trait.id] = true end
     end
     local entries, trait_error = pinned:find({["meta.type"] = "agent.trait"})
     if not entries or trait_error then return nil, "Trait catalog is unavailable" end
-    local requestable = bounds.ids(access.traits, true) or {}
-    local hosts, hosts_error = trait_access.hosts(pinned)
-    if not hosts then return nil, hosts_error end
     for _, entry in ipairs(entries) do
         if offered[entry.id] then
             local meta = bounds.object(entry.meta) or {}

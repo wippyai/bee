@@ -1,8 +1,12 @@
 # Configurable managed MCP
 
-A protected managed-launch policy may declare `gateway_surface` alongside
-`gateway_tools`. The tool list is an independent ceiling: selecting a trait
-never exposes a tool outside it. Admission measures the configuration and binds
+A protected managed-launch policy names one host surface in `gateway_surface`:
+`bee.gateway:window`, `bee.gateway:batch` or `bee.gateway:external`. The tools
+its active traits carry are base tools, its requestable traits are the access
+the person approves, and a `gateway_tools` list on the policy only narrows what
+the surface offers. A policy may instead declare its own `gateway_surface`
+object alongside `gateway_tools`; that tool list is an independent ceiling:
+selecting a trait never exposes a tool outside it. Admission measures the configuration and binds
 it to the managed attempt. Component metadata describes a capability; it does
 not authorize invocation or scope.
 
@@ -220,8 +224,9 @@ request access.
 Installed applications with `agent.tools` grants appear as individual traits.
 See [Installed application traits](session_traits.md#installed-application-traits)
 for selection and consent. `publish` uses the built-in `bee.app:share` trait.
-Launch policies offer requestable access in `gateway_surface.access` with
-`{policy, traits}`; the shipped policies use the `agent-access` approver.
+Host surfaces offer requestable access under their approver; the shipped
+surfaces use the `agent-access` approver. A declared surface offers it in
+`gateway_surface.access` with `{policy, traits}`.
 
 An agent sends `session` `request_access` with an idempotency key, requested
 traits and a bounded reason. The gateway creates a durable request bound to its

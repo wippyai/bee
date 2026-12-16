@@ -410,6 +410,7 @@ entries:
     homes: bee.placement.native.service:homes
     launch_checks: bee.placement.native.service.launch:checks
     gateway_protocol: bee.gateway:protocol
+    gateway_surface: bee.gateway.catalog:surface
     service_reply: bee.drivers.values:reply
     credential_protocol: bee.credentials:protocol
     resource_resolution: bee.placement.native.service:resource_resolution

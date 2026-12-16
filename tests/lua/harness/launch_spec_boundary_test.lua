@@ -84,7 +84,8 @@ local function define_tests()
                 with_entry(POLICY, function(data)
                     local _, streams = fixture_paths()
                     local shipped = assert(bounds.object(assert(registry.get("bee.driver.claude.security:launch_policy_claude_window")).data))
-                    local declared = assert(bounds.object(json.decode(assert(json.encode(shipped.gateway_surface)))))
+                    local window = assert(bounds.object(assert(registry.get(assert(bounds.id(shipped.gateway_surface)))).data))
+                    local declared: {[string]: unknown} = {access = {policy = window.approver, traits = window.requestable}}
                     declared.fixed_context = {project = "host-project", ["bee.fixture"] = "host"}
                     declared.dynamic_keys = {"experiment"}
                     data.gateway_surface, data.gateway_tools = declared, tools

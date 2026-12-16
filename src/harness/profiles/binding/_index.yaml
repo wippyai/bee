@@ -11,7 +11,7 @@ entries:
     app_traits: bee.node:app_traits
     preferences: bee.drivers.descriptor:effective
     trait_access: bee.gateway.security:traits
-    gateway_protocol: bee.gateway:protocol
+    gateway_surface: bee.gateway.catalog:surface
     bounds: bee.drivers.values:bounds
     descriptors: bee.drivers.descriptor:descriptor
     agent_trait: bee.drivers.values:agent_trait

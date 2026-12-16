@@ -752,21 +752,7 @@ entries:
       opencode: bee.drivers.opencode.env:executable
     environment: {}
     allow_host_home: false
-    gateway_tools:
-    - session_catalog
-    - profile
-    - session_open
-    - session_run
-    - session_send
-    - session_await
-    - session_join
-    - session_get
-    - session_list
-    - session_cancel
-    - session_manage
-    - thread_read
-    - thread_message
-    - question
+    gateway_surface: bee.gateway:batch
     gateway_hooks: []
     prepare_options: {}
     placement_profiles:
@@ -803,39 +789,7 @@ entries:
       opencode: bee.drivers.opencode.env:executable
     environment: {}
     allow_host_home: true
-    gateway_tools:
-    - session_catalog
-    - profile
-    - session_open
-    - session_run
-    - session_send
-    - session_await
-    - session_join
-    - session_get
-    - session_list
-    - session_cancel
-    - session_manage
-    - thread_read
-    - thread_message
-    - question
-    - capabilities
-    - overlay
-    - docs
-    - components
-    - hub_install
-    - delivery
-    - tests
-    - app_tools
-    - application_open
-    - publish
-    gateway_surface:
-      access:
-        policy: agent-access
-        traits:
-        - bee.app:runtime
-        - bee.app:share
-        - bee.app:tools
-        - bee.hub:library
+    gateway_surface: bee.gateway:window
     gateway_hooks:
     - SessionStart
     - UserPromptSubmit

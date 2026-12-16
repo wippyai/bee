@@ -16,7 +16,7 @@ local mcp = require("mcp")
 local external_profile = require("external_profile")
 local gateway = require("gateway")
 local PACKAGE = "bee.tests.gateway:package_trait"
-local CONSENT_TOOLS = {"app_tools", "application_open", "hub_install", "publish"}
+local PACKAGE_TOOLS = {"app_tools", "application_open", "hub_install", "publish"}
 local BEE = {mcp = {}, permission_answers = "ask"}
 type Object = {[string]: unknown}
 local function open(): sql.DB
@@ -50,8 +50,8 @@ local function define_tests()
             test.eq(err, "trait has no application_ref: " .. PACKAGE)
         end)
         test.it("refuses a surface offering a package trait that carries tools needing the person", function()
-            test.is_true(refused(empty({PACKAGE}), CONSENT_TOOLS))
-            test.is_true(refused(assert(surface.resolve(empty({PACKAGE}))), CONSENT_TOOLS))
+            test.is_true(refused(empty({PACKAGE}), PACKAGE_TOOLS))
+            test.is_true(refused(assert(surface.resolve(empty({PACKAGE}))), PACKAGE_TOOLS))
             test.eq(refusal(empty({PACKAGE}), {"docs"}), "access references unknown trait")
             test.eq(refusal(assert(surface.resolve(empty({PACKAGE, "bee.app:tools"}))), {"app_tools"}), "access references unknown trait")
         end)

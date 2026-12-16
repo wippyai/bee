@@ -51,7 +51,6 @@ entries:
     placement_types: bee.placement:types
     configuration: bee.drivers.binding:configuration
     mcp: bee.gateway.api:mcp
-    gateway_protocol: bee.gateway:protocol
     surface: bee.gateway.catalog:surface
     trait_access: bee.gateway.security:traits
     gateway_hooks_catalog: bee.gateway.hooks:hooks

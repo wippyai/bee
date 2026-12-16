@@ -3,8 +3,9 @@
 An external client is a distinct gateway subject with its own thread and
 prepared attempt. Credentials use the gateway's existing hash store,
 generation, expiry and revocation checks; no listener epoch fences them. The host's
-`bee.gateway.external_profile` metadata defines its offered tools,
-`gateway_surface.access` (`gateway_access` semantics) and `pairing_traits`.
+`bee.gateway.external_profile` metadata names the host surface
+`bee.gateway:external`, whose requestable traits are every tool it offers
+(`gateway_access` semantics), and its `pairing_traits`.
 The token grants access only to the traits the person approves.
 
 The command reaches the running node through the same transient Hive client as

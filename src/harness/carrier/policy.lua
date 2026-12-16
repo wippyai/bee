@@ -12,7 +12,6 @@ local placement_types = require("placement_types")
 local configuration = require("configuration")
 local preferences = require("preferences")
 local mcp = require("mcp")
-local gateway_protocol = require("gateway_protocol")
 local surface = require("surface")
 local trait_access = require("trait_access")
 local gateway_hooks_catalog = require("gateway_hooks_catalog")
@@ -97,19 +96,18 @@ local function decode_gateway_tools(data: {[string]: unknown}, ref: string): ({s
     table.sort(declared)
     return declared, nil
 end
-local function access_surface(raw: unknown, tools: {string}, seeds: {string}?): ({[string]: unknown}?, string?)
-    local declared = bounds.object(raw)
-    if not declared or bounds.fields(declared, {"policy", "traits"}) then return nil, "must be {policy, traits}" end
-    local approver = bounds.id(declared.policy)
-    local traits, traits_error = bounds.ids(declared.traits, true)
-    if not approver or not traits or #traits == 0 then return nil, traits_error or "names no approver policy or trait" end
-    local pinned, pin_error = registry.snapshot()
-    if not pinned then return nil, tostring(pin_error) end
-    local hosts, hosts_error = trait_access.hosts(pinned)
-    if not hosts then return nil, hosts_error end
+-- access_surface composes the surface that offers traits as requestable
+-- access over the launch's tools: a tool a requestable host trait carries is
+-- reached through that trait, every other tool is a base tool. Any other
+-- requestable trait is an installed application's trait, carried with its
+-- declaration; a seeded one joins where the surface offers the application
+-- tools trait.
+local function access_surface(approver: string, offered: {string}, hosts: {[string]: trait_access.Declaration}, tools: {string}, seeds: {string}?): ({[string]: unknown}?, string?)
+    local traits: {string} = {}
     local seen: {[string]: boolean} = {}
     local applications = false
-    for _, id in ipairs(traits) do
+    for _, id in ipairs(offered) do
+        traits[#traits + 1] = id
         seen[id] = true
         if trait_access.expands(hosts, id) then applications = true end
     end
@@ -119,23 +117,21 @@ local function access_surface(raw: unknown, tools: {string}, seeds: {string}?): 
         end
         if not seen[id] then return nil, "trait outside launch ceiling: " .. id end
     end
+    local consent = surface.gated(hosts, traits)
     local extensions: {unknown} = {}
-    local offered: {[string]: boolean} = {}
     for _, id in ipairs(traits) do
         if not hosts[id] then
             local trait, err = trait_access.load(id)
             if not trait then return nil, err end
             extensions[#extensions + 1] = trait
         end
-        offered[id] = true
     end
     local base: {string} = {}
     local requestable: {string} = {}
-    local requested: {[string]: boolean} = {}
     for _, name in ipairs(tools) do
-        local trait = gateway_protocol.CONSENT_TOOLS[name]
-        if trait and offered[trait] then
-            if not requested[trait] then requestable[#requestable + 1] = trait; requested[trait] = true end
+        local trait = consent[name]
+        if trait then
+            if not bounds.member(trait, requestable) then requestable[#requestable + 1] = trait end
         else base[#base + 1] = name end
     end
     for _, raw_trait in ipairs(extensions) do
@@ -167,6 +163,11 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     local unknown_field = bounds.fields(data, {"schema_revision", "required_cleanup", "required_exit_observation", "stop_grace_ms", "drain_ms", "runner_drain_ms", "retain_ms", "executables", "executable_env", "environment", "environment_refs", "allow_host_home", "fixture", "permission_exchange", "provider_ref", "instructions", "instruction_builder", "prepare_options", "profile_restrictions", "option_constraints", "profile_instructions", "gateway_tools", "gateway_surface", "agent_model_map", "agent_delegates", "gateway_ttl_ms", "gateway_hooks", "hook_command_ref", "placement_binding", "placement_options", "placement_profiles", "allowed_overrides"})
     if unknown_field then return nil, ref .. ": " .. unknown_field end
     if data.schema_revision ~= nil and data.schema_revision ~= M.SCHEMA then return nil, ref .. ": schema_revision must be " .. M.SCHEMA end
+    local pinned, pin_error = registry.snapshot()
+    if not pinned then return nil, ref .. ": " .. tostring(pin_error) end
+    local expanded, host, host_error = surface.expand(pinned, data, selected ~= nil)
+    if not expanded then return nil, ref .. ": " .. tostring(host_error) end
+    data = expanded
     local cleanup = bounds.member(data.required_cleanup == nil and "process_group" or data.required_cleanup, placement_types.CAPABILITIES)
     if cleanup ~= "direct_process" and cleanup ~= "process_group" and cleanup ~= "contained_tree" then return nil, ref .. ": required_cleanup must name a cleanup capability" end
     local required_cleanup: placement_types.Capability = cleanup
@@ -294,7 +295,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     for name, item in pairs(prepare_options) do options[name] = item end
     local effective_tools, effective_tools_error = decode_gateway_tools(data, ref)
     if not effective_tools then return nil, effective_tools_error end
-    local gateway_tools = gateway_protocol.offered_tools(effective_tools, data, selected ~= nil)
+    local gateway_tools = effective_tools
     local agent_model_map: {[string]: string} = {}
     if data.agent_model_map ~= nil then
         local declared = bounds.object(data.agent_model_map)
@@ -335,21 +336,37 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
         if not hook_command_ref or #gateway_hooks == 0 then return nil, ref .. ": hook_command_ref requires hooks and an env.variable identifier" end
     end
     local gateway_surface: {[string]: unknown}? = nil
-    if data.gateway_surface ~= nil then
+    local declared_surface: {[string]: unknown}? = nil
+    local seeds = selected and selected.active_traits or nil
+    if host and host.access then
+        local synthesized, err = access_surface(host.access.policy, host.access.traits, host.traits, gateway_tools, seeds)
+        if not synthesized then return nil, ref .. ": gateway_surface: " .. tostring(err) end
+        declared_surface = synthesized
+    elseif not host and data.gateway_surface ~= nil then
         local declared = bounds.object(data.gateway_surface)
-        if not declared then return nil, ref .. ": gateway_surface must be an object" end
-        local encoded = json.encode(declared)
-        local copied, copy_error = json.decode(encoded or "")
-        gateway_surface = bounds.object(copied)
-        if not gateway_surface or copy_error then return nil, ref .. ": cannot copy gateway_surface" end
+        if not declared then return nil, ref .. ": gateway_surface must be a host surface or an object" end
+        local copied, copy_error = json.decode(json.encode(declared) or "")
+        declared_surface = bounds.object(copied)
+        if not declared_surface or copy_error then return nil, ref .. ": cannot copy gateway_surface" end
         if declared.base_tools == nil then
-            local synthesized, err = access_surface(declared.access, gateway_tools, selected and selected.active_traits or nil)
+            local access = bounds.object(declared.access)
+            local approver = access and bounds.id(access.policy)
+            local offered = access and bounds.ids(access.traits, true)
+            if not access or bounds.fields(access, {"policy", "traits"}) or not approver or not offered or #offered == 0 then
+                return nil, ref .. ": gateway_surface: must be {policy, traits}"
+            end
+            local hosts, hosts_error = trait_access.hosts(pinned)
+            if not hosts then return nil, ref .. ": " .. tostring(hosts_error) end
+            local synthesized, err = access_surface(approver, offered, hosts, gateway_tools, seeds)
             if not synthesized then return nil, ref .. ": gateway_surface: " .. tostring(err) end
             for key, value in pairs(synthesized) do
-                if gateway_surface[key] == nil then gateway_surface[key] = value end
+                if declared_surface[key] == nil then declared_surface[key] = value end
             end
-            gateway_surface.access = synthesized.access
+            declared_surface.access = synthesized.access
         end
+    end
+    if declared_surface then
+        gateway_surface = declared_surface
         if selected and selected.active_traits then gateway_surface.active_traits = selected.active_traits end
         if selected and (selected.active_traits or selected.requestable) then
             local allowed: {string} = {}
@@ -359,7 +376,8 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
         end
         local resolved, resolve_error = surface.resolve(gateway_surface)
         if not resolved then return nil, ref .. ": gateway_surface: " .. tostring(resolve_error) end
-        local configured, _, err = surface.prepare(resolved, mcp.TOOLS, declared.base_tools == nil and gateway_tools or admitted_tools)
+        local synthesized = host ~= nil or (bounds.object(data.gateway_surface) or {}).base_tools == nil
+        local configured, _, err = surface.prepare(resolved, mcp.TOOLS, synthesized and gateway_tools or admitted_tools)
         if not configured then return nil, ref .. ": gateway_surface: " .. tostring(err) end
     elseif selected and (#(selected.active_traits or {}) > 0 or #(selected.requestable or {}) > 0) then
         return nil, ref .. ": trait outside launch ceiling: " .. ((selected.active_traits or {})[1] or (selected.requestable or {})[1])

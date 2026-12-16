@@ -85,6 +85,113 @@ function M.resolve(raw: unknown): ({[string]: unknown}?, string?)
     return resolved, nil
 end
 
+-- gated names, for each tool a requestable host trait carries, the trait that
+-- gates it.
+function M.gated(hosts: {[string]: Trait}, requestable: {string}): {[string]: string}
+    local consent: {[string]: string} = {}
+    for _, id in ipairs(requestable) do
+        for _, name in ipairs(hosts[id] and hosts[id].tools or {}) do consent[name] = id end
+    end
+    return consent
+end
+
+-- A host surface as a launch derives it: base_tools are the tools its active
+-- traits carry, narrowed to the surface's own tool list when it names one;
+-- access offers its requestable traits under its approver; consent names the
+-- requestable trait behind each tool it gates; tools is every tool either offers.
+type Host = {tools: {string}, base_tools: {string}, access: Access?, consent: {[string]: string}, traits: {[string]: Trait}}
+function M.host(pinned: registry.Snapshot, ref: string): (Host?, string?)
+    local declared, declared_error = trait_access.host_surface(pinned, ref)
+    if not declared then return nil, declared_error end
+    local hosts, hosts_error = trait_access.hosts(pinned)
+    if not hosts then return nil, hosts_error end
+    local base: {string} = {}
+    for _, id in ipairs(declared.active) do
+        for _, name in ipairs(hosts[id].tools) do
+            if not bounds.member(name, base) then base[#base + 1] = name end
+        end
+    end
+    if declared.tools then
+        for _, name in ipairs(declared.tools) do
+            if not bounds.member(name, base) then return nil, ref .. ": " .. name .. " is outside its active traits" end
+        end
+        base = declared.tools
+    end
+    local consent = M.gated(hosts, declared.requestable)
+    local tools: {string} = {}
+    for _, name in ipairs(base) do tools[#tools + 1] = name end
+    for name in pairs(consent) do
+        if bounds.member(name, base) then return nil, ref .. ": " .. name .. " is both a base and a requestable tool" end
+        tools[#tools + 1] = name
+    end
+    table.sort(tools)
+    local access: Access? = nil
+    if #declared.requestable > 0 then access = {policy = assert(declared.approver), traits = declared.requestable} end
+    return {tools = tools, base_tools = base, access = access, consent = consent, traits = hosts}, nil
+end
+
+-- expand returns a launch policy's data with the gateway_tools it offers. A
+-- policy naming a host surface offers that surface's tools, narrowed to the
+-- gateway_tools it states. A policy declaring its own surface offers its
+-- gateway_tools, and a tool that needs the person only where a host trait it
+-- offers as requestable access carries that tool or the person chose it.
+function M.expand(pinned: registry.Snapshot, data: {[string]: unknown}, chosen: boolean): ({[string]: unknown}?, Host?, string?)
+    local expanded: {[string]: unknown} = {}
+    for key, item in pairs(data) do expanded[key] = item end
+    local declared, declared_error = bounds.ids(data.gateway_tools or {}, true)
+    if not declared then return nil, nil, "gateway_tools: " .. tostring(declared_error) end
+    if type(data.gateway_surface) ~= "string" then
+        if chosen or data.gateway_tools == nil then return expanded, nil, nil end
+        local object = bounds.object(data.gateway_surface)
+        local access = object and bounds.object(object.access)
+        local requestable = access and bounds.ids(access.traits, true) or {}
+        local hosts, hosts_error = trait_access.hosts(pinned)
+        if not hosts then return nil, nil, hosts_error end
+        local gated = M.gated(hosts, requestable)
+        local offered: {string} = {}
+        for _, name in ipairs(declared) do
+            local tool = mcp.tool(name)
+            if not (tool and tool.consent) or gated[name] then offered[#offered + 1] = name end
+        end
+        expanded.gateway_tools = offered
+        return expanded, nil, nil
+    end
+    local ref = bounds.id(data.gateway_surface)
+    if not ref then return nil, nil, "gateway_surface is not a host surface reference" end
+    local host, host_error = M.host(pinned, ref)
+    if not host then return nil, nil, host_error end
+    if data.gateway_tools ~= nil then
+        for _, name in ipairs(declared) do
+            if not bounds.member(name, host.tools) then return nil, nil, "gateway_tools names " .. name .. ", which " .. ref .. " does not offer" end
+        end
+    end
+    expanded.gateway_tools = data.gateway_tools ~= nil and declared or host.tools
+    return expanded, host, nil
+end
+
+-- unbacked refuses a profile holding a trait that gates tools while none of
+-- those tools is chosen: the launch surface knows such a trait only through
+-- its tools. consent names the trait gating each tool.
+function M.unbacked(consent: {[string]: string}, held: {string}, tools: {string}): string?
+    local names: {string} = {}
+    for name in pairs(consent) do names[#names + 1] = name end
+    table.sort(names)
+    for _, trait in ipairs(held) do
+        local behind: {string} = {}
+        local backed = false
+        for _, name in ipairs(names) do
+            if consent[name] == trait then
+                behind[#behind + 1] = name
+                if bounds.member(name, tools) then backed = true end
+            end
+        end
+        if #behind > 0 and not backed then
+            return trait .. " comes only with " .. table.concat(behind, " or ") .. "; choose the tool or clear the trait"
+        end
+    end
+    return nil
+end
+
 local function carrier(hosts: {Trait}, tool: string): string?
     local ids: {string} = {}
     for _, trait in ipairs(hosts) do

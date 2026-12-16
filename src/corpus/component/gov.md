@@ -40,8 +40,8 @@ file, 16 MiB total). It is not a filesystem server or an authorization boundary;
 returned Lua values must be remeasured before execution, not treated as immutable
 merely because the helper calls them snapshots.
 
-`bee.gov.binding:overlay_call` and the `bee.gov:overlay_contract` binding `overlay_local`.
-This is private authoring, not activation.
+`bee.gov.binding:overlay_call` and the `bee.gov:overlay_contract` binding `overlay_local`, with the
+`authoring_trait` agent description. This is private authoring, not activation.
 The managed Agent gateway admits `bee.gov.overlay.read` (list/read) and
 `bee.gov.overlay.write` (create/put/append/remove/freeze) only through this
 facade. Every operation also checks the stored author against the authenticated
@@ -51,8 +51,9 @@ publication, approval, activation or registry/overlay access.
 
 The workspace-application profile admits `function.lua` entries, so an application
 pack carries its own tests (`meta.type: test`). The guide's
-`tests` section teaches the shape and the `tests` tool runs them in the node as
-the application (`component/node`).
+`tests` section teaches the shape and `bee.gov.traits:application_tests_trait`
+describes the `tests` tool that runs them in the node as the application
+(`component/node`).
 
 Public requests use `operation` and `overlay_id`; `guide` and caller-owned
 overlay listing carry no overlay identity, and `workspace_id` is rejected on

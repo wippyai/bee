@@ -52,6 +52,14 @@ recovery. An applied overlay is not a durable registry publication. Kernel
 components, declared with `bee.kernel` entries, change only through the host
 composition and a native upgrade. A bundled baseline stays recoverable (`bee gov` reverts a governed overlay).
 
+Hosts extend Bee at build time. The registry types privileged code discovers
+by type and acts on (`bee.hive.route`, `bee.hive.host_exposure`,
+`bee.process.demand`, `bee.kernel`, admission and grant records) are declared
+only by Bee or the host composition: a host integrator composes such entries
+into its own build. Hub packages and governed overlays that declare one are
+refused with the entry that declares it; an installed app that does is left out
+at boot with that reason and stays removable.
+
 Each change distinguishes staging, resolution, validation, authorization,
 application, activation, verification and receipt. Intent and step outcomes are
 persisted before external effects, revisions and permission ceilings are

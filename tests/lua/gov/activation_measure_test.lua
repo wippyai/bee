@@ -157,6 +157,15 @@ local function define_tests()
             candidate.entries[1].digest = assert(hash.sha256(entry_bytes))
             test.is_nil(measure.measure(plan, candidate, context))
         end)
+        test.it("refuses, naming it, an arriving artifact that declares a type only Bee declares", function()
+            local plan, candidate, context = facts()
+            local stored = assert(artifact.encode({{id = "demo:run", kind = "function.lua", data = {source = "return true"}},
+                {id = "demo:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {prefix = "node", name = "demo"}}}))
+            plan.artifact_bytes, plan.artifact_digest = stored, assert(artifact.digest(stored))
+            local refused, reason = measure.measure(plan, candidate, context)
+            test.is_nil(refused)
+            test.eq(reason, "demo:route declares bee.hive.route, which only Bee may declare; remove it or install a corrected version")
+        end)
         test.it("seals pending migration work for an existing admitted database", function()
             local definition = {id = "demo:001", kind = "function.lua",
                 meta = {type = "migration", target_db = "host:db", ordinal = 1},

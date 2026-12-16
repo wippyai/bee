@@ -539,6 +539,8 @@ function M.step(raw_config: Config, intent_raw: unknown, receipt_raw: unknown): 
         if superseded then return superseded end
         local desired_entries, desired_admission, desired_error = desired_intent(config, intent)
         if not desired_entries then return assert(desired_error) end
+        local declared = artifact.host_problem(desired_entries)
+        if declared then return blocked(config, intent, prefix, declared) end
         for _, raw in ipairs(desired_entries) do
             local entry = object(raw)
             local problem = entry and source_check.check(entry) or nil
@@ -644,6 +646,8 @@ function M.step(raw_config: Config, intent_raw: unknown, receipt_raw: unknown): 
         if superseded then return superseded end
         local desired_entries, desired_admission, desired_error = desired_intent(config, intent)
         if not desired_entries then return assert(desired_error) end
+        local declared = artifact.host_problem(desired_entries)
+        if declared then return blocked(config, intent, prefix, declared) end
         -- The person went back to this generation: once its overlay holds, the
         -- slot observes it again.
         local function observed(result: Object): Result

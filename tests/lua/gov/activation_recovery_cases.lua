@@ -15,6 +15,8 @@ local selected_plan = support.selected_plan
 local shifting_resolver = support.shifting_resolver
 local resolver = support.resolver
 local approvals = support.approvals
+local sql = require("sql")
+local uninstall = require("activation_uninstall")
 local lossy_approvals = support.lossy_approvals
 local function recovery_tests()
     test.describe("Destination activation recovery", function()
@@ -341,6 +343,57 @@ local function recovery_tests()
             test.eq(applications, 1)
             assert(activation_store.close(activations))
             assert(plan_store.close(plans))
+        end)
+
+        test.it("leaves out, at the next start, an installed app whose stored artifact declares a host-only type, naming it, while another app restores", function()
+            local function installed(workspace: string, entries: {{[string]: unknown}}): (owner.Config, {[string]: boolean})
+                local plans = assert(plan_store.open("bee:db", "node-owner", workspace))
+                local activations = assert(activation_store.open("bee:db", "node-owner", workspace))
+                local exact = assert(artifact.create({entries[1]}))
+                selected_plan(plans, "v1", {bytes = exact.bytes, digest = exact.digest})
+                local state = {applied = false, restored = false}
+                local config: owner.Config = {plans = plans, activations = activations, resolver = resolver(entries[1]),
+                    approvals = approvals(), actor_id = "host-a", consumer_id = "destination-host",
+                    overlay_owner = "bee.gov:" .. workspace, approval_policy = "local-install", migrations = migration_effect(),
+                    matches = function(_overlay: string, _entries: unknown, _admission: unknown?, _intent: unknown): (boolean?, string?, boolean?)
+                        return state.applied, nil
+                    end,
+                    apply = function(_overlay: string, _entries: unknown, _admission: unknown?, _intent: unknown): ({[string]: unknown}?, string?, boolean?, boolean?)
+                        state.applied, state.restored = true, true
+                        return {changed = true}, nil
+                    end}
+                ok(owner.prepare(config, {source_node = "source-a", source_workspace = "app-a", version = "v1",
+                    intent_id = "intent-" .. workspace, receipt_key = workspace}))
+                for _ = 1, 4 do owner.step(config, "intent-" .. workspace, workspace) end
+                test.eq(ok(activation_store.get(activations, "intent-" .. workspace)).outcome, "applied")
+                -- The previous release stored this generation's artifact, host-only types included.
+                local stored = assert(artifact.encode(entries))
+                local db = assert(sql.get("bee:db"))
+                assert(db:execute("UPDATE bee_governance_activation_intents SET artifact_bytes = ?, artifact_digest = ? WHERE workspace_id = ? AND intent_id = ?",
+                    {stored, assert(artifact.digest(stored)), workspace, "intent-" .. workspace}))
+                db:release()
+                state.applied, state.restored = false, false
+                return config, state
+            end
+            local run = {id = "demo:run", kind = "function.lua", data = {source = "return 'v1'"}}
+            local application = {id = "demo:app", kind = "process.lua", meta = {type = "bee.application",
+                application = {title = "Route App", revision = "1", menus = {"bee.shell:apps_menu"}}},
+                data = {source = "return {main = function() end}", method = "main"}}
+            local route = {id = "demo:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {prefix = "node", name = "demo"}}
+            local routed, routed_state = installed("workspace-host-route", {run, application, route})
+            local clean, clean_state = installed("workspace-host-clean", {run})
+            local left_out = ok(owner.recover(routed, "boot-route"))
+            test.eq(left_out.outcome, "blocked")
+            test.eq(left_out.diagnostics, "Route App declares bee.hive.route, which only Bee may declare; remove it or install a corrected version")
+            test.is_false(routed_state.restored)
+            test.is_true(ok(owner.recover(clean, "boot-clean")).recovered == true)
+            test.is_true(clean_state.restored)
+            local emptied = false
+            local removed = ok(uninstall.uninstall({activations = routed.activations, overlay_owner = routed.overlay_owner, actor_id = "person-1",
+                clear = function(): ({[string]: unknown}?, string?) emptied = true; return {changed = true}, nil end,
+                cleared = function(): (boolean?, string?) return emptied, nil end}, "remove-route"))
+            test.eq(removed.intent_id, "intent-workspace-host-route")
+            test.eq(activation_store.desired(routed.activations, routed.overlay_owner).code, "NOT_FOUND")
         end)
 
         test.it("blocks an authorized overlay its resolution rejects and keeps a failed resolution pending", function()

@@ -124,7 +124,7 @@ local function measured(config: Config, spec: Object): (Object?, Result?, boolea
     -- A refusal means the approval does not cover the current host policy.
     if not config.measurement then config.measurement = {} end
     local result, measurement_error, refused = measure.measure(spec, candidate, context, config.measurement)
-    if not result then return nil, failure(refused and "CONFLICT" or "BLOCKED", tostring(measurement_error)) end
+    if not result then return nil, failure(refused and "CONFLICT" or "BLOCKED", tostring(measurement_error)), refused end
     return result, nil
 end
 

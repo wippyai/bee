@@ -1,7 +1,8 @@
 -- MIT. Only agent.trait entries state which tools a trait carries and what a
 -- trait is called. A launch policy or the outside-client profile names a host
 -- surface; a tool list it states only narrows what that surface offers, as a
--- host surface's own tool list narrows its active traits.
+-- host surface's own tool list narrows its active traits. The object form of
+-- gateway_surface stays the documented host extension point; Bee's own entries use none.
 local test = require("test")
 local registry = require("registry")
 local bounds = require("bounds")

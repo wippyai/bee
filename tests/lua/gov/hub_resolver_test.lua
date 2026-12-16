@@ -180,6 +180,50 @@ local function define_tests()
             test.eq(#resolved.candidate.requirements, 0)
         end)
 
+        test.it("measures the authority a Hub entry declares in its registry data", function()
+            local deps, spec, observed = deps_fixture(nil)
+            local captured = assert(observed.captured)
+            local entries: {Object} = {
+                {id = "app:worker", kind = "function.lua", meta = {}, data = {
+                    source = "return {handler = function() end}", method = "handler",
+                    modules = {"exec", "registry", "security"},
+                    security = {policies = {"bee.hive.security:application_dispatch"},
+                        actor = {id = "bee.node.owner"}, groups = {"bee.node.security:application"}}}},
+                {id = "app:service", kind = "process.service", meta = {}, data = {
+                    process = "app:worker", host = "host:db", lifecycle = {auto_start = true}}},
+            }
+            local made = assert(artifact.create(entries))
+            spec.artifact_bytes, spec.artifact_digest = made.bytes, made.digest
+            captured.preview = function(_: Object): (resolver.RegistryPlan?, string?)
+                local changes: {resolver.RegistryChange} = {}
+                for _, raw in ipairs(entries) do
+                    local value: Object = {}
+                    for key, child in pairs(raw) do value[key] = child end
+                    value.registry = {owner = "vendor/app"}
+                    changes[#changes + 1] = {op = "create", entry = value}
+                end
+                return {digest = SHA, changes = changes,
+                    resolution = {modules = {{name = "vendor/app", version = "1.2.0", digest = SHA}}}}, nil
+            end
+            captured.entries = {captured.entries[1], captured.entries[5], captured.entries[6], captured.entries[7]}
+            local resolved = facts(deps, spec)
+            local worker = assert(find_entry(resolved.candidate.entries, "app:worker"))
+            test.eq(table.concat(worker.modules, ","), "exec,registry,security")
+            test.eq(worker.grants[1], "bee.hive.security:application_dispatch")
+            test.is_true(worker.security_actor == true)
+            test.is_true(worker.security_groups == true)
+            test.is_true(assert(find_entry(resolved.candidate.entries, "app:service")).auto_start)
+            resolved.context.kinds["process.service"] = true
+            local report = assert(preflight.check(resolved.candidate, resolved.context))
+            local codes: {[string]: integer} = {}
+            for _, item in ipairs(report.diagnostics) do codes[item.code] = (codes[item.code] or 0) + 1 end
+            test.is_false(report.ready)
+            test.eq(codes.MODULE_DENIED, 3)
+            test.eq(codes.GRANT_DENIED, 1)
+            test.eq(codes.SECURITY_DENIED, 1)
+            test.eq(codes.AUTO_START_DENIED, 1)
+        end)
+
         test.it("accepts the runtime's initial registry revision", function()
             local deps, spec, observed = deps_fixture(nil)
             local captured = observed.captured

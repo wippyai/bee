@@ -530,6 +530,19 @@ entries:
     canonical: bee.drivers.values:canonical
     bounds: bee.drivers.values:bounds
     preflight: bee.gov.binding:preflight
+- name: entry_measure
+  kind: library.lua
+  source: file://entry_measure.lua
+  modules:
+  - hash
+  imports:
+    source_check: bee.gov.binding:source_check
+    requirement: bee.gov.binding:requirement
+    artifact: bee.gov.types:artifact
+    canonical: bee.drivers.values:canonical
+    bounds: bee.drivers.values:bounds
+    preflight: bee.gov.binding:preflight
+    lists: bee.gov.types:lists
 - name: hub_resolver
   kind: library.lua
   source: file://hub_resolver.lua
@@ -537,7 +550,7 @@ entries:
   - registry
   - hash
   imports:
-    source_check: bee.gov.binding:source_check
+    entry_measure: bee.gov.binding:entry_measure
     hub_package: bee.gov.binding:hub_package
     graph: bee.hub.package:graph
     application_capabilities: bee.gov.binding:application_capabilities
@@ -550,7 +563,6 @@ entries:
     application_admission: bee.gov.types:governed_application_admission
     protected_kernel: bee.gov.types:protected_kernel
     preflight: bee.gov.binding:preflight
-    lists: bee.gov.types:lists
     comparison: bee.gov.binding:comparison
 - name: overlay_resolver
   kind: library.lua
@@ -560,7 +572,7 @@ entries:
   - hash
   imports:
     driver_resolver: bee.drivers.binding:resolver
-    source_check: bee.gov.binding:source_check
+    entry_measure: bee.gov.binding:entry_measure
     workspace_applications: bee.gov.types:workspace_applications
     application_capabilities: bee.gov.binding:application_capabilities
     requirement: bee.gov.binding:requirement

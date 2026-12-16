@@ -9,13 +9,12 @@ local bounds = require("bounds")
 local application_admission = require("application_admission")
 local capability_model = require("capability_model")
 local protected_kernel = require("protected_kernel")
-local lists = require("lists")
 local resolution = require("resolution")
 local requirement = require("requirement")
 local application_capabilities = require("application_capabilities")
 local workspace_applications = require("workspace_applications")
 
-local source_check = require("source_check")
+local entry_measure = require("entry_measure")
 local driver_resolver = require("driver_resolver")
 local M = {}
 type Object = {[string]: unknown}
@@ -38,49 +37,6 @@ local function object(value: unknown): Object?
 end
 
 local sha = bounds.digest_hex
-
-local function measured_entry(entry: Entry, package: string, registry_default_metadata: boolean?, snapshot_entries: {Entry}?): (preflight.Entry?, string?)
-    local clean: Entry = {}
-    -- `registry` is runtime provenance. It is not part of an incoming private
-    -- artifact's authority or materialized definition.
-    for field, value in pairs(entry) do if field ~= "registry" then clean[field] = value end end
-    -- Registry snapshots materialize the author-facing default as an empty
-    -- object. Normalize that representation only when reading a snapshot.
-    -- An incoming artifact is immutable: its candidate digest must be the
-    -- digest of its exact entry bytes, including an omitted `meta` field.
-    if registry_default_metadata
-        and (clean.meta == nil or (type(clean.meta) == "table" and next(clean.meta) == nil)) then
-        clean.meta = table.create(0, 1)
-    end
-    local id, kind = bounds.id(clean.id), bounds.id(clean.kind)
-    if not id or not kind then return nil, "private overlay entry identity is invalid" end
-    local encoded, encode_error = canonical.encode(clean, artifact.MAX_BYTES)
-    if not encoded then return nil, "encode private overlay entry: " .. tostring(encode_error or "unknown error") end
-    local digest, digest_error = hash.sha256(encoded)
-    if not digest then return nil, tostring(digest_error or "measure private overlay entry") end
-    local refs, refs_error = requirement.references(clean, snapshot_entries)
-    if not refs then return nil, refs_error end
-    local data = object(clean.data)
-    if not data then return nil, "registry entry configuration data is missing" end
-    local modules, modules_error = lists.strings(data.modules, "entry modules", 32)
-    if not modules then return nil, modules_error end
-    local config_objects, config_lists, config_empty, shapes_error = artifact.config_shapes(data)
-    if not config_objects or not config_lists or not config_empty then return nil, tostring(shapes_error or "measure entry configuration shapes") end
-    local security = object(data.security)
-    local grants, grants_error = lists.strings(security and security.policies or nil, "entry policies", 32)
-    if not grants then return nil, grants_error end
-    local lifecycle = object(data.lifecycle)
-    return {id = id, kind = kind, package = package, digest = digest,
-        load_error = not registry_default_metadata and source_check.check(clean) or nil,
-        references = refs, auto_start = lifecycle ~= nil and lifecycle.auto_start == true,
-        application_checkpoint_invalid = artifact.application_problem(clean) ~= nil,
-        application_problem = artifact.application_problem(clean),
-        application_unplaced = artifact.application_unplaced(clean),
-        security_actor = security ~= nil and security.actor ~= nil,
-        security_groups = security ~= nil and security.groups ~= nil,
-        grants = grants, modules = modules, config_objects = config_objects, config_lists = config_lists,
-        config_empty = config_empty}, nil
-end
 
 local function policy_context(policy: Policy, captured: Captured, base_digest: string,
     current: {[string]: preflight.StateEntry}, installed: {[string]: preflight.Entry},
@@ -195,7 +151,7 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
             -- The selected overlay is intentionally absent from the approval
             -- base, but callers still need its measured package-owned view to
             -- compare the staged complete replacement with what is installed.
-            local measured, measured_error = measured_entry(entry, component, true, captured.entries)
+            local measured, measured_error = entry_measure.entry(entry, component, true, captured.entries)
             if not measured then return nil, nil, measured_error end
             installed[id] = measured
             -- Native shadows retain their claimed durable module ownership;
@@ -209,7 +165,7 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
                 end
                 local package, package_error = captured.owner(entry)
                 if not package then return nil, nil, package_error or "captured shadow has no trusted durable owner" end
-                local claimed, claimed_error = measured_entry(entry, package, true, captured.entries)
+                local claimed, claimed_error = entry_measure.entry(entry, package, true, captured.entries)
                 if not claimed then return nil, nil, claimed_error end
                 current[id] = claimed
                 local namespace = id:match("^([^:]+):")
@@ -261,7 +217,7 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
             return nil, nil, "a workspace driver declares no security policy; its methods receive their descriptor from the host"
         end
         final[clean.id] = clean
-        local measured, measured_error = measured_entry(clean, component)
+        local measured, measured_error = entry_measure.entry(clean, component)
         if not measured then return nil, nil, measured_error end
         candidate_entries[#candidate_entries + 1] = measured
         local meta = object(clean.meta)
@@ -337,7 +293,7 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
             -- native shadow application without duplicating native owner state.
             replaced[#replaced + 1] = {id = id, kind = raw.kind, package = raw.package}
         elseif relevant_ids[id] or (namespace and namespace_set[namespace]) then
-            local measured, measured_error = measured_entry(assert(current_raw[id]), raw.package, true, captured.entries)
+            local measured, measured_error = entry_measure.entry(assert(current_raw[id]), raw.package, true, captured.entries)
             if not measured then return nil, nil, measured_error end
             current[id] = measured
             relevant[#relevant + 1] = measured

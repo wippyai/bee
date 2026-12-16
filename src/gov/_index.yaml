@@ -79,7 +79,7 @@ entries:
     packages:
       approval_policy: workspace-application-delivery
       kinds: [process.lua, function.lua, library.lua, ns.definition, ns.requirement, security.policy, registry.entry, contract.binding, env.variable]
-      modules: [tty, process, channel, json, time, uuid, base64, hash, funcs, registry, system]
+      modules: [tty, process, channel, json, time, uuid, base64, hash, funcs, fs, sql, registry, system]
       policies: []
       thread_access: none
 - name: publication_profiles

@@ -336,7 +336,6 @@ function M.app_message(state: State, topic: string, from: string, data: unknown)
     end
 end
 
--- answer applies a display's answer to the dialog an app waits on.
 -- answer relays the person's answer to an instance's dialog; it comes from
 -- the display that shows the instance's desktop.
 function M.answer(state: State, display: string, args: {[string]: unknown}): protocol.Reply

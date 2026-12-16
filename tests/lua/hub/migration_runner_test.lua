@@ -26,19 +26,17 @@ end
 
 local function define_tests()
     test.describe("Hub migration runner policy selection", function()
-        test.it("keeps Hub defaults and accepts a different owner policy set", function()
+        test.it("keeps Hub defaults and runs with exactly the policies a governed caller names", function()
             local default_result = run_next(migration_runner.source(entries), DEFAULT)
             test.not_nil(default_result.migrations)
             if default_result.migrations then test.eq(default_result.migrations[1].status, "applied") end
-            local custom_result = run_next(migration_runner.source(entries, {
-                "bee.tests.hub:owner_service_policy", "bee.tests.hub:owner_execution_policy",
-            }), CUSTOM)
+            local custom_result = run_next(migration_runner.source(entries, nil, {"bee.tests.hub:governance_migration_grant_policy"}), CUSTOM)
             test.not_nil(custom_result.migrations)
             if custom_result.migrations then test.eq(custom_result.migrations[1].status, "applied") end
         end)
         test.it("resolves a logical target through the host database binding", function()
             local bindings = {['demo:data'] = {database_id = BOUND_DB, table_prefix = "demo_"}}
-            local source = migration_runner.source(bound_entries, nil, bindings)
+            local source = migration_runner.source(bound_entries, bindings)
             local runner, setup_error = source.runner.setup("demo:data")
             if not runner then error(tostring(setup_error)) end
             local result = runner:run_next({allowed_ids = {BOUND}})
@@ -57,7 +55,7 @@ local function define_tests()
             assert(db:execute("INSERT INTO _migrations(id, description) VALUES ('future.app:unknown', 'future schema')"))
             local before = assert(db:query("SELECT description FROM _migrations WHERE id = 'bee.persist:state_writer'"))[1].description
             db:release()
-            local source = migration_runner.source(bound_entries, nil, {['demo:data'] = {database_id = BOUND_DB}})
+            local source = migration_runner.source(bound_entries, {['demo:data'] = {database_id = BOUND_DB}})
             local runner = assert(source.runner.setup("demo:data"))
             local ok, message = pcall(function() return runner:run_next({allowed_ids = {BOUND}}) end)
             db = assert(sql.get(BOUND_DB))
@@ -69,11 +67,11 @@ local function define_tests()
             test.eq(after, before)
         end)
         test.it("refuses missing, malformed and ungranted physical bindings", function()
-            local source = migration_runner.source(bound_entries, nil, {})
+            local source = migration_runner.source(bound_entries, {})
             local runner, missing = source.runner.setup("demo:data")
             test.is_nil(runner)
             test.eq(missing, "migration database binding is missing for demo:data")
-            local malformed = migration_runner.source(bound_entries, nil,
+            local malformed = migration_runner.source(bound_entries,
                 {['demo:data'] = {database_id = BOUND_DB, table_prefix = "bad-prefix"}})
             local malformed_runner, malformed_error = malformed.runner.setup("demo:data")
             test.is_nil(malformed_runner)

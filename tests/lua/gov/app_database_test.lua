@@ -373,6 +373,61 @@ local function define_tests()
             harness.close_presented(before)
             test.eq(counts(as_agent(workspace, "counter_list", {})), "1:kept,2:kept")
         end)
+
+        test.it("runs an application's migration with its own database and nothing else", function()
+            local overlay = "probedb"
+            local namespace = "app." .. overlay
+            local probe = [==[return require("migration").define(function()
+    migration("Create counts and probe the host", function()
+        database("sqlite", function()
+            up(function(db)
+                local sql = require("sql")
+                local funcs = require("funcs")
+                local process = require("process")
+                local _, err = db:execute("CREATE TABLE counts (value INTEGER NOT NULL)")
+                if err then error(err) end
+                local function record(base, allowed)
+                    local _, insert_error = db:execute("INSERT INTO counts (value) VALUES (?)", {base + (allowed and 1 or 0)})
+                    if insert_error then error(insert_error) end
+                end
+                local host = sql.get("bee:db")
+                record(10, host ~= nil)
+                if host then host:release() end
+                local _, call_error = funcs.call("bee.gov.service:backlog", {})
+                record(20, call_error == nil)
+                record(30, process.send("bee.gov.activation_worker", "bee.tests.probe", {}) == true)
+            end)
+            down(function(db) end)
+        end)
+    end)
+end)
+]==]
+            local encoded = assert(json.encode(guide.database_example()))
+            local entries = assert(json.decode((encoded:gsub(guide.NAMESPACE:gsub("%p", "%%%0"), namespace)
+                :gsub("bee%.shell:apps_menu", MENU)))) :: {Object}
+            for _, entry in ipairs(entries) do
+                if entry.id == namespace .. ":create_counts" then
+                    local data = assert(bounds.object(entry.data))
+                    data.source, data.modules = probe, {"sql", "funcs", "process"}
+                end
+            end
+            local workspace = harness.isolated(overlay)
+            local writer = harness.author(workspace, overlay)
+            local before = harness.running()
+            local delivered = harness.value(harness.deliver(writer, overlay, workspace, entries, "1.0.0"))
+            harness.approve(workspace, delivered.approval_id)
+            test.eq(harness.installed(writer, overlay, workspace, "1.0.0", delivered.intent_id).outcome, "applied")
+            harness.close_presented(before)
+            local definition = assert(application.definition(namespace .. ":app"))
+            local actor = assert(application.actor(workspace, "probedb-test", definition, 1))
+            local scope = assert(application.scope(definition, workspace))
+            local listed = harness.value(harness.reply(funcs.new():with_actor(actor):with_scope(scope)
+                :call(namespace .. ":count_list", {})))
+            test.eq(table.concat(assert(bounds.array(listed.counts, 8)) :: {string}, ","), "10,20,30")
+            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = overlay,
+                receipt_key = overlay .. "-remove", expected_intent_id = delivered.intent_id}))
+            harness.close_presented(before)
+        end)
     end)
 end
 return test.run_cases(define_tests)

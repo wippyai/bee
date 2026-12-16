@@ -83,19 +83,12 @@ entries:
 - name: peer
   kind: security.policy
   meta:
-    comment: A peer node reaches only the forwarded operations; thread membership decides the rest
+    comment: A peer node reaches only the inbox send its outbox pump forwards; the thread's own grants decide the rest
   policy:
     actions:
     - funcs.call
     resources:
-    - bee.threads.binding:send
-    - bee.threads.binding:send_status
-    - bee.threads.binding:notify
-    - bee.threads.binding:watch
-    - bee.threads.binding:inbox_describe
-    - bee.threads.binding:inbox_resolve
     - bee.threads.binding:inbox_send
-    - bee.threads.binding:inbox_reply
     effect: allow
 - name: create
   kind: security.policy

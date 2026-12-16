@@ -11,8 +11,7 @@ local M = {}
 local PEER_ACTOR = "bee.threads.peer."
 local PEER_POLICY = "bee.threads.security:peer"
 local OPERATION = "bee.threads.binding:"
-local OPERATIONS: {[string]: boolean} = {send = true, send_status = true, notify = true, watch = true, inbox_send = true,
-    inbox_reply = true, inbox_resolve = true, inbox_describe = true}
+local OPERATIONS: {[string]: boolean} = {inbox_send = true}
 
 -- serve runs a relayed operation as its peer and returns the owner's reply.
 function M.serve(request: protocol.Forwarded): protocol.Reply

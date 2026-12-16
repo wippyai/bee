@@ -91,11 +91,19 @@ entries:
     actions: [bee.application.call]
     resources: '*'
     effect: allow
-- name: application_discovery_operations
+- name: application_discover_operation
   kind: security.policy
   meta:
-    comment: Discovers the applications a node exposes and runs their tests there
+    comment: Discovers the applications a node exposes
   policy:
-    actions: [bee.application.discover, bee.application.tests]
+    actions: [bee.application.discover]
+    resources: '*'
+    effect: allow
+- name: application_tests_operation
+  kind: security.policy
+  meta:
+    comment: Runs the tests of an application a node exposes there
+  policy:
+    actions: [bee.application.tests]
     resources: '*'
     effect: allow

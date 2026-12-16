@@ -69,7 +69,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
-    - bee.hive.security:application_discovery_operations
+    - bee.hive.security:application_tests_operation
 - name: tests_backend
   kind: function.lua
   meta:
@@ -110,7 +110,7 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.hive.security:outbound
-    - bee.hive.security:application_discovery_operations
+    - bee.hive.security:application_discover_operation
     - bee.hive.security:application_call_operation
 - name: app_tool_call
   kind: function.lua

@@ -197,7 +197,7 @@ local function main(saved: Saved?)
         if expired(request) then return end
         local pid = services[name]
         if demanded[name] and demand_owner.available(demanded, name) then
-            demand_owner.wake(demanded, name, {caller = request.caller, data = {hive = request}})
+            demand_owner.wake(demanded, name, {caller = request.caller, data = nil, hive = request})
             return
         end
         if pid and not demanded[name] then

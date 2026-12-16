@@ -121,8 +121,7 @@ local function main()
                 task.wake(installation); task.wake(publication)
                 for _, raw in ipairs(bounds.array(envelope.requests, 64) or {}) do
                     local request = bounds.object(raw)
-                    local data = request and bounds.object(request.data)
-                    local forwarded = data and protocol.forwarded(tostring(supervisor), data.hive)
+                    local forwarded = request and protocol.forwarded(tostring(supervisor), request.hive)
                     if forwarded then handle(forwarded) end
                 end
             end

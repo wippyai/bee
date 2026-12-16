@@ -7,7 +7,8 @@
 -- another process of its own entry on the host named and reports whether
 -- that was allowed; asked to dispatch, it calls the Hive dispatch function
 -- itself; asked to forward, it hands the node owner an operation as if the
--- supervisor had.
+-- supervisor had; asked to demand, it sends the supervisor a demand signal
+-- and reports any reply.
 local process = require("process")
 local channel = require("channel")
 local tty = require("tty")
@@ -101,6 +102,22 @@ local function main()
                 else
                     local selected = channel.select({replies:case_receive(), time.after("2s"):case_receive()})
                     report = {sent = true, ok = selected.channel == replies, error = selected.channel ~= replies and "no reply" or nil}
+                end
+            elseif request.op == "demand" then
+                local supervisor = process.registry.lookup("bee.hive.supervisor", process.registry.LOCAL)
+                local signal = request.args
+                local value = type(signal.value) == "table" and signal.value or {}
+                if type(value.hive) == "table" then
+                    value.hive.caller = tostring(process.pid())
+                    value.hive.reply_topic = REPLY
+                end
+                local sent = supervisor and process.send(tostring(supervisor), "bee.process.demand", signal)
+                if not sent then report = {sent = false, error = "supervisor unreachable"}
+                else
+                    local selected = channel.select({replies:case_receive(), time.after("2s"):case_receive()})
+                    local data: unknown = selected.channel == replies and (selected.value :: process.Message):payload():data() or nil
+                    report = {sent = true, ok = selected.channel == replies, value = data,
+                        error = selected.channel ~= replies and "no reply" or nil}
                 end
             elseif request.op == "dispatch" then
                 local raw, call_error = funcs.call("bee.hive.binding:dispatch", request.args)

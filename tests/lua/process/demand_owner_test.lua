@@ -115,6 +115,24 @@ local function define_tests()
             owner.update(owners)
             test.eq(runtime.starts, 1)
         end)
+        test.it("hands a service a routed operation only from the supervisor's routing, never from a demand signal", function()
+            local owners = running()
+            local routed = {op = "connect", args = {}, caller = "caller", reply_topic = "reply", expires = 1}
+            owner.receive(owners, "caller", {name = "fixture.owner", action = "dispatch", value = {hive = routed}})
+            owner.receive(owners, "{node-b@bee:workers|0x1}", {name = "fixture.owner", action = "dispatch", value = {hive = routed}})
+            owner.wake(owners, "fixture.owner", {caller = "caller", data = nil, hive = routed})
+            local carried: {unknown} = {}
+            for _, message in ipairs(runtime.messages) do
+                local batch = message.data
+                if message.topic == demand.WAKE and type(batch) == "table" and type(batch.requests) == "table" then
+                    for _, request in ipairs(batch.requests) do
+                        if type(request) == "table" and request.hive ~= nil then carried[#carried + 1] = request.hive end
+                    end
+                end
+            end
+            test.eq(#carried, 1)
+            test.eq(carried[1], routed)
+        end)
         test.it("keeps a quiet owner stopping until lifecycle completion", function()
             local owners = running()
             local lifecycle = owners["fixture.owner"].state

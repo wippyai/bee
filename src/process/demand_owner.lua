@@ -23,7 +23,10 @@ local ALLOWED: {[string]: boolean} = {
     ["bee.gateway.service:access_service"] = true,
     ["bee.placement.native.service:sweeper_service"] = true,
 }
-type Dispatch = {caller: string, data: unknown}
+-- A dispatch carries the signal's data for the service, and hive, the
+-- operation the supervisor routed to the service; only the supervisor's
+-- routing sets hive, so a demand signal never carries one.
+type Dispatch = {caller: string, data: unknown, hive: unknown}
 type Owner = {id: string, name: string, probe: string?, state: state.Owner, queue: {Dispatch}, tables: {[string]: boolean}, feeds: {[string]: boolean},
     actor: string, policies: {string}, probe_error: string?, retry_at: integer?, retry_ms: integer}
 type Owners = {[string]: Owner}
@@ -158,7 +161,7 @@ function M.receive(owners: Owners, from: string, raw: unknown)
     local owner = owners[raw.name]
     if not owner then return end
     if raw.action == "wake" then M.wake(owners, raw.name, nil)
-    elseif raw.action == "dispatch" then M.wake(owners, raw.name, {caller = from, data = raw.value})
+    elseif raw.action == "dispatch" then M.wake(owners, raw.name, {caller = from, data = raw.value, hive = nil})
     elseif raw.action == "ready" then M.ready(owners, raw.name, from)
     elseif raw.action == "quiet" and type(raw.value) == "number" then
         transition(owner, "quiet", from, math.floor(raw.value))

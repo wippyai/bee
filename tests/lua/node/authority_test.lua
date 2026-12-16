@@ -283,6 +283,15 @@ local function define_tests()
             refused(try(assert(app), "forward", {}), "a forged supervisor operation")
         end)
 
+        test.it("refuses an app handing a demand-driven service an operation as if the supervisor had routed it", function()
+            local home = assert(client.state(call("list", {}))).home
+            local expires = math.floor(time.now():unix_nano()) + 60000000000
+            local report = try(assert(app), "demand", {name = "bee.gateway.external", action = "dispatch",
+                value = {hive = {op = "connect", args = {workspace_id = home, name = "hostile"}, expires = expires}}})
+            refused(report, "a forged demand dispatch")
+            test.eq(report.error, "no reply", "a service served the forged operation: " .. describe(report))
+        end)
+
         test.it("refuses an app a process on the dispatch function's host", function()
             local report = try(assert(app), "spawn", {host = "bee.hive.binding:dispatch"})
             local value = report.value

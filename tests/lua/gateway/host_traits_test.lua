@@ -14,6 +14,7 @@ local traits = require("traits")
 local surface = require("surface")
 local mcp = require("mcp")
 local external_profile = require("external_profile")
+local gateway = require("gateway")
 local PACKAGE = "bee.tests.gateway:package_trait"
 local CONSENT_TOOLS = {"app_tools", "application_open", "hub_install", "publish"}
 local BEE = {mcp = {}, permission_answers = "ask"}
@@ -87,6 +88,19 @@ local function define_tests()
             db:release()
             if not consent then error(tostring(err and err.message)) end
             test.eq(table.concat(consent, ","), "")
+        end)
+        test.it("opens an app through any active approved carrier of application_open", function()
+            local first = {id = "bee.tests.gateway:open_first", title = "First", prompt = "First", tools = {"application_open"}}
+            local second = {id = "bee.tests.gateway:open_second", title = "Second", prompt = "Second", tools = {"application_open"}}
+            for _, active in ipairs({first.id, second.id}) do
+                local current = {configuration = {catalog = {tools = {}, traits = {first, second}}, access = {policy = "agent-access", traits = {first.id, second.id}},
+                    ceiling = {}, base_tools = {}, allowed_traits = {}, fixed_context = {}, dynamic_keys = {}},
+                    selection = {active = {active}, context = {}}, revision = 1, digest = "digest"}
+                local grant, failure = gateway.application_runtime({binding_id = "binding-host-traits"} :: any, current :: any)
+                test.is_nil(grant)
+                local fault = failure and failure.error
+                test.eq(fault and fault.message, "application runtime access has no approved receipt")
+            end
         end)
         test.it("reads no registry for host traits on a call", function()
             open():release()

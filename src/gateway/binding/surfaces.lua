@@ -104,34 +104,44 @@ function M.surface(binding: Binding): (BoundSurface?, Reply?)
     end
     return {configuration = configured, selection = selected, revision = stored.revision, digest = digest}, nil
 end
--- An application-open call is admitted only through an active requestable
--- trait carrying application_open.  Access receipts are immutable effects; more than one may
--- legitimately contain the same trait after separate approved requests.  We
--- choose the lexicographically first approval ID under an explicit SQL order,
--- so a retried call carries stable provenance without inventing a second grant.
--- Any malformed receipt remains a storage failure, including one unrelated to
--- the selected trait, because it makes the binding's durable grant history
--- untrustworthy.
+-- An application-open call is admitted through any active requestable trait
+-- carrying application_open whose access the person approved. Access receipts
+-- are immutable effects; more than one may legitimately contain the same trait
+-- after separate approved requests. We choose the lexicographically first
+-- approval ID under an explicit SQL order, so a retried call carries stable
+-- provenance without inventing a second grant. Any malformed receipt remains a
+-- storage failure, including one unrelated to the selected trait, because it
+-- makes the binding's durable grant history untrustworthy.
 function M.application_runtime(binding: Binding, current: BoundSurface): (RuntimeGrant?, Reply?)
     local access = current.configuration.access
-    local requestable: string? = nil
+    local configured: {string} = {}
     for _, declared in ipairs(current.configuration.catalog.traits) do
-        if access and bounds.member(declared.id, access.traits) and bounds.member("application_open", declared.tools) then requestable = declared.id end
+        if access and bounds.member(declared.id, access.traits) and bounds.member("application_open", declared.tools) then configured[#configured + 1] = declared.id end
     end
-    if not requestable then return nil, fail("DENIED", "application runtime access is not configured") end
-    local trait: string = requestable
-    if not bounds.member(trait, current.selection.active) then return nil, fail("DENIED", "application runtime access is not active") end
+    if #configured == 0 then return nil, fail("DENIED", "application runtime access is not configured") end
+    table.sort(configured)
+    local active: {string} = {}
+    for _, id in ipairs(configured) do
+        if bounds.member(id, current.selection.active) then active[#active + 1] = id end
+    end
+    if #active == 0 then return nil, fail("DENIED", "application runtime access is not active") end
     local db, open_failure = open()
     if not db then return nil, open_failure end
     local tx, begin_error = db:begin()
     if not tx or begin_error then db:release(); return nil, fail("STORAGE", "open application runtime access receipt") end
-    local receipt, receipt_error = surface_store.runtime_grant(tx, binding.binding_id, trait,now_ms())
+    for _, trait in ipairs(active) do
+        local receipt, receipt_error = surface_store.runtime_grant(tx, binding.binding_id, trait, now_ms())
+        if receipt_error then tx:rollback(); db:release(); return nil, fail(receipt_error.code, receipt_error.message) end
+        if receipt then
+            tx:rollback()
+            db:release()
+            return {access_approval_id = receipt.approval_id, access_proposal_digest = receipt.proposal_digest,
+                surface_revision = current.revision, surface_digest = current.digest}, nil
+        end
+    end
     tx:rollback()
     db:release()
-    if receipt_error then return nil, fail(receipt_error.code, receipt_error.message) end
-    if not receipt then return nil, fail("DENIED", "application runtime access has no approved receipt") end
-    return {access_approval_id = receipt.approval_id, access_proposal_digest = receipt.proposal_digest,
-        surface_revision = current.revision, surface_digest = current.digest}, nil
+    return nil, fail("DENIED", "application runtime access has no approved receipt")
 end
 -- Only the authenticated HTTP handler invokes this library operation. The
 -- binding row is rechecked inside the transaction before changing selection.

@@ -54,15 +54,6 @@ entries:
   data:
     prefix: approvals
     name: bee.approvals
-    actions:
-      feed_snapshot: bee.approvals.decide
-      feed_read_after: bee.approvals.decide
-      read: bee.approvals.decide
-      decide: bee.approvals.decide
-      decide_batch: bee.approvals.decide
-      withdraw: bee.approvals.decide
-      grant_window: bee.approvals.decide
-      watch: bee.approvals.decide
 - name: authority_service
   meta:
     title: "Approvals \xB7 authority"

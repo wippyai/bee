@@ -316,7 +316,7 @@ entries:
     actions: [bee.node.list, bee.node.watch, bee.node.show, bee.node.leave, bee.node.open, bee.node.attach, bee.node.close,
       bee.node.move, bee.node.answer, bee.node.command, bee.node.desktop_create, bee.node.desktop_rename,
       bee.node.desktop_workspace, bee.node.desktop_confirmation, bee.node.desktop_close, bee.node.workspace_add,
-      bee.node.workspace_remove, bee.node.machine_rename, bee.node.workspace.read]
+      bee.node.workspace_remove, bee.node.machine_rename, bee.node.workspaces]
     resources: '*'
     effect: allow
 - name: appearance_operations
@@ -341,6 +341,14 @@ entries:
     comment: Reads a node's state
   policy:
     actions: [bee.node.list]
+    resources: '*'
+    effect: allow
+- name: workspaces_operation
+  kind: security.policy
+  meta:
+    comment: Lists a node's workspaces and its home workspace
+  policy:
+    actions: [bee.node.workspaces]
     resources: '*'
     effect: allow
 - name: present_operation

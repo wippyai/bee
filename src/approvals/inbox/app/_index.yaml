@@ -64,6 +64,7 @@ entries:
     - bee.gov.security:governance_delivery_lease_policy
     - bee.approvals.inbox.security:changes_policy
     - bee.approvals.inbox.security:client_policy
+    - bee.approvals.inbox.security:peer_operations
     - bee.approvals.inbox.security:display_discovery_policy
     - bee.approvals.inbox.security:remote_watch_policy
     - bee.approvals.inbox.security:session_names_policy
@@ -181,7 +182,6 @@ entries:
     - {target: 'bee.approvals.binding:decide', operation: approvals.decide}
     - {target: 'bee.approvals.binding:decide_batch', operation: approvals.decide_batch}
     - {target: 'bee.approvals.binding:withdraw', operation: approvals.withdraw}
-    - {target: 'bee.approvals.binding:grant_window', operation: approvals.grant_window}
 - name: workspaces
   kind: registry.entry
   meta:

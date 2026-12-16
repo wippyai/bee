@@ -22,8 +22,6 @@ entries:
   data:
     prefix: sync
     name: bee.sync
-    actions:
-      receive: bee.sync.replica.receive
 - name: kernel
   kind: registry.entry
   meta:

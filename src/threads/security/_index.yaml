@@ -382,7 +382,7 @@ entries:
   policy:
     actions: [funcs.call, bee.threads.inbox_send]
     resources: '*'
-    expression: (action == "funcs.call" && resource in ["bee.hive.binding:dispatch", "bee.hive.binding:route"]) || action == "bee.threads.inbox_send"
+    expression: (action == "funcs.call" && resource == "bee.hive.binding:dispatch") || action == "bee.threads.inbox_send"
     effect: allow
 - name: pump_round
   kind: security.policy

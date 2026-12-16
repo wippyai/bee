@@ -19,12 +19,13 @@ entries:
     resources: '*'
     effect: allow
 - name: replica_delivery
-  kind: security.policy
+  kind: security.policy.expr
   meta:
-    comment: Sync delivers the replicas this node owns to the receivers of other nodes
+    comment: Sync delivers the replicas this node owns to every receiver route of other nodes, as <prefix>.receive
   policy:
-    actions: [bee.sync.replica.receive]
+    actions: '*'
     resources: '*'
+    expression: action matches "^bee[.][A-Za-z0-9_-]+[.]receive$"
     effect: allow
 - name: node
   kind: security.policy

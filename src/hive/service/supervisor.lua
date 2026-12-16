@@ -67,7 +67,12 @@ local function main(saved: Saved?)
     -- The routes, read again when a registry change commits.
     local registry_subscription = assert(eventbus.subscribe("registry", "registry.commit"))
     local registry_changes = registry_subscription:channel()
-    local routing = assert(route_catalog.routes())
+    local function routes(): ({[string]: string}?, string?)
+        local found, problem, conflicts = route_catalog.routes()
+        for _, conflict in ipairs(conflicts) do logger:error(conflict .. "; none of them serves it") end
+        return found, problem
+    end
+    local routing = assert(routes())
     local demanded = assert(demand_owner.discover(saved and saved.demanded))
     local feed_subscription = assert(eventbus.subscribe("bee.sync", "feed.changed"))
     local feeds = feed_subscription:channel()
@@ -313,9 +318,9 @@ local function main(saved: Saved?)
             if type(event) == "table" and type(event.path) == "string" then demand_owner.feed(demanded, event.path) end
         elseif selected.channel == registry_changes then
             local discovered, discovery_error = demand_owner.discover(demanded)
-            local routes, routes_error = route_catalog.routes()
-            if discovered and routes then
-                demanded, routing = discovered, routes
+            local found, routes_error = routes()
+            if discovered and found then
+                demanded, routing = discovered, found
                 adopt()
                 rescan_backlog()
             else

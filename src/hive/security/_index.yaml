@@ -54,8 +54,8 @@ entries:
       dispatch function, which sends only those the caller's own grants name
   policy:
     actions: [system.read, funcs.call]
-    resources: [cluster, node, bee.hive.binding:dispatch, bee.hive.binding:route]
-    expression: (action == "system.read" && resource in ["cluster", "node"]) || (action == "funcs.call" && resource in ["bee.hive.binding:dispatch", "bee.hive.binding:route"])
+    resources: [cluster, node, bee.hive.binding:dispatch]
+    expression: (action == "system.read" && resource in ["cluster", "node"]) || (action == "funcs.call" && resource == "bee.hive.binding:dispatch")
     effect: allow
 - name: messaging
   kind: security.policy
@@ -82,14 +82,6 @@ entries:
   policy:
     actions: [cdc.subscribe]
     resources: [bee:changes]
-    effect: allow
-- name: routes_read
-  kind: security.policy
-  meta:
-    comment: Reads the route entries that name the action guarding each Hive operation
-  policy:
-    actions: [registry.find, registry.get]
-    resources: '*'
     effect: allow
 - name: application_call_operation
   kind: security.policy

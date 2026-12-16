@@ -1,26 +1,14 @@
 version: '1.0'
 namespace: bee.hive.binding
 entries:
-- name: route
-  kind: function.lua
-  meta:
-    comment: Names the action the route serving an operation declares for it
-  source: file://route.lua
-  method: action
-  modules: [registry]
-  imports:
-    bounds: bee.drivers.values:bounds
-    protocol: bee.hive:protocol
-  security:
-    policies: [bee.hive.security:routes_read]
 - name: dispatch
   kind: function.lua
   meta:
-    comment: Sends a Hive operation to this node's supervisor once the caller's own security context holds the action
-      guarding it; it declares no security of its own, so it runs with exactly the caller's authority
+    comment: Sends a Hive operation to this node's supervisor once the caller's own security context holds bee.<op>
+      on the target node; it declares no security of its own, so it runs with exactly the caller's authority
   source: file://dispatch.lua
   method: dispatch
-  modules: [process, security, funcs]
+  modules: [process, security, system]
   imports:
     bounds: bee.drivers.values:bounds
     protocol: bee.hive:protocol

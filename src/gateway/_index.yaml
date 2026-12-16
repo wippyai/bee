@@ -126,9 +126,6 @@ entries:
   data:
     prefix: mcp
     name: bee.gateway.external
-    actions:
-      connect: bee.mcp.connect
-      wait: bee.mcp.wait
     service: bee.gateway.service:external_service
 - name: kernel
   kind: registry.entry

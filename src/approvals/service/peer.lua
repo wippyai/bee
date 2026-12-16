@@ -26,7 +26,6 @@ local OPERATIONS: {[string]: string} = {
     decide = "bee.approvals.binding:decide",
     decide_batch = "bee.approvals.binding:decide_batch",
     withdraw = "bee.approvals.binding:withdraw",
-    grant_window = "bee.approvals.binding:grant_window",
 }
 
 -- actor is the actor and scope of the node whose supervisor relayed request;

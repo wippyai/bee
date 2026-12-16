@@ -62,6 +62,7 @@ entries:
   imports:
     test: wippy.test:test
     protocol: bee.hive:protocol
+    routing: bee.hive.service:routing
 - name: park_route
   kind: registry.entry
   meta:
@@ -69,9 +70,6 @@ entries:
   data:
     prefix: parked
     name: bee.tests.parked
-    actions:
-      never: bee.tests.parked
-      ping: bee.tests.parked
 - name: parked_service
   kind: process.lua
   source: file://parked_service.lua

@@ -379,6 +379,8 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
         if not decoded then return nil, nil, artifact_error end
         expected = decoded
     end
+    local declared = artifact.host_problem(expected)
+    if declared then return nil, nil, declared, true end
     local root, root_error = deps.root(spec, expected)
     local component = root and bounds.text(root.component, 160) or nil
     local selected_version = root and bounds.text(root.version, 128) or nil

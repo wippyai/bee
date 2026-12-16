@@ -139,7 +139,7 @@ function M.measure(plan_raw: unknown, candidate: preflight.Candidate,
     local entries, artifact_error = artifact.decode(plan.artifact_bytes, plan.artifact_digest)
     if not entries then return nil, artifact_error end
     local declared = artifact.host_problem(entries)
-    if declared then return nil, declared end
+    if declared then return nil, declared, true end
     local measured_entries: {[string]: string} = {}
     for _, entry in ipairs(entries) do
         if application_admission.reserved(entry.id) then

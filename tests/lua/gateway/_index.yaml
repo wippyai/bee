@@ -475,3 +475,22 @@ entries:
   kind: registry.entry
   meta: {type: test_support, comment: The instant the gateway clock seam reads; empty data passes the real clock}
   data: {}
+- name: external_admission_test
+  kind: function.lua
+  source: file://external_admission_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [funcs, security, json, http_client]
+  security:
+    policies:
+    - bee.tests.support:approval_effect_policy
+    - bee.tests.gateway:external_test_policy
+    - bee.gateway.security:access_call_policy
+    - bee.gateway.security:access_reference_policy
+    - bee.gateway.security:access_policy_read_policy
+  imports:
+    approval_effect: bee.tests.support:approval_effect
+    test: wippy.test:test
+    external: bee.gateway.binding:external
+    gateway: bee.gateway.binding:gateway
+    bounds: bee.drivers.values:bounds

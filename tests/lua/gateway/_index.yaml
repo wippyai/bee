@@ -522,3 +522,11 @@ entries:
   imports: {clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store',
     traits: 'bee.gateway.security:traits', surface: 'bee.gateway.catalog:surface', mcp: 'bee.gateway.api:mcp', external_profile: 'bee.gateway.catalog:external',
     gateway: 'bee.gateway.binding:gateway', bounds: 'bee.drivers.values:bounds', test: 'wippy.test:test'}
+- name: trait_registry_guard_test
+  kind: function.lua
+  source: file://trait_registry_guard_test.lua
+  method: run
+  modules: [registry]
+  meta: {type: test, suite: bee}
+  security: {policies: [bee.tests.memory:read_policy]}
+  imports: {bounds: 'bee.drivers.values:bounds', surface: 'bee.gateway.catalog:surface', test: 'wippy.test:test'}

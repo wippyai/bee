@@ -16,7 +16,8 @@ type Object = {[string]: unknown}
 -- admitted application offers; its calls run as that application.
 -- A consent tool reaches an agent only as a tool the person enabled in the
 -- profile or through a requestable trait the person approves.
-type Tool = {name: string, description: string, operation: string, policies: {string}, schema: Object, annotations: Object, application: boolean?, consent: boolean?}
+-- title names the tool to the person.
+type Tool = {name: string, title: string?, description: string, operation: string, policies: {string}, schema: Object, annotations: Object, application: boolean?, consent: boolean?}
 type Target = {contract: string, method: string, read: boolean, destructive: boolean}
 
 -- method: the owner contract method each tool projects.
@@ -30,6 +31,11 @@ local TARGETS: {[string]: Target} = {
     session_get = {contract = M.CONTRACT, method = "get", read = true, destructive = false},
     session_list = {contract = M.CONTRACT, method = "list", read = true, destructive = false},
     session_cancel = {contract = M.CONTRACT, method = "cancel", read = false, destructive = true},
+}
+local TITLES: {[string]: string} = {
+    session_catalog = "Browse agents", session_open = "Open sessions", session_run = "Start work",
+    session_send = "Send work to sessions", session_await = "Read work results", session_join = "Wait for multiple results",
+    session_get = "Inspect sessions", session_list = "Find peer sessions", session_cancel = "Stop work", session_manage = "Close, remove and rename sessions",
 }
 -- session_manage: one owner method per operation, answered by its receipt.
 M.MANAGE = "session_manage"
@@ -127,7 +133,7 @@ function M.tools(policy: string, read: Object, write: Object): {Tool}
             if target.read then annotations = read elseif target.destructive then annotations = destructive end
             operation = target.contract .. "." .. target.method
         end
-        result[#result + 1] = {name = name, description = DESCRIPTIONS[name],
+        result[#result + 1] = {name = name, title = TITLES[name], description = DESCRIPTIONS[name],
             operation = operation, policies = {policy},
             schema = INPUT[name], annotations = annotations}
     end

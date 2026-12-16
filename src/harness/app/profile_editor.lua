@@ -8,6 +8,7 @@ local bounds = require("bounds")
 local preferences = require("preferences")
 local protocol = require("protocol")
 local gateway_protocol = require("gateway_protocol")
+local mcp = require("mcp")
 
 local json = require("json")
 local canonical = require("canonical")
@@ -41,7 +42,7 @@ type Draft = {role: string?, context: protocol.Context?, active_traits: {string}
 }
 type OptionRow = {name: string, kind: "enum" | "text", values: {Scalar}?, max_bytes: integer?, value: Scalar?}
 -- needs: the trait a selected consent tool waits for while it is off.
-type ToolRow = {name: string, selected: boolean, needs: string?}
+type ToolRow = {name: string, title: string, selected: boolean, needs: string?}
 
 local function object(value: unknown): {[string]: unknown}?
     return bounds.object(value)
@@ -504,7 +505,8 @@ function M.tools(draft: Draft): ({ToolRow}?, string?)
     for _, item in ipairs(base.bee.mcp or {}) do selected[item.tool] = true end
     local rows: {ToolRow} = {}
     for _, tool in ipairs(draft._allowed.mcp_tools) do
-        rows[#rows + 1] = {name = tool, selected = selected[tool] == true,
+        local declared = mcp.tool(tool)
+        rows[#rows + 1] = {name = tool, title = declared and declared.title or tool, selected = selected[tool] == true,
             needs = selected[tool] and missing_trait(base, draft._allowed.consent or {}, tool) or nil}
     end
     table.sort(rows, function(left: ToolRow, right: ToolRow): boolean return left.name < right.name end)

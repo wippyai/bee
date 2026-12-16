@@ -74,17 +74,6 @@ local function thread_label(state: State): string
     if not thread then return "Thread: New thread" end
     return "Thread: " .. (state.thread_titles[thread.thread_id] or thread.thread_id)
 end
-local TOOL_NAMES = {
-    thread_read = "Read conversation history", thread_message = "Add conversation notes",
-    session_catalog = "Browse agents", session_open = "Open sessions", session_run = "Start work",
-    session_send = "Send work to sessions", session_await = "Read work results", session_join = "Wait for multiple results",
-    session_get = "Inspect sessions", session_list = "Find peer sessions", session_cancel = "Stop work", session_manage = "Close, remove and rename sessions",
-    capabilities = "Read available permissions", elevation = "Request permissions and read their decisions",
-    process_run = "Run approved commands", http_request = "Send approved web requests",
-    app_tools = "Use workspace application tools",
-    guide = "Read Bee help", preflight = "Check application changes", delivery = "Deliver application changes",
-    hub_install = "Request app installation and removal", hub_publish = "Request package publication", profile = "Read and save agent profiles",
-}
 local function human(name: string): string
     local words = name:gsub("_", " ")
     return words:sub(1, 1):upper() .. words:sub(2)
@@ -209,7 +198,7 @@ local function fields(state: State): {Field}
         if state.form.draft._allowed.thread then result[#result + 1] = {kind = "thread", name = "", label = thread_label(state)} end
         for _, tool in ipairs(editor.tools(state.form.draft) or {}) do
             result[#result + 1] = {kind = "tool", name = tool.name,
-                label = (tool.selected and "[x] " or "[ ] ") .. (TOOL_NAMES[tool.name] or human(tool.name)) .. (tool.needs and (" · unavailable until " .. trait_title(state, tool.needs) .. " is on") or "")}
+                label = (tool.selected and "[x] " or "[ ] ") .. tool.title .. (tool.needs and (" · unavailable until " .. trait_title(state, tool.needs) .. " is on") or "")}
             if tool.selected then
                 local value = state.settings["mcp." .. tool.name]
                 if value == nil then

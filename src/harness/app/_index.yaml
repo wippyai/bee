@@ -237,6 +237,7 @@ entries:
     preferences: bee.drivers.descriptor:effective
     protocol: bee.harness.profiles:protocol
     gateway_protocol: bee.gateway:protocol
+    mcp: bee.gateway.api:mcp
 - name: profile_form
   kind: library.lua
   source: file://profile_form.lua

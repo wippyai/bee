@@ -246,7 +246,6 @@ entries:
     - bee.approvals.binding:decide
     - bee.approvals.binding:decide_batch
     - bee.approvals.binding:withdraw
-    - bee.approvals.binding:grant_window
     effect: allow
 - name: approval_hive_peer_decide
   kind: security.policy

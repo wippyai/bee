@@ -1,4 +1,4 @@
--- MIT. The approvals operations another node's supervisor relays: each runs
+-- MIT. The approvals operations another node's dispatch sends: each runs
 -- as that node's peer actor, under the peer policies, and the approver lists
 -- decide what the peer may read and decide. No local caller reaches them.
 local process = require("process")
@@ -28,7 +28,7 @@ local OPERATIONS: {[string]: string} = {
     withdraw = "bee.approvals.binding:withdraw",
 }
 
--- actor is the actor and scope of the node whose supervisor relayed request;
+-- actor is the actor and scope of the node whose dispatch sent request;
 -- approvals operations serve other nodes only.
 function M.actor(request: protocol.Forwarded): (security.Actor?, security.Scope?, string?)
     local name = request.peer
@@ -42,7 +42,7 @@ function M.actor(request: protocol.Forwarded): (security.Actor?, security.Scope?
     return security.new_actor(part_model.PEER .. name, {node = name}), security.new_scope(scope), nil
 end
 
--- serve runs a relayed operation as its peer and returns the owner's reply.
+-- serve runs a peer's operation as that peer and returns the owner's reply.
 function M.serve(request: protocol.Forwarded): protocol.Reply
     local target = OPERATIONS[request.op]
     if not target then return protocol.fail("unknown approvals operation " .. request.op) end

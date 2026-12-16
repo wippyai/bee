@@ -1,4 +1,4 @@
--- MIT. The threads operations another node's supervisor relays: each runs
+-- MIT. The threads operations another node's dispatch sends: each runs
 -- as that node's peer actor, under a scope that reaches only these
 -- operations, and the thread's own membership decides what the peer may do.
 -- No local caller reaches them.
@@ -13,7 +13,7 @@ local PEER_POLICY = "bee.threads.security:peer"
 local OPERATION = "bee.threads.binding:"
 local OPERATIONS: {[string]: boolean} = {inbox_send = true}
 
--- serve runs a relayed operation as its peer and returns the owner's reply.
+-- serve runs a peer's operation as that peer and returns the owner's reply.
 function M.serve(request: protocol.Forwarded): protocol.Reply
     if not OPERATIONS[request.op] then return protocol.fail("unknown threads operation " .. request.op) end
     local peer = request.peer

@@ -834,6 +834,7 @@ entries:
   method: run
   modules:
   - hash
+  - registry
   meta:
     type: test
     suite: bee

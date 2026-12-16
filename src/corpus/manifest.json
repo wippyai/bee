@@ -733,7 +733,7 @@
     {
       "bytes": 16942,
       "id": "docs/app_capabilities",
-      "sha256": "589a282171e6cba1a55b7f98d4fcc26dbd913430f94a4812c3e3ce3b1a70aad6",
+      "sha256": "fcd9486c8a5cbb6e3542f46fae91ec006a444973ea398be53122c7dd907c6ad4",
       "source": "generated: tools/corpus.py from src/capability/_index.yaml",
       "title": "App capability catalog",
       "topic": "capabilities"

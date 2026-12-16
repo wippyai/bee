@@ -133,3 +133,11 @@ entries:
   imports:
     test: wippy.test:test
     protocol: bee.hive:protocol
+- name: upgrade_test
+  kind: function.lua
+  source: file://upgrade_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    upgrade: bee.hive.service:upgrade

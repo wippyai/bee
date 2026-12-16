@@ -11,9 +11,10 @@
 -- A request for a service that is not running (starting or restarting)
 -- waits, up to PARKED per service, until the service tells the supervisor it
 -- is ready. A request the caller stopped waiting for is dropped, never
--- delivered. Routes are registry entries of type protocol.ROUTE, so any
--- installed module can expose operations on the Hive. Core upgrades retain
--- the supervisor identity and routed queues after active invocations finish.
+-- delivered. Routes are registry entries of type protocol.ROUTE, which only
+-- the host declares. Core upgrades retain the supervisor identity and routed
+-- queues after active invocations finish; operations queued by code that
+-- admitted none are refused with a reply to retry.
 local process = require("process")
 local channel = require("channel")
 local system = require("system")
@@ -28,16 +29,14 @@ local cdc = require("cdc")
 local demand = require("demand")
 local demand_owner = require("demand_owner")
 local route_catalog = require("route_catalog")
+local upgrade = require("upgrade")
 local seam = require("seam")
-
-type Saved = {parked: {[string]: {protocol.Forwarded}},
-    applications: {protocol.Forwarded}, services: {[string]: string}, names: {[string]: string}, demanded: demand_owner.Owners}
 
 type Completion = {request: protocol.Forwarded, reply: protocol.Reply?, complete: boolean}
 
 local PARKED = 64
 
-local function main(saved: Saved?)
+local function main(saved: upgrade.Saved?)
     assert(process.set_options({upgradable = true}))
     local node = assert(system.node.id())
     local registered, register_error = process.registry.register(protocol.SUPERVISOR)
@@ -55,8 +54,10 @@ local function main(saved: Saved?)
     local calls = assert(process.listen(protocol.CALL, {message = true}))
     local readiness = assert(process.listen(protocol.READY, {message = true}))
     local events = assert(process.events())
-    local parked: {[string]: {protocol.Forwarded}} = saved and saved.parked or {}
-    local applications: {protocol.Forwarded} = saved and saved.applications or {}
+    local restored = upgrade.restore(saved)
+    for _, refused in ipairs(restored.refused) do process.send(refused.caller, refused.reply_topic, protocol.fail(upgrade.RETRY)) end
+    local parked = restored.parked
+    local applications = restored.applications
     local active = 0
     local upgrading = false
     local completions: channel.Channel<Completion> = channel.new(receiver.MAX_ACTIVE * 2)
@@ -73,7 +74,7 @@ local function main(saved: Saved?)
         return found, problem
     end
     local routing = assert(routes())
-    local demanded = assert(demand_owner.discover(saved and saved.demanded))
+    local demanded = assert(demand_owner.discover(restored.demanded))
     local feed_subscription = assert(eventbus.subscribe("bee.sync", "feed.changed"))
     local feeds = feed_subscription:channel()
     local demands = assert(process.listen(demand.TOPIC, {message = true}))
@@ -271,7 +272,7 @@ local function main(saved: Saved?)
             feed_subscription:close()
             supervision:close()
             if backlog_stream then backlog_stream:close() end
-            process.upgrade("", {parked = parked,
+            process.upgrade("", {admission = upgrade.ADMISSION, parked = parked,
                 applications = applications, services = services, names = names, demanded = demanded})
             return
         end

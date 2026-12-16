@@ -21,7 +21,14 @@ entries:
     demand: bee.process:demand
     demand_owner: bee.process:demand_owner
     route_catalog: bee.hive.service:routing
+    upgrade: bee.hive.service:upgrade
     seam: bee.process:seam
+- name: upgrade
+  kind: library.lua
+  source: file://upgrade.lua
+  imports:
+    protocol: bee.hive:protocol
+    demand_owner: bee.process:demand_owner
 - name: routing
   kind: library.lua
   source: file://routing.lua

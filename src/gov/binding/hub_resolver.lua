@@ -195,7 +195,7 @@ local function policy_context(policy: Policy, captured: Captured, base_digest: s
     end
     local context: preflight.Context = {node_id = policy.node_id, registry_revision = captured.revision, registry_digest = base_digest,
         policy_digest = policy.policy_digest, packages = policy.packages, namespaces = policy.namespaces,
-        kinds = policy.kinds, databases = policy.databases, grants = policy.grants, modules = policy.modules,
+        kinds = policy.kinds, types = policy.types, claims = entry_measure.held(captured.entries, current), databases = policy.databases, grants = policy.grants, modules = policy.modules,
         database_bindings = bindings, generated_databases = generated, entries = current, applied = policy.applied,
         applied_databases = policy.applied_databases or {}, exact_expansion = true,
         migration_barrier = policy.migration_barrier == true, auto_start = policy.auto_start == true,
@@ -379,8 +379,6 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
         if not decoded then return nil, nil, artifact_error end
         expected = decoded
     end
-    local declared = artifact.host_problem(expected)
-    if declared then return nil, nil, declared, true end
     local root, root_error = deps.root(spec, expected)
     local component = root and bounds.text(root.component, 160) or nil
     local selected_version = root and bounds.text(root.version, 128) or nil
@@ -402,8 +400,14 @@ function M.resolve_with(deps: Deps, spec_raw: unknown): (preflight.Candidate?, p
     if not policy then return nil, nil, policy_error or "read destination Hub policy" end
     if policy.node_id ~= destination then return nil, nil, "host policy belongs to another destination" end
 
+    -- A Hub application owns the namespaces it declares, except bee and its
+    -- children, which only Bee's own release declares.
     if policy.workspace_application and spec.source_workspace == "hub:" .. component then
-        policy.namespaces = owned_namespaces
+        local admitted: {[string]: boolean} = {}
+        for namespace in pairs(owned_namespaces) do
+            if namespace ~= "bee" and namespace:sub(1, 4) ~= "bee." then admitted[namespace] = true end
+        end
+        policy.namespaces = admitted
         policy.packages = selected
     end
     local current_raw: {[string]: Entry} = {}

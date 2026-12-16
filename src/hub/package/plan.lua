@@ -11,6 +11,7 @@ local native_compat = require("native_compat")
 local requirements = require("requirements")
 local semver = require("semver")
 local policy_groups = require("policy_groups")
+local incoming = require("incoming")
 local M = {}
 type Request = {action: string, component: string, version: string, parameters: {requirements.Parameter}, migration_policy: string}
 type Module = {component: string, version: string, previous_version: string, digest: string,
@@ -327,7 +328,19 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         local compatibility_error = native_compat.check(resolved.packages, baked_identity)
         if compatibility_error then return nil, compatibility_error end
     end
+    -- A package changes under the platform types the host admits for packages.
+    local admitted_types: {[string]: boolean} = {}
     local owners: {[string]: string} = {}
+    for _, raw_entry in ipairs(raw_state.entries) do
+        local profiles = bounds.object(raw_entry)
+        local profile_meta = profiles and bounds.object(profiles.meta)
+        if profile_meta and profile_meta.type == "bee.gov.activation_profiles" then
+            local rule = bounds.object((bounds.object(profiles and profiles.data) or {}).packages)
+            for _, name in ipairs(bounds.array(rule and rule.types, 64) or {}) do
+                if type(name) == "string" then admitted_types[name] = true end
+            end
+        end
+    end
     for _, raw_entry in ipairs(raw_state.entries) do
         local entry = bounds.object(raw_entry)
         if not entry then return nil, "invalid resident entry" end
@@ -401,11 +414,19 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             end
             changed_components[item.component] = true
         end
+        local judged = change ~= "keep" and not self_update
+        local shipped: {[string]: boolean} = {}
+        for _, entry in ipairs(item.entries) do shipped[entry.id] = true end
         for _, entry in ipairs(item.entries) do
             local owner = owners[entry.id]
+            if judged then
+                local problem = incoming.problems(incoming.facts(entry), admitted_types,
+                    function(ref: string): boolean return shipped[ref] == true end)[1]
+                if problem then return nil, "package entry " .. entry.id .. " " .. problem.message end
+            end
             if owner ~= nil and owner ~= item.component then return nil, "package would replace another owner's entry: " .. entry.id end
             if policy_groups.KINDS[entry.kind] then
-                if change ~= "keep" and not self_update then
+                if judged then
                     local refusal = policy_groups.refusal(entry.id, policy_groups.groups(entry.id, entry.data), function(namespace: string): boolean
                         local set = namespace_owners[namespace] or {}
                         local first = next(set)

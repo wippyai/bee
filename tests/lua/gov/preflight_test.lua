@@ -350,6 +350,58 @@ local function define_tests()
             test.is_true(decoded.entries[2].binding_default == true)
             test.eq(assert(decoded.entries[2].binding_methods)[1], "host:contract demo:run")
         end)
+        test.it("admits only the platform types the ceiling lists and leaves every other type to the content", function()
+            local candidate, context = fixture()
+            local declared = candidate_entry("demo:declared", "registry.entry", "example/demo", SHA, {})
+            candidate.entries[#candidate.entries + 1] = declared
+            context.kinds["registry.entry"] = true
+            context.types = {["bee.menu"] = true}
+            for _, own in ipairs({"demo.record", "app_test", "helper"}) do
+                declared.meta_type = own
+                test.is_true(checked(candidate, context).ready, own)
+            end
+            declared.meta_type = "bee.menu"
+            test.is_true(checked(candidate, context).ready)
+            for _, platform in ipairs({"bee.something_new", "bee.hive.route", "bee.node.application_admission", "bee.launch_policy",
+                "bee.credential_source",
+                "agent.trait", "harness.driver", "docker.image", "tool", "test", "migration"}) do
+                declared.meta_type = platform
+                test.is_true(has(checked(candidate, context), "TYPE_DENIED"), platform)
+            end
+        end)
+        test.it("refuses a terminal command and an application reference outside the package", function()
+            local candidate, context = fixture()
+            candidate.entries[1].meta_command = true
+            test.is_true(has(checked(candidate, context), "COMMAND_DENIED"))
+            candidate.entries[1].meta_command = nil
+            context.entries["bee.harness.app:app"] = candidate_entry("bee.harness.app:app", "process.lua", "", SHA, {})
+            candidate.entries[1].application_ref = "bee.harness.app:app"
+            test.is_true(has(checked(candidate, context), "APPLICATION_DENIED"))
+            candidate.entries[1].application_ref = "demo:run"
+            test.is_true(checked(candidate, context).ready)
+        end)
+        test.it("refuses an application role, which only Bee assigns", function()
+            local candidate, context = fixture()
+            candidate.entries[1].application_role = true
+            test.is_true(has(checked(candidate, context), "ROLE_DENIED"))
+        end)
+        test.it("refuses a driver identity another owner holds and admits its own", function()
+            local candidate, context = fixture()
+            candidate.entries[1].claims = {"driver claude"}
+            context.claims = {["driver claude"] = ""}
+            test.is_true(has(checked(candidate, context), "IDENTITY_DENIED"))
+            context.claims = {["driver claude"] = "example/demo"}
+            test.is_true(checked(candidate, context).ready)
+        end)
+        test.it("refuses launch authority beyond the driver and a definition running under another owner's policy", function()
+            local candidate, context = fixture()
+            candidate.entries[1].launch_authority = {"allow_host_home"}
+            test.is_true(has(checked(candidate, context), "AUTHORITY_DENIED"))
+            candidate.entries[1].launch_authority = nil
+            context.entries["bee.driver.claude.security:policy"] = candidate_entry("bee.driver.claude.security:policy", "registry.entry", "", SHA, {})
+            candidate.entries[1].policy_ref = "bee.driver.claude.security:policy"
+            test.is_true(has(checked(candidate, context), "AUTHORITY_DENIED"))
+        end)
         test.it("refuses a requirement writing into an entry its package does not own", function()
             local candidate, context = fixture()
             test.is_true(checked(candidate, context).ready)

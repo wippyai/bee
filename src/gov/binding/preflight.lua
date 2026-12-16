@@ -7,19 +7,23 @@ local protected_kernel = require("protected_kernel")
 local application_admission = require("application_admission")
 local capability_grants = require("capability_grants")
 local policy_groups = require("policy_groups")
+local incoming = require("incoming")
 local M = {}
 -- application_checkpoint_invalid marks an application the desktop cannot open
 -- and application_problem names its meta.application field; stored candidates
 -- are decoded by these exact names and shapes. groups are the qualified groups
 -- a security policy joins; binding_methods are a contract.binding's
 -- "<contract> <function>" pairs and binding_default marks a binding that makes
--- itself a contract's default.
+-- itself a contract's default. meta_type is the entry's meta.type and
+-- application_role marks an application declaring meta.application.role.
 type Entry = {id: string, kind: string, package: string, digest: string, references: {string}, auto_start: boolean,
     grants: {string}, modules: {string}, config_objects: {string}?, config_lists: {string}?,
     config_empty: {string}?, security_actor: boolean?, security_groups: boolean?, application_checkpoint_invalid: boolean?,
     application_problem: string?,
     application_unplaced: boolean?, load_error: string?, groups: {string}?,
-    binding_default: boolean?, binding_methods: {string}?}
+    binding_default: boolean?, binding_methods: {string}?, meta_type: string?, application_role: boolean?,
+    meta_command: boolean?, application_ref: string?,
+    claims: {string}?, launch_authority: {string}?, policy_ref: string?}
 -- Retained state needs identity and edges for collision, removal and kernel
 -- checks. Only definitions used as content evidence carry a digest.
 type StateEntry = {id: string, kind: string, package: string, references: {string}, digest: string?}
@@ -44,7 +48,7 @@ type Candidate = {destination_node: string, source_node: string, base_revision: 
     artifacts: {Artifact}, entries: {Entry}, requirements: {Requirement}, capabilities: {CapabilityRequest}?,
     migrations: {Migration}}
 type Context = {registry_preparation: unknown?, node_id: string, registry_revision: integer, registry_digest: string, policy_digest: string,
-    packages: {[string]: boolean}, namespaces: {[string]: boolean}, kinds: {[string]: boolean}, databases: {[string]: boolean},
+    packages: {[string]: boolean}, namespaces: {[string]: boolean}, kinds: {[string]: boolean}, types: {[string]: boolean}?, claims: {[string]: string}?, databases: {[string]: boolean},
     grants: {[string]: boolean}, modules: {[string]: boolean},
     database_bindings: {[string]: DatabaseBinding}?,
     entries: {[string]: StateEntry} | {[string]: Entry}, installed_entries: {[string]: Entry}?, applied: {[string]: Migration}, applied_databases: {[string]: DatabaseEvidence}?, generated_databases: {[string]: string}?, exact_expansion: boolean,
@@ -257,7 +261,8 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
         references = true, auto_start = true, grants = true, modules = true,
         config_objects = true, config_lists = true, config_empty = true,
         security_actor = true, security_groups = true, application_checkpoint_invalid = true, application_problem = true,
-        application_unplaced = true, load_error = true, groups = true, binding_default = true, binding_methods = true}
+        application_unplaced = true, load_error = true, groups = true, binding_default = true, binding_methods = true,
+        meta_type = true, application_role = true, meta_command = true, application_ref = true, claims = true, launch_authority = true, policy_ref = true}
     local result: {Entry} = {}
     for index = 1, count do
         local row = (raw)[index]
@@ -305,6 +310,36 @@ local function candidate_entries(raw: unknown): ({Entry}?, string?)
             local groups, groups_error = identifiers(item.groups, "policy groups", 32)
             if not groups or #groups == 0 then return nil, groups_error or "policy groups are empty" end
             measured.groups = groups
+        end
+        if item.meta_type ~= nil then
+            if type(item.meta_type) ~= "string" or not identifier(item.meta_type) then return nil, "candidate entry is malformed" end
+            measured.meta_type = item.meta_type
+        end
+        if item.policy_ref ~= nil then
+            if type(item.policy_ref) ~= "string" or not identifier(item.policy_ref) then return nil, "candidate entry is malformed" end
+            measured.policy_ref = item.policy_ref
+        end
+        if item.launch_authority ~= nil then
+            local fields, fields_error = identifiers(item.launch_authority, "launch authority", 16)
+            if not fields or #fields == 0 then return nil, fields_error or "launch authority is empty" end
+            measured.launch_authority = fields
+        end
+        if item.claims ~= nil then
+            local claims, claims_error = identifiers(item.claims, "entry claims", 32)
+            if not claims or #claims == 0 then return nil, claims_error or "entry claims are empty" end
+            measured.claims = claims
+        end
+        if item.application_role ~= nil then
+            if item.application_role ~= true then return nil, "candidate entry is malformed" end
+            measured.application_role = true
+        end
+        if item.meta_command ~= nil then
+            if item.meta_command ~= true then return nil, "candidate entry is malformed" end
+            measured.meta_command = true
+        end
+        if item.application_ref ~= nil then
+            if type(item.application_ref) ~= "string" or not identifier(item.application_ref) then return nil, "candidate entry is malformed" end
+            measured.application_ref = item.application_ref
         end
         if item.binding_default ~= nil then
             if item.binding_default ~= true then return nil, "candidate entry is malformed" end
@@ -598,6 +633,17 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
         if namespace and namespace_owners[namespace] ~= item.package then issue("NAMESPACE_OWNER", item.id, "entry namespace is not declared by its package", "include the exact child namespace in the package ownership manifest") end
         if not artifacts[item.package] then issue("UNKNOWN_OWNER", item.id, "entry is not owned by the measured package closure", "repair the ownership manifest") end
         if not context.kinds[item.kind] then issue("KIND_DENIED", item.id, "entry kind is outside host policy", "use the starter app entry kinds; remove this entry or ask the person for host policy review") end
+        for _, field in ipairs(item.launch_authority or {}) do
+            issue("AUTHORITY_DENIED", item.id, "launch policy sets " .. field .. ", which reaches beyond the driver's own program",
+                "remove " .. field .. "; a delivered driver runs the executables its policy names and nothing of the host's")
+        end
+        for _, claim in ipairs(item.claims or {}) do
+            local holder = context.claims and context.claims[claim] or nil
+            if holder and holder ~= item.package then
+                issue("IDENTITY_DENIED", item.id, "takes " .. claim .. ", which " .. (holder == "" and "Bee" or holder) .. " holds",
+                    "choose an identity of the package's own")
+            end
+        end
         local refusal = policy_groups.refusal(item.id, item.groups or {}, function(group_namespace: string): boolean
             return namespace_owners[group_namespace] == item.package and not shared_namespaces[group_namespace]
         end)
@@ -698,14 +744,23 @@ function M.check(candidate: Candidate, context: Context): (Report?, string?)
             end
         end
     end
+    -- Incoming content declares only the platform vocabulary the host admits.
     -- An opener of a contract runs its binding's methods under the opener's
     -- authority, so a binding routes a contract only to its package's own
-    -- functions or to those the contract's owner ships, and never makes itself
-    -- the binding an open that names none receives.
+    -- functions or to those the contract's owner ships.
     for _, item in ipairs(candidate.entries) do
-        if item.binding_default then
-            issue("BINDING_DENIED", item.id, "binding makes itself a contract's default binding",
-                "remove default; the host selects which binding a contract opens by default")
+        local policy = item.policy_ref and final[item.policy_ref] or nil
+        if policy and policy.package ~= item.package then
+            issue("AUTHORITY_DENIED", item.id, "launch definition runs under " .. tostring(item.policy_ref) .. ", a launch policy of another owner",
+                "name the package's own launch policy")
+        end
+        local facts = {meta_type = item.meta_type, command = item.meta_command == true, application_ref = item.application_ref,
+            role = item.application_role == true, binding_default = item.binding_default == true}
+        for _, problem in ipairs(incoming.problems(facts, context.types, function(ref: string): boolean
+            local target = final[ref]
+            return target ~= nil and target.package == item.package
+        end)) do
+            issue(problem.code, item.id, problem.message, "remove it; the authoring guide lists what this kind of content may declare")
         end
         for _, pair in ipairs(item.binding_methods or {}) do
             local contract_id, target = pair:match("^(%S+) (%S+)$")

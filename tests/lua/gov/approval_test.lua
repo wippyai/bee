@@ -102,6 +102,12 @@ local function define_tests()
             test.eq(tostring(seen):sub(1, 40), "Install Notes v1 (from bee node-b)? It a")
             test.is_true(tostring(seen):find("It runs 1 database migration: app.notes:create_notes on notes.", 1, true) ~= nil)
             test.is_true(tostring(seen):find("change the database for good", 1, true) ~= nil)
+            local driver = {}
+            for key, value in pairs(intent) do driver[key] = value end
+            driver.overlay_owner = drivers.OWNER_PREFIX .. "workspace-a.stub"
+            assert(approval.request_activation(recorder, driver, "user-approval", "activation-3", nil, nil,
+                {executables = {"/opt/stub/bin/stub"}}))
+            test.is_true(tostring(seen):find("It runs /opt/stub/bin/stub with your user's access.", 1, true) ~= nil)
         end)
 
         test.it("carries what the card names and shows tools as agents see them", function()

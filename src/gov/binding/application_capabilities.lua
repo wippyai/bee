@@ -15,7 +15,7 @@ type Entry = Object
 type DatabaseBinding = {database_id: string, table_prefix: string?}
 type DatabaseBindings = {[string]: DatabaseBinding}
 type Policy = {node_id: string, policy_digest: string, packages: {[string]: boolean},
-    namespaces: {[string]: boolean}, kinds: {[string]: boolean}, databases: {[string]: boolean},
+    namespaces: {[string]: boolean}, kinds: {[string]: boolean}, types: {[string]: boolean}?, databases: {[string]: boolean},
     grants: {[string]: boolean}, modules: {[string]: boolean}, applied: {[string]: preflight.Migration},
     applied_databases: {[string]: preflight.DatabaseEvidence}?, database_bindings: DatabaseBindings?, migration_barrier: boolean,
     auto_start: boolean?, super_edit: boolean?,
@@ -227,7 +227,7 @@ function M.prepare(policy: Policy, spec: Object, incoming: {Entry}, requested: {
         local prospective_digest = prospective_bytes and hash.sha256(prospective_bytes) or nil
         if not prospective_digest then return nil, "measure prospective capability policy" end
         policy = {node_id = original_policy.node_id, policy_digest = prospective_digest,
-            packages = original_policy.packages, namespaces = original_policy.namespaces, kinds = original_policy.kinds,
+            packages = original_policy.packages, namespaces = original_policy.namespaces, kinds = original_policy.kinds, types = original_policy.types,
             databases = original_policy.databases, grants = original_policy.grants, modules = admitted_modules,
             applied = original_policy.applied, applied_databases = original_policy.applied_databases,
             database_bindings = database_bindings, migration_barrier = original_policy.migration_barrier,

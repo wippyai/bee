@@ -29,6 +29,11 @@ The descriptor is the whole driver. Bee derives the rest:
   refused.
 - A window definition keeps its session in the host session resource, its
   `launch_id` is its registry id, and `schema_revision` may be left out.
+- The person reads the executables a launch policy names when approving the
+  driver. A delivered launch policy sets none of `allow_host_home`,
+  `executable_env`, `environment_refs`, `hook_command_ref`,
+  `permission_exchange`, `gateway_surface` or `gateway_tools`, and a launch
+  definition names only its own driver's policy.
 - A launch policy defaults to process-group cleanup, independent exit
   observation and native placement, and leaves the overrides its definition
   allows in force; `allowed_overrides` in the policy restricts them.

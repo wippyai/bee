@@ -12,10 +12,6 @@ local M = {}
 type Binding = {database_id: string, table_prefix: string?}
 type Bindings = {[string]: Binding}
 type PolicyIds = {string}
-local PRIVATE_POLICIES = {
-    "bee.gov.security:destination_service_policy",
-    "bee.gov.security:destination_execution_policy",
-}
 
 local function staging_owner(overlay_owner: string): (string?, string?)
     if type(overlay_owner) ~= "string" or overlay_owner == "" then return nil, "overlay owner is invalid" end
@@ -96,7 +92,7 @@ function M.execute(work: migration_work.Work, execution_policies: PolicyIds?): (
     end
     table.sort(components)
     local result, execute_error = hub_migrations.execute(
-        migration_runner.source(entries, PRIVATE_POLICIES, bindings, execution_policies),
+        migration_runner.source(entries, bindings, execution_policies),
         {operation = "up", entry_ids = ids, components = components})
     if not result then return nil, false, execute_error or "execute captured migrations" end
     local bytes, encode_error = canonical.encode({schema_revision = "bee.governance-migration-receipt@1",

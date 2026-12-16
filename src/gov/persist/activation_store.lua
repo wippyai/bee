@@ -597,6 +597,26 @@ function M.close(store: Store): (boolean, string?)
 end
 M.catalog_revision = catalog_revision.read
 
+-- leave_out records why boot recovery left an overlay's intent out of this
+-- start; without a reason it clears the record.
+function M.leave_out(store: Store, overlay_owner: string, intent_id: string, reason: string?): string?
+    local _, err = store.db:execute("DELETE FROM bee_governance_activation_left_out WHERE owner_node = ? AND workspace_id = ? AND overlay_owner = ?",
+        {store.node, store.workspace, overlay_owner})
+    if not err and reason then
+        _, err = store.db:execute("INSERT INTO bee_governance_activation_left_out (owner_node, workspace_id, overlay_owner, intent_id, reason) VALUES (?, ?, ?, ?, ?)",
+            {store.node, store.workspace, overlay_owner, intent_id, reason:sub(1, 8192)})
+    end
+    return err and tostring(err) or nil
+end
+
+-- left_out answers why recovery left this intent out of the current start.
+function M.left_out(store: Store, intent_id: string): string?
+    local rows = store.db:query("SELECT reason FROM bee_governance_activation_left_out WHERE owner_node = ? AND workspace_id = ? AND intent_id = ?",
+        {store.node, store.workspace, intent_id})
+    local row = rows and rows[1]
+    return row and tostring(row.reason) or nil
+end
+
 function M.open(resource: string, node_raw: string, workspace_raw: string): (Store?, string?)
     if type(resource) ~= "string" or resource == "" then return nil, "governance activation database is not linked" end
     local node, workspace = id(node_raw), id(workspace_raw)

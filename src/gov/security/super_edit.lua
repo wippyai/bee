@@ -186,7 +186,7 @@ function M.enable(configuration_raw: unknown, workspace_raw: unknown, node_raw: 
         result[#result + 1] = {workspace_id = workspace, source_node = node, source_workspace = item,
             component = item, overlay_owner = overlay_owner,
             approval_policy = APPROVAL_POLICY, resolver = "overlay", parameters = {}, expires_at = expires,
-            allow = {packages = {item}, namespaces = M.coverage(item, present, kernel_raw), kinds = ALLOWED_KINDS,
+            allow = {packages = {item}, namespaces = M.coverage(item, present, kernel_raw), kinds = ALLOWED_KINDS, types = {"bee.application"},
                 databases = {}, grants = {}, modules = {"tty"}, auto_start = false}}
     end
     if #result > MAX_PROFILES then return nil, "activation profile limit would be exceeded" end

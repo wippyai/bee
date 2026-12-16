@@ -125,6 +125,8 @@ function M.recover_all(): (boolean, string?, {string}?)
             end
             local chosen = selected(config, workspace_id, source_node, source_workspace, activation_store)
             if not chosen or chosen.overlay_owner ~= overlay_owner then break end
+            local cleared_error = activations.leave_out(activation_store, overlay_owner, tostring(intent.intent_id))
+            if cleared_error then close(plan_store, activation_store, lease_handle); return false, cleared_error end
             local configured = owner_config(config, chosen, plan_store, activation_store, lease_handle)
             if not configured.ok then
                 close(plan_store, activation_store, lease_handle)
@@ -137,6 +139,8 @@ function M.recover_all(): (boolean, string?, {string}?)
             local recovered = owner.recover(configured.config, receipt)
             if not recovered.ok and REFUSALS[recovered.code] then
                 refused[#refused + 1] = overlay_owner .. ": " .. tostring(recovered.message)
+                local record_error = activations.leave_out(activation_store, overlay_owner, tostring(intent.intent_id), tostring(recovered.message))
+                if record_error then close(plan_store, activation_store, lease_handle); return false, record_error end
                 break
             end
             if not recovered.ok then close(plan_store, activation_store, lease_handle); return false, recovered.message end

@@ -151,16 +151,16 @@ function M.is_applied(target: string, id: string, binding: Binding?): (boolean?,
     return #rows == 1, nil
 end
 
-function M.source(entries: {migrations.Entry}, private_policies: {string}?, bindings: Bindings?,
+-- execution_policies, when given, are the whole scope the migrations run in:
+-- governed content runs with exactly the grants its owner names. A Hub
+-- package's migrations run in the Hub execution scope without its private
+-- policies.
+function M.source(entries: {migrations.Entry}, bindings: Bindings?,
     execution_policies: PolicyIds?): migrations.Source
     local by_id: {[string]: migrations.Entry} = {}
     for _, entry in ipairs(entries) do by_id[entry.id] = entry end
     local captured_bindings, bindings_error = capture_bindings(entries, bindings)
     local captured_policies, policies_error = capture_policy_ids(execution_policies)
-    local stripped_policies: {string} = {}
-    for index, policy in ipairs(private_policies or HUB_PRIVATE_POLICIES) do
-        stripped_policies[index] = policy
-    end
     local function selected(target: string, raw: unknown): {string}
         if type(raw) ~= "table" or type(raw.allowed_ids) ~= "table" then error("migration IDs required") end
         local ids: {string} = {}
@@ -183,18 +183,19 @@ function M.source(entries: {migrations.Entry}, private_policies: {string}?, bind
         if not selected_binding then error(binding_error or "migration database binding is invalid") end
         local allowed, grant_error = M.allowed(entries, captured_bindings)
         if not allowed then error(grant_error or "migration grant denied") end
-        -- Retain host policies, including denials, but never pass the
-        -- component's private publication/worker authority to package code.
-        local scope = security.scope()
-        if not scope then error("migration execution scope unavailable") end
-        for _, policy in ipairs(stripped_policies) do
-            scope = scope:without(policy)
-        end
         if policies_error then error(policies_error) end
-        for _, policy_id in ipairs(captured_policies or {}) do
-            local policy, policy_error = security.policy(policy_id)
-            if not policy then error(tostring(policy_error or "migration execution policy is unavailable")) end
-            scope = scope:with(policy)
+        local scope: security.Scope
+        if captured_policies then
+            local granted: {security.Policy} = {}
+            for _, policy_id in ipairs(captured_policies) do
+                local policy, policy_error = security.policy(policy_id)
+                if not policy then error(tostring(policy_error or "migration execution policy is unavailable")) end
+                granted[#granted + 1] = policy
+            end
+            scope = security.new_scope(granted)
+        else
+            scope = assert(security.scope(), "migration execution scope unavailable")
+            for _, policy in ipairs(HUB_PRIVATE_POLICIES) do scope = scope:without(policy) end
         end
         local executor, scope_error = funcs.new():with_scope(scope)
         if not executor then error(tostring(scope_error)) end

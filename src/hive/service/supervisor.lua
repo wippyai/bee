@@ -342,8 +342,8 @@ local function main(saved: upgrade.Saved?)
                 -- itself; its sender learns what this node needs.
                 local topic = type(data) == "table" and bounds.line(data.reply_topic, 160) or nil
                 if topic then
-                    process.send(from, topic, protocol.fail("this machine needs operations from Bee "
-                        .. release.version .. " or newer: update Bee on both machines"))
+                    process.send(from, topic, protocol.fail("update Bee on both machines (this one needs operations from Bee "
+                        .. release.version .. " or newer)"))
                 end
                 logger:warn("Hive supervisor refused an operation no dispatch function sent", {from = from})
             elseif type(data) == "table" and type(data.op) == "string" and type(data.reply_topic) == "string"

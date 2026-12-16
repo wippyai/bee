@@ -19,7 +19,7 @@ An app definition carries `meta.application`:
 | `title` | nonempty, at most 80 bytes |
 | `instance_policy` | `singleton` or `multiple` |
 | `icon` | optional, at most 8 bytes |
-| `group`, `role` | optional presentation hints (at most 160 and 32 bytes) |
+| `group` | optional presentation hint (at most 160 bytes); `role` is assigned by Bee alone and refused in delivered applications |
 | `menus` | optional list of up to 16 `bee.menu` entry ids |
 | `terminal` | optional boolean; `true` runs the app as a terminal page |
 | `drags` | optional boolean; `true` gives the app left-button drags inside its window, which otherwise select and copy the window's text |

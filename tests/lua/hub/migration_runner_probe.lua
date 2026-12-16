@@ -25,17 +25,15 @@ local function run(options: {[string]: unknown}): {[string]: unknown}
         end
         expect_policy("bee.tests.hub:owner_service_policy", true)
         expect_policy("bee.tests.hub:owner_execution_policy", true)
-    elseif id == CUSTOM then
-        expect_policy("bee.hub.security:execution_policy", true)
-        expect_policy("bee.hub.security:publisher_policy", true)
-        expect_policy("bee.tests.hub:owner_service_policy", false)
-        expect_policy("bee.tests.hub:owner_execution_policy", false)
-    elseif id == GOVERNANCE then
-        expect_policy("bee.hub.security:execution_policy", false)
-        expect_policy("bee.hub.security:publisher_policy", false)
-        expect_policy("bee.gov.security:destination_service_policy", false)
-        expect_policy("bee.gov.security:destination_execution_policy", false)
+    elseif id == CUSTOM or id == GOVERNANCE then
+        for _, policy in ipairs({"bee.hub.security:execution_policy", "bee.hub.security:publisher_policy",
+            "bee.tests.hub:owner_service_policy", "bee.tests.hub:migration_runner_test_policy",
+            "bee.gov.security:destination_service_policy", "bee.gov.security:destination_execution_policy"}) do
+            expect_policy(policy, false)
+        end
         expect_policy("bee.tests.hub:governance_migration_grant_policy", true)
+    end
+    if id == GOVERNANCE then
         assert(options.target_db == "governance:data")
         assert(options.database_id == DB)
         assert(options.table_prefix == "governance_")
@@ -43,7 +41,7 @@ local function run(options: {[string]: unknown}): {[string]: unknown}
         assert(options.target_db == "demo:data")
         assert(options.database_id == BOUND_DB)
         assert(options.table_prefix == "demo_")
-    else
+    elseif id ~= DEFAULT and id ~= CUSTOM then
         error("unexpected migration " .. id)
     end
     local target = options.database_id

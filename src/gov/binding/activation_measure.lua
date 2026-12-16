@@ -138,8 +138,6 @@ function M.measure(plan_raw: unknown, candidate: preflight.Candidate,
     end
     local entries, artifact_error = artifact.decode(plan.artifact_bytes, plan.artifact_digest)
     if not entries then return nil, artifact_error end
-    local declared = artifact.host_problem(entries)
-    if declared then return nil, declared, true end
     local measured_entries: {[string]: string} = {}
     for _, entry in ipairs(entries) do
         if application_admission.reserved(entry.id) then
@@ -178,7 +176,7 @@ function M.measure(plan_raw: unknown, candidate: preflight.Candidate,
         capabilities = candidate.capabilities, migrations = candidate.migrations}
     local durable_context: preflight.Context = {node_id = context.node_id, registry_revision = 0,
         registry_digest = context.registry_digest, policy_digest = context.policy_digest,
-        packages = context.packages, namespaces = context.namespaces, kinds = context.kinds,
+        packages = context.packages, namespaces = context.namespaces, kinds = context.kinds, types = context.types, claims = context.claims,
         databases = context.databases, grants = context.grants, modules = context.modules,
         database_bindings = context.database_bindings, entries = context.entries,
         installed_entries = context.installed_entries, applied = context.applied,

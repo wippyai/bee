@@ -159,12 +159,17 @@ local function define_tests()
         end)
         test.it("refuses, naming it, an arriving artifact that declares a type only Bee declares", function()
             local plan, candidate, context = facts()
-            local stored = assert(artifact.encode({{id = "demo:run", kind = "function.lua", data = {source = "return true"}},
-                {id = "demo:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {prefix = "node", name = "demo"}}}))
+            local route = {id = "demo:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {prefix = "node", name = "demo"}}
+            local stored = assert(artifact.encode({{id = "demo:run", kind = "function.lua", data = {source = "return true"}}, route}))
             plan.artifact_bytes, plan.artifact_digest = stored, assert(artifact.digest(stored))
-            local refused, reason = measure.measure(plan, candidate, context)
+            local measured = candidate_entry("demo:route", "registry.entry", "demo/app", assert(hash.sha256(assert(canonical.encode(route)))))
+            measured.meta_type = "bee.hive.route"
+            candidate.entries[#candidate.entries + 1] = measured
+            context.kinds["registry.entry"] = true
+            local refused, reason, rejected = measure.measure(plan, candidate, context)
             test.is_nil(refused)
-            test.eq(reason, "demo:route declares bee.hive.route, which only Bee may declare; remove it or install a corrected version")
+            test.is_true(rejected == true)
+            test.contains(tostring(reason), "declares bee.hive.route")
         end)
         test.it("seals pending migration work for an existing admitted database", function()
             local definition = {id = "demo:001", kind = "function.lua",

@@ -54,12 +54,15 @@ end
 
 local function named(value: {[string]: unknown}): {string}
     local ids: {string} = {}
-    local access = bounds.object(value.access)
-    for _, list in ipairs({access and access.traits, value.selectable_traits, value.active_traits}) do
+    local function add(list: unknown)
         for _, id in ipairs(bounds.ids(list, true) or {}) do
             if not bounds.member(id, ids) then ids[#ids + 1] = id end
         end
     end
+    local access = bounds.object(value.access)
+    add(access and access.traits)
+    add(value.selectable_traits)
+    add(value.active_traits)
     return ids
 end
 

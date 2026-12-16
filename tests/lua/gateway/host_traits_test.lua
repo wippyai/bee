@@ -70,6 +70,22 @@ local function define_tests()
             test.eq(refusal(assert(surface.resolve(empty(nil, nil, {"application_open"}))), {"application_open"}),
                 "application_open requires requestable access")
         end)
+        test.it("resolves every host trait a surface names whichever of its trait lists are absent", function()
+            local profile = {mcp = {{tool = "publish", scope = {}}}, permission_answers = "ask"}
+            local plain = {tools = {}, traits = {}, base_tools = {"publish"}, active_traits = {"bee.app:share"},
+                fixed_context = {}, dynamic_keys = {}, profile = profile}
+            local prepared, initial, err = surface.prepare(assert(surface.resolve(plain)), mcp.TOOLS, {"publish"})
+            test.is_true(prepared ~= nil, tostring(err))
+            test.eq(table.concat(initial and initial.active or {}, ","), "bee.app:share")
+            local offered = {tools = {}, traits = {}, base_tools = {"publish"}, active_traits = {"bee.app:share"},
+                fixed_context = {}, dynamic_keys = {}, profile = profile, access = {policy = "agent-access", traits = {"bee.hub:library"}}}
+            local granted, _, granted_error = surface.prepare(assert(surface.resolve(offered)), mcp.TOOLS, {"publish", "components"})
+            test.is_true(granted ~= nil, tostring(granted_error))
+            local carried: {string} = {}
+            for _, trait in ipairs(granted and granted.catalog.traits or {}) do carried[#carried + 1] = trait.id end
+            table.sort(carried)
+            test.eq(table.concat(carried, ","), "bee.app:share,bee.hub:library")
+        end)
         test.it("keeps asking the person for a trait whose entry no longer names its application", function()
             local db = open()
             local tx = begin(db)

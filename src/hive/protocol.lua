@@ -1,9 +1,13 @@
 -- MIT. The Hive call protocol: every node runs one supervisor registered under
--- a mesh-wide name. A caller hands an operation to the dispatch function,
--- which checks the caller holds the action that guards it and passes it to
--- this node's supervisor; the supervisor serves it here or relays it to the
--- target node's supervisor. The caller waits for the reply on a topic of its
--- own.
+-- a mesh-wide name. A caller hands an operation to the dispatch function on
+-- its own node, which checks the caller holds the action that guards it and
+-- sends it to the target node's supervisor. The caller waits for the reply on
+-- a topic of its own.
+--
+-- Trust: the runtime of a node stamps the sender of every message its
+-- processes send, host included, and another node receives that sender as
+-- stamped; the mesh does not bind a sender's node to the connection it
+-- arrived on. An invited machine's runtime is trusted, its apps are not.
 local process = require("process")
 local channel = require("channel")
 local funcs = require("funcs")
@@ -64,24 +68,21 @@ function M.fail(message: string): Reply
     return {ok = false, value = nil, error = message}
 end
 
--- node_of is the node and host a PID names. The mesh authenticates the node
--- of a remote sender's PID; the runtime names a function invocation's host by
--- the function's registry ID and its pool generation, ID#lua.N.
+-- node_of is the node and host a PID names. The runtime names a function
+-- invocation's host by the function's registry ID and its pool generation,
+-- ID#lua.N.
 function M.node_of(pid: string): (string?, string?)
     local node, host = pid:match("^{([^@|{}]+)@([^|{}]+)|[^{}]*}$")
     return node, host
 end
 
 -- admitted decides whether the supervisor of local_node accepts an operation
--- sent by from: an operation this node's dispatch function sent, or one the
--- supervisor registered for another node in the hive relayed. registered
--- resolves the PID holding a node's mesh-wide supervisor name. It returns
--- whether from is admitted and, for a relay, the node it speaks for.
-function M.admitted(from: string, local_node: string, registered: (string) -> string?): (boolean, string?)
+-- sent by from: only a dispatch function sends one. It returns whether from is
+-- admitted and, for another node's dispatch function, the node it speaks for.
+function M.admitted(from: string, local_node: string): (boolean, string?)
     local node, host = M.node_of(from)
-    if not node or not host then return false, nil end
-    if node == local_node then return host:match("^(.+)#lua%.%d+$") == M.DISPATCH, nil end
-    if registered(node) ~= from then return false, nil end
+    if not node or not host or host:match("^(.+)#lua%.%d+$") ~= M.DISPATCH then return false, nil end
+    if node == local_node then return true, nil end
     return true, node
 end
 
@@ -166,13 +167,9 @@ function M.supervisor_pid(): string?
     return known
 end
 
--- decode_reply reads a reply sent by from. With expected, it accepts only a
--- reply expected sent and a refusal this node's supervisor sent.
-function M.decode_reply(raw: unknown, from: string, expected: string?, supervisor: string?): (Reply?, string?)
+function M.decode_reply(raw: unknown, from: string, expected: string?): (Reply?, string?)
+    if expected and from ~= expected then return nil, "untrusted Hive reply sender" end
     local data = bounds.object(raw)
-    if expected and from ~= expected and not (from == supervisor and data and data.ok == false) then
-        return nil, "untrusted Hive reply sender"
-    end
     if not data or bounds.fields(data, {"ok", "value", "error"}) or type(data.ok) ~= "boolean"
         or not canonical.encode(data, M.MAX_BYTES) then return nil, "malformed or oversized Hive reply" end
     if data.ok then
@@ -195,9 +192,6 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
     local expires = time.now():unix_nano() + wait:nanoseconds()
     local pid, resolve_error = supervisor(node, timeout)
     if not pid then return nil, resolve_error end
-    local relay, relay_error = pid, nil
-    if node ~= system.node.id() then relay, relay_error = supervisor(assert(system.node.id()), timeout) end
-    if not relay then return nil, relay_error end
     local remaining = math.floor(expires - time.now():unix_nano())
     if remaining <= 0 then return nil, "Hive deadline reached before dispatch" end
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
@@ -220,8 +214,8 @@ function M.call(node: string, op: string, args: {[string]: unknown}, timeout: st
             return nil, "no reply from " .. node .. " within " .. timeout .. (verified and "; outcome unknown" or "")
         end
         local from = tostring(selected.value:from())
-        local reply, err = M.decode_reply(selected.value:payload():data(), from, verified and pid or nil, relay)
-        if not verified or from == pid or reply then
+        if not verified or from == pid then
+            local reply, err = M.decode_reply(selected.value:payload():data(), from, verified and pid or nil)
             process.unlisten(deadline)
             process.unlisten(replies)
             return reply, err

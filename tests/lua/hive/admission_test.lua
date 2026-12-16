@@ -1,21 +1,15 @@
--- MIT. The supervisor admits an operation only from this node's dispatch
--- function, whose invocations the runtime names by the function's registry ID
--- and pool generation, or from the PID registered as another node's
--- supervisor, which then speaks for that node.
+-- MIT. A supervisor admits an operation only from a dispatch function, whose
+-- invocations the runtime of their node names by the function's registry ID
+-- and pool generation: this node's, or another node's, which then speaks for
+-- that node.
 local test = require("test")
 local protocol = require("protocol")
 
 local LOCAL = "node-local"
 local PEER = "node-peer"
-local PEER_SUPERVISOR = "{node-peer@bee:workers|0x00075}"
-
-local function registered(node: string): string?
-    if node == PEER then return PEER_SUPERVISOR end
-    return nil
-end
 
 local function admitted(from: string): (boolean, string?)
-    return protocol.admitted(from, LOCAL, registered)
+    return protocol.admitted(from, LOCAL)
 end
 
 local function define_tests()
@@ -36,13 +30,14 @@ local function define_tests()
             end
         end)
 
-        test.it("admits another node's registered supervisor as that node, and no other process there", function()
-            local ok, peer = admitted(PEER_SUPERVISOR)
+        test.it("admits another node's dispatch function as that node, and no other process there", function()
+            local ok, peer = admitted("{node-peer@bee.hive.binding:dispatch#lua.3|0x00001}")
             test.is_true(ok)
             test.eq(peer, PEER)
-            test.is_false((admitted("{node-peer@bee:workers|0x00099}")))
-            test.is_false((admitted("{node-peer@bee.hive.binding:dispatch#lua.1|0x00001}")))
-            test.is_false((admitted("{node-other@bee:workers|0x00075}")))
+            for _, from in ipairs({"{node-peer@bee:workers|0x00075}", "{node-peer@bee.hive.binding:dispatch|0x00001}",
+                "{node-peer@xbee.hive.binding:dispatch#lua.1|0x00001}", "{node-peer@bee.hive.binding:dispatch#lua.1x|0x00001}"}) do
+                test.is_false((admitted(from)), from)
+            end
         end)
     end)
 end

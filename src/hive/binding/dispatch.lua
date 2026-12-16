@@ -1,10 +1,9 @@
 -- MIT. The one way an operation reaches a Hive supervisor. It runs in the
 -- caller's security context: the caller must hold bee.<op>, the action that
 -- guards the operation, on the target node, or the operation is refused here
--- and never reaches the supervisor. This node's supervisor accepts local
--- operations only from this function and relays an operation for another
--- node to that node's supervisor. caller is the PID on this node the reply
--- and any events go to.
+-- and never reaches a supervisor. It sends the operation to the target node's
+-- supervisor, which accepts operations only from this function. caller is the
+-- PID on this node the reply and any events go to.
 local process = require("process")
 local security = require("security")
 local system = require("system")
@@ -30,11 +29,13 @@ local function dispatch(raw: unknown): Result
     end
     if protocol.node_of(caller) ~= system.node.id() then return refuse("the caller of a Hive operation runs on this node") end
     if not security.can("bee." .. op, node) then return refuse("not permitted: " .. op) end
-    local supervisor, lookup_error = process.registry.lookup(protocol.SUPERVISOR, process.registry.LOCAL)
-    if not supervisor then return refuse("this node's supervisor is not running: " .. tostring(lookup_error)) end
+    local supervisor, lookup_error
+    if node == system.node.id() then supervisor, lookup_error = process.registry.lookup(protocol.SUPERVISOR, process.registry.LOCAL)
+    else supervisor, lookup_error = process.registry.lookup(protocol.supervisor_name(node), process.registry.EVENTUAL) end
+    if not supervisor then return refuse("no supervisor on node " .. node .. ": " .. tostring(lookup_error)) end
     local sent, send_error = process.send(tostring(supervisor), protocol.CALL, {node = node, op = op, args = args, caller = caller,
         reply_topic = topic, ttl = ttl, deadline_ns = deadline})
-    if not sent then return refuse("send to the supervisor: " .. tostring(send_error)) end
+    if not sent then return refuse("send to the supervisor of " .. node .. ": " .. tostring(send_error)) end
     return {ok = true, error = nil}
 end
 

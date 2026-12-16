@@ -31,15 +31,15 @@ require a fresh query. Listening alone does not authorize either operation.
 
 | Namespace | Responsibility |
 |---|---|
-| `bee.threads` | Contracts (`authority`, `lifecycle`, `delivery`, `projection`, `carrier`, `approvals`, `journal`), the `types` and `record_types` libraries and the `route` for Hive operations `threads.*` (service `bee.threads`) |
+| `bee.threads` | Contracts (`authority`, `lifecycle`, `delivery`, `projection`, `carrier`, `approvals`, `journal`), the `types` and `record_types` libraries |
 | `bee.drivers.records` | Pure typed decoders for the record families, capacity and sequence checks and canonical record envelopes; no I/O |
 | `bee.threads.binding` | The local contract bindings (`authority_local`, `lifecycle_local`, `delivery_local`, `projection_local`, `approvals_local`, `carrier_local`, `journal_local`), their method functions and `capabilities`: the implementation report (schema revisions, bound contracts, enforced limits) that grants nothing |
-| `bee.threads.service` | The `threads` owner process (service `service`), scoped `pump_worker` function rounds, and the libraries behind the methods: access, authority, lifecycle, notices, sends, inbox, outbox, app alias and the Sessions `work_store` |
+| `bee.threads.service` | The `threads` owner process (service `service`) and the libraries behind the methods: access, authority, lifecycle, notices, sends, inbox, app alias and the Sessions `work_store` |
 | `bee.threads.delivery` | Recipient obligations: claim batches, dispatch intent, acknowledgment, release, expiry, reconciliation; subscriptions with one outstanding page; `wait`; the session delivery helpers |
 | `bee.threads.projection` | The recap and status checkpoints folded from records and committed with their cursor |
 | `bee.threads.carrier` | `claim`: a fenced carrier epoch per live attempt; `commit`: derived records and the next checkpoint in one transaction under epoch and revision; `checkpoint`: read |
 | `bee.threads.approvals` | `ingress`: approval records |
-| `bee.threads.persist` | The store: database access, typed readers, write transactions, owner incarnation, Sessions journal SQL and the forwarding outbox repository |
+| `bee.threads.persist` | The store: database access, typed readers, write transactions, owner incarnation and Sessions journal SQL |
 | `bee.threads.migrations` | Immutable schema migrations |
 | `bee.threads.sessions` | The public Sessions contracts, catalog and client |
 
@@ -59,9 +59,9 @@ Migrations are `function.lua` entries of `bee.threads.migrations` targeting
 actions, attempts, turns, settlements), `delivery` (obligations, claim batches,
 deliveries, dispatch intents, subscriptions, pages), `carrier` (projection
 checkpoints, carrier epochs, cancel intents), `notices`, `sessions` (the session
-journal), `action_inbox` (acceptance epochs, rules, ordered items and the
-cross-node outbox), `app_alias`, `cancel_intent_index` and `sessions_complete`
-(the complete session journal schema).
+journal), `action_inbox` (acceptance epochs, rules and ordered items), `app_alias`, `cancel_intent_index`, `sessions_complete`
+(the complete session journal schema) and `retired` (drops tables no operation
+uses).
 Records are stored as their canonical envelope; extracted columns mirror it.
 Every mutation commits its membership checks, retry lookup, head increment,
 record and indexes in one transaction; identical retries replay the stored reply
@@ -84,9 +84,3 @@ work and returns `interactive_active` when a nonclosed hook Session remains,
 even with no current Work. The ordinary pull scan retains its existing shape
 and filtering. This reads the existing session/work store in one transaction;
 no schema or persisted identity changes.
-
-The resident Threads owner runs forwarding rounds as independent scoped
-function tasks. Outbox commits activate the pump; the next retry or lease
-expiry schedules the next round. Transport waits and pump failures leave the
-owner's admission and commit handling available. There is no separate resident
-forwarding service.

@@ -92,13 +92,6 @@ entries:
   modules:
   - channel
   - process
-- name: pump_config
-  kind: library.lua
-  source: file://pump_config.lua
-  modules:
-  - registry
-  imports:
-    seam: bee.process:seam
 - name: threads
   kind: process.lua
   source: file://service.lua
@@ -109,37 +102,22 @@ entries:
   - channel
   - system
   - env
-  - funcs
-  - security
   - logger
   - events
   - cdc
-  - time
   imports:
-    pump_config: bee.threads.service:pump_config
-    protocol: bee.hive:protocol
     database: bee.threads.persist:database
     owner: bee.threads.persist:owner
     notices: bee.threads.service:notices
     commits: bee.threads.delivery:commits
-    outbox: bee.threads.persist:outbox
     worker: bee.process:worker
     alias_retirements: bee.threads.service:alias_retirements
     seam: bee.process:seam
     recovery: bee.threads.service:recovery
     cancellation: bee.threads.service:cancellation
-    peer: bee.threads.service:peer
-- name: peer
-  kind: library.lua
-  source: file://peer.lua
-  modules: [funcs, security]
-  imports:
-    protocol: bee.hive:protocol
 - name: service
   meta:
     title: "Threads \xB7 owner"
-    type: bee.threads.owner
-    pump: true
   kind: process.service
   process: bee.threads.service:threads
   host: bee:workers
@@ -157,11 +135,8 @@ entries:
       - bee.threads.security:changes
       - bee.threads.security:announce
       - bee.threads.security:names
-      - bee.threads.security:admission
       - bee.threads.security:node
       - bee.hive.security:messaging
-      - bee.threads.security:pump_execution
-      - bee.threads.security:pump_discovery
     restart:
       max_attempts: 10
 - name: app_alias
@@ -190,40 +165,7 @@ entries:
     transaction: bee.threads.persist:transaction
     authority: bee.threads.service:authority
     sends: bee.threads.service:sends
-    outbox: bee.threads.persist:outbox
     lifecycle: bee.drivers.records:lifecycle
-- name: outbox
-  kind: library.lua
-  source: file://outbox.lua
-  modules:
-  - sql
-  - json
-  imports:
-    bounds: bee.drivers.values:bounds
-    transaction: bee.threads.persist:transaction
-    repository: bee.threads.persist:outbox
-- name: pump
-  kind: library.lua
-  source: file://pump.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-- name: pump_sender
-  kind: library.lua
-  source: file://pump_sender.lua
-  imports:
-    protocol: bee.hive:protocol
-- name: pump_worker
-  kind: function.lua
-  source: file://pump_worker.lua
-  method: round
-  modules:
-  - logger
-  imports:
-    database: bee.threads.persist:database
-    outbox: bee.threads.service:outbox
-    pump: bee.threads.service:pump
-    bounds: bee.drivers.values:bounds
-    sender: bee.threads.service:pump_sender
 - name: search
   kind: library.lua
   source: file://search.lua

@@ -420,8 +420,7 @@ function M.thread_shared(tx: sql.Transaction, thread_id: string, session_ref: st
         "OR EXISTS(SELECT 1 FROM bee_thread_members m JOIN bee_thread_heads h ON h.thread_id = m.thread_id " ..
         "WHERE m.thread_id = ?1 AND m.actor <> ?2 AND m.actor <> h.owner_actor) " ..
         "OR EXISTS(SELECT 1 FROM bee_thread_notices WHERE target_thread_id = ?1 AND watcher_thread_id <> ?1) " ..
-        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_items WHERE thread_id <> ?1 AND (sender_thread_id = ?1 OR in_reply_to_thread_id = ?1 OR reply_thread_id = ?1)) " ..
-        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_outbox WHERE dest_thread_id = ?1 AND sender_thread_id <> ?1) AS shared",
+        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_items WHERE thread_id <> ?1 AND (sender_thread_id = ?1 OR in_reply_to_thread_id = ?1 OR reply_thread_id = ?1)) AS shared",
         {thread_id, session_ref}, "thread sharing")
     if err or not row then return nil, err or "read thread sharing" end
     return integer(row.shared) == 1, nil
@@ -445,7 +444,6 @@ function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
         "DELETE FROM bee_thread_inbox_items WHERE thread_id = ?1",
         "DELETE FROM bee_thread_inbox_rules WHERE thread_id = ?1",
         "DELETE FROM bee_thread_inbox_epochs WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_inbox_outbox WHERE sender_thread_id = ?1 OR dest_thread_id = ?1",
         "DELETE FROM bee_thread_settlements WHERE thread_id = ?1",
         "DELETE FROM bee_thread_turns WHERE thread_id = ?1",
         "DELETE FROM bee_thread_attempts WHERE thread_id = ?1",

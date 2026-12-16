@@ -1,6 +1,5 @@
 -- SPDX-License-Identifier: MIT
 local controllers = require("controllers")
-local ctx = require("ctx")
 local registry = require("registry")
 local process = require("process")
 -- The Sessions SDK suites' synthetic owners answer the session contracts
@@ -43,10 +42,6 @@ return {
         if type(payload) ~= "table" or type(payload.contract) ~= "string" then return nil end
         return answering(payload.contract)
     end,
-    ["bee.threads.service.owners"] = function()
-        if ctx.get("bee.test.registry.fault") == "bee.threads.owner" then return "registry unavailable" end
-        return nil
-    end,
     ["bee.threads.hooks.cancelled"] = function(pending)
         local hook = pending :: {id: string, future: {is_canceled: (any) -> boolean}}
         controllers.notify("bee.test.hook.cancelled", nil, {invocation_id = hook.id, cancelled = hook.future:is_canceled()})
@@ -60,8 +55,5 @@ return {
     end,
     ["bee.threads.service.capture_closed"] = function()
         return controllers.registered("bee.test.threads.terminal", "bee.test.threads.resume", nil, {})
-    end,
-    ["bee.threads.service.pump"] = function()
-        return false
     end,
 }

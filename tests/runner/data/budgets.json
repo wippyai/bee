@@ -3507,30 +3507,6 @@
     0.872,
     0.876
   ],
-  "bee.tests.threads:pump_deadline_test": [
-    1.021,
-    0.128,
-    0.114,
-    0.094,
-    0.104,
-    0.16
-  ],
-  "bee.tests.threads:pump_fixture_test": [
-    0.878,
-    0.12,
-    0.085,
-    0.077,
-    0.097,
-    0.084
-  ],
-  "bee.tests.threads:pump_test": [
-    0.972,
-    0.11,
-    0.122,
-    0.085,
-    0.087,
-    0.112
-  ],
   "bee.tests.threads:recap_test": [
     1.164,
     0.389,

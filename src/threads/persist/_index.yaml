@@ -26,17 +26,6 @@ entries:
   - sql
   imports:
     bounds: bee.drivers.values:bounds
-- name: outbox
-  kind: library.lua
-  source: file://outbox.lua
-  modules:
-  - sql
-  - uuid
-  - json
-  imports:
-    bounds: bee.drivers.values:bounds
-    clock: bee.drivers.values:clock
-    transaction: bee.threads.persist:transaction
 - name: work_store
   kind: library.lua
   source: file://work_store.lua

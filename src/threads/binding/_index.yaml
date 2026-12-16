@@ -1023,28 +1023,6 @@ entries:
   security:
     policies:
     - bee.threads.security:store
-- name: inbox_outbox_claim
-  kind: function.lua
-  source: file://outbox_method.lua
-  method: claim
-  imports:
-    boundary: bee.threads.service:boundary
-    outbox: bee.threads.service:outbox
-  security:
-    policies:
-    - bee.threads.security:store
-    - bee.threads.security:node_identity
-- name: inbox_outbox_settle
-  kind: function.lua
-  source: file://outbox_method.lua
-  method: settle
-  imports:
-    boundary: bee.threads.service:boundary
-    outbox: bee.threads.service:outbox
-  security:
-    policies:
-    - bee.threads.security:store
-    - bee.threads.security:node_identity
 - name: node_summary
   kind: function.lua
   source: file://work_store_method.lua

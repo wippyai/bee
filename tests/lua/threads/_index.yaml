@@ -343,13 +343,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     reader: bee.threads.persist:reader
-- name: pump_probe
-  kind: function.lua
-  source: file://pump_probe.lua
-  method: run
-  meta: {type: test_support}
-  imports:
-    pump_config: bee.threads.service:pump_config
 - name: service_test
   kind: function.lua
   source: file://service_test.lua
@@ -358,18 +351,11 @@ entries:
     type: test
     suite: bee
     timeout: 120s
-  modules:
-  - system
-  - funcs
   imports:
     test: wippy.test:test
-    bounds: bee.drivers.values:bounds
     harness: bee.tests.threads:harness
-    sends: bee.threads.service:sends
     owner: bee.threads.persist:owner
     transaction: bee.threads.persist:transaction
-    protocol: bee.hive:protocol
-    peer_route: bee.threads.service:peer
 - name: schema_test
   kind: function.lua
   source: file://schema_test.lua
@@ -419,17 +405,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     sends: bee.threads.service:sends
-- name: pump_test
-  kind: function.lua
-  source: file://pump_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    pump: bee.threads.service:pump
 - name: work_store_test
   kind: function.lua
   source: file://work_store_test.lua
@@ -501,28 +476,6 @@ entries:
     harness: bee.tests.threads:harness
     schema: bee.tests.support:schema
     owner: bee.threads.persist:owner
-- name: pump_deadline_db
-  kind: db.sql.sqlite
-  meta: {type: test_support}
-  file: .wippy/pump-deadline-test.db
-  lifecycle: {auto_start: true}
-- name: pump_deadline_test
-  kind: function.lua
-  source: file://pump_deadline_test.lua
-  method: run
-  modules: [sql]
-  meta: {type: test, suite: bee}
-  imports:
-    test: wippy.test:test
-    outbox: bee.threads.persist:outbox
-- name: pump_fixture_test
-  kind: function.lua
-  source: file://pump_fixture_test.lua
-  method: run
-  meta: {type: test, suite: bee}
-  imports:
-    test: wippy.test:test
-    seams: bee.tests.threads:seams
 - name: listen_test
   kind: function.lua
   source: file://listen_test.lua
@@ -864,6 +817,6 @@ entries:
   kind: library.lua
   source: file://seams.lua
   meta: {type: test_support}
-  modules: [ctx, registry]
+  modules: [registry]
   imports:
     controllers: bee.tests.support:controllers

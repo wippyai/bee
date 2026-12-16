@@ -40,15 +40,15 @@ contract; it does not read another node's tables.
 
 | Namespace | Responsibility |
 | --- | --- |
-| `bee.threads` | Contracts, `types` and `record_types`, and the `threads.*` Hive route. |
+| `bee.threads` | Contracts, `types` and `record_types`. |
 | `bee.drivers.records` | Typed decoders, thread capacities, sequence checks and canonical record envelopes; no I/O. |
 | `bee.threads.binding` | The functions that implement the contracts, and the local contract bindings. |
-| `bee.threads.service` | The `threads` owner process, authority, access, lifecycle, notices, action inbox, owner-qualified send, the forwarding outbox pump and the Sessions work store. |
+| `bee.threads.service` | The `threads` owner process, authority, access, lifecycle, notices, action inbox, owner-qualified send and the Sessions work store. |
 | `bee.threads.delivery` | Recipient obligations, claim batches, dispatch, waits and subscriptions. |
 | `bee.threads.projection` | Record-derived recap and status. |
 | `bee.threads.carrier` | Attempt carrier epochs, provenance, stream records and checkpoints. |
 | `bee.threads.approvals` | Approval records projected from the approval owner; it does not decide approvals. |
-| `bee.threads.persist` | The database, transactions, owner incarnation, readers, journal SQL and the outbox repository. |
+| `bee.threads.persist` | The database, transactions, owner incarnation, readers and journal SQL. |
 | `bee.threads.sessions` | The Sessions contract and its owner, client and types. |
 | `bee.threads.migrations` | Migrations of the thread tables. |
 
@@ -261,13 +261,6 @@ committed record or `committed = false`, which means only that no matching commi
 was visible at that read; an identical replay stays safe after an ambiguous
 timeout.
 
-The node's Hive supervisor hands operations on the `threads` route to the Threads
-service. The service forwards `send`, `send_status`, `notify` and `watch`,
-rejects a `caller_node_id` that differs from the authenticated caller node, and
-calls the binding under the actor `bee.threads.peer.<node>` and the policy
-`bee.threads.security:peer`. At most 32 forwarded operations run at once. A failed
-owner lookup is an error; it never falls back to a local thread of the same name.
-
 ## Application child messages
 
 The host-generated `threads.message` capability with `scope: children` permits
@@ -280,20 +273,6 @@ with the same key and body, then read the thread before trying another key. The
 grant does not permit `record`. `notify` carries no message body.
 `bee.app.threads:client.request` is scoped to the initiating thread and is not a
 child-thread messaging route.
-
-## Forwarding outbox
-
-A send to an action whose node is not local persists to the durable outbox
-(`bee_thread_inbox_outbox`) keyed by sender thread, actor and idempotency key; it
-never commits to a same-named local thread. Resending the same key returns the
-row's state; anything else under the key conflicts. The supervised
-`bee.threads.service:pump_worker` leases due rows across senders, delivers each
-through the destination's Hive admission with `bee.threads.service:pump_sender`
-and settles only on the destination's reply, so an unknown outcome settles
-nothing and the lease lapses. The destination deduplicates on the sender's stable
-key, and a forwarded send is re-authorized there: workspace, send grant, target
-action and epoch, with the caller node recorded. A local actor that names a
-foreign caller node is denied.
 
 ## Carrier and projections
 

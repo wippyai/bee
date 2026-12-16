@@ -490,14 +490,6 @@ entries:
 - name: types
   kind: library.lua
   source: file://types.lua
-- name: route
-  kind: registry.entry
-  meta:
-    type: bee.hive.route
-    comment: Hive operations threads.* go to this node's Threads service
-  data:
-    prefix: threads
-    name: bee.threads
 - name: kernel
   kind: registry.entry
   meta:

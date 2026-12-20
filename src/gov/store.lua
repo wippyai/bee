@@ -33,7 +33,7 @@ type InstallRow = {
 }
 type SlotLease = {
     slot: Slot, fence: integer, holder: string, operation: string,
-    expires_at: integer, recovered: boolean,
+    expires_at: integer, effect_active: boolean, recovered: boolean,
 }
 type FenceExpectation = {
     generation: integer,
@@ -45,6 +45,7 @@ type ClockFn = () -> integer
 type ClockSource = integer | ClockFn
 type SlotOptions = {
     resource: string?, lease: SlotLease?, ttl_ms: integer?, now_ms: ClockSource?,
+    effect_active: boolean?,
     check_wanted: boolean?, expected_wanted: string?,
     check_approval: boolean?, expected_approval: string?,
     expected_review_digest: string?,
@@ -182,9 +183,9 @@ local function read_install_tx(tx: sql.Transaction, slot: Slot): (InstallRow?, t
     return row_to_install(rows[1]), nil
 end
 
-local function verify_and_renew_lease_tx(tx: sql.Transaction, lease: SlotLease, ts: integer, ttl: integer): transaction.Result?
+local function verify_and_renew_lease_tx(tx: sql.Transaction, lease: SlotLease, ts: integer, ttl: integer, set_active: boolean?): transaction.Result?
     local rows, qerr = tx:query(
-        "SELECT fence, holder, expires_at FROM gov_slot_lock WHERE workspace = ? AND slot = ?",
+        "SELECT fence, holder, expires_at, effect_active FROM gov_slot_lock WHERE workspace = ? AND slot = ?",
         {lease.slot.workspace, lease.slot.name})
     if qerr then return transaction.sql_failure(qerr, "read slot lease") end
     if not rows or #rows == 0 then
@@ -194,18 +195,23 @@ local function verify_and_renew_lease_tx(tx: sql.Transaction, lease: SlotLease, 
     local cur_fence = math.floor(tonumber(r.fence) or 0)
     local cur_holder = type(r.holder) == "string" and r.holder ~= "" and (r.holder :: string) or nil
     local cur_exp = math.floor(tonumber(r.expires_at) or 0)
-    if cur_fence ~= lease.fence or cur_holder ~= lease.holder or cur_exp <= ts then
+    local cur_active = tonumber(r.effect_active) == 1
+    if cur_fence ~= lease.fence or cur_holder ~= lease.holder or (cur_exp <= ts and not cur_active) then
         return transaction.failure("CONFLICT", "slot lease fence lost")
     end
+    local next_active = cur_active
+    if set_active == true then next_active = true
+    elseif set_active == false then next_active = false end
     local next_exp = ts + ttl
     local res, uerr = tx:execute(
-        "UPDATE gov_slot_lock SET expires_at = ?, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ? AND holder = ?",
-        {next_exp, ts, lease.slot.workspace, lease.slot.name, lease.fence, lease.holder})
+        "UPDATE gov_slot_lock SET expires_at = ?, effect_active = ?, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ? AND holder = ?",
+        {next_exp, next_active and 1 or 0, ts, lease.slot.workspace, lease.slot.name, lease.fence, lease.holder})
     if uerr then return transaction.sql_failure(uerr, "renew slot lease") end
     if not res or res.rows_affected ~= 1 then
         return transaction.failure("CONFLICT", "slot lease fence lost")
     end
     lease.expires_at = next_exp
+    lease.effect_active = next_active
     return nil
 end
 
@@ -253,7 +259,7 @@ function M.acquire_slot(slot_raw: Slot, operation: string, opts: SlotOptions?): 
     local ttl = lease_ttl(cfg.ttl_ms)
     local res = transaction.release(db, "gov", transaction.write(db, "gov", function(tx: sql.Transaction): transaction.Result
         local rows, qerr = tx:query(
-            "SELECT fence, holder, operation, expires_at FROM gov_slot_lock WHERE workspace = ? AND slot = ?",
+            "SELECT fence, holder, operation, expires_at, effect_active FROM gov_slot_lock WHERE workspace = ? AND slot = ?",
             {slot.workspace, slot.name})
         if qerr then return transaction.sql_failure(qerr, "read slot lock") end
         if rows and #rows > 0 then
@@ -262,14 +268,17 @@ function M.acquire_slot(slot_raw: Slot, operation: string, opts: SlotOptions?): 
             local cur_holder = type(r.holder) == "string" and r.holder ~= "" and (r.holder :: string) or nil
             local cur_op = type(r.operation) == "string" and r.operation ~= "" and (r.operation :: string) or "mutation"
             local cur_exp = math.floor(tonumber(r.expires_at) or 0)
-            if cur_holder and cur_exp > ts then
-                return transaction.failure("BUSY", "slot mutation is already running (" .. cur_op .. ")")
+            local cur_active = tonumber(r.effect_active) == 1
+            if cur_holder and (cur_active or cur_exp > ts) then
+                local msg = cur_active and ("slot external effect is active (" .. cur_op .. ")")
+                    or ("slot mutation is already running (" .. cur_op .. ")")
+                return transaction.failure("BUSY", msg)
             end
             local next_fence = cur_fence + 1
             local holder = operation .. ":" .. tostring(next_fence) .. ":" .. tostring(ts)
             local next_exp = ts + ttl
             local ures, uerr = tx:execute(
-                "UPDATE gov_slot_lock SET fence = ?, holder = ?, operation = ?, expires_at = ?, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ?",
+                "UPDATE gov_slot_lock SET fence = ?, holder = ?, operation = ?, expires_at = ?, effect_active = 0, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ?",
                 {next_fence, holder, operation, next_exp, ts, slot.workspace, slot.name, cur_fence})
             if uerr then return transaction.sql_failure(uerr, "acquire slot lock") end
             if not ures or ures.rows_affected ~= 1 then
@@ -277,7 +286,8 @@ function M.acquire_slot(slot_raw: Slot, operation: string, opts: SlotOptions?): 
             end
             local lease: SlotLease = {
                 slot = slot, fence = next_fence, holder = holder, operation = operation,
-                expires_at = next_exp, recovered = cur_holder ~= nil and cur_exp <= ts,
+                expires_at = next_exp, effect_active = false,
+                recovered = cur_holder ~= nil and cur_exp <= ts,
             }
             return transaction.success(lease, false)
         end
@@ -285,12 +295,12 @@ function M.acquire_slot(slot_raw: Slot, operation: string, opts: SlotOptions?): 
         local holder = operation .. ":1:" .. tostring(ts)
         local next_exp = ts + ttl
         local _, ierr = tx:execute(
-            "INSERT INTO gov_slot_lock(workspace, slot, fence, holder, operation, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO gov_slot_lock(workspace, slot, fence, holder, operation, expires_at, effect_active, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
             {slot.workspace, slot.name, next_fence, holder, operation, next_exp, ts})
         if ierr then return transaction.sql_failure(ierr, "insert slot lock") end
         local lease: SlotLease = {
             slot = slot, fence = next_fence, holder = holder, operation = operation,
-            expires_at = next_exp, recovered = false,
+            expires_at = next_exp, effect_active = false, recovered = false,
         }
         return transaction.success(lease, false)
     end))
@@ -305,7 +315,7 @@ function M.release_slot(lease: SlotLease, opts: SlotOptions?): (boolean, Refusal
     local ts = now_ms(cfg.now_ms)
     local res = transaction.release(db, "gov", transaction.write(db, "gov", function(tx: sql.Transaction): transaction.Result
         local _, uerr = tx:execute(
-            "UPDATE gov_slot_lock SET holder = NULL, operation = NULL, expires_at = 0, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ? AND holder = ?",
+            "UPDATE gov_slot_lock SET holder = NULL, operation = NULL, expires_at = 0, effect_active = 0, updated_at = ? WHERE workspace = ? AND slot = ? AND fence = ? AND holder = ?",
             {ts, lease.slot.workspace, lease.slot.name, lease.fence, lease.holder})
         if uerr then return transaction.sql_failure(uerr, "release slot lock") end
         return transaction.success(true, false)
@@ -322,7 +332,7 @@ function M.prove_slot_fence(lease: SlotLease, expected: FenceExpectation?, opts:
     local ts = now_ms(cfg.now_ms)
     local ttl = lease_ttl(cfg.ttl_ms)
     local res = transaction.release(db, "gov", transaction.write(db, "gov", function(tx: sql.Transaction): transaction.Result
-        local lerr = verify_and_renew_lease_tx(tx, lease, ts, ttl)
+        local lerr = verify_and_renew_lease_tx(tx, lease, ts, ttl, cfg.effect_active)
         if lerr then return lerr end
         if expected then
             local _, eerr = check_expectation_tx(tx, lease.slot, expected)
@@ -334,6 +344,26 @@ function M.prove_slot_fence(lease: SlotLease, expected: FenceExpectation?, opts:
     return true, nil
 end
 
+-- Run an external effect outside any DB write transaction while marking the
+-- slot lease non-stealable (effect_active = 1) until the effect returns or
+-- exclusive startup recovery runs clear_stale_leases.
+function M.run_slot_effect(lease: SlotLease, expected: FenceExpectation?, opts: SlotOptions?, fn: () -> (boolean, Refusal?)): (boolean, Refusal?)
+    local cfg = opts or {}
+    local ok_f, ferr = M.prove_slot_fence(lease, expected, {
+        resource = cfg.resource, lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
+        effect_active = true,
+    })
+    if not ok_f then return false, ferr end
+    local ok_run, eff_ok, eff_err = pcall(fn)
+    local ok_end, end_err = M.prove_slot_fence(lease, nil, {
+        resource = cfg.resource, lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
+        effect_active = false,
+    })
+    if not ok_run then return false, refuse("INTERNAL", tostring(eff_ok), lease.slot.name) end
+    if not ok_end then return false, end_err end
+    return eff_ok == true, eff_err
+end
+
 -- Boot crash recovery: invalidate any abandoned slot leases and bump their fence tokens.
 function M.clear_stale_leases(opts: SlotOptions?): (integer?, Refusal?)
     local cfg = opts or {}
@@ -342,7 +372,7 @@ function M.clear_stale_leases(opts: SlotOptions?): (integer?, Refusal?)
     local ts = now_ms(cfg.now_ms)
     local res = transaction.release(db, "gov", transaction.write(db, "gov", function(tx: sql.Transaction): transaction.Result
         local ures, uerr = tx:execute(
-            "UPDATE gov_slot_lock SET fence = fence + 1, holder = NULL, operation = NULL, expires_at = 0, updated_at = ? WHERE holder IS NOT NULL",
+            "UPDATE gov_slot_lock SET fence = fence + 1, holder = NULL, operation = NULL, expires_at = 0, effect_active = 0, updated_at = ? WHERE holder IS NOT NULL",
             {ts})
         if uerr then return transaction.sql_failure(uerr, "clear stale slot leases") end
         return transaction.success(ures and ures.rows_affected or 0, false)

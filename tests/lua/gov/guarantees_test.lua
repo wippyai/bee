@@ -51,6 +51,43 @@ local function make_artifact(ns: string, version: string, title: string, node: s
     return assert(art)
 end
 
+local function read_approval(approval_id: string): Object
+    local raw = funcs.call("bee.approvals.binding:read", {approval_id = approval_id})
+    local rep = assert(bounds.object(raw))
+    test.is_true(rep.ok == true, tostring(rep.error))
+    return assert(bounds.object(rep.value))
+end
+
+local function assert_no_activation_leak(approval_ids: {[string]: boolean})
+    local q_raw = funcs.call("bee.approvals.binding:effect_queue", {destination = "gov.activation", limit = 64})
+    local q_rep = assert(bounds.object(q_raw))
+    test.is_true(q_rep.ok == true, tostring(q_rep.error))
+    local q_val = assert(bounds.object(q_rep.value))
+    for _, item in ipairs(assert(bounds.array(q_val.effects, 64))) do
+        local view = assert(bounds.object(item))
+        local aid = tostring(view.approval_id)
+        test.is_false(approval_ids[aid] == true, "leaked uncompleted effect for " .. aid)
+    end
+    local cursor = 0
+    while true do
+        local ev_raw = funcs.call("bee.approvals.binding:events", {destination = "gov.activation", cursor = cursor, limit = 64})
+        local ev_rep = assert(bounds.object(ev_raw))
+        test.is_true(ev_rep.ok == true, tostring(ev_rep.error))
+        local ev_val = assert(bounds.object(ev_rep.value))
+        local evs = assert(bounds.array(ev_val.events, 64))
+        for _, item in ipairs(evs) do
+            local ev = assert(bounds.object(item))
+            local body = assert(bounds.object(ev.body))
+            local aid = tostring(body.approval_id)
+            if approval_ids[aid] then
+                test.not_nil(ev.acknowledged_at, "leaked unacknowledged activation event for " .. aid .. " (" .. tostring(ev.kind) .. ")")
+            end
+        end
+        if #evs < 64 then break end
+        cursor = assert(bounds.count(ev_val.cursor))
+    end
+end
+
 local function approve_outcome(workspace: string, outcome: install.Outcome): install.Outcome
     test.eq(outcome.phase, "waiting for you")
     local approval_id = assert(outcome.install.approval_id, "missing approval_id")
@@ -91,33 +128,43 @@ local function define_tests()
             test.is_nil(stale_out)
             test.eq(assert(stale_err).code, "CONFLICT")
 
-            -- Advance to generation 2 with v2, approve and install v2.
+            -- Advance to generation 2 with v2, superseding pending v1 approval in production.
             local out2 = assert(install.propose({slot = slot, expected_generation = gen1, artifact = art2.digest, review = rev2}))
+            local approval2 = assert(out2.install.approval_id)
             local installed2 = approve_outcome(workspace, out2)
             test.eq(installed2.phase, "installed")
             test.eq(installed2.install.applied_digest, art2.digest)
             local gen2 = installed2.install.generation
 
-            -- Approving the stale v1 approval cannot overwrite v2.
-            harness.approve(workspace, approval1)
+            -- Production ended and canceled the superseded pending v1 approval without claiming it.
+            local view1 = read_approval(approval1)
+            test.eq(view1.state, "superseded")
+            test.eq(assert(bounds.object(view1.effect)).state, "canceled")
+            test.is_nil(view1.consumed_effect)
+            test.not_nil(view1.effect_completed_at)
+
+            -- Person can no longer approve the superseded v1 request.
+            local person = harness.person(workspace)
+            local dec_raw = person:call("bee.approvals.binding:decide", {
+                approval_id = approval1, decision = "approved", expected_revision = view1.revision,
+                proposal_digest = view1.proposal_digest, reviewed_digest = view1.reviewed_digest,
+            })
+            test.is_false(assert(bounds.object(dec_raw)).ok == true)
+
+            -- Exchanging the stale v1 approval cannot overwrite v2.
             local exchanged, exchange_err = approval.exchange({slot = slot, expected_generation = gen1, artifact = art1.digest, review = rev1}, approval1)
             test.is_nil(exchanged)
             test.eq(assert(exchange_err).code, "CONFLICT")
+
+            -- Replay drain is a safe no-op with zero leaked effects or unacked activation events.
+            test.is_true(reconcile.drain())
+            test.is_true(reconcile.drain())
+            assert_no_activation_leak({[approval1] = true, [approval2] = true})
 
             local after = assert(install.get(slot))
             test.eq(after.generation, gen2)
             test.eq(after.applied_digest, art2.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G1 Second")
-            local _, rev1_digest = admission.encode_review(rev1)
-            local eff1 = approval.effect_key(slot, gen1, assert(rev1_digest))
-            local raw1 = funcs.call("bee.approvals.binding:read", {approval_id = approval1})
-            local view1 = assert(bounds.object(assert(bounds.object(raw1)).value))
-            assert(funcs.call("bee.approvals.binding:effect", {
-                operation = "claim", approval_id = approval1,
-                proposal_digest = view1.proposal_digest, reviewed_digest = view1.reviewed_digest,
-                effect_key = eff1, owner_incarnation = view1.owner_incarnation,
-            }))
-            approval.complete(approval1, {ok = false, applied = false, reason = "superseded"}, nil, eff1, "canceled")
         end)
 
         test.it("G2: changed host policy requires fresh review before apply", function()
@@ -408,6 +455,27 @@ return {run = run}
             db:release()
             test.not_nil(problem)
             test.is_true(tostring(problem):find("Start fresh", 1, true) ~= nil, tostring(problem))
+        end)
+
+        test.it("install.kernel_area propagates protected kernel manifest error instead of registry unavailable", function()
+            local entry = assert(registry.get("bee.gov:protected_kernel"))
+            local orig_data = entry.data
+            local changes = assert(registry.snapshot():changes())
+            changes:update({id = entry.id, kind = entry.kind, meta = entry.meta, data = "not-a-manifest"})
+            assert(changes:apply())
+
+            local ok_run, run_err = pcall(function()
+                local res = install.kernel_area({namespace = "app.test"})
+                test.is_false(res.ok)
+                test.eq(res.code, "UNAVAILABLE")
+                test.not_nil(res.message)
+                test.is_true(res.message ~= "registry unavailable", tostring(res.message))
+            end)
+
+            local restore = assert(registry.snapshot():changes())
+            restore:update({id = entry.id, kind = entry.kind, meta = entry.meta, data = orig_data})
+            assert(restore:apply())
+            assert(ok_run, tostring(run_err))
         end)
     end)
 end

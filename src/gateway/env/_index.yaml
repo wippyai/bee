@@ -145,6 +145,12 @@ entries:
     type: bee.resource_ref
     comment: Linked host policy for the built-in Hub publication tools
   resource_ref: bee.security.gateway:gateway_tool_hub_publish_policy
+- name: tool_workspace_policy_ref
+  kind: registry.entry
+  meta:
+    type: bee.resource_ref
+    comment: Linked host policy for the built-in workspace tool
+  resource_ref: bee.security.gateway:gateway_tool_workspace_policy
 - name: publish_configuration_ref
   kind: registry.entry
   meta:

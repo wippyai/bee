@@ -11,6 +11,7 @@ local clock = require("clock")
 local fencing = require("fencing")
 local M = {}
 type Object = {[string]: unknown}
+type GrantState = "active" | "revoked" | "expired" | "exhausted"
 type Grant = {grant_id: string, domain: string, owner_node: string, workspace_id: string, requester_id: string,
     granted_by: string, granted_definition: string?, subject: Object, scope: Object, terms: Object, provenance: Object,
     metadata: Object, state: string, revision: integer, used: integer, reserved: integer, until_ms: integer?, max_uses: integer?,
@@ -18,6 +19,19 @@ type Grant = {grant_id: string, domain: string, owner_node: string, workspace_id
 local function execute(tx: sql.Transaction | sql.DB, statement: string, args: {unknown}): string?
     local _, err = tx:execute(statement,args)
     return err and tostring(err) or nil
+end
+local function execute_one(tx: sql.Transaction | sql.DB, statement: string, args: {unknown}): (boolean, string?)
+    local result, err = tx:execute(statement, args)
+    if err then return false, tostring(err) end
+    local info = bounds.object(result)
+    return info ~= nil and info.rows_affected == 1, nil
+end
+local function decode_state(value: unknown): GrantState?
+    if value == "active" then return "active" end
+    if value == "revoked" then return "revoked" end
+    if value == "expired" then return "expired" end
+    if value == "exhausted" then return "exhausted" end
+    return nil
 end
 function M.principal(fallback: string): (string,string?)
     local actor = security.actor()
@@ -45,7 +59,7 @@ function M.decode(raw: unknown): (Grant?, string?)
     if not row then return nil,"grant record is corrupt" end
     local id, domain, owner, workspace = bounds.id(row.grant_id),bounds.id(row.domain),bounds.id(row.owner_node),bounds.id(row.workspace_id)
     local requester, issuer = bounds.id(row.requester_id),bounds.id(row.granted_by)
-    local state = bounds.member(row.state,{"active","revoked","expired","exhausted"})
+    local state = decode_state(row.state)
     local revision, used, reserved = bounds.integer(row.revision),bounds.integer(row.used),bounds.integer(row.reserved)
     local subject = type(row.subject_json) == "string" and bounds.object(json.decode(row.subject_json)) or bounds.object(row.subject)
     local scope = type(row.scope_json) == "string" and bounds.object(json.decode(row.scope_json)) or bounds.object(row.scope)
@@ -120,8 +134,8 @@ function M.history(tx: sql.Transaction | sql.DB, grant: Grant, kind: string, act
     return execute(tx,"INSERT INTO bee_approval_grant_history(grant_id,revision,kind,actor_id,body_json,at) VALUES (?,?,?,?,?,?)",
         {grant.grant_id,grant.revision,kind,actor,canonical.encode(recorded),at})
 end
-function M.create(tx: sql.Transaction | sql.DB, grant: Grant): string?
-    if grant.terms.kind == "until_revoked" and grant.provenance.kind ~= "legacy" and not M.permanent_allowed(grant.domain) then return "FORBIDDEN: policy does not permit persistent grants" end
+function M.create(tx: sql.Transaction | sql.DB, grant: Grant, allow_permanent: boolean?): string?
+    if grant.terms.kind == "until_revoked" and grant.provenance.kind ~= "legacy" and allow_permanent ~= true and not M.permanent_allowed(grant.domain) then return "FORBIDDEN: policy does not permit persistent grants" end
     local err = execute(tx,[[INSERT INTO bee_approval_grants(grant_id,approval_id,decision_id,subject_json,scope_json,terms_json,state,revision,used,reserved,until_ms,max_uses,created_at,domain,owner_node,workspace_id,requester_id,granted_by,granted_definition,provenance_json,metadata_json,revoked_at,revoked_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)]],
         {grant.grant_id,grant.approval_id or sql.NULL,grant.decision_id or sql.NULL,canonical.encode(grant.subject),canonical.encode(grant.scope),canonical.encode(grant.terms),grant.state,grant.revision,grant.used,grant.reserved,grant.until_ms or sql.NULL,grant.max_uses or sql.NULL,grant.created_at,grant.domain,grant.owner_node,grant.workspace_id,grant.requester_id,grant.granted_by,grant.granted_definition or sql.NULL,canonical.encode(grant.provenance),canonical.encode(grant.metadata),grant.revoked_at or sql.NULL,grant.revoked_by or sql.NULL})
     if err then return err end
@@ -146,41 +160,46 @@ local function revoke_effects(tx: sql.Transaction | sql.DB, grant: Grant): strin
     return nil
 end
 
-function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer, actor: string, now: integer): string?
+function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer, actor: string, now: integer, history_kind: string?, history_body: Object?): string?
     local rows, query_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id})
     if not rows or query_error then return "read grant revocation: " .. tostring(query_error) end
     if #rows ~= 1 then return "NOT_FOUND: grant is missing" end
     local live, read_error = M.decode(rows[1])
     if not live then return read_error end
-    if live.state == "revoked" then grant.state,grant.revision = live.state,live.revision; return revoke_effects(tx, grant) end
+    if live.state == "revoked" then
+        grant.state,grant.revision,grant.revoked_at,grant.revoked_by = live.state,live.revision,live.revoked_at,live.revoked_by
+        return revoke_effects(tx, grant)
+    end
     if live.revision ~= grant.revision or grant.revision ~= expected then return "CONFLICT: grant revision differs" end
     local at = clock.stamp(now)
-    local err = execute(tx,"UPDATE bee_approval_grants SET state = 'revoked',revision = revision + 1,revoked_at = ?,revoked_by = ? WHERE grant_id = ? AND revision = ?",{at,actor,grant.grant_id,expected})
-    if err then return err end
-    err = execute(tx,"UPDATE bee_approval_grant_uses SET state = 'fenced' WHERE grant_id = ? AND state = 'reserved'",{grant.grant_id})
+    local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET state = 'revoked',revision = revision + 1,revoked_at = ?,revoked_by = ? WHERE grant_id = ? AND revision = ? AND state <> 'revoked'",{at,actor,grant.grant_id,expected})
+    if update_error then return update_error end
+    if not updated then return "CONFLICT: grant revision differs" end
+    local err = execute(tx,"UPDATE bee_approval_grant_uses SET state = 'fenced' WHERE grant_id = ? AND state = 'reserved'",{grant.grant_id})
     if err then return err end
     err = revoke_effects(tx, grant)
     if err then return err end
     err = fence_traits(tx, grant, at)
     if err then return err end
     grant.state,grant.revision,grant.revoked_at,grant.revoked_by = "revoked",grant.revision + 1,at,actor
-    return M.history(tx,grant,"grant.revoked",actor,{},at)
+    return M.history(tx,grant,history_kind or "grant.revoked",actor,history_body or {},at)
 end
 function M.expire(tx: sql.Transaction | sql.DB, grant: Grant, now: integer): string?
     if grant.state ~= "active" or not grant.until_ms or grant.until_ms > now then return nil end
-    local err = execute(tx,"UPDATE bee_approval_grants SET state = 'expired',revision = revision + 1 WHERE grant_id = ? AND revision = ?",{grant.grant_id,grant.revision})
+    local at = clock.stamp(now)
+    local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET state = 'expired',revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND until_ms IS NOT NULL AND until_ms <= ?",{grant.grant_id,grant.revision,now})
+    if update_error then return update_error end
+    if not updated then return "CONFLICT: grant revision differs" end
+    local err = execute(tx,"UPDATE bee_approval_grant_uses SET state = 'fenced' WHERE grant_id = ? AND state = 'reserved'",{grant.grant_id})
     if err then return err end
-    err = execute(tx,"UPDATE bee_approval_grant_uses SET state = 'fenced' WHERE grant_id = ? AND state = 'reserved'",{grant.grant_id})
-    if err then return err end
-    err = fence_traits(tx, grant, clock.stamp(now))
+    err = fence_traits(tx, grant, at)
     if err then return err end
     grant.state,grant.revision = "expired",grant.revision + 1
-    return M.history(tx,grant,"grant.expired",grant.owner_node,{},clock.stamp(now))
+    return M.history(tx,grant,"grant.expired",grant.owner_node,{},at)
 end
 function M.use(tx: sql.Transaction | sql.DB, grant: Grant, operation: string, effect_key: string, digest: string, expected: integer, actor: string, now: integer): (boolean?, string?)
     local rows, query_error = tx:query("SELECT request_digest,state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = ?",{grant.grant_id,effect_key})
     if not rows or query_error then return nil,"read grant use" end
-    local err: string? = nil
     local prior = #rows == 1 and rows[1] or nil
     if prior and prior.request_digest ~= digest then return nil,"CONFLICT: effect scope differs" end
     if prior and prior.state == "admitted" and (operation == "admit" or operation == "consume") then return true,nil end
@@ -195,28 +214,34 @@ function M.use(tx: sql.Transaction | sql.DB, grant: Grant, operation: string, ef
     if operation == "reserve" then
         if state ~= "active" then return nil,"DENIED: grant is " .. state end
         if prior then return nil,"CONFLICT: effect use already ended" end
-        err = execute(tx,"INSERT INTO bee_approval_grant_uses(grant_id,effect_key,request_digest,state,created_at) VALUES (?,?,?,'reserved',?)",{grant.grant_id,effect_key,digest,at})
+        local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET reserved = reserved + 1,revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND (until_ms IS NULL OR until_ms > ?) AND (max_uses IS NULL OR used + reserved < max_uses)",{grant.grant_id,expected,now})
+        if update_error then return nil,update_error end
+        if not updated then return nil,"CONFLICT: grant cannot reserve another effect" end
+        local err = execute(tx,"INSERT INTO bee_approval_grant_uses(grant_id,effect_key,request_digest,state,created_at) VALUES (?,?,?,'reserved',?)",{grant.grant_id,effect_key,digest,at})
         if err then return nil,err end
-        err = execute(tx,"UPDATE bee_approval_grants SET reserved = reserved + 1,revision = revision + 1 WHERE grant_id = ?",{grant.grant_id})
         grant.reserved = grant.reserved + 1
     elseif operation == "consume" then
         if prior or state ~= "active" then return nil,"DENIED: grant cannot admit another effect" end
-        err = execute(tx,"INSERT INTO bee_approval_grant_uses(grant_id,effect_key,request_digest,state,created_at,admitted_at) VALUES (?,?,?,'admitted',?,?)",{grant.grant_id,effect_key,digest,at,at})
+        local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET used = used + 1,revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND (until_ms IS NULL OR until_ms > ?) AND (max_uses IS NULL OR used + reserved < max_uses)",{grant.grant_id,expected,now})
+        if update_error then return nil,update_error end
+        if not updated then return nil,"DENIED: grant cannot admit another effect" end
+        local err = execute(tx,"INSERT INTO bee_approval_grant_uses(grant_id,effect_key,request_digest,state,created_at,admitted_at) VALUES (?,?,?,'admitted',?,?)",{grant.grant_id,effect_key,digest,at,at})
         if err then return nil,err end
-        err = execute(tx,"UPDATE bee_approval_grants SET used = used + 1,revision = revision + 1 WHERE grant_id = ?",{grant.grant_id})
         grant.used = grant.used + 1
     elseif operation == "admit" or operation == "release" then
         if not prior or prior.state ~= "reserved" then return nil,"CONFLICT: effect is not reserved" end
-        err = execute(tx,"UPDATE bee_approval_grant_uses SET state = ?,admitted_at = ? WHERE grant_id = ? AND effect_key = ?",{operation == "admit" and "admitted" or "released",operation == "admit" and at or sql.NULL,grant.grant_id,effect_key})
-        if err then return nil,err end
-        err = execute(tx,"UPDATE bee_approval_grants SET reserved = reserved - 1,used = used + ?,revision = revision + 1 WHERE grant_id = ?",{operation == "admit" and 1 or 0,grant.grant_id})
+        local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET reserved = reserved - 1,used = used + ?,revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND reserved > 0 AND (until_ms IS NULL OR until_ms > ?)",{operation == "admit" and 1 or 0,grant.grant_id,expected,now})
+        if update_error then return nil,update_error end
+        if not updated then return nil,"CONFLICT: grant cannot settle reservation" end
+        local settled, settle_error = execute_one(tx,"UPDATE bee_approval_grant_uses SET state = ?,admitted_at = ? WHERE grant_id = ? AND effect_key = ? AND state = 'reserved'",{operation == "admit" and "admitted" or "released",operation == "admit" and at or sql.NULL,grant.grant_id,effect_key})
+        if settle_error then return nil,settle_error end
+        if not settled then return nil,"CONFLICT: effect is not reserved" end
         grant.reserved = grant.reserved - 1
         if operation == "admit" then grant.used = grant.used + 1 end
     else return nil,"INVALID_ARGUMENT: unknown grant use operation" end
-    if err then return nil,err end
     grant.revision = grant.revision + 1
-    err = M.history(tx,grant,"grant." .. operation,actor,{effect_key = effect_key,request_digest = digest},at)
-    if err then return nil,err end
+    local history_error = M.history(tx,grant,"grant." .. operation,actor,{effect_key = effect_key,request_digest = digest},at)
+    if history_error then return nil,history_error end
     return false,nil
 end
 type Filter = {domain: string, owner_node: string, workspace_id: string, metadata_key: string?, metadata_value: string?, approval_id: string?, active: boolean?}

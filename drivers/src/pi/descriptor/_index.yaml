@@ -238,6 +238,34 @@ entries:
         gateway_hooks:
           type: ids
           default: []
+        system_prompt_append:
+          id: system_prompt_append
+          path: provider.system_prompt_append
+          value_schema:
+            type: string
+            maxLength: 4096
+          label: System prompt append
+          description: Additional instructions in the session private home
+          section: advanced
+          order: 100
+          group: behavior
+          security_class: free
+          contexts: [window, first_turn, resume]
+          support:
+            config_schema_ref: bee.drivers.pi.descriptor:cli
+          render:
+          - kind: config
+            contexts: [window, first_turn, resume]
+            file: .bee/system-prompt-append.txt
+            format: text
+            path: []
+            merge: append
+            value: {field: provider.system_prompt_append}
+          - kind: argv
+            contexts: [window, first_turn, resume]
+            tokens:
+            - --append-system-prompt
+            - field: system_prompt_file
       rules:
       - kind: profile_fields
         profile: batch

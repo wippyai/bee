@@ -17,9 +17,9 @@ local M = {}
 type Result = part_model.Result
 type Object = part_model.Object
 local failure = part_values.failure
+local grant_failure = part_values.grant_failure
 local storage = part_values.storage
 local success = part_values.success
-local stamp = part_values.stamp
 local node = part_values.node
 local load = part_records.load
 local incarnation = part_authority.incarnation
@@ -70,9 +70,10 @@ local function op_runtime_lease(tx: sql.Transaction, actor: string, request: Obj
     if not security.can(part_model.CONSUME,workspace) then return failure("DENIED","runtime lease needs workspace consume authority") end
     if operation == "revoke" then
         if actor ~= record.requester_id and not security.can(part_model.MANAGE,workspace) then return failure("DENIED","runtime lease belongs to another subject") end
+        local was_revoked = record.state == "revoked"
         local err = grants.revoke(tx,record,record.revision,actor,now)
-        if err then return storage(err) end
-        return success(runtime_view(record),false)
+        if err then return grant_failure(err,"revoke runtime grant") end
+        return success(runtime_view(record),was_revoked)
     end
     local ceiling = bounds.object(record.metadata.ceiling)
     if not ceiling then return storage("runtime grant ceiling is corrupt") end
@@ -85,18 +86,12 @@ local function op_runtime_lease(tx: sql.Transaction, actor: string, request: Obj
     end
     local effect = bounds.id(request.effect_key)
     if not effect or request.tool ~= ceiling.tool or request.input_digest ~= ceiling.input_digest then return failure("DENIED","runtime lease does not cover this exact tool input") end
-    local digest = hash.sha256(assert(canonical.encode({subject = actor,workspace_id = workspace,tool = request.tool,input_digest = request.input_digest})))
-    local previous, previous_error = tx:query("SELECT state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = ?",{record.grant_id,effect})
-    if not previous or previous_error then return storage("read runtime grant receipt") end
-    if #previous == 0 then
-        local reserved, reserve_error = grants.use(tx,record,"reserve",effect,digest,record.revision,actor,now)
-        if reserved == nil then return failure(reserve_error and reserve_error:match("^(%u+):") or "STORAGE",reserve_error or "reserve runtime grant") end
-    end
-    local admitted, admission_error = grants.use(tx,record,"admit",effect,digest,record.revision,actor,now)
-    if admitted == nil then return failure(admission_error and admission_error:match("^(%u+):") or "STORAGE",admission_error or "admit runtime grant") end
+    local digest = assert(hash.sha256(assert(canonical.encode({subject = actor,workspace_id = workspace,tool = request.tool,input_digest = request.input_digest}))))
+    local replayed, admission_error = grants.use(tx,record,"consume",effect,digest,record.revision,actor,now)
+    if replayed == nil then return grant_failure(admission_error,"admit runtime grant") end
     local view = runtime_view(record)
     view.consumed = true
-    return success(view,admitted)
+    return success(view,replayed)
 end
 local function op_grant_window(tx: sql.Transaction, actor: string, request: Object, now: integer, prepared: Object?): Result
     local extra = bounds.fields(request, {"operation", "workspace_id", "grant_id", "after_id"})
@@ -111,30 +106,29 @@ local function op_grant_window(tx: sql.Transaction, actor: string, request: Obje
         if not security.can(part_model.DECIDE, workspace) then return failure("DENIED", "caller has no approval decision authority in this workspace") end
         local rows, err = store.active_windows(tx, owner, workspace, actor, definition, now, after)
         if not rows or err then return storage(err or "list active approval windows") end
-        local grants: {windows.Grant} = {}
+        local listed: {windows.Grant} = {}
         local more = #rows > part_model.MAX_LIST
-        for index, raw in ipairs(rows) do
+        for index, grant in ipairs(rows) do
             if index > part_model.MAX_LIST then break end
-            local grant, decode_error = windows.decode(raw)
-            if not grant then return storage(decode_error or "decode approval window") end
-            grants[#grants + 1] = grant
+            listed[#listed + 1] = grant
         end
-        return success({grants = grants, more = more, next_id = more and grants[#grants].grant_id or nil}, false)
+        return success({grants = listed, more = more, next_id = more and listed[#listed].grant_id or nil}, false)
     end
     if request.operation ~= "revoke" then return failure("INVALID_ARGUMENT", "operation must be list or revoke") end
     local id = bounds.id(request.grant_id)
     if not id then return failure("INVALID_ARGUMENT", "grant_id must be an identifier") end
-    local raw, read_error = store.window(tx, id)
+    local record, read_error = grants.read(tx, id)
     if read_error then return storage(read_error) end
-    if not raw then return failure("NOT_FOUND", "approval window does not exist") end
-    local grant, decode_error = windows.decode(raw)
+    if not record or record.domain ~= "approval_window" then return failure("NOT_FOUND", "approval window does not exist") end
+    local grant, decode_error = windows.from_grant(record)
     if not grant then return storage(decode_error or "decode approval window") end
     if grant.owner_node ~= owner or not security.can(part_model.DECIDE, grant.workspace_id)
         or (request.workspace_id ~= nil and request.workspace_id ~= grant.workspace_id)
         or (actor ~= grant.granted_by and (not definition or definition ~= grant.granted_definition)) then return failure("DENIED", "caller does not own this node's approval window") end
-    local revoke_error = store.revoke_window(tx, id, stamp(now))
-    if revoke_error then return storage(revoke_error) end
-    return success({grant_id = id, revoked = true}, grant.revoked_at ~= nil)
+    local was_revoked = record.state == "revoked"
+    local revoke_error = grants.revoke(tx, record, record.revision, actor, now)
+    if revoke_error then return grant_failure(revoke_error, "revoke approval window") end
+    return success({grant_id = id, revoked = true}, was_revoked)
 end
 M.op_grant_window = op_grant_window
 M.op_runtime_lease = op_runtime_lease

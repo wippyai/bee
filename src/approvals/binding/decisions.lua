@@ -7,6 +7,7 @@ local canonical = require("canonical")
 local resources = require("resources")
 local store = require("store")
 local windows = require("windows")
+local grants = require("grants")
 local part_authority = require("part_authority")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
@@ -139,7 +140,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
         if not matches or match_error then return storage(match_error or "read approval window") end
         local reused = false
         if #matches > 0 then
-            local previous, decode_error = windows.decode(matches[1])
+            local previous, decode_error = windows.from_grant(matches[1])
             if not previous then return storage(decode_error or "decode approval window") end
             if not previous.revoked_at and previous.granted_by == actor and previous.granted_ms == now and previous.until_ms == now + window_ttl then
                 grant_id = previous.grant_id
@@ -147,13 +148,27 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
             end
         end
         if not reused then
-            local grant: windows.Grant = {grant_id = grant_id, owner_node = current.owner_node, workspace_id = current.workspace_id,
-                requester_id = current.requester_id, policy = current.policy, scope_digest = scope_digest,
-                granted_by = actor, granted_definition = authenticated_definition(actor), granted_ms = now, granted_at = stamp(now),
-                until_ms = now + window_ttl, until_at = stamp(now + window_ttl), revoked_at = nil}
-            local supersede_error = store.supersede_windows(tx, grant)
-            if supersede_error then return storage(supersede_error) end
-            local grant_error = store.insert_window(tx, grant)
+            for _, prior in ipairs(matches) do
+                if prior.state ~= "revoked" and prior.revoked_at == nil then
+                    local supersede_error = grants.revoke(tx, prior, prior.revision, actor, now, "grant.superseded", {replacement = grant_id})
+                    if supersede_error then return storage(supersede_error) end
+                end
+            end
+            local subject, scope = bounds.object(current.contract.subject), bounds.object(current.contract.scope)
+            if not subject or not scope then return storage("approval window authority is corrupt") end
+            local window_grant: grants.Grant = {
+                grant_id = grant_id, approval_id = current.approval_id,
+                decision_id = current.approval_id .. ":decision:" .. tostring(current.revision + 1),
+                domain = "approval_window", owner_node = current.owner_node, workspace_id = current.workspace_id,
+                requester_id = current.requester_id, granted_by = actor, granted_definition = authenticated_definition(actor),
+                subject = subject, scope = scope,
+                terms = {kind = now + window_ttl == windows.PERMANENT_UNTIL_MS and "until_revoked" or "window", time_basis = "absolute"},
+                provenance = {kind = "decision", approval_id = current.approval_id, reviewed_digest = current.reviewed_digest},
+                metadata = {policy = current.policy, scope_digest = scope_digest, granted_ms = now, until_at = stamp(now + window_ttl)},
+                state = "active", revision = 1, used = 0, reserved = 0, until_ms = now + window_ttl, max_uses = nil,
+                created_at = stamp(now),
+            }
+            local grant_error = grants.create(tx, window_grant, object.window_permanent == true)
             if grant_error then return storage(grant_error) end
         end
         local attach_error = store.attach_window(tx, current.approval_id, grant_id, false)

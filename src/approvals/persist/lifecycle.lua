@@ -210,9 +210,7 @@ function M.change(tx: sql.Transaction, row: Object, revision: integer, state: st
     if decision_error or decision ~= "approved" or row.request_kind == "question" then return decision_error end
     local window_id = bounds.id(windows[1].window_grant_id)
     if window_id then
-        local err = execute(tx, "UPDATE bee_approval_grants SET decision_id = COALESCE(decision_id, ?) WHERE grant_id = ?", {decision_id,window_id})
-        if err then return err end
-        return execute(tx, "INSERT OR IGNORE INTO bee_approval_grant_history SELECT grant_id,revision,'grant.created',granted_by,provenance_json,created_at FROM bee_approval_grants WHERE grant_id = ?", {window_id})
+        return execute(tx, "UPDATE bee_approval_grants SET decision_id = COALESCE(decision_id, ?) WHERE grant_id = ?", {decision_id, window_id})
     end
     local proposal = assert(bounds.object(row.proposal))
     if proposal.ref == "bee.approvals:confirmation" then return nil end
@@ -234,14 +232,18 @@ function M.change(tx: sql.Transaction, row: Object, revision: integer, state: st
         if changed then return changed end
         return grants.create(tx,grant)
     end
-    local subject_json = canonical.encode(contract.subject)
-    local scope_json = canonical.encode(contract.scope)
-    local err = execute(tx, "INSERT INTO bee_approval_grants (grant_id, approval_id, decision_id, subject_json, scope_json, terms_json, state, revision, until_ms, max_uses, created_at, owner_node, workspace_id, requester_id, granted_by, granted_definition, provenance_json) VALUES (?, ?, ?, ?, ?, ?, 'active', 1, ?, 1, ?, ?, ?, ?, ?, ?, ?)",
-        {approval_id .. ":grant", approval_id, decision_id, subject_json, scope_json, '{"kind":"once","time_basis":"absolute"}', row.effect_admission_ms, at, row.owner_node,row.workspace_id,row.requester_id,actor,M.principal(actor).definition_id,canonical.encode({kind = "decision",approval_id = approval_id,reviewed_digest = row.reviewed_digest})})
-    if err then return err end
-    local created, read_error = grants.read(tx, approval_id .. ":grant")
-    if not created then return read_error or "read decision grant" end
-    return grants.history(tx, created, "grant.created", actor, created.provenance, at)
+    local owner_node, workspace_id, requester_id = bounds.id(row.owner_node), bounds.id(row.workspace_id), bounds.id(row.requester_id)
+    local subject, scope = bounds.object(contract.subject), bounds.object(contract.scope)
+    if not owner_node or not workspace_id or not requester_id or not subject or not scope then return "decision grant authority is corrupt" end
+    return grants.create(tx, {
+        grant_id = approval_id .. ":grant", approval_id = approval_id, decision_id = decision_id,
+        domain = "decision", owner_node = owner_node, workspace_id = workspace_id, requester_id = requester_id,
+        granted_by = actor, granted_definition = bounds.id(M.principal(actor).definition_id),
+        subject = subject, scope = scope, terms = {kind = "once", time_basis = "absolute"},
+        provenance = {kind = "decision", approval_id = approval_id, reviewed_digest = row.reviewed_digest},
+        metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
+        until_ms = bounds.integer(row.effect_admission_ms), max_uses = 1, created_at = at,
+    })
 end
 function M.grant_revoked(tx: sql.Transaction, approval_id: string, requester: string, revision: integer, at: string): string?
     local effect, read_error = M.read(tx, approval_id)

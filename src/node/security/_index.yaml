@@ -367,3 +367,13 @@ entries:
     actions: [bee.hive.call.node.instances, bee.hive.call.node.close]
     resources: '*'
     effect: allow
+- name: workspace_operations
+  kind: security.policy
+  meta:
+    comment: The node operations the workspace tool calls; never desktop_close, workspace_remove, answer, attach or watch
+  policy:
+    actions: [bee.hive.call.node.list, bee.hive.call.node.instances, bee.hive.call.node.workspace_add, bee.hive.call.node.desktop_create,
+      bee.hive.call.node.desktop_rename, bee.hive.call.node.desktop_workspace, bee.hive.call.node.open, bee.hive.call.node.move,
+      bee.hive.call.node.close]
+    resources: '*'
+    effect: allow

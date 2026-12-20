@@ -37,7 +37,7 @@ local READ_ANNOTATIONS: Object = {readOnlyHint = true, destructiveHint = false, 
 local WRITE_ANNOTATIONS: Object = {readOnlyHint = false, destructiveHint = false, idempotentHint = true, openWorldHint = false}
 -- The component owns these links; the host fills each one through a typed
 -- requirement. A built-in description never hard-codes a host policy ID.
-type ToolPolicyRefs = {question: string, session: string, read: string, message: string, overlay: string, docs: string, components: string, delivery: string, publish: string, application_open: string, tests: string, app_tools: string, capabilities: string, capability: string, install: string, hub_publish: string}
+type ToolPolicyRefs = {question: string, session: string, read: string, message: string, overlay: string, docs: string, components: string, delivery: string, publish: string, application_open: string, tests: string, app_tools: string, capabilities: string, capability: string, install: string, hub_publish: string, workspace: string}
 local TOOL_POLICY_REFS: ToolPolicyRefs = {
     question = "bee.gateway.env:tool_question_policy_ref",
     session = "bee.gateway.env:tool_session_policy_ref",
@@ -55,6 +55,7 @@ local TOOL_POLICY_REFS: ToolPolicyRefs = {
     capability = "bee.gateway.env:tool_read_policy_ref",
     install = "bee.gateway.env:tool_install_policy_ref",
     hub_publish = "bee.gateway.env:tool_hub_publish_policy_ref",
+    workspace = "bee.gateway.env:tool_workspace_policy_ref",
 }
 local BUILTIN_POLICY_REFS: {[string]: boolean} = {}
 for _, reference in pairs(TOOL_POLICY_REFS) do BUILTIN_POLICY_REFS[reference] = true end
@@ -260,6 +261,20 @@ local TOOLS: {Tool} = {
             arguments = {type = "array", maxItems = 16, items = {type = "string", maxLength = 1024}},
             idempotency_key = {type = "string", minLength = 1, maxLength = 64},
         }}},
+    {name = "workspace", title = "Arrange folders, desktops and windows", description = "See and arrange the person's folders, desktops and windows on this machine. Remote machines are not yet supported; naming another machine is rejected. list {node?} returns this machine's folders (workspaces), its desktops with whether a display shows each, and its windows with app, title, desktop, the session a window shows and whether you opened it. folder_add {path, label?} registers an absolute folder as a workspace without granting filesystem access; desktop_create {title, workspace, key} adds a desktop working in a workspace; desktop_rename {desktop, title}; desktop_workspace {desktop, workspace}; window_open {desktop, key, app or session, arguments?} opens an installed app admitted in the desktop's workspace (without arguments for terminal, Agents or Needs you), or the Agents window of a session (start one with session_open first); window_move {window, desktop}; window_close {window} closes a window you opened. A repeated call with the same key returns what the first made with existing true, so running the same setup twice changes nothing; reusing a window key for a different app or arguments is refused. Renames, moves and folder_add of a known folder are no-ops when repeated. The person opens displays: run bee once per screen and each shows a desktop no other display shows.",
+        operation = "bee.node.binding:workspace", policies = {TOOL_POLICY_REFS.workspace}, annotations = WRITE_ANNOTATIONS,
+        schema = operation_schema("workspace", {
+            node = {type = "string", minLength = 1, maxLength = 160}, path = {type = "string", minLength = 1, maxLength = 4096},
+            label = {type = "string", minLength = 1, maxLength = 80}, title = {type = "string", minLength = 1, maxLength = 80},
+            workspace = {type = "string", minLength = 1, maxLength = 160}, desktop = {type = "string", minLength = 1, maxLength = 160},
+            window = {type = "string", minLength = 1, maxLength = 160}, key = {type = "string", minLength = 1, maxLength = 64},
+            app = {type = "string", minLength = 1, maxLength = 160}, session = {type = "string", minLength = 1, maxLength = 256},
+            arguments = {type = "array", maxItems = 16, items = {type = "string", maxLength = 1024}},
+        }, {folder_add = {"path"}, desktop_create = {"title", "workspace", "key"}, desktop_rename = {"desktop", "title"},
+            desktop_workspace = {"desktop", "workspace"}, window_open = {"desktop", "key"}, window_move = {"window", "desktop"},
+            window_close = {"window"}},
+            {{operation = "desktop_create", title = "API", workspace = "0198f1c20000700080000000000000aa", key = "api-desktop"},
+                {operation = "window_open", desktop = "0198f1c2-0000-7000-8000-000000000000", app = "bee.apps.terminal.app:app", key = "api-terminal"}})},
 }
 -- The ten default session tools project the bee.sessions owner contracts.
 for _, tool in ipairs(session_tools.tools(TOOL_POLICY_REFS.session, READ_ANNOTATIONS, WRITE_ANNOTATIONS)) do
@@ -348,6 +363,7 @@ local OUTPUT_SCHEMAS: {[string]: Object} = {
                     plan_digest = STRING_SCHEMA, diagnostics = JSON_VALUE_SCHEMA}}}}),
     publish = output_schema({type = "object"}),
     application_open = output_schema({type = "object"}),
+    workspace = output_schema({type = "object"}),
     app_tools = output_schema(JSON_VALUE_SCHEMA),
     tests = output_schema({type = "object", additionalProperties = false,
         properties = {node = STRING_SCHEMA, run_id = STRING_SCHEMA, application = STRING_SCHEMA, state = {type = "string", enum = {"running", "complete", "interrupted"}}, error = STRING_SCHEMA,
@@ -560,10 +576,10 @@ function M.configured_arguments(tool: Tool, params: Object): (Object?, string?)
     if failure then return nil, failure end
     return arguments, nil
 end
--- profile_arguments: the profile tool's arguments, when its operation takes
--- each field and they conform to the advertised schema.
-function M.profile_arguments(tool: Tool, params: Object): (Object?, string?)
-    local operation, _, invalid = part_arguments.operation_arguments("profile", params)
+-- folded_arguments: a folded tool's arguments, when its operation takes each
+-- field and they conform to the advertised schema.
+function M.folded_arguments(tool: Tool, params: Object): (Object?, string?)
+    local operation, _, invalid = part_arguments.operation_arguments(tool.name, params)
     if not operation then return nil, invalid end
     return M.configured_arguments(tool, params)
 end

@@ -91,7 +91,7 @@ function M.add_workspace(state: State, path: unknown, label: unknown): protocol.
     local workspace, err = workspaces.ensure(path, name)
     if not workspace then return protocol.fail(err or "workspace not added") end
     node_state.announce_workspaces(state)
-    return protocol.ok({workspace = workspace.id})
+    return protocol.ok({workspace = workspace.id, path = workspace.path})
 end
 
 -- remove_workspace forgets a workspace no desktop works in; the folder the

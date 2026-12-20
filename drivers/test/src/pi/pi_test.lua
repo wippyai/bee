@@ -17,6 +17,7 @@ local bounds = require("bounds")
 local observation = require("observation")
 local types = require("types")
 local configuration = require("configuration")
+local configuration_types = require("configuration_types")
 type Object = {[string]: unknown}
 local function object(value: unknown): Object return assert(bounds.object(value)) end
 local function fixture(name: string): string
@@ -265,6 +266,121 @@ local function define_tests()
                 end
             end
             test.is_true(found)
+        end)
+        test.it("delivers trait instructions once via private-home file and --append-system-prompt alongside MCP", function()
+            local gateway = {endpoint = "127.0.0.1:7001", action_id = "action-1", tools = {"docs"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}
+            local rules = "Follow repo rules."
+            local function count_pair(argv: {string}, flag: string, value: string): integer
+                local count = 0
+                for index, token in ipairs(argv) do
+                    if token == flag and argv[index + 1] == value then count = count + 1 end
+                end
+                return count
+            end
+            local function find_file(files: {configuration_types.Configuration}, path: string): configuration_types.Configuration?
+                for _, file in ipairs(files) do if file.path == path then return file end end
+                return nil
+            end
+            local cases: {{name: string, request: Object, want_stdin: string?}} = {
+                {name = "batch", request = {profile_id = "batch", brief = "hi", home = "/opt/agent", options = {},
+                    placement = placements.DOCKER, gateway = gateway, instructions = rules}, want_stdin = "hi"},
+                {name = "resume", request = {profile_id = "batch", brief = "next", home = "/opt/agent", options = {},
+                    resume_ref = "01a24303-22e1-711d-a9ac-b2b895688f4e", placement = placements.DOCKER, gateway = gateway, instructions = rules}, want_stdin = "next"},
+                {name = "window", request = {profile_id = "window", brief = "", home = "/opt/agent", options = {},
+                    placement = placements.DOCKER, gateway = gateway, instructions = rules}, want_stdin = nil},
+                {name = "option", request = {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                    options = {system_prompt_append = rules}, placement = placements.DOCKER, gateway = gateway}, want_stdin = "hi"},
+            }
+            for _, case in ipairs(cases) do
+                local launch, err = drivers.launch("pi", case.request :: any)
+                assert(launch, case.name .. ": " .. tostring(err))
+                local prompt_path = "/opt/agent/.bee/system-prompt-append.txt"
+                test.eq(count_pair(launch.argv, "--append-system-prompt", prompt_path), 1, case.name)
+                local line = table.concat(launch.argv, " ")
+                test.is_true(line:find(rules, 1, true) == nil, case.name .. ": instruction text must not appear in argv")
+                test.is_true(line:find("BEE_GATEWAY_TOKEN", 1, true) == nil, case.name .. ": gateway token env must not appear in argv")
+                test.is_true(line:find("--no-extensions -e builtin:mcp", 1, true) ~= nil, case.name .. ": " .. line)
+                test.is_true(line:find("--tools read,bash,edit,write,mcp__bee__*", 1, true) ~= nil, case.name .. ": " .. line)
+                test.eq(launch.stdin, case.want_stdin, case.name)
+                test.eq(launch.environment.PI_CODING_AGENT_DIR, "/opt/agent/.pi/agent", case.name)
+                test.is_nil(launch.environment.BEE_GATEWAY_TOKEN, case.name)
+                local prompt_file = assert(find_file(launch.files, ".bee/system-prompt-append.txt"), case.name)
+                test.eq(prompt_file.content, rules, case.name)
+                test.not_nil(configuration.decode_file(prompt_file), case.name)
+                local mcp_file = assert(find_file(launch.files, ".pi/agent/mcp.json"), case.name)
+                test.not_nil(configuration.decode_file(mcp_file), case.name)
+                local server = object(object(object(json.decode(mcp_file.content)).mcpServers).bee)
+                test.eq(server.url, "http://127.0.0.1:7001/mcp/action-1", case.name)
+                test.eq(server.exposure, "direct", case.name)
+                test.eq(object(server.headers).Authorization, "Bearer ${BEE_GATEWAY_TOKEN}", case.name)
+                test.eq(#launch.files, 2, case.name)
+            end
+            local both, both_err = drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                placement = placements.DOCKER, instructions = "One.", options = {system_prompt_append = "Two."}})
+            test.is_nil(both)
+            test.is_true(errors.is(both_err, errors.INVALID), tostring(both_err))
+        end)
+        test.it("verifies custom endpoint protocols and credential env selection through public API", function()
+            local info = assert(drivers.get("pi"))
+            test.eq(table.concat(info.endpoints, ","), "anthropic-messages,openai-completions")
+            test.eq(table.concat(info.credentials.variables, ","), "ANTHROPIC_API_KEY,OPENAI_API_KEY,GEMINI_API_KEY,OPENROUTER_API_KEY,GROQ_API_KEY,XAI_API_KEY,MISTRAL_API_KEY,DEEPSEEK_API_KEY")
+            local gateway = {endpoint = "127.0.0.1:7001", action_id = "action-2", tools = {"docs"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}
+            local function find_file(files: {configuration_types.Configuration}, path: string): configuration_types.Configuration?
+                for _, file in ipairs(files) do if file.path == path then return file end end
+                return nil
+            end
+            local openai = assert(drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                placement = placements.DOCKER, gateway = gateway, instructions = "Follow repo rules.",
+                endpoint = {protocol = "openai-completions", base_url = "https://models.example.com/v1", model = "local-model-1"}}))
+            test.eq(#openai.files, 3)
+            local openai_models = object(object(object(json.decode(assert(find_file(openai.files, ".pi/agent/models.json")).content)).providers).endpoint)
+            test.eq(openai_models.api, "openai-completions")
+            test.eq(openai_models.apiKey, "$OPENAI_API_KEY")
+            test.is_true(openai_models.authHeader)
+            test.is_nil(openai.environment.OPENAI_API_KEY)
+            test.is_nil(openai.environment.ANTHROPIC_API_KEY)
+            test.is_nil(openai.environment.BEE_GATEWAY_TOKEN)
+            test.not_nil(find_file(openai.files, ".pi/agent/mcp.json"))
+            test.eq(assert(find_file(openai.files, ".bee/system-prompt-append.txt")).content, "Follow repo rules.")
+            local openai_line = table.concat(openai.argv, " ")
+            test.is_true(openai_line:find("--provider endpoint --model local-model-1", 1, true) ~= nil, openai_line)
+            test.is_true(openai_line:find("--append-system-prompt /opt/agent/.bee/system-prompt-append.txt", 1, true) ~= nil, openai_line)
+            local anthropic = assert(drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                placement = placements.DOCKER, gateway = gateway, instructions = "Follow repo rules.",
+                endpoint = {protocol = "anthropic-messages", base_url = "https://models.example.com"}}))
+            test.eq(#anthropic.files, 3)
+            local anthropic_models = object(object(object(json.decode(assert(find_file(anthropic.files, ".pi/agent/models.json")).content)).providers).anthropic)
+            test.eq(anthropic_models.baseUrl, "https://models.example.com")
+            test.is_nil(anthropic_models.apiKey)
+            test.is_nil(anthropic.environment.ANTHROPIC_API_KEY)
+            test.is_nil(anthropic.environment.OPENAI_API_KEY)
+            test.is_nil(anthropic.environment.BEE_GATEWAY_TOKEN)
+            test.eq(assert(find_file(anthropic.files, ".bee/system-prompt-append.txt")).content, "Follow repo rules.")
+            local unsupported, unsupported_err = drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                placement = placements.DOCKER, endpoint = {protocol = "openai-responses", base_url = "https://models.example.com/v1", model = "m"}})
+            test.is_nil(unsupported)
+            test.is_true(errors.is(unsupported_err, errors.INVALID), tostring(unsupported_err))
+            for _, spec in ipairs({
+                {api = "openai-completions", key = "$OPENAI_API_KEY"},
+                {api = "openai-responses", key = "$OPENAI_API_KEY"},
+                {api = "anthropic-messages", key = "$ANTHROPIC_API_KEY"},
+            }) do
+                local custom = assert(drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                    placement = placements.DOCKER, options = {model = "custom/m", providers = {
+                        custom = {baseUrl = "https://models.example.com/v1", api = spec.api, apiKey = spec.key, authHeader = true, models = {{id = "m"}}},
+                    }}}))
+                local rendered = object(object(object(json.decode(assert(find_file(custom.files, ".pi/agent/models.json")).content)).providers).custom)
+                test.eq(rendered.api, spec.api)
+                test.eq(rendered.apiKey, spec.key)
+                test.is_nil(custom.environment.OPENAI_API_KEY)
+                test.is_nil(custom.environment.ANTHROPIC_API_KEY)
+            end
+            local wrong_key, wrong_key_err = drivers.launch("pi", {profile_id = "batch", brief = "hi", home = "/opt/agent",
+                placement = placements.DOCKER, options = {providers = {
+                    custom = {baseUrl = "https://models.example.com/v1", api = "openai-completions", apiKey = "$GEMINI_API_KEY", models = {{id = "m"}}},
+                }}})
+            test.is_nil(wrong_key)
+            test.is_true(errors.is(wrong_key_err, errors.INVALID), tostring(wrong_key_err))
         end)
         test.it("reads the Pi 1.8 captures: system messages, settle markers and a 401", function()
             for _, name in ipairs({"v18-tool", "v18-error"}) do

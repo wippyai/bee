@@ -22,7 +22,7 @@ function M.decode(raw: unknown, host: boolean?): (Operation?, string?)
         return nil, "Hive mode must be open or policy"
     end
     if meta.hive_service == nil and meta.hive_operation == nil then return nil, nil end
-    local ref = entry and bounds.id(entry.id) or nil
+    local ref = bounds.id(entry.id)
     local service = name(meta.hive_service)
     local declared = bounds.object(meta.hive_operation)
     if not ref or entry.kind ~= "function.lua" or not service or not declared
@@ -46,6 +46,31 @@ function M.decode(raw: unknown, host: boolean?): (Operation?, string?)
     if not application then return nil, "Hive application_ref must name the owning application" end
     return {ref = ref, application_ref = application, service = service, name = operation,
         revision = revision, mode = mode, effect = effect, input = input, output = output}, nil
+end
+
+function M.host(entries: {Object}, application: string): (Object?, string?)
+    local selected: Object? = nil
+    for _, entry in ipairs(entries) do
+        local data = bounds.object(entry.data)
+        if data and data.application_ref == application then
+            if selected then return nil, "duplicate host exposure" end
+            selected = data
+        end
+    end
+    return selected, nil
+end
+
+function M.select(entries: {Object}, application: string, service: string, name: string, host: boolean?): (Operation?, string?)
+    local selected: Operation? = nil
+    for _, raw in ipairs(entries) do
+        local operation, err = M.decode(raw, host)
+        if err then return nil, err end
+        if operation and operation.application_ref == application and operation.service == service and operation.name == name then
+            if selected then return nil, "duplicate exposed operation" end
+            selected = operation
+        end
+    end
+    return selected, nil
 end
 
 function M.validate(entries: {Object}): string?

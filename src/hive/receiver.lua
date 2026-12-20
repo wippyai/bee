@@ -37,23 +37,12 @@ local function request(raw: unknown): (Request?, string?)
     local key = value.idempotency_key == nil and nil or bounds.line(value.idempotency_key, 128)
     if value.idempotency_key ~= nil and not key then return nil, "idempotency key is malformed" end
     if not canonical.encode(value, protocol.MAX_BYTES) then return nil, "application call exceeds its byte bound" end
-    if value.origin ~= nil and not bounds.object(value.origin) then return nil, "source origin must be an object" end
+    local origin = bounds.object(value.origin)
+    if value.origin ~= nil and not origin then return nil, "source origin must be an object" end
     local resolved, address_error = address.resolve(value.application, workspace)
     if not resolved then return nil, address_error end
     return {application = resolved.application, workspace_id = workspace, service = service, operation = operation,
-        arguments = arguments, idempotency_key = key, origin = bounds.object(value.origin), address = resolved}, nil
-end
-
-local function host_selection(app: string): (Object?, string?)
-    local selected: Object? = nil
-    for _, entry in ipairs(application.host_entries("bee.hive.host_exposure")) do
-        local data = bounds.object(entry.data)
-        if data and data.application_ref == app then
-            if selected then return nil, "duplicate host exposure" end
-            selected = data
-        end
-    end
-    return selected, nil
+        arguments = arguments, idempotency_key = key, origin = origin, address = resolved}, nil
 end
 
 type Subject = {actor: security.Actor, exposure: security.Scope, scope: security.Scope, peer: string, workspace: string, mapped: Object}
@@ -97,27 +86,26 @@ local function invocation_of(selected: Object, held: Subject, operation: operati
 end
 
 local function host_exposure(asked: Request, caller: string, peer: string, inspection: boolean?): (boolean, Invocation?, string?)
-    local selected, selected_error = host_selection(asked.application)
+    local selected, selected_error = operations.host(application.host_entries("bee.hive.host_exposure"), asked.application)
     if selected_error then return true, nil, selected_error end
     if not selected then return false, nil, nil end
     local refs = bounds.ids(selected.operations, true)
     if not bounds.id(selected.authorizer) or not refs then return true, nil, "invalid host exposure" end
-    local operation: operations.Operation? = nil
+    local entries: {Object} = {}
     for _, ref in ipairs(refs) do
         local raw = registry.get(ref)
-        local decoded, err = operations.decode(raw, true)
-        if err then return true, nil, err end
-        if decoded and decoded.application_ref == asked.application and decoded.service == asked.service and decoded.name == asked.operation then
-            if operation then return true, nil, "duplicate exposed operation" end
-            operation = decoded
-        end
+        if raw then entries[#entries + 1] = raw end
     end
+    local operation, select_error = operations.select(entries, asked.application, asked.service, asked.operation, true)
+    if select_error then return true, nil, select_error end
     if not operation then return true, nil, "unknown exposed operation" end
-    if not inspection and operation.effect == "mutation" and (not asked.idempotency_key or asked.idempotency_key ~= asked.arguments.operation_key) then
-        return true, nil, "mutation idempotency_key must equal operation_key"
+    if not inspection then
+        if operation.effect == "mutation" and (not asked.idempotency_key or asked.idempotency_key ~= asked.arguments.operation_key) then
+            return true, nil, "mutation idempotency_key must equal operation_key"
+        end
+        local input_error = schemas.validate(operation.input, asked.arguments)
+        if input_error then return true, nil, input_error end
     end
-    local input_error = schemas.validate(operation.input, asked.arguments)
-    if not inspection and input_error then return true, nil, input_error end
     local held, held_error = subject(selected, asked, asked.operation, caller, peer, inspection == true)
     if not held then return true, nil, held_error end
     local invocation, refusal = invocation_of(selected, held, operation, asked, caller)
@@ -181,16 +169,10 @@ function M.authorize(raw: unknown, caller: string, peer: string, inspection: boo
     local owned, owner_error = registry.overlay(record.overlay_owner)
     if not owned then return nil, "exposure ownership is unavailable: " .. tostring(owner_error) end
     if not owned:get(asked.application) then return nil, "application is outside its installed grant owner" end
-    local selected: operations.Operation? = nil
-    for _, entry in ipairs(assert(owned:find({["meta.application_ref"] = asked.application,
-        ["meta.hive_service"] = asked.service}))) do
-        local operation, operation_error = operations.decode(entry)
-        if operation_error then return nil, operation_error end
-        if operation and operation.name == asked.operation then
-            if selected then return nil, "duplicate exposed operation" end
-            selected = operation
-        end
-    end
+    local entries = assert(owned:find({["meta.application_ref"] = asked.application,
+        ["meta.hive_service"] = asked.service}))
+    local selected, operation_error = operations.select(entries, asked.application, asked.service, asked.operation)
+    if operation_error then return nil, operation_error end
     if not selected then return nil, "unknown exposed operation" end
     local exposed, audience = false, false
     for _, grant in ipairs(record.capabilities) do
@@ -216,9 +198,11 @@ function M.authorize(raw: unknown, caller: string, peer: string, inspection: boo
         return nil, "operation exposure is revoked"
     end
     if selected.mode == "policy" then return nil, "policy operation requires a trusted subject mapping" end
-    if not inspection and selected.effect == "mutation" and not asked.idempotency_key then return nil, "mutation requires an idempotency key" end
-    local input_error = schemas.validate(selected.input, asked.arguments)
-    if not inspection and input_error then return nil, input_error end
+    if not inspection then
+        if selected.effect == "mutation" and not asked.idempotency_key then return nil, "mutation requires an idempotency key" end
+        local input_error = schemas.validate(selected.input, asked.arguments)
+        if input_error then return nil, input_error end
+    end
     local definition, definition_error = application.definition(asked.application)
     if not definition then return nil, definition_error end
     local actor, actor_error = application.actor(asked.workspace_id, "hive", definition, 1)
@@ -242,9 +226,9 @@ function M.claim(invocation: Invocation): (boolean, protocol.Reply?, string?)
     return fresh, reply, err
 end
 
-function M.save(invocation: Invocation, reply: protocol.Reply): protocol.Reply
+function M.save(invocation: Invocation, reply: protocol.Reply, encoded: string?): protocol.Reply
     if invocation.receipt_key then
-        local saved, err = receipts.complete(invocation.receipt_key, reply)
+        local saved, err = receipts.complete(invocation.receipt_key, reply, encoded)
         if not saved then return protocol.fail("receipt completion failed; outcome unknown: " .. tostring(err):sub(1, 2048)) end
     end
     return reply
@@ -261,20 +245,21 @@ function M.start(invocation: Invocation): (funcs.Future?, string?)
     return future, nil
 end
 
-function M.finish(invocation: Invocation, future: funcs.Future): protocol.Reply
+function M.finish(invocation: Invocation, future: funcs.Future): (protocol.Reply, string?)
     local payload, err = future:result()
-    if err then return protocol.fail("application call failed: " .. tostring(err):sub(1, 2048)) end
+    if err then return protocol.fail("application call failed: " .. tostring(err):sub(1, 2048)), nil end
     local result: unknown = nil
     if payload then
         local decode_error: unknown
         result, decode_error = payload:data()
-        if decode_error then return protocol.fail("invalid application reply: " .. tostring(decode_error)) end
+        if decode_error then return protocol.fail("invalid application reply: " .. tostring(decode_error)), nil end
     end
     local output_error = schemas.validate(invocation.operation.output, result)
-    if output_error then return protocol.fail("invalid application reply: " .. output_error) end
+    if output_error then return protocol.fail("invalid application reply: " .. output_error), nil end
     local reply = protocol.ok({result = result, output = invocation.operation.output, revision = invocation.operation.revision})
-    if not canonical.encode(reply, protocol.MAX_BYTES) then return protocol.fail("application reply exceeds its byte bound") end
-    return reply
+    local encoded = canonical.encode(reply, protocol.MAX_BYTES)
+    if not encoded then return protocol.fail("application reply exceeds its byte bound"), nil end
+    return reply, encoded
 end
 
 return M

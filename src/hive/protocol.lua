@@ -188,8 +188,8 @@ end
 function M.call(node: string, op: string, args: {[string]: unknown}, timeout: string, verified: boolean?): (Reply?, string?)
     local wait, duration_error = time.parse_duration(timeout)
     if not wait or wait:nanoseconds() <= 0 then return nil, "invalid Hive deadline: " .. tostring(duration_error) end
-    local expires = time.now():unix_nano() + wait:nanoseconds()
-    local remaining = math.floor(expires - time.now():unix_nano())
+    local remaining = math.floor(wait:nanoseconds())
+    local expires = time.now():unix_nano() + remaining
     local reply_topic = "bee.hive.reply." .. tostring(uuid.v7())
     local replies = assert(process.listen(reply_topic, {message = true}))
     local request: Request = {node = node, op = op, args = args, caller = tostring(process.pid()), reply_topic = reply_topic,

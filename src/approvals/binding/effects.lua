@@ -52,7 +52,7 @@ local function effect_view(tx: sql.Transaction, actor: string, object: Object, n
     if not scope or not scope_type then return nil, nil, storage("approval scope is corrupt") end
     local registered, scope_error = resources.scope(scope_type)
     if not registered then return nil, nil, failure("INVALID_STATE", scope_error or "scope adapter is unavailable") end
-    if row.contract_version == lifecycle.VERSION and (scope.adapter_version ~= registered.version or scope.adapter_digest ~= registered.digest) then
+    if scope.adapter_version ~= registered.version or scope.adapter_digest ~= registered.digest then
         return nil, nil, failure("INVALID_STATE", "reviewed scope adapter changed", part_records.view(row))
     end
     local owner = text(row.owner_node)
@@ -114,7 +114,7 @@ local function op_consume(tx: sql.Transaction, actor: string, object: Object, no
     if row.effect_admission_ms and row.effect_admission_ms <= now then return failure("INVALID_STATE", "effect admission deadline has passed", part_records.view(row)) end
     local bound_effect = row.effect
     if bound_effect.state ~= "authorized" and bound_effect.state ~= "reserved" then return failure("INVALID_STATE", "effect is not authorized", part_records.view(row)) end
-    local bound = (row.contract_version ~= 1 and bound_effect.destination ~= nil) or bound_effect.state == "reserved"
+    local bound = bound_effect.destination ~= nil or bound_effect.state == "reserved"
     if bound and bound_effect.effect_id ~= effect_key then return failure("CONFLICT", "effect identity differs from the reviewed continuation or reservation", part_records.view(row)) end
     if authority and (authority.domain == "decision" or authority.domain == "approval_window") then
         local use_key = authority.domain == "approval_window" and (row.approval_id .. ":" .. effect_key) or effect_key
@@ -337,7 +337,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
     if object.operation == "reserve" then
         if effect_state == "reserved" and source.effect.effect_id == effect_key then return success(record, true) end
         if effect_state ~= "authorized" then return failure("INVALID_STATE", "effect cannot reserve") end
-        if source.contract_version ~= 1 and source.effect.destination ~= nil and source.effect.effect_id ~= effect_key then return failure("CONFLICT", "effect identity differs") end
+        if source.effect.destination ~= nil and source.effect.effect_id ~= effect_key then return failure("CONFLICT", "effect identity differs") end
         state = "reserved"
     elseif object.operation == "release" then
         if effect_state ~= "reserved" or source.effect.effect_id ~= effect_key then return failure("CONFLICT", "effect reservation differs") end

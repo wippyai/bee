@@ -221,9 +221,8 @@ local function define_tests()
             local asked = raw_event(events, "dialog").dialog :: Object
             local report = try(assert(app), "node.answer", {id = victim, request_id = asked.request_id, action = "accept", value = "", gesture = "enter"})
             local db = assert(sql.get("bee:db"))
-            local decisions = assert(db:query([[SELECT d.decision_id FROM bee_approval_decisions d
-                JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                WHERE json_extract(r.proposal_json, '$.payload.target.instance_id') = ?]], {victim}))
+            local decisions = assert(db:query([[SELECT json_extract(decision_json, '$.decision_id') AS decision_id FROM bee_approval_requests
+                WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.target.instance_id') = ?]], {victim}))
             db:release()
             if running(victim) then call("close", {id = victim, force = true}) end
             raw_event(events, "closed")

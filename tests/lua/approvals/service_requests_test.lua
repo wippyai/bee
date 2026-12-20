@@ -221,7 +221,7 @@ local function define_tests()
             executed(service.execute(db, ALICE, "decide", fence, 1001, nil))
             asked.evidence = {{ref = "test:preflight", digest = string.rep("b", 64)}}
             test.eq(service.execute(db, REQUESTER, "request", asked, 1002, nil).code, "CONFLICT")
-            local records = assert(db:query("SELECT kind, reviewed_digest FROM bee_approval_decisions WHERE approval_id = ?", {created.approval_id}))
+            local records = assert(db:query("SELECT json_extract(decision_json, '$.kind') AS kind, reviewed_digest FROM bee_approval_requests WHERE approval_id = ?", {created.approval_id}))
             test.eq(records[1].kind, "allow_once")
             test.eq(records[1].reviewed_digest, created.reviewed_digest)
             db:release()

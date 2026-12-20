@@ -134,8 +134,8 @@ local function define_tests()
                 local requests = assert(db:query("SELECT state FROM bee_approval_requests WHERE json_extract(proposal_json, '$.payload.target.client_id') = ?", {client_id}))
                 test.eq(#requests, 1)
                 test.eq(requests[1].state, "withdrawn")
-                local query = [[SELECT d.assurance_json FROM bee_approval_decisions d JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                    WHERE json_extract(r.proposal_json, '$.payload.target.client_id') = ?]]
+                local query = [[SELECT json_extract(decision_json, '$.assurance') AS assurance_json FROM bee_approval_requests
+                    WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.target.client_id') = ?]]
                 test.eq(#assert(db:query(query, {client_id})), 0)
                 key(viewport, "runes", "x")
                 await_text(viewport, "Revoke Keyboard client? Enter confirms")

@@ -47,7 +47,8 @@ type Object = {[string]: unknown}
 type RequestKind = states.RequestKind
 type ApprovalState = states.ApprovalState
 type Decision = "approved" | "denied"
-type Row = {contract_version: integer, contract: Object, reviewed_digest: string, effect_admission_ms: integer?, effect: Object, lifecycle_records: Object, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean,
+type DecisionRecord = {decision_id: string, revision: integer, kind: string, decider: Object, reviewed_revision: integer, reason: string, assurance: Object}
+type Row = {contract_version: integer, contract: Object, reviewed_digest: string, effect_admission_ms: integer?, effect: Object, lifecycle_grants: {unknown}, decision_record: DecisionRecord?, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean,
     approval_id: string, owner_node: string, owner_incarnation: integer, workspace_id: string,
     requester_id: string, requester_key: string, request_digest: string, request_kind: RequestKind,
     policy: string, proposal_json: string, proposal: Object, proposal_digest: string,

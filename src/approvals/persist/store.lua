@@ -10,7 +10,8 @@ type NewRequest = {
     requester_id: string, requester_key: string, request_digest: string, request_kind: string,
     policy: string, proposal_json: string, proposal_digest: string, prompt_json: string,
     response_schema_json: string, thread_id: string?, binding_json: string?, expires_ms: integer,
-    expires_at: string, created_at: string,
+    expires_at: string, created_at: string, contract_version: integer, contract_json: string,
+    reviewed_digest: string, effect_admission_ms: integer, requesting_session: string?,
 }
 
 local function query(tx: sql.Transaction, statement: string, params: {unknown}): ({unknown}?, string?)
@@ -59,11 +60,12 @@ function M.write_authority(tx: sql.Transaction, owner_node: string, incarnation:
 end
 
 function M.insert_request(tx: sql.Transaction, value: NewRequest): string?
-    return execute(tx, "INSERT INTO bee_approval_requests (approval_id, owner_node, owner_incarnation, workspace_id, requester_id, requester_key, request_digest, request_kind, policy, proposal_json, proposal_digest, prompt_json, response_schema_json, thread_id, binding_json, revision, state, expires_ms, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?)",
+    return execute(tx, "INSERT INTO bee_approval_requests (approval_id, owner_node, owner_incarnation, workspace_id, requester_id, requester_key, request_digest, request_kind, policy, proposal_json, proposal_digest, prompt_json, response_schema_json, thread_id, binding_json, revision, state, expires_ms, expires_at, created_at, updated_at, contract_version, contract_json, reviewed_digest, effect_admission_ms, requesting_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         {value.approval_id, value.owner_node, value.owner_incarnation, value.workspace_id, value.requester_id, value.requester_key,
             value.request_digest, value.request_kind, value.policy, value.proposal_json, value.proposal_digest, value.prompt_json,
-            value.response_schema_json, value.thread_id, value.binding_json, value.expires_ms, value.expires_at,
-            value.created_at, value.created_at}, "record approval request")
+            value.response_schema_json, value.thread_id or sql.NULL, value.binding_json or sql.NULL, value.expires_ms, value.expires_at,
+            value.created_at, value.created_at, value.contract_version, value.contract_json, value.reviewed_digest,
+            value.effect_admission_ms, value.requesting_session or sql.NULL}, "record approval request")
 end
 
 function M.insert_history(tx: sql.Transaction, approval_id: string, revision: integer, state: string, decision: string?,
@@ -78,9 +80,9 @@ function M.insert_inbox(tx: sql.Transaction, workspace_id: string, approval_id: 
 end
 
 function M.transition(tx: sql.Transaction, approval_id: string, revision: integer, state: string, decision: string?,
-    decider_id: string?, decided_at: string?, response_json: string?, updated_at: string): string?
-    return execute(tx, "UPDATE bee_approval_requests SET revision = ?, state = ?, decision = ?, decider_id = ?, decided_at = ?, response_json = ?, updated_at = ? WHERE approval_id = ? AND state = 'pending'",
-        {revision, state, decision, decider_id, decided_at, response_json, updated_at, approval_id}, "settle approval request")
+    decider_id: string?, decided_at: string?, response_json: string?, decision_json: string?, updated_at: string): string?
+    return execute(tx, "UPDATE bee_approval_requests SET revision = ?, state = ?, decision = ?, decider_id = ?, decided_at = ?, response_json = ?, decision_json = ?, updated_at = ? WHERE approval_id = ? AND state = 'pending' AND revision = ?",
+        {revision, state, decision or sql.NULL, decider_id or sql.NULL, decided_at or sql.NULL, response_json or sql.NULL, decision_json or sql.NULL, updated_at, approval_id, revision - 1}, "settle approval request")
 end
 
 function M.validate_effect(tx: sql.Transaction, approval_id: string, incarnation: integer, actor: string, at: string): string?
@@ -254,7 +256,7 @@ function M.next_deadline(db: sql.DB, now: integer, retention_ms: integer): (inte
 end
 
 function M.forget(tx: sql.Transaction, approval_id: string): string?
-    for _, statement in ipairs({"DELETE FROM bee_approval_events WHERE approval_id = ?", "DELETE FROM bee_approval_effects WHERE approval_id = ?", "DELETE FROM bee_approval_grants WHERE domain = 'decision' AND approval_id = ? AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.window_grant_id = bee_approval_grants.grant_id AND r.approval_id <> bee_approval_grants.approval_id)", "DELETE FROM bee_approval_decisions WHERE approval_id = ?", "DELETE FROM bee_approval_outbox WHERE approval_id = ?", "DELETE FROM bee_approval_inbox WHERE approval_id = ?",
+    for _, statement in ipairs({"DELETE FROM bee_approval_events WHERE approval_id = ?", "DELETE FROM bee_approval_effects WHERE approval_id = ?", "DELETE FROM bee_approval_grants WHERE domain = 'decision' AND approval_id = ? AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.window_grant_id = bee_approval_grants.grant_id AND r.approval_id <> bee_approval_grants.approval_id)", "DELETE FROM bee_approval_outbox WHERE approval_id = ?", "DELETE FROM bee_approval_inbox WHERE approval_id = ?",
         "DELETE FROM bee_approval_history WHERE approval_id = ?", "DELETE FROM bee_approval_requests WHERE approval_id = ?"}) do
         local err = execute(tx, statement, {approval_id}, "forget retained request")
         if err then return err end
@@ -325,11 +327,10 @@ function M.active_windows(tx: sql.Transaction, owner: string, workspace: string,
     return found, nil
 end
 function M.consumed_decision(tx: sql.Transaction, approval: string, workspace: string, consumer: string, effect: string): (unknown?, string?)
-    local rows, err = query(tx, [[SELECT r.proposal_json,r.decider_id,d.decision_id,d.decider_json,r.decided_at
-        FROM bee_approval_requests r JOIN bee_approval_decisions d ON d.approval_id=r.approval_id
-            AND d.revision=(SELECT MAX(revision) FROM bee_approval_decisions WHERE approval_id=r.approval_id)
-        WHERE r.approval_id=? AND r.workspace_id=? AND r.state='decided' AND r.decision='approved'
-        AND r.consumer_id=? AND r.consumed_effect=?]], {approval, workspace, consumer, effect})
+    local rows, err = query(tx, [[SELECT proposal_json, decider_id, decision_json, decided_at
+        FROM bee_approval_requests
+        WHERE approval_id=? AND workspace_id=? AND state='decided' AND decision='approved'
+        AND consumer_id=? AND consumed_effect=?]], {approval, workspace, consumer, effect})
     if not rows or err then return nil, err end
     if #rows ~= 1 then return nil, nil end
     return rows[1], nil

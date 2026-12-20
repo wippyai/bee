@@ -15,14 +15,25 @@ local states = require("states")
 local M = {}
 type Object = part_model.Object
 type Decision = part_model.Decision
+type DecisionRecord = part_model.DecisionRecord
 type Row = part_model.Row
 type ApprovalView = part_model.ApprovalView
+local DECISION_KINDS = {"allow_once", "allow_grant", "deny", "answer"}
 local text = part_values.text
 local request_kind = states.request_kind
 local approval_state = states.approval_state
 local digest_of = part_values.digest_of
+local function decision_view(row: Row): {unknown}
+    local d = row.decision_record
+    if not d then return {} end
+    return {{decision_id = d.decision_id, approval_id = row.approval_id, revision = d.revision,
+        kind = d.kind, decider_json = canonical.encode(d.decider), reviewed_digest = row.reviewed_digest,
+        reviewed_revision = d.reviewed_revision, reason = d.reason,
+        assurance_json = canonical.encode(d.assurance), response_json = row.response_json,
+        created_at = row.decided_at}}
+end
 function M.view(row: Row): ApprovalView
-    return {request_digest = row.request_digest, lifecycle_records = row.lifecycle_records, contract_version = row.contract_version, contract = row.contract, reviewed_digest = row.reviewed_digest, effect_admission_ms = row.effect_admission_ms, effect = row.effect, window_grant = row.window_grant, allowed_by_grant = row.allowed_by_grant, window_max_ttl_ms = row.window_max_ttl_ms, reallow = row.reallow, approval_id = row.approval_id, owner_node = row.owner_node, owner_incarnation = row.owner_incarnation, workspace_id = row.workspace_id,
+    return {request_digest = row.request_digest, lifecycle_records = {decisions = decision_view(row), grants = row.lifecycle_grants}, contract_version = row.contract_version, contract = row.contract, reviewed_digest = row.reviewed_digest, effect_admission_ms = row.effect_admission_ms, effect = row.effect, window_grant = row.window_grant, allowed_by_grant = row.allowed_by_grant, window_max_ttl_ms = row.window_max_ttl_ms, reallow = row.reallow, approval_id = row.approval_id, owner_node = row.owner_node, owner_incarnation = row.owner_incarnation, workspace_id = row.workspace_id,
         requesting_session = row.requesting_session,
         requester_id = row.requester_id, request_kind = row.request_kind, policy = row.policy, proposal = row.proposal, proposal_digest = row.proposal_digest,
         prompt = row.prompt, response_schema = row.response_schema, thread_id = row.thread_id, binding = row.binding, revision = row.revision, state = row.state,
@@ -241,16 +252,37 @@ local function decode_row(raw: unknown, tx: sql.Transaction, fetched: lifecycle.
     local reviewed_digest = bounds.text(value.reviewed_digest, 64)
     local effect_admission_ms = value.effect_admission_ms == nil and nil or bounds.integer(value.effect_admission_ms)
     local effect, effect_error = lifecycle.read(tx, approval_id, fetched)
-    if not contract_version or (contract_version ~= 1 and contract_version ~= lifecycle.VERSION) or not contract or not reviewed_digest or #reviewed_digest ~= 64 or not effect
+    if not contract_version or contract_version ~= lifecycle.VERSION or not contract or not reviewed_digest or #reviewed_digest ~= 64 or not effect
         or (value.effect_admission_ms ~= nil and not effect_admission_ms) then return nil, effect_error or "approval lifecycle is corrupt" end
-    if contract_version == lifecycle.VERSION then
-        -- The stored text is the canonical form the review digest was taken of.
-        if hash.sha256(tostring(value.contract_json)) ~= reviewed_digest then return nil, "approval review digest is corrupt" end
-    end
+    -- The stored text is the canonical form the review digest was taken of.
+    if hash.sha256(tostring(value.contract_json)) ~= reviewed_digest then return nil, "approval review digest is corrupt" end
     if contract.reviewed_required == true then maximum = 0 end
-    local records, records_error = lifecycle.records(tx, approval_id, fetched)
-    if not records then return nil, records_error end
-    local row: Row = {lifecycle_records = records, contract_version = contract_version, contract = contract, reviewed_digest = reviewed_digest,
+    local decision_record: DecisionRecord? = nil
+    if state == "decided" then
+        local decoded, dec_error = stored_json(value, "decision_json", false, true)
+        local d = bounds.object(decoded)
+        local dec_id = d and bounds.id(d.decision_id) or nil
+        local dec_rev = d and bounds.integer(d.revision) or nil
+        local rev_rev = d and bounds.integer(d.reviewed_revision) or nil
+        local kind = d and bounds.member(d.kind, DECISION_KINDS) or nil
+        local decider = d and bounds.object(d.decider) or nil
+        local raw_reason = d and d.reason or nil
+        local reason: string? = type(raw_reason) == "string" and raw_reason or nil
+        local assurance = d and bounds.object(d.assurance) or nil
+        if dec_error or not d or bounds.fields(d, {"decision_id", "revision", "kind", "decider", "reviewed_revision", "reason", "assurance"})
+            or not dec_id or not dec_rev or dec_rev < 2 or dec_rev > revision or dec_id ~= approval_id .. ":decision:" .. tostring(dec_rev)
+            or not rev_rev or rev_rev ~= dec_rev - 1 or not kind or not decider or decider.actor_id ~= decider_id
+            or not reason or not assurance or type(assurance.kind) ~= "string" then
+            return nil, dec_error or "approval decision record is corrupt"
+        end
+        decision_record = {decision_id = dec_id, revision = dec_rev, kind = kind, decider = decider,
+            reviewed_revision = rev_rev, reason = reason, assurance = assurance}
+    elseif value.decision_json ~= nil then
+        return nil, "approval decision record is corrupt"
+    end
+    local lifecycle_grants, grants_error = lifecycle.grants(tx, approval_id, fetched)
+    if not lifecycle_grants then return nil, grants_error end
+    local row: Row = {lifecycle_grants = lifecycle_grants, decision_record = decision_record, contract_version = contract_version, contract = contract, reviewed_digest = reviewed_digest,
         effect_admission_ms = effect_admission_ms, effect = effect, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = maximum, reallow = state == "pending" and prior, approval_id = approval_id, owner_node = owner_node, owner_incarnation = owner_incarnation,
         workspace_id = workspace_id, requester_id = requester_id, requester_key = requester_key, request_digest = request_digest,
         request_kind = request_kind, policy = policy, proposal_json = stored_proposal_json, proposal = proposal,

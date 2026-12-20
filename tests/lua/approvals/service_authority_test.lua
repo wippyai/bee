@@ -100,10 +100,7 @@ local function define_tests()
             local _, restore_error = store:execute("UPDATE bee_approval_requests SET validated_incarnation = NULL WHERE approval_id = ?", {created.approval_id})
             test.eq(restore_error, nil)
             local _, version_error = store:execute("UPDATE bee_approval_requests SET contract_version = 99 WHERE approval_id = ?", {created.approval_id})
-            test.eq(version_error, nil)
-            test.eq(service.execute(store, REQUESTER, "read", {approval_id = created.approval_id}, nil, nil).code, "STORAGE")
-            local _, reset_error = store:execute("UPDATE bee_approval_requests SET contract_version = ? WHERE approval_id = ?", {created.contract_version, created.approval_id})
-            test.eq(reset_error, nil)
+            test.not_nil(version_error)
             store:release()
         end)
         test.it("fences stale authority: consumption after a restart needs revalidation under the current incarnation", function()
@@ -131,40 +128,20 @@ local function define_tests()
             test.eq(fenced.code, "REVALIDATE")
             store:release()
         end)
-        test.it("replays upgraded callers against unchanged legacy authority without recreating requests", function()
+        test.it("refuses corrupt embedded decision metadata and legacy contract versions plainly", function()
             local db = open_test_store()
-            local asked = request_of("ws-legacy-replay-" .. key(), {ttl_ms = 10,
+            local asked = request_of("ws-refuse-legacy-" .. key(), {ttl_ms = 10,
                 proposal = {kind = "operation", ref = "bee.test:effect", revision = "1", payload = {target = "same"}}})
             local created = executed(service.execute(db, REQUESTER, "request", asked, 1000, nil))
-            local _, legacy_error = db:execute([[UPDATE bee_approval_requests SET contract_version = 1,
-                reviewed_digest = proposal_digest, effect_admission_ms = expires_ms,
-                contract_json = json_set(contract_json, '$.provenance', json_object('kind','legacy'))
-                WHERE approval_id = ?]], {created.approval_id})
-            test.eq(legacy_error, nil)
-            asked.contract_version = 2
-            asked.subject = {principal_id = REQUESTER}
-            asked.origin = {action_id = "legacy-action"}
-            asked.continuation = {destination = "fixture.effect", effect_id = "upgraded-effect", context = {}}
-            local replay = service.execute(db, REQUESTER, "request", asked, 1001, nil)
-            local original = executed(replay)
-            test.eq(replay.replayed, true)
-            test.eq(original.approval_id, created.approval_id)
-            test.eq(original.request_digest, created.request_digest)
-            test.eq(original.contract_version, 1)
-            test.eq(original.effect_admission_ms, 1010)
-            test.eq(assert(bounds.object(original.effect)).effect_id, assert(bounds.object(created.effect)).effect_id)
-            asked.subject = {principal_id = OTHER_REQUESTER}
-            test.eq(service.execute(db, REQUESTER, "request", asked, 1001, nil).code, "CONFLICT")
-            asked.subject = {principal_id = REQUESTER}
-            asked.scope = {type = "exact", parameters = {target = "different"}}
-            test.eq(service.execute(db, REQUESTER, "request", asked, 1001, nil).code, "CONFLICT")
-            asked.scope = nil
-            asked.evidence = {{ref = "test:preflight", digest = string.rep("a",64)}}
-            test.eq(service.execute(db, REQUESTER, "request", asked, 1001, nil).code, "CONFLICT")
-            asked.evidence = nil
-            asked.effect_admission_ms = 1011
-            test.eq(service.execute(db, REQUESTER, "request", asked, 1001, nil).code, "CONFLICT")
-            test.eq(assert(db:query("SELECT COUNT(*) AS count FROM bee_approval_requests WHERE requester_key = ?", {asked.idempotency_key}))[1].count, 1)
+            local _, constraint_error = db:execute("UPDATE bee_approval_requests SET contract_version = 1 WHERE approval_id = ?", {created.approval_id})
+            test.not_nil(constraint_error)
+            executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
+                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "approved"}, 1001, nil))
+            local original = assert(db:query("SELECT decision_json FROM bee_approval_requests WHERE approval_id = ?", {created.approval_id}))[1].decision_json
+            assert(db:execute("UPDATE bee_approval_requests SET decision_json = '{}' WHERE approval_id = ?", {created.approval_id}))
+            test.eq(service.execute(db, REQUESTER, "read", {approval_id = created.approval_id}, 1002, nil).code, "STORAGE")
+            assert(db:execute("UPDATE bee_approval_requests SET decision_json = ? WHERE approval_id = ?", {original, created.approval_id}))
+            test.eq(executed(service.execute(db, REQUESTER, "read", {approval_id = created.approval_id}, 1002, nil)).state, "decided")
             db:release()
         end)
     end)

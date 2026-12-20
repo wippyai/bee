@@ -192,6 +192,168 @@ local function define_tests()
             process.unlisten(events)
         end)
 
+        test.it("drops the unused launch RPC and keeps only least-privilege atomic-spawn authority on the owner", function()
+            test.is_nil(registry.get("bee.node.service:launch"))
+            test.is_nil(registry.get("bee.node.security:owner_launch"))
+            local service = assert(registry.get("bee.node.service:owner_service"))
+            local lifecycle = (service.data :: {[string]: unknown}).lifecycle :: {[string]: unknown}
+            local sec = lifecycle.security :: {[string]: unknown}
+            for _, policy_id in ipairs(sec.policies :: {string}) do
+                test.neq(policy_id, "bee.node.security:owner_launch")
+            end
+            local owner_policy = assert(registry.get("bee.node.security:owner"))
+            local policy = (owner_policy.data :: {[string]: unknown}).policy :: {[string]: unknown}
+            local actions: {[string]: boolean} = {}
+            for _, action in ipairs(policy.actions :: {string}) do actions[action] = true end
+            for _, required in ipairs({"process.spawn", "process.spawn.monitored", "process.spawn.linked", "process.context", "process.security"}) do
+                test.is_true(actions[required] == true, "missing " .. required)
+            end
+            for _, removed in ipairs({"process.link", "funcs.call", "funcs.security"}) do
+                test.is_nil(actions[removed], "unexpected " .. removed)
+            end
+        end)
+
+        test.it("refuses launch and retires the attested alias when the registry or overlay changes before spawn", function()
+            local state = watched()
+            local home = home_workspace(state)
+            local desktop = assert(state.desktop)
+            local db = assert(sql.get("bee:db"))
+            local function check_stale(app: string, mutate: () -> ())
+                local held = assert(process.listen("bee.test.node.launch.held", {message = true}))
+                assert(process.registry.register("bee.test.node.launch.hold"))
+                local replies = channel.new(1)
+                coroutine.spawn(function()
+                    local value, err = client.call(node(), "open", {app = app, desktop = desktop})
+                    replies:send({value = value, error = err})
+                end)
+                local message = assert((held:receive()))
+                local payload = message:payload():data() :: {id: string, app: string}
+                local id = tostring(payload.id)
+                local alias = "bee.application:" .. home.id .. ":" .. id
+                local rows = assert(db:query("SELECT active FROM bee_thread_app_alias WHERE instance = ?", {alias}))
+                test.eq(#rows, 1)
+                test.eq(rows[1].active, 1)
+                local changes = assert(cdc.stream("bee:changes", {tables = {"bee_thread_app_alias"}, ops = {"update"}}))
+                local retired = changes:channel()
+                local passed, problem = pcall(function()
+                    mutate()
+                    process.registry.unregister("bee.test.node.launch.hold")
+                    assert(process.send(state.owner, "bee.test.node.launch.release", {}))
+                    local reply = assert((replies:receive()))
+                    test.is_nil(reply.value)
+                    test.contains(tostring(reply.error), "application changed before launch")
+                    test.is_false(kept(id))
+                    for _, running in ipairs(assert(client.state(call("list", {}))).running) do test.neq(running.id, id) end
+                    local deadline = time.after("5s")
+                    while true do
+                        rows = assert(db:query("SELECT active FROM bee_thread_app_alias WHERE instance = ?", {alias}))
+                        if rows[1] and rows[1].active == 0 then break end
+                        local selected = channel.select({retired:case_receive(), deadline:case_receive()})
+                        assert(selected.ok and selected.channel ~= deadline, "stale launch alias retirement did not complete")
+                    end
+                    test.eq(rows[1].active, 0)
+                end)
+                process.registry.unregister("bee.test.node.launch.hold")
+                changes:close()
+                process.unlisten(held)
+                if not passed then error(tostring(problem)) end
+            end
+
+            local original = assert(registry.get(PROBE))
+            local ok_durable, err_durable = pcall(function()
+                check_stale(PROBE, function()
+                    local updated = assert(registry.get(PROBE))
+                    updated.meta.application.revision = "2"
+                    local cs = assert(registry.snapshot()):changes()
+                    assert(cs:update(updated))
+                    assert(cs:apply())
+                end)
+            end)
+            local restore = assert(registry.snapshot()):changes()
+            assert(restore:update(original))
+            assert(restore:apply())
+            if not ok_durable then db:release(); error(tostring(err_durable)) end
+
+            local overlay_app = "bee.tests.node:installed_app"
+            local owner = "bee.tests.node.stale-launch"
+            local install = assert(registry.overlay(owner)):changes()
+            assert(install:create({id = overlay_app, kind = "process.lua",
+                meta = {type = "bee.application", application = {api_version = 1, title = "Overlay stale", lifetime = "view",
+                    revision = "1", instance_policy = "multiple"}},
+                data = {source = "return {main = function() end}", method = "main"}}))
+            assert(install:apply())
+            local ok_overlay, err_overlay = pcall(function()
+                check_stale(overlay_app, function()
+                    local before_ver = assert(registry.current_version()):string()
+                    local updated = assert(registry.get(overlay_app))
+                    updated.meta.application.revision = "2"
+                    local cs = assert(registry.overlay(owner)):changes()
+                    assert(cs:update(updated))
+                    assert(cs:apply())
+                    test.eq(assert(registry.current_version()):string(), before_ver)
+                end)
+            end)
+            local remove = assert(registry.overlay(owner)):changes()
+            assert(remove:delete(overlay_app))
+            assert(remove:apply())
+            db:release()
+            if not ok_overlay then error(tostring(err_overlay)) end
+        end)
+
+        test.it("retires the attested alias and keeps no instance when atomic spawn fails", function()
+            local state = watched()
+            local home = home_workspace(state)
+            local desktop = assert(state.desktop)
+            local broken = "bee.tests.node:installed_app"
+            local create = assert(registry.snapshot()):changes()
+            assert(create:create({id = broken, kind = "process.lua",
+                meta = {type = "bee.application", application = {api_version = 1, title = "Broken spawn", lifetime = "view",
+                    revision = "1", instance_policy = "multiple"}},
+                data = {source = "return {}", method = "missing"}}))
+            assert(create:apply())
+            local db = assert(sql.get("bee:db"))
+            local held = assert(process.listen("bee.test.node.launch.held", {message = true}))
+            assert(process.registry.register("bee.test.node.launch.hold"))
+            local changes = assert(cdc.stream("bee:changes", {tables = {"bee_thread_app_alias"}, ops = {"update"}}))
+            local retired = changes:channel()
+            local passed, problem = pcall(function()
+                local replies = channel.new(1)
+                coroutine.spawn(function()
+                    local value, err = client.call(node(), "open", {app = broken, desktop = desktop})
+                    replies:send({value = value, error = err})
+                end)
+                local message = assert((held:receive()))
+                local id = tostring((message:payload():data() :: {id: string}).id)
+                local alias = "bee.application:" .. home.id .. ":" .. id
+                local rows = assert(db:query("SELECT active FROM bee_thread_app_alias WHERE instance = ?", {alias}))
+                test.eq(#rows, 1)
+                test.eq(rows[1].active, 1)
+                process.registry.unregister("bee.test.node.launch.hold")
+                assert(process.send(state.owner, "bee.test.node.launch.release", {}))
+                local reply = assert((replies:receive()))
+                test.is_nil(reply.value)
+                test.contains(tostring(reply.error), "start " .. broken)
+                test.is_false(kept(id))
+                for _, running in ipairs(assert(client.state(call("list", {}))).running) do test.neq(running.id, id) end
+                local deadline = time.after("5s")
+                while true do
+                    rows = assert(db:query("SELECT active FROM bee_thread_app_alias WHERE instance = ?", {alias}))
+                    if rows[1] and rows[1].active == 0 then break end
+                    local selected = channel.select({retired:case_receive(), deadline:case_receive()})
+                    assert(selected.ok and selected.channel ~= deadline, "spawn failure alias retirement did not complete")
+                end
+                test.eq(rows[1].active, 0)
+            end)
+            process.registry.unregister("bee.test.node.launch.hold")
+            changes:close()
+            process.unlisten(held)
+            db:release()
+            local delete = assert(registry.snapshot()):changes()
+            assert(delete:delete(broken))
+            assert(delete:apply())
+            if not passed then error(tostring(problem)) end
+        end)
+
         test.it("names every workspace by its canonical identity, 32 lowercase hex digits", function()
             local state = watched()
             test.is_true(#state.workspaces >= 1)

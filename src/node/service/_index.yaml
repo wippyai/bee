@@ -54,7 +54,6 @@ entries:
       - bee.security.approvals:confirmation_authority
       - bee.node.security:owner_role
       - bee.node.security:owner_app_alias
-      - bee.node.security:owner_launch
       - bee.hive.security:messaging
     restart:
       max_attempts: 10
@@ -116,12 +115,3 @@ entries:
     settings: bee.node.persist:settings
     appearance: bee.ui:appearance
     seam: bee.process:seam
-- name: launch
-  kind: function.lua
-  source: file://launch.lua
-  method: handle
-  modules: [process, security]
-  imports:
-    principal: bee.node:principal
-    application: bee.node:application
-    bounds: bee.drivers.values:bounds

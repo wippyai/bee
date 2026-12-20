@@ -328,14 +328,6 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: *id001
-- name: attention_count
-  kind: function.lua
-  source: file://methods.lua
-  method: attention_count
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
 - name: runtime_lease
   kind: function.lua
   source: file://methods.lua

@@ -1,7 +1,6 @@
 -- MIT. Callable approval owner entrypoints delegating to the domain service.
 local service = require("service")
 local M = {}
-function M.attention_count(request: unknown): service.Reply return service.attention_count(request) end
 function M.capabilities(): service.Reply return service.capabilities() end
 function M.consume(request: unknown): service.Reply return service.consume(request) end
 function M.consumed_decision(request: unknown): service.Reply return service.consumed_decision(request) end

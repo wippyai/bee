@@ -16,9 +16,6 @@ end
 function M.session_scan(request: unknown): types.Reply
     return boundary.run(work_store.session_scan, request)
 end
-function M.node_summary(request: unknown): types.Reply
-    return boundary.run(work_store.node_summary, request)
-end
 function M.session_transition(request: unknown): types.Reply
     return boundary.run(work_store.session_transition, request)
 end
@@ -36,9 +33,6 @@ function M.work_describe(request: unknown): types.Reply
 end
 function M.work_await(request: unknown): types.Reply
     return boundary.run(work_store.work_await, request)
-end
-function M.work_scan(request: unknown): types.Reply
-    return boundary.run(work_store.work_scan, request)
 end
 function M.turn_reserve(request: unknown): types.Reply
     return boundary.run(work_store.turn_reserve, request)
@@ -69,9 +63,6 @@ function M.operation_lookup(request: unknown): types.Reply
 end
 function M.operation_describe(request: unknown): types.Reply
     return boundary.run(work_store.operation_describe, request)
-end
-function M.feed_read(request: unknown): types.Reply
-    return boundary.run(work_store.feed_read, request)
 end
 function M.work_history(request: unknown): types.Reply
     return boundary.run(work_store.work_history, request)

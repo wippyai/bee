@@ -55,7 +55,6 @@ local op_inbox = part_queries.op_inbox
 local op_feed_snapshot = part_queries.op_feed_snapshot
 local op_feed_read_after = part_queries.op_feed_read_after
 local op_list = part_queries.op_list
-local op_attention_count = part_queries.op_attention_count
 local op_node_summary = part_queries.op_node_summary
 local op_reconcile = part_retention.op_reconcile
 local op_runtime_lease = part_leases.op_runtime_lease
@@ -247,7 +246,6 @@ end
 operations.effect, operations.events, operations.end_request, operations.grant = op_effect, op_events, op_end, op_grant
 operations.grant_window = op_grant_window
 operations.runtime_lease = op_runtime_lease
-operations.attention_count = op_attention_count
 operations.node_summary = op_node_summary
 operations.decide_batch = op_decide_batch
 operations.withdraw_origin = op_withdraw_origin
@@ -298,7 +296,6 @@ function M.effect_queue(value: unknown): Reply return run(value, "effect_queue")
 function M.revalidate(value: unknown): Reply return run(value, "revalidate") end
 function M.consumed_decision(value: unknown): Reply return run(value, "consumed_decision") end
 function M.read(value: unknown): Reply return run(value, "read") end
-function M.attention_count(value: unknown): Reply return run(value, "attention_count") end
 function M.node_summary(value: unknown): Reply return run(value, "node_summary") end
 function M.inbox(value: unknown): Reply return run(value, "inbox") end
 function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot") end

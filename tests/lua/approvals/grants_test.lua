@@ -203,6 +203,50 @@ local function define_tests()
             test.eq(#assert(bounds.array(value(service.execute(db,"person","grant",{operation = "list",workspace_id = workspace},now)).grants,64)),5)
             db:release()
         end)
+        test.it("persists revocation on a physically active grant whose binding is already sealed",function()
+            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            local binding_id = "binding-" .. assert(uuid.v4())
+            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,expires_at TEXT,revoked_at TEXT,sealed_at TEXT)"))
+            assert(db:execute("INSERT INTO bee_gateway_bindings(binding_id,expires_at,revoked_at,sealed_at) VALUES (?,'2099-01-01T00:00:00.000Z',NULL,?)",{binding_id,clock.stamp(now)}))
+            local grant = record(workspace,"gateway_access",now)
+            grant.terms = {kind = "binding",time_basis = "absolute"}
+            grant.metadata = {binding_id = binding_id}
+            local tx = assert(db:begin())
+            assert(not grants.create(tx,grant))
+            assert(tx:commit())
+
+            -- Observed state is revoked due to sealed binding, while physical row is still active.
+            test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
+
+            -- Stale revision must still conflict without mutating the grant or adding history.
+            test.eq(service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 2},now).code,"CONFLICT")
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
+            test.eq(#assert(db:query("SELECT kind FROM bee_approval_grant_history WHERE grant_id = ?",{grant.grant_id})),1)
+
+            -- Revoking at the live revision persists revocation and records grant.revoked once.
+            local revoked = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
+            test.eq(revoked.ok,true,tostring(revoked.message))
+            test.eq(revoked.replayed,false)
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"revoked")
+
+            -- Unsealing the binding cannot resurrect the explicitly revoked grant.
+            assert(db:execute("UPDATE bee_gateway_bindings SET sealed_at = NULL,expires_at = '2099-01-01T00:00:00.000Z' WHERE binding_id = ?",{binding_id}))
+            test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
+
+            -- Repeated revoke replays without adding a second grant.revoked entry.
+            local replayed = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
+            test.eq(replayed.ok,true,tostring(replayed.message))
+            test.eq(replayed.replayed,true)
+            local history = assert(db:query("SELECT kind FROM bee_approval_grant_history WHERE grant_id = ? ORDER BY revision",{grant.grant_id}))
+            test.eq(#history,2)
+            test.eq(history[1].kind,"grant.created")
+            test.eq(history[2].kind,"grant.revoked")
+
+            assert(db:execute("DELETE FROM bee_gateway_bindings WHERE binding_id = ?",{binding_id}))
+            db:release()
+        end)
     end)
 end
 return test.run_cases(define_tests)

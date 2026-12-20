@@ -8,16 +8,19 @@ local application = require("application")
 local workspaces = require("workspaces")
 local canonical = require("canonical")
 local handover = require("handover")
+local seam = require("seam")
 local M = {}
 type Instance = handover.Instance
 type AppAlias = handover.AppAlias
 local words = handover.words
 
 function M.start(id: string, app: string, desktop_id: string, app_args: {[string]: unknown}, workspace_id: string?, retained: Instance?, current: appearance.Preferences, attest: (string, string, string) -> (AppAlias?, string?), retire: (AppAlias) -> ()): (Instance?, string?)
-    local definition, problem = application.definition(app)
-    if not definition then return nil, problem end
+    local before_version, version_error = registry.current_version()
+    if not before_version then return nil, "registry version: " .. tostring(version_error) end
     local entry, entry_error = registry.get(app)
-    if not entry then return nil, tostring(entry_error) end
+    if not entry then return nil, "unknown app " .. app .. ": " .. tostring(entry_error) end
+    local definition, problem = application.definition(app, entry)
+    if not definition then return nil, problem end
     local digest, digest_error = canonical.digest(entry)
     if not digest then return nil, digest_error end
     local desktop, desktop_error = workspaces.desktop(desktop_id)
@@ -47,8 +50,24 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
         abandon()
         return nil, alias_error
     end
+    local function rollback(reason: string): (Instance?, string?)
+        retire(alias)
+        abandon()
+        return nil, reason
+    end
+    seam.hold("bee.node.service.launch", {id = id, app = app})
+    local version, current_version_error = registry.current_version()
+    if not version then return rollback("registry version: " .. tostring(current_version_error)) end
+    local current_entry, current_entry_error = registry.get(app)
+    if not current_entry then
+        return rollback(errors.is(current_entry_error, errors.NOT_FOUND) and "application changed before launch" or tostring(current_entry_error))
+    end
+    local current_digest, current_digest_error = canonical.digest(current_entry)
+    if not current_digest then return rollback(current_digest_error) end
+    if version:string() ~= before_version:string() or current_digest ~= digest then
+        return rollback("application changed before launch")
+    end
     local owner_pid = tostring(process.pid())
-    local version = assert(registry.current_version())
     local token = tostring(uuid.v7())
     local execution_id = tostring(uuid.v7())
     local options: {[string]: unknown} = {appearance = current, owner = owner_pid, args = app_args, desktop = desktop.id,
@@ -64,11 +83,7 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
     local pid, spawn_error = process.with_options({terminal = grant}):with_context({["bee.workspace_id"] = workspace.id})
         :with_actor(actor):with_scope(scope)
         :spawn_linked_monitored(definition.process, "bee:workers", options)
-    if not pid then
-        retire(alias)
-        abandon()
-        return nil, "start " .. app .. ": " .. tostring(spawn_error)
-    end
+    if not pid then return rollback("start " .. app .. ": " .. tostring(spawn_error)) end
     local instance: Instance = {id = id, app = app, title = definition.title, desktop = desktop.id, workspace = workspace.id,
         view = view, pid = tostring(pid),
         terminal = definition.terminal, execution_id = execution_id, token = token, negotiate = false, closing = nil, dialog = nil, args = app_args,

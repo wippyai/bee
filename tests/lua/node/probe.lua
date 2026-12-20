@@ -35,8 +35,10 @@ local function main(options: unknown)
     local launched = launch and ("launch " .. launch.instance_id) or "launch none"
     local held: {string} = {}
     for _, check in ipairs({{"db.get", "bee:db"}, {"process.spawn", "bee.node.service:owner"},
-        {"process.security", "security"}, {"registry.apply", "registry"},
-        {"security.scope.create", "with"}, {"bee.tests.probe", "admitted"}}) do
+        {"process.spawn", "bee.tests.node:probe_app"}, {"process.spawn.linked", "bee.tests.node:probe_app"},
+        {"process.spawn.monitored", "bee.tests.node:probe_app"}, {"process.context", "bee.workspace_id"},
+        {"process.security", "security"}, {"funcs.security", "security"}, {"tty.mount", "viewport"},
+        {"registry.apply", "registry"}, {"security.scope.create", "with"}, {"bee.tests.probe", "admitted"}}) do
         if security.can(check[1], check[2]) then held[#held + 1] = check[1] end
     end
     local authority = #held > 0 and table.concat(held, " ") or "none"

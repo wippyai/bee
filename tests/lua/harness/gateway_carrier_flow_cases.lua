@@ -625,7 +625,7 @@ local function define_tests()
             -- example in the same overlay and the destination preflight is
             -- ready.
             install_policy("bee.tests.harness:gateway_author_policy")
-            local source = "counter"
+            local source = "hello"
             local environment = {BEE_FIXTURE_GATEWAY_AUTHOR = "repair", BEE_FIXTURE_AUTHOR_WORKSPACE = source,
                 BEE_FIXTURE_AUTHOR_SOURCE = source, BEE_FIXTURE_AUTHOR_DESTINATION = AUTHOR_WORKSPACE,
                 BEE_FIXTURE_AUTHOR_VERSION = "1.0.0", BEE_FIXTURE_STREAM = stream("plain.jsonl")}

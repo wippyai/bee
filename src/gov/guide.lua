@@ -188,8 +188,9 @@ function M.delivery_steps(slot_name: string?): ({string}, string)
     local is_driver = type(slot_name) == "string" and (slot_name :: string):sub(1, 7) == "driver."
     local opening = is_driver and "Agents" or "Start -> Apps"
     return {
-        "the person reviews and approves the installation in Needs you",
-        "Bee reconciles the approved version and opens it in " .. opening,
+        "approve it in Needs you, which opens on the person's desktop and lists the permissions and database migrations it adds",
+        "Bee installs it once approved; Library shows installed versions and their history",
+        "open it from " .. opening,
     }, opening
 end
 
@@ -200,10 +201,10 @@ function M.read(section: string?, include_example: boolean?): Object
             local keys: {string} = {}
             for k in pairs(SECTIONS) do keys[#keys + 1] = k end
             table.sort(keys)
-            return {error = "unknown section " .. section, sections = keys}
+            return {revision = 1, error = "unknown section " .. section, sections = keys}
         end
-        local out: Object = {section = section, title = found.title, body = found.body}
-        if include_example then out.example = json.encode(STARTER_EXAMPLE) end
+        local out: Object = {revision = 1, section = section, title = found.title, body = found.body}
+        if include_example then out.example = {path = "entries.json", entries_json = assert(json.encode(STARTER_EXAMPLE))} end
         return out
     end
     local index: {Object} = {}
@@ -211,8 +212,10 @@ function M.read(section: string?, include_example: boolean?): Object
     for k in pairs(SECTIONS) do keys[#keys + 1] = k end
     table.sort(keys)
     for _, k in ipairs(keys) do index[#index + 1] = {id = k, title = SECTIONS[k].title} end
-    local out: Object = {sections = index, note = "Pass section=<id> to read one section, or include_example=true for starter entries.json."}
-    if include_example then out.example = json.encode(STARTER_EXAMPLE) end
+    local document = "Author an overlay holding entries.json (a JSON array of complete registry entries), "
+        .. "freeze it, and request delivery. Pass section=<id> to read one section, or include_example=true for starter entries.json."
+    local out: Object = {revision = 1, document = document, sections = index, note = document}
+    if include_example then out.example = {path = "entries.json", entries_json = assert(json.encode(STARTER_EXAMPLE))} end
     return out
 end
 

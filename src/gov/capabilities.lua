@@ -462,8 +462,10 @@ function M.extract_requests(vocabulary: capability_model.Vocabulary, entries: {{
                 if cap_id == "agent.tools" then
                     for _, tool_id in ipairs((params.tools :: {string}) or {}) do
                         local te = by_id[tool_id]
-                        if not te or te.kind ~= "function.lua" or not agent_tool.valid(te) then
-                            return nil, label .. ".parameters.tools: " .. tool_id .. " is not a function.lua tool in package " .. pkg, nil
+                        local tool, tool_err = nil, nil
+                        if te and te.kind == "function.lua" then tool, tool_err = agent_tool.application(tool_id, te) end
+                        if not tool then
+                            return nil, label .. ".parameters.tools: " .. tool_id .. " is not a function.lua tool in package " .. pkg .. (tool_err and (": " .. tool_err) or ""), nil
                         end
                     end
                 elseif cap_id == "agents.launch" then

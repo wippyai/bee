@@ -34,8 +34,12 @@ type Request = {
     section: string?, include_example: boolean?,
 }
 
-local function refuse(code: string, message: string, target: string?): Refusal
-    return {code = code, target = target, message = message, remedy = "check overlay revision and file contents"}
+local MISSING_ARTIFACT_REMEDY = "freeze an overlay that holds entries.json, a JSON list of complete "
+    .. "registry entries; read the overlay tool's guide operation for this destination's contract "
+    .. "and one minimal example"
+
+local function refuse(code: string, message: string, target: string?, remedy: string?): Refusal
+    return {code = code, target = target, message = message, remedy = remedy or "check overlay revision and file contents"}
 end
 
 local function now_ms(): integer
@@ -257,7 +261,7 @@ end
 -- Build Artifact from staged overlay files (entries.json + optional Lua files).
 local function build_artifact_from_files(files: {[string]: string}, overlay: string, node: string, version: string, maker: string): (artifact.Artifact?, Refusal?)
     local entries_raw = files["entries.json"]
-    if not entries_raw then return nil, refuse("INVALID", "overlay contains no entries.json", overlay) end
+    if not entries_raw then return nil, refuse("MISSING_ARTIFACT", "the frozen overlay holds no entries.json", overlay, MISSING_ARTIFACT_REMEDY) end
     local ok, decoded = pcall(json.decode, entries_raw)
     if not ok or type(decoded) ~= "table" then return nil, refuse("INVALID", "entries.json must be a JSON array of registry entries", overlay) end
     local entries: {artifact.Entry} = {}
@@ -318,8 +322,10 @@ function M.load_snapshot(workspace: string, owner_id: string, overlay: string, d
     db:release()
     if qerr then return nil, refuse("UNAVAILABLE", tostring(qerr)) end
     if not rows or #rows == 0 then return nil, refuse("NOT_FOUND", "frozen snapshot not found for this caller and overlay", digest) end
+    local bytes = tostring(rows[1].artifact_bytes)
+    if bytes == "" then return nil, refuse("MISSING_ARTIFACT", "the frozen overlay holds no entries.json", overlay, MISSING_ARTIFACT_REMEDY) end
     local comp = overlay:sub(1, 7) == "driver." and ("bee." .. overlay) or ("app." .. overlay)
-    return artifact.decode(tostring(rows[1].artifact_bytes), digest, {node = node, component = comp, version = version, maker = owner_id})
+    return artifact.decode(bytes, digest, {node = node, component = comp, version = version, maker = owner_id})
 end
 
 -- Execute a decoded overlay authoring request against gov_staging_* tables.
@@ -407,8 +413,30 @@ function M.execute(workspace: string, owner_id: string, req: Request): transacti
     if req.operation == "freeze" then
         db:release()
         local art, ferr = M.freeze(workspace, overlay, cur_rev, {owner_id = owner_id})
-        if not art then return transaction.failure(ferr and ferr.code or "INVALID", ferr and ferr.message or "freeze failed") end
-        local val = {overlay_id = overlay, revision = cur_rev, snapshot_digest = art.digest}
+        local digest: string? = art and art.digest or nil
+        if not art and ferr and ferr.code == "MISSING_ARTIFACT" then
+            local raw_db = store.open()
+            if raw_db then
+                local file_rows = raw_db:query(
+                    "SELECT path, digest, size_bytes FROM gov_staging_files WHERE workspace_id = ? AND owner_id = ? AND overlay_id = ? ORDER BY path ASC",
+                    {workspace, owner_id, overlay})
+                local manifest: {Object} = {}
+                for _, r in ipairs(file_rows or {}) do
+                    manifest[#manifest + 1] = {path = tostring(r.path), digest = tostring(r.digest), size_bytes = math.floor(tonumber(r.size_bytes) or 0)}
+                end
+                local raw_digest = assert(hash.sha256(assert(canonical.encode(manifest))))
+                raw_db:execute(
+                    "INSERT OR IGNORE INTO gov_staging_snapshots(workspace_id, owner_id, overlay_id, revision, digest, artifact_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    {workspace, owner_id, overlay, cur_rev, raw_digest, "", now_ms()})
+                raw_db:release()
+                digest = raw_digest
+            end
+        end
+        if not digest then
+            return transaction.failure(ferr and ferr.code or "INVALID", ferr and ferr.message or "freeze failed",
+                ferr and {target = ferr.target, remedy = ferr.remedy} or nil)
+        end
+        local val = {overlay_id = overlay, revision = cur_rev, digest = digest, snapshot_digest = digest}
         local db2 = store.open()
         if db2 then
             db2:execute("INSERT OR IGNORE INTO gov_staging_idempotency(workspace_id, owner_id, overlay_id, key, operation, result_json) VALUES (?, ?, ?, ?, ?, ?)",
@@ -454,13 +482,13 @@ end
 function M.decode_overlay(raw: unknown): (Request?, string?)
     local obj = bounds.object(raw)
     if not obj then return nil, "request must be an object" end
+    if obj.workspace_id ~= nil then return nil, "unknown field workspace_id" end
     local copy: Object = {}
     for k, v in pairs(obj) do copy[k] = v end
     if copy.overlay_id ~= nil then
-        if copy.workspace_id ~= nil then return nil, "use overlay_id, not workspace_id" end
         copy.workspace_id = copy.overlay_id
         copy.overlay_id = nil
-    elseif copy.operation == "list" and copy.workspace_id == nil then
+    elseif copy.operation == "list" then
         copy.workspace_id = ""
         copy.owned = true
     end
@@ -491,17 +519,7 @@ end
 
 -- Public overlay MCP facade.
 function M.overlay_call(raw: unknown): transaction.Result
-    local req_obj = bounds.object(raw)
-    if req_obj and req_obj.overlay_id ~= nil and req_obj.workspace_id == nil then
-        local copy: Object = {}
-        for k, v in pairs(req_obj) do copy[k] = v end
-        copy.workspace_id = copy.overlay_id
-        copy.overlay_id = nil
-        raw = copy
-    elseif req_obj and req_obj.operation == "list" and req_obj.overlay_id == nil and req_obj.workspace_id == nil then
-        raw = {operation = "list", workspace_id = "", owned = true}
-    end
-    local req, err = M.decode(raw)
+    local req, err = M.decode_overlay(raw)
     if not req then return transaction.failure("INVALID", err or "invalid overlay request") end
     if req.operation == "guide" then return transaction.success(guide.read(req.section, req.include_example), false) end
     local actor = security.actor()

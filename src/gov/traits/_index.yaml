@@ -44,7 +44,7 @@ entries:
     author: bee.gov:author
     guide: bee.gov:guide
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:session_relay_policy]
   meta:
     type: tool
     title: Application delivery

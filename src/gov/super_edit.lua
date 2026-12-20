@@ -248,7 +248,9 @@ function M.backend(raw: unknown): transaction.Result
     local present: {string} = {}
     if op == "status" or op == "enable" then
         local state = snap:state()
-        local built, _, berr = state and admission.protected_kernel_build(state.entries) or nil, nil, "state unavailable"
+        local built: admission.ProtectedManifest? = nil
+        local berr: string? = "state unavailable"
+        if state then built, _, berr = admission.protected_kernel_build(state.entries) end
         if not built then return transaction.failure("UNAVAILABLE", tostring(berr)) end
         manifest = built
         local seen: {[string]: boolean} = {}

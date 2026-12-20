@@ -294,7 +294,7 @@ entries:
 - name: share
   kind: library.lua
   source: file://share.lua
-  modules: [base64]
+  modules: [base64, hash]
   imports:
     bounds: bee.drivers.values:bounds
     artifact: bee.gov:artifact
@@ -395,7 +395,7 @@ entries:
   modules: [security, system, registry, funcs]
   imports: *install_imports
   security:
-    policies: [bee.gov:service_policy]
+    policies: [bee.gov:service_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:session_relay_policy]
 - name: publish_call
   kind: function.lua
   source: file://install.lua

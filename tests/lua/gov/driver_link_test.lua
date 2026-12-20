@@ -26,7 +26,7 @@ local function define_tests()
                 {id = binding_id, kind = "contract.binding", meta = {type = "harness.driver"}, data = builtin.data},
                 {id = login_id, kind = "registry.entry", meta = {type = "bee.credential_format", provider = tag},
                     data = {schema_revision = "bee.credential-format@2", environments = {},
-                        file = {path = "." .. tag .. "/auth.json", content_format = "json", initialize = {}, write_back = false}}},
+                        file = {path = "." .. tag .. "/auth.json", content_format = "json", initialize = {}}}},
             }, {node = node, component = "bee." .. slot_name, version = "1.0.0", maker = "test"})))
             local profile = assert((admission.profile_for(WS, slot_name, node, {local_node = node})))
             local review, aerr = admission.admission(art, profile)
@@ -52,14 +52,20 @@ local function define_tests()
             -- Recorded as applied in gov_install: BOTH binding and login admitted.
             assert((artifact.save(art)))
             assert((store.cas_install(slot, 0, {
-                wanted_digest = art.digest, review = review, applied_digest = art.digest, applied_review = review,
+                wanted_digest = art.digest, set_wanted = true,
+                review = review, set_review = true,
+                applied_digest = art.digest, set_applied = true,
+                applied_review = review, set_applied_review = true,
             })))
             test.is_true(has_binding())
             test.is_true(has_login())
 
             -- Removed from gov_install and cleared: neither admitted.
             assert((store.cas_install(slot, 1, {
-                wanted_digest = nil, review = nil, applied_digest = nil, applied_review = nil,
+                wanted_digest = nil, set_wanted = true,
+                review = nil, set_review = true,
+                applied_digest = nil, set_applied = true,
+                applied_review = nil, set_applied_review = true,
             })))
             assert((materialize.clear(profile.owner)))
             test.is_false(has_binding())

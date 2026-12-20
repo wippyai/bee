@@ -108,47 +108,6 @@ function M.selected_profile(workspace: string, id: string, revision: integer, de
     if not grant_id or value.grant_state ~= "active" then return nil, M.fail("DENIED", profile_authority(value.grant_state)) end
     return {grant_id = grant_id,profile_id = id, revision = revision, profile = profile}, nil
 end
-local function copy_list(list: {string}?): {string}?
-    if not list then return nil end
-    local out: {string} = {}
-    for index, item in ipairs(list) do out[index] = item end
-    return out
-end
-local function copy_profile(source: profiles.Profile): profiles.Profile
-    local provider: profiles.Provider = {}
-    for key, item in pairs(source.provider) do provider[key] = item end
-    if source.provider.options then
-        local options: {[string]: string | number | boolean} = {}
-        for key, item in pairs(source.provider.options) do options[key] = item end
-        provider.options = options
-    end
-    local bee: profiles.Bee = {}
-    for key, item in pairs(source.bee) do bee[key] = item end
-    local context: profiles.Context? = nil
-    if source.context then
-        local copied: profiles.Context = {}
-        for key, item in pairs(source.context) do copied[key] = item end
-        context = copied
-    end
-    return {
-        schema_revision = source.schema_revision,
-        definition_ref = source.definition_ref,
-        driver_binding_ref = source.driver_binding_ref,
-        name = source.name,
-        role = source.role,
-        context = context,
-        active_traits = copy_list(source.active_traits),
-        requestable = copy_list(source.requestable),
-        provider = provider,
-        bee = bee,
-        placement = source.placement,
-        workdir = source.workdir,
-        thread = source.thread,
-        agent_ref = source.agent_ref,
-        owner_component_revision = source.owner_component_revision,
-        spec_digest = source.spec_digest,
-    }
-end
 local function with_authority(value: profiles.LaunchPreferences, grant_id: string): placement_types.Preferences
     return {context = value.context, requestable = value.requestable or {}, active_traits = value.active_traits or {}, authority_grant_id = grant_id, docker_overrides = value.docker_overrides, home = value.home, bee = value.bee, options = value.options, mcp_tools = value.mcp_tools, instructions = value.instructions}
 end
@@ -207,9 +166,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
     if not requested then return nil, M.fail("INVALID", override_error or "invalid spawn overrides") end
     local parent = bounds.ids(ctx.get("bee.agent.trait_ceiling"), true)
     if selected then
-        -- selected.profile was already decoded at selection; copy mutable
-        -- fields instead of running profile validation again.
-        local profile = copy_profile(selected.profile)
+        local profile = assert(profiles.profile(selected.profile))
         local allowed: {[string]: boolean} = {}
         for _, id in ipairs(profile.active_traits or {}) do allowed[id] = true end
         for _, id in ipairs(profile.requestable or {}) do allowed[id] = true end
@@ -467,7 +424,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         declined_tuning = checked and checked.declined or nil,
         owner_component_revision = effective_owner_rev})
     if not plan_digest then return nil, M.fail("INVALID", digest_error or "plan") end
-    local effective_profile: profiles.Profile = selected and copy_profile(selected.profile) or {
+    local effective_profile: profiles.Profile = selected and assert(profiles.profile(selected.profile)) or {
         schema_revision = profiles.SCHEMA, name = launch.title, definition_ref = definition_ref,
         driver_binding_ref = launch.binding_ref, provider = {}, bee = {}}
     if not selected then

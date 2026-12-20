@@ -145,7 +145,7 @@ entries:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     request: bee.placement:request
-    attempt_spec: bee.placement:spec
+    store: bee.placement.native.persist:store
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
     resource_resolution: bee.placement.native.service:resource_resolution

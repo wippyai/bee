@@ -7,67 +7,17 @@ local bounds = require("bounds")
 local resolution = require("resolution")
 local registry = require("registry")
 local process = require("process")
-local channel = require("channel")
 local json = require("json")
 local session_tools = require("session_tools")
 local protocol = require("protocol")
-local hash = require("hash")
-local WORKSPACE = string.rep("a", 32)
--- owner_text is the text Sessions types into the agent for a queued message:
--- the sender line naming its turn, then the message.
-local function owner_text(turn: unknown, input: string, sender: string): string
-    return "[Bee message #" .. assert(hash.sha256(tostring(turn))):sub(1, 12) .. " from " .. sender .. "]\n" .. input
-end
--- reserved_turn is the turn the session's terminal is typed or started with.
-local function reserved_turn(journal: harness.Client, session: unknown): unknown
-    local described = harness.value(journal:call("session_describe", {session = session}))
-    return (assert(bounds.object(described.active_turn))).turn
-end
-
--- with_window_probes runs body with the window resume and type facades
--- replaced by probes that report to this test, then restores them.
-local function with_window_probes(body: (resumed: process.Listener, typed: process.Listener, activity: process.Listener) -> ())
-    local originals = {assert(registry.get("bee.harness.binding:present_restore")), assert(registry.get("bee.harness.binding:present_type")),
-        assert(registry.get("bee.harness.binding:present_activity"))}
-    local swap = assert(registry.snapshot()):changes()
-    for probe, facade in pairs({resume_probe = "present_restore", type_probe = "present_type", activity_probe = "present_activity"}) do
-        local entry = assert(registry.get("bee.tests.threads.sessions:" .. probe))
-        entry.id = "bee.harness.binding:" .. facade
-        swap:update(entry)
-    end
-    assert(swap:apply())
-    local resumed = assert(process.listen("bee.test.resumed", {message = true}))
-    local typed = assert(process.listen("bee.test.typed", {message = true}))
-    local activity = assert(process.listen("bee.test.activity", {message = true}))
-    assert(process.registry.register("bee.test.resume_probe"))
-    local ok, failure = pcall(body, resumed, typed, activity)
-    process.registry.unregister("bee.test.resume_probe", process.registry.LOCAL)
-    process.unlisten(resumed)
-    process.unlisten(typed)
-    process.unlisten(activity)
-    local restore = assert(registry.snapshot()):changes()
-    for _, original in ipairs(originals) do restore:update(original) end
-    assert(restore:apply())
-    if not ok then error(tostring(failure)) end
-end
--- received waits for one probe report.
-local function received(listener: process.Listener): {[string]: unknown}?
-    local event = channel.select({listener:case_receive()})
-    if not event.ok then return nil end
-    return assert(bounds.object(event.value:payload():data()))
-end
-local function owner_caller(): funcs.Executor
-    local actor = assert(security.new_actor("sessions-owner", {workspace_id = WORKSPACE}))
-    return funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.threads.security:sessions_owner")),
-        assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
-end
-local function owner_call(method: string, input: {[string]: unknown}): {[string]: unknown}
-    local raw, err = owner_caller():call("bee.threads.sessions.binding:" .. method, input)
-    if err then error(tostring(err)) end
-    local reply = assert(bounds.object(raw))
-    if reply.ok ~= true then error(method .. ": " .. tostring((assert(bounds.object(reply.error))).message)) end
-    return assert(bounds.object(reply.value))
-end
+local fixture = require("fixture")
+local WORKSPACE = fixture.WORKSPACE
+local owner_text = fixture.owner_text
+local reserved_turn = fixture.reserved_turn
+local with_window_probes = fixture.with_window_probes
+local received = fixture.received
+local owner_caller = fixture.owner_caller
+local owner_call = fixture.owner_call
 local function unfinished_window(journal: harness.Client, attempt: string): ({[string]: unknown}, {[string]: unknown}, {[string]: unknown})
     local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude",
         definition = "interactive-fixture", placement_methods = {reconcile = "bee.tests.threads.sessions:interactive_exited"}}}))
@@ -678,133 +628,6 @@ local function define_tests()
             test.eq(undelivered.phase, "settled")
             local failure = assert(bounds.object((assert(bounds.object(undelivered.result))).error))
             test.eq(failure.code, "UNDELIVERED")
-        end)
-        test.it("sends locally without holding a DB write lock during terminal IO, replays without retyping, and handles conflicts and terminal failures atomically", function()
-            local journal = harness.session_owner(WORKSPACE)
-            local headless = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {}}))
-            local headless_raw, headless_err = owner_caller():call("bee.threads.sessions.binding:send",
-                {session = headless.session, input = "no terminal", operation_key = harness.key()})
-            test.is_nil(headless_err)
-            local headless_reply = assert(bounds.object(headless_raw))
-            test.eq(headless_reply.ok, false)
-            test.eq(assert(bounds.object(headless_reply.error)).code, "CONFLICT")
-            local headless_history = harness.value(journal:call("work_history", {session = headless.session}))
-            test.eq(#assert(bounds.array(headless_history.items, 16)), 0)
-
-            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
-            local sender_session = harness.value(journal:call("session_create", {operation_key = harness.key(), title = "Helper Agent", route = {delivery = "hook", provider = "claude"}}))
-            harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "send-refactor-attempt", operation_key = harness.key()}))
-            local session_ref = assert(bounds.id(opened.session))
-            -- Prime attempt_turn_ended so immediate send reserves + pulls + types.
-            local actor = assert(security.new_actor(session_ref, {workspace_id = WORKSPACE}))
-            local boundary = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.gateway.security:session_boundary_policy"))}))
-            local function hook(event: string, input: string?, answer: string?)
-                local raw, err = boundary:call("bee.threads.sessions.binding:hook_boundary", {session = opened.session, event = event,
-                    operation_key = harness.key(), attempt_id = "send-refactor-attempt", input = input, answer = answer})
-                if err then error(tostring(err)) end
-                local reply = assert(bounds.object(raw))
-                if reply.ok ~= true then error(event .. ": " .. tostring((assert(bounds.object(reply.error))).message)) end
-            end
-            hook("UserPromptSubmit", "warmup")
-            hook("Stop", nil, "ready")
-
-            local function with_type_probe(probe_name: string, body: (typed: process.Listener) -> ())
-                local original = assert(registry.get("bee.harness.binding:present_type"))
-                local entry = assert(registry.get("bee.tests.threads.sessions:" .. probe_name))
-                entry.id = "bee.harness.binding:present_type"
-                local swap = assert(registry.snapshot()):changes()
-                swap:update(entry)
-                assert(swap:apply())
-                local typed = assert(process.listen("bee.test.typed", {message = true}))
-                assert(process.registry.register("bee.test.resume_probe"))
-                local ok, failure = pcall(body, typed)
-                process.registry.unregister("bee.test.resume_probe", process.registry.LOCAL)
-                process.unlisten(typed)
-                local restore = assert(registry.snapshot()):changes()
-                restore:update(original)
-                assert(restore:apply())
-                if not ok then error(tostring(failure)) end
-            end
-
-            -- 1. No DB write lock held during present_type; cross-session sender title resolved in-tx.
-            local send_key = harness.key()
-            local sender_caller = funcs.new():with_actor(assert(security.new_actor(assert(bounds.id(sender_session.session)), {workspace_id = WORKSPACE})))
-                :with_scope(security.new_scope({assert(security.policy("bee.threads.security:sessions_owner")),
-                    assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
-            local first_work: unknown = nil
-            with_type_probe("type_write_probe", function(typed: process.Listener)
-                local raw, err = sender_caller:call("bee.threads.sessions.binding:send",
-                    {session = opened.session, input = "check lock", operation_key = send_key})
-                test.is_nil(err)
-                local reply = assert(bounds.object(raw))
-                test.is_true(reply.ok == true, tostring(reply.error and assert(bounds.object(reply.error)).message))
-                first_work = assert(bounds.object(reply.value)).work
-                local report = assert(received(typed), "expected typed report")
-                test.is_true(report.write_ok == true, "DB write lock held during present_type: " .. tostring(report.write_error))
-                test.contains(tostring(report.text), " from Helper Agent]\ncheck lock")
-
-                -- Conflict on same operation_key with different input.
-                local conflict_raw, conflict_err = sender_caller:call("bee.threads.sessions.binding:send",
-                    {session = opened.session, input = "different payload", operation_key = send_key})
-                test.is_nil(conflict_err)
-                local conflict_reply = assert(bounds.object(conflict_raw))
-                test.eq(conflict_reply.ok, false)
-                test.eq(assert(bounds.object(conflict_reply.error)).code, "CONFLICT")
-
-                -- Settle the turn, then replay the original send: exact same work, no second type.
-                hook("UserPromptSubmit", tostring(report.text))
-                hook("Stop", nil, "done")
-                local replay_raw, replay_err = sender_caller:call("bee.threads.sessions.binding:send",
-                    {session = opened.session, input = "check lock", operation_key = send_key})
-                test.is_nil(replay_err)
-                local replay_reply = assert(bounds.object(replay_raw))
-                test.is_true(replay_reply.ok == true)
-                test.eq(assert(bounds.object(replay_reply.value)).work, first_work)
-                -- Send a second message to act as a barrier on the typed listener so we prove replay emitted nothing.
-                local second_raw = owner_call("send", {session = opened.session, input = "after replay", operation_key = harness.key()})
-                local next_report = assert(received(typed), "expected barrier typed report")
-                test.contains(tostring(next_report.text), "after replay")
-                test.is_true(second_raw.work ~= first_work)
-                hook("UserPromptSubmit", tostring(next_report.text))
-                hook("Stop", nil, "done two")
-            end)
-
-            -- 2. When present_type fails, work is atomically accepted + settled as UNDELIVERED with no stranded turn,
-            -- including with a 128-byte operation key and an oversized (>4096-byte) terminal error message.
-            local fail_key = string.rep("k", 128)
-            with_type_probe("type_fail_probe", function(typed: process.Listener)
-                local sent = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
-                local report = assert(received(typed), "expected failed type report")
-                test.is_true(report.failed == true)
-                local described = harness.value(journal:call("work_describe", {work = sent.work}))
-                test.eq(described.phase, "settled")
-                local result = assert(bounds.object(described.result))
-                test.eq(result.state, "failed")
-                test.eq(assert(bounds.object(result.error)).code, "UNDELIVERED")
-                local session_now = harness.value(journal:call("session_describe", {session = opened.session}))
-                test.is_nil(session_now.active_turn)
-                -- Replay after UNDELIVERED failure returns the same work and does NOT re-type.
-                local replayed = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
-                test.eq(replayed.work, sent.work)
-
-                local long_sent = owner_call("send", {session = opened.session, input = "long-error", operation_key = harness.key()})
-                local long_report = assert(received(typed), "expected long-error type report")
-                test.is_true(long_report.failed == true)
-                local long_described = harness.value(journal:call("work_describe", {work = long_sent.work}))
-                test.eq(long_described.phase, "settled")
-                local long_result = assert(bounds.object(long_described.result))
-                test.eq(long_result.state, "failed")
-                test.eq(assert(bounds.object(long_result.error)).code, "UNDELIVERED")
-                test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
-
-                -- 3. Replaying an earlier work_send key must not reserve or type an unrelated queued message.
-                local queued_key = harness.key()
-                local first_queued = harness.value(journal:call("work_send", {session = opened.session, input = "queued-one", operation_key = queued_key}))
-                local replay_queued = owner_call("send", {session = opened.session, input = "queued-one", operation_key = queued_key})
-                test.eq(replay_queued.work, first_queued.work)
-                test.eq(harness.value(journal:call("work_describe", {work = first_queued.work})).phase, "queued")
-                test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
-            end)
         end)
     end)
 end

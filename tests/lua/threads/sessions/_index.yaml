@@ -17,12 +17,20 @@ entries:
   security:
     policies:
     - bee.tests.threads.sessions:probe_policy
+- name: interactive_fixture
+  kind: library.lua
+  source: file://interactive_fixture.lua
+  meta: {type: test_support}
+  modules: [funcs, security, registry, process, channel, hash]
+  imports:
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
 - name: interactive_test
   kind: function.lua
   source: file://interactive_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, security, sql, uuid, registry, process, channel, time, json, hash]
+  modules: [funcs, security, registry, process, json]
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness
@@ -30,6 +38,30 @@ entries:
     resolution: bee.harness.launch:resolution
     session_tools: bee.gateway.catalog:session_tools
     protocol: bee.threads.sessions.types:protocol
+    fixture: bee.tests.threads.sessions:interactive_fixture
+- name: send_delivery_probe
+  kind: function.lua
+  source: file://send_delivery_test.lua
+  method: probe
+  meta: {type: test_support}
+  modules: [funcs, security, process]
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
+  imports: &send_delivery_imports
+    test: wippy.test:test
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
+    fixture: bee.tests.threads.sessions:interactive_fixture
+    delivery: bee.threads.sessions.binding:delivery
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
+- name: send_delivery_test
+  kind: function.lua
+  source: file://send_delivery_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [funcs, security, process]
+  imports: *send_delivery_imports
 - name: locate_test
   kind: function.lua
   source: file://locate_test.lua

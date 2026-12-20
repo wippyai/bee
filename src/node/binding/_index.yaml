@@ -206,7 +206,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
-    windows: bee.approvals.types:windows
     machines: bee.node:machines
     workspace_core: bee.node.binding:workspace_core
 - name: workspace_origin

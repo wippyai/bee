@@ -1,9 +1,9 @@
 -- MIT. Remote workspace authorization and target-side execution. The target
 -- node is the sole authority: every remote call carries an origin attested on
--- its source node, is checked by the target's Hive supervisor and central
--- approval windows under hive-workspace-agents, and executes locally on the
--- target node owner as a canonical remote actor derived from the authenticated
--- requester, originating node and originating workspace.
+-- its source node, is checked by the target's Hive supervisor against one
+-- central human-reviewed approval window under hive-workspace-agents, and
+-- executes locally on the target node owner as a canonical remote actor derived
+-- from the authenticated requester, originating node, workspace and binding.
 local security = require("security")
 local hash = require("hash")
 local funcs = require("funcs")
@@ -11,7 +11,6 @@ local ctx = require("ctx")
 local system = require("system")
 local bounds = require("bounds")
 local workspaces = require("workspaces")
-local windows = require("windows")
 local machines = require("machines")
 local workspace_core = require("workspace_core")
 
@@ -20,9 +19,8 @@ M.APP = "bee.gateway.app:app"
 M.SERVICE = "workspace"
 M.POLICY = "hive-workspace-agents"
 M.REF = "bee.node:workspace_allowance"
-M.OWNER_ACTOR = "bee.node.workspace.owner"
+M.SUPERVISOR = "bee.hive.supervisor"
 M.SUBJECT_PREFIX = "bee.hive.workspace."
-M.MAX_DURATION_MS = 2592000000
 
 M.SCOPES = {
     list = {"list"},
@@ -39,12 +37,8 @@ local SCOPE_TEXT: {[string]: string} = {
 
 type Object = {[string]: unknown}
 type Origin = {source_node: string, source_workspace: string, subject: string, binding_id: string, requester_name: string}
-type BindingFields = {source_node: string, source_workspace: string, subject: string, binding_id: string,
-    target_node: string, target_workspace: string}
 type Proposal = {source_node: string, source_workspace: string, subject: string, binding_id: string,
-    target_node: string, target_workspace: string, scope: string, requester_name: string}
-type ActiveGrant = {source_node: string, source_workspace: string, subject: string, binding_id: string,
-    target_node: string, target_workspace: string, scope: string, grant_id: string, revision: integer?, grant_revision: integer?}
+    target_node: string, target_workspace: string, scope: string}
 
 local function failure(message: string): Object
     return {ok = false, error = message}
@@ -75,21 +69,21 @@ function M.remote_actor(peer: string, source_workspace: string, subject: string,
     return M.SUBJECT_PREFIX .. peer .. ":" .. assert(hash.sha256(source_workspace .. "\n" .. subject .. "\n" .. binding_id .. "\n" .. target_workspace))
 end
 
-local function question_key(peer: string, source_workspace: string, subject: string, binding_id: string, target_node: string, target_workspace: string, round: integer): string
-    local seed = peer .. "\n" .. source_workspace .. "\n" .. subject .. "\n" .. binding_id .. "\n" .. target_node .. "\n" .. target_workspace
-    if round > 0 then seed = seed .. "\n" .. tostring(round) end
+local function request_key(origin: Origin, target_node: string, target_workspace: string, prior_id: string?): string
+    local seed = origin.source_node .. "\n" .. origin.source_workspace .. "\n" .. origin.subject .. "\n"
+        .. origin.binding_id .. "\n" .. target_node .. "\n" .. target_workspace
+    if prior_id then seed = seed .. "\n" .. prior_id end
     return "bee.node.workspace.allowance:" .. assert(hash.sha256(seed))
 end
 
-local function approval(method: string, request: Object, workspace: string): (Object?, string?, Object?)
-    local actor = assert(security.new_actor(M.OWNER_ACTOR, {workspace_id = workspace, actor_kind = "bee_owner"}))
-    local raw, err = funcs.new():with_actor(actor):call("bee.approvals.binding:" .. method, request)
+local function approval(method: string, request: Object): (Object?, string?)
+    local raw, err = funcs.call("bee.approvals.binding:" .. method, request)
     local reply = bounds.object(raw)
     if err or not reply or reply.ok ~= true then
         local fault = reply and bounds.object(reply.error)
-        return nil, tostring(err or (fault and fault.message) or "approval owner refused"), reply
+        return nil, tostring(err or (fault and fault.message) or "approval owner refused")
     end
-    return bounds.object(reply.value), nil, nil
+    return bounds.object(reply.value), nil
 end
 
 local function decode_origin(raw: unknown, peer: string): (Origin?, string?)
@@ -119,9 +113,12 @@ end
 
 local function decode_proposal(view: Object): Proposal?
     local proposal = bounds.object(view.proposal)
-    if view.policy ~= M.POLICY or not proposal or proposal.ref ~= M.REF then return nil end
+    if view.policy ~= M.POLICY or view.request_kind ~= "permission" or not proposal or proposal.ref ~= M.REF then return nil end
     local data = bounds.object(proposal.payload)
-    if not data then return nil end
+    if not data or bounds.fields(data, {"source_node", "source_workspace", "subject", "binding_id",
+        "target_node", "target_workspace", "scope"}) then
+        return nil
+    end
     local source_node = bounds.id(data.source_node)
     local source_workspace = bounds.id(data.source_workspace)
     local subject = bounds.id(data.subject)
@@ -129,18 +126,21 @@ local function decode_proposal(view: Object): Proposal?
     local target_node = bounds.id(data.target_node)
     local target_workspace = bounds.id(data.target_workspace)
     local scope = bounds.member(data.scope, SCOPE_ORDER)
-    local requester_name = bounds.line(data.requester_name, 160)
     if not source_node or not source_workspace or not subject or not binding_id
-        or not target_node or not target_workspace or not scope or not requester_name then
+        or not target_node or not target_workspace or not scope then
         return nil
     end
     if target_workspace ~= view.workspace_id then return nil end
     return {source_node = source_node, source_workspace = source_workspace, subject = subject,
-        binding_id = binding_id, target_node = target_node, target_workspace = target_workspace,
-        scope = scope, requester_name = requester_name}
+        binding_id = binding_id, target_node = target_node, target_workspace = target_workspace, scope = scope}
 end
 
-local function matches_binding(data: BindingFields, origin: Origin, target_node: string, target_workspace: string): boolean
+local function binding_match(origin: Origin, target_node: string, target_workspace: string): Object
+    return {source_node = origin.source_node, source_workspace = origin.source_workspace, subject = origin.subject,
+        binding_id = origin.binding_id, target_node = target_node, target_workspace = target_workspace}
+end
+
+local function matches_binding(data: Proposal, origin: Origin, target_node: string, target_workspace: string): boolean
     return data.source_node == origin.source_node
         and data.source_workspace == origin.source_workspace
         and data.subject == origin.subject
@@ -149,147 +149,39 @@ local function matches_binding(data: BindingFields, origin: Origin, target_node:
         and data.target_workspace == target_workspace
 end
 
-local function window_request(data: Proposal, scope: string, key: string, evidence: string): (Object?, string?)
-    local terms: Object = {
-        source_node = data.source_node, source_workspace = data.source_workspace, subject = data.subject,
-        binding_id = data.binding_id, target_node = data.target_node, target_workspace = data.target_workspace,
-        scope = scope, requester_name = data.requester_name,
-    }
-    local text = "Allow " .. data.requester_name .. " from " .. data.source_node .. " (workspace "
-        .. data.source_workspace .. ", subject " .. data.subject .. ", binding " .. data.binding_id .. ") to "
-        .. SCOPE_TEXT[scope] .. " on " .. data.target_node .. " (workspace " .. data.target_workspace
-        .. "); person consent: " .. evidence
-    return approval("request", {workspace_id = data.target_workspace, idempotency_key = key, request_kind = "permission",
-        policy = M.POLICY, proposal = {kind = "operation", ref = M.REF, revision = "1", payload = terms},
-        prompt = {text = text}}, data.target_workspace)
+local function find_request(workspace: string, match: Object, extra: Object): (Object?, string?)
+    local query: Object = {workspace_id = workspace, policy = M.POLICY, ref = M.REF, payload_match = match, limit = 1}
+    for key, value in pairs(extra) do query[key] = value end
+    local listed, err = approval("list", query)
+    if not listed then return nil, err end
+    local rows = bounds.dense_list(listed.requests, 1, "approval requests")
+    if not rows then return nil, "approval lookup reply is malformed" end
+    if #rows == 0 then return nil, nil end
+    return bounds.object(rows[1]), nil
 end
 
-local function window_decide(view: Object, workspace: string, duration: integer?): (Object?, string?)
-    return approval("decide", {approval_id = view.approval_id, expected_revision = view.revision,
-        proposal_digest = view.proposal_digest, decision = "approved", window_ttl_ms = duration,
-        window_permanent = duration == nil}, workspace)
-end
-
-local function claim(view: Object, workspace: string, key: string): string?
-    local effect: Object = {approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-        effect_key = key, owner_incarnation = view.owner_incarnation}
-    local consumed, consume_error, refusal = approval("consume", effect, workspace)
-    local fault = refusal and bounds.object(refusal.error)
-    if not consumed and fault and fault.code == "REVALIDATE" then
-        local evidence = refusal and bounds.object(refusal.value)
-        local current = evidence and bounds.integer(evidence.current_incarnation)
-        if not current then return "approval authority incarnation is unavailable" end
-        local checked, check_error = approval("revalidate", {approval_id = view.approval_id,
-            proposal_digest = view.proposal_digest, owner_incarnation = current}, workspace)
-        if not checked then return check_error end
-        effect.owner_incarnation = current
-        consumed, consume_error = approval("consume", effect, workspace)
-    end
-    if not consumed then return consume_error end
-    return nil
-end
-
-local function refuse_answer(view: Object, workspace: string, reason: string): string?
-    if view.consumed_effect ~= nil then return nil end
-    local key = tostring(view.approval_id) .. ".refused"
-    local claim_error = claim(view, workspace, key)
-    if claim_error then return claim_error end
-    local _, complete_error = approval("effect", {operation = "complete", approval_id = view.approval_id,
-        proposal_digest = view.proposal_digest, effect_key = key, state = "failed",
-        result = {ok = false, error = reason}}, workspace)
-    return complete_error
-end
-
--- resolved materializes one approved Needs you question into a central
--- approval_window grant once; an already-consumed question never recreates a
--- revoked window.
-local function resolved(view: Object, data: Proposal, workspace: string): string?
-    if view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
-    local answer = bounds.object(view.response)
-    local scope = answer and bounds.member(answer.scope, SCOPE_ORDER) or nil
-    local duration = answer and answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
-    if not answer or not scope or bounds.fields(answer, {"scope", "duration_ms"})
-        or (answer.duration_ms ~= nil and (not duration or duration < 1 or duration > M.MAX_DURATION_MS)) then
-        return refuse_answer(view, workspace, "invalid remote workspace answer: expected scope list, desktops or arrange and an optional duration_ms")
-    end
-    if view.consumed_effect ~= nil then
-        local existing, read_error, refusal = approval("read", {approval_id = view.consumed_effect}, workspace)
-        local fault = refusal and bounds.object(refusal.error)
-        if not existing and fault and fault.code == "NOT_FOUND" then return nil end
-        if not existing then return read_error end
-        if existing.state ~= "pending" then return nil end
-        local created, create_error = window_decide(existing, workspace, duration)
-        return created and nil or create_error
-    end
-    local permission, permission_error = window_request(data, scope, tostring(view.approval_id) .. ".window", tostring(view.approval_id))
-    if not permission then return permission_error end
-    local claim_error = claim(view, workspace, tostring(permission.approval_id))
-    if claim_error then return claim_error end
-    local created, create_error = window_decide(permission, workspace, duration)
-    if not created then return create_error end
-    return nil
-end
-
-local function active_windows(workspace: string): ({ActiveGrant}?, string?)
-    local rows: {ActiveGrant} = {}
-    local after: string? = nil
-    for _ = 1, 16 do
-        local active, active_error = approval("grant", {operation = "list", workspace_id = workspace, after_id = after}, workspace)
-        if not active then return nil, active_error end
-        for _, raw in ipairs(bounds.dense_list(active.grants, 64, "approval windows") or {}) do
-            local window = bounds.object(raw)
-            local metadata = window and bounds.object(window.metadata)
-            if window and metadata and window.domain == "approval_window" and window.state == "active" and metadata.policy == M.POLICY then
-                local view, read_error = approval("read", {approval_id = window.grant_id}, workspace)
-                if not view then return nil, read_error end
-                local data = decode_proposal(view)
-                if data then
-                    rows[#rows + 1] = {
-                        source_node = data.source_node, source_workspace = data.source_workspace, subject = data.subject,
-                        binding_id = data.binding_id, target_node = data.target_node, target_workspace = data.target_workspace,
-                        scope = data.scope, grant_id = tostring(window.grant_id), revision = bounds.integer(metadata.granted_ms),
-                        grant_revision = bounds.integer(window.revision),
-                    }
-                end
-            end
-        end
-        if active.more ~= true then return rows, nil end
-        after = bounds.id(active.next_id)
-        if not after then return nil, "approval windows pagination is invalid" end
-    end
-    return nil, "approval windows exceed the workspace directory bound"
-end
-
-local function ask(origin: Origin, target_node: string, target_workspace: string, scope: string, round: integer): (Object?, string?)
+local function ask(origin: Origin, target_node: string, target_workspace: string, scope: string, prior_id: string?): (Object?, string?)
     local names = machines.read()
     local source_label = names[origin.source_node] and (names[origin.source_node] .. " (" .. origin.source_node .. ")") or origin.source_node
     local target_label = names[target_node] and (names[target_node] .. " (" .. target_node .. ")") or target_node
     local payload: Object = {
         source_node = origin.source_node, source_workspace = origin.source_workspace, subject = origin.subject,
-        binding_id = origin.binding_id, target_node = target_node, target_workspace = target_workspace,
-        scope = scope, requester_name = origin.requester_name,
+        binding_id = origin.binding_id, target_node = target_node, target_workspace = target_workspace, scope = scope,
     }
     local prompt = origin.requester_name .. " from " .. source_label .. " (workspace " .. origin.source_workspace
-        .. ", subject " .. origin.subject .. ", binding " .. origin.binding_id .. ") asks to " .. SCOPE_TEXT[scope]
-        .. " on " .. target_label .. " (workspace " .. target_workspace .. "). Choose scope: "
-        .. "list (read-only: see only workspace " .. target_workspace .. "'s folder, desktops and windows), "
-        .. "desktops (create/rename desktops in workspace " .. target_workspace .. " and open/move/close only its own windows in workspace " .. target_workspace .. "), "
-        .. "or arrange (same as desktops, plus folder_add to register new absolute folders on this machine as workspaces without granting filesystem access or access to those workspaces). "
-        .. "Never accesses other workspaces' desktops or windows, moves or closes other actors' windows, closes desktops, removes workspaces, "
-        .. "controls displays, runs terminal commands, answers or attaches. Leave duration_ms empty until revoked."
+        .. ", subject " .. origin.subject .. ", binding " .. origin.binding_id .. ") asks for scope " .. scope
+        .. " to " .. SCOPE_TEXT[scope] .. " on " .. target_label .. " (workspace " .. target_workspace
+        .. "). Never accesses other workspaces' desktops or windows, moves or closes other actors' windows, "
+        .. "closes desktops, removes workspaces, controls displays, runs terminal commands, answers or attaches. "
+        .. "Choose a grant duration to allow, or deny."
     return approval("request", {
         workspace_id = target_workspace,
-        idempotency_key = question_key(origin.source_node, origin.source_workspace, origin.subject, origin.binding_id, target_node, target_workspace, round),
-        request_kind = "question",
+        idempotency_key = request_key(origin, target_node, target_workspace, prior_id),
+        request_kind = "permission",
         policy = M.POLICY,
         proposal = {kind = "operation", ref = M.REF, revision = "1", payload = payload},
         prompt = {text = prompt},
-        response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
-            scope = {type = "string", enum = SCOPE_ORDER,
-                description = "list: read-only view of this workspace's folder, desktops and windows; desktops: also create/rename desktops and open/move/close only its own windows in this workspace; arrange: also folder_add to register new folders on this machine as workspaces (without access to them)"},
-            duration_ms = {type = "integer", minimum = 1, maximum = M.MAX_DURATION_MS,
-                description = "Milliseconds the grant lasts; leave empty until revoked"}}},
-    }, target_workspace)
+    })
 end
 
 local function target_workspace_of(raw_workspace: unknown): (string?, string?)
@@ -349,13 +241,14 @@ function M.origin(raw: unknown): Object
 end
 
 -- authorize runs on the target node under bee.hive.supervisor to verify a live
--- central workspace grant bound to peer, origin workspace, subject, target
--- node, target workspace and operation scope, raising Needs you when absent.
+-- central approval_window grant bound to peer, origin workspace, subject,
+-- binding, target node, target workspace and operation scope, raising one
+-- human-reviewed Needs you permission request when absent.
 function M.authorize(raw: unknown): Object
     local asked = bounds.object(raw)
     local caller = bounds.object(ctx.get("bee.hive.caller"))
     local actor = security.actor()
-    if not asked or not caller or not actor or actor:id() ~= "bee.hive.supervisor" then
+    if not asked or not caller or not actor or actor:id() ~= M.SUPERVISOR then
         return failure("trusted Hive peer identity is required")
     end
     local peer = bounds.id(caller.node)
@@ -371,61 +264,54 @@ function M.authorize(raw: unknown): Object
     local target_node = assert(system.node.id())
     local target_workspace, ws_error = target_workspace_of(asked.workspace_id)
     if not target_workspace then return failure(ws_error or "target workspace is unavailable") end
-    local listed, list_error = approval("list", {workspace_id = target_workspace, limit = 64}, target_workspace)
-    if not listed then return failure(tostring(list_error)) end
-    local pending = false
-    local declined_same_binding = false
-    local asked_count = 0
-    for _, item in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
-        local view = bounds.object(item)
-        local data = view and decode_proposal(view) or nil
-        if view and data and view.request_kind == "question" and matches_binding(data, origin, target_node, target_workspace) then
-            local apply_error = resolved(view, data, target_workspace)
-            if apply_error then return failure(apply_error) end
-            asked_count = asked_count + 1
-            if view.state == "pending" then pending = true end
-            if view.state == "decided" and view.decision == "denied" then
-                declined_same_binding = true
-            end
+    local match = binding_match(origin, target_node, target_workspace)
+
+    local granted, grant_error = find_request(target_workspace, match, {active_window = true})
+    if grant_error then return failure(grant_error) end
+    if granted then
+        local data = decode_proposal(granted)
+        local window = bounds.object(granted.window_grant)
+        if not data or not window or not matches_binding(data, origin, target_node, target_workspace)
+            or window.owner_node ~= target_node or window.workspace_id ~= target_workspace
+            or window.requester_id ~= M.SUPERVISOR or window.policy ~= M.POLICY or window.revoked_at ~= nil then
+            return failure("remote workspace grant is invalid")
         end
-    end
-    local active, active_error = active_windows(target_workspace)
-    if not active then return failure(tostring(active_error)) end
-    local selected: ActiveGrant? = nil
-    for _, grant in ipairs(active) do
-        if matches_binding(grant, origin, target_node, target_workspace) then
-            if not selected or (selected.revision or 0) < (grant.revision or 0) then selected = grant end
+        if not permitted(data.scope, operation) then
+            return failure("remote workspace grant (" .. data.scope .. ") does not permit " .. operation)
         end
-    end
-    if not selected then
-        if pending then
-            return failure("remote workspace access is not yet approved on this machine; Needs you holds the request")
+        local refs: {string} = {}
+        local actions: {string} = {}
+        for _, name in ipairs(M.SCOPES[data.scope]) do
+            refs[#refs + 1] = remote_ref(name)
+            actions[#actions + 1] = "bee.node.workspace." .. name
         end
-        if declined_same_binding then
-            return failure("the person declined remote workspace access for this agent on this machine")
-        end
-        local _, ask_error = ask(origin, target_node, target_workspace, min_scope, asked_count)
-        return failure("remote workspace access requires approval on this machine"
-            .. (ask_error and (": " .. ask_error) or "; Needs you holds the request"))
+        return {ok = true, value = {
+            subject = M.remote_actor(peer, origin.source_workspace, origin.subject, origin.binding_id, target_workspace),
+            workspace_id = target_workspace,
+            allowance_revision = bounds.integer(window.granted_ms),
+            origin = origin,
+            workspace_operations = refs,
+            workspace_permissions = actions,
+            policies = {"bee.node.security:peer_workspace_policy"},
+        }}
     end
-    if not permitted(selected.scope, operation) then
-        return failure("remote workspace grant (" .. selected.scope .. ") does not permit " .. operation)
+
+    local pending, pending_error = find_request(target_workspace, match, {states = {"pending"}, live_pending = true})
+    if pending_error then return failure(pending_error) end
+    if pending then
+        return failure("remote workspace access is not yet approved on this machine; Needs you holds the request")
     end
-    local refs: {string} = {}
-    local actions: {string} = {}
-    for _, name in ipairs(M.SCOPES[selected.scope]) do
-        refs[#refs + 1] = remote_ref(name)
-        actions[#actions + 1] = "bee.node.workspace." .. name
+    local declined, declined_error = find_request(target_workspace, match, {states = {"decided"}, decision = "denied"})
+    if declined_error then return failure(declined_error) end
+    if declined then
+        return failure("the person declined remote workspace access for this agent on this machine")
     end
-    return {ok = true, value = {
-        subject = M.remote_actor(peer, origin.source_workspace, origin.subject, origin.binding_id, target_workspace),
-        workspace_id = target_workspace,
-        allowance_revision = selected.revision,
-        origin = origin,
-        workspace_operations = refs,
-        workspace_permissions = actions,
-        policies = {"bee.node.security:peer_workspace_policy"},
-    }}
+    local latest, latest_error = find_request(target_workspace, match, {})
+    if latest_error then return failure(latest_error) end
+    local prior_id = latest and bounds.id(latest.approval_id) or nil
+    local _, ask_error = ask(origin, target_node, target_workspace, min_scope, prior_id)
+    return failure("remote workspace access requires approval on this machine"
+        .. (ask_error and (": " .. ask_error) or "; Needs you holds the request"))
 end
 
 -- run executes one target-authorized remote workspace operation locally on the

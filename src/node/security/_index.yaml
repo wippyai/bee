@@ -406,10 +406,9 @@ entries:
 - name: workspace_allowance_authority
   kind: security.policy
   meta:
-    comment: Target-side remote workspace authorizer reads target workspaces and reconciles central approval windows under hive-workspace-agents
+    comment: Target-side remote workspace authorizer reads target workspaces and requests central approval windows under hive-workspace-agents
   policy:
-    actions: [db.get, system.read, funcs.call, funcs.context, security.actor.create, funcs.security,
-      bee.approvals.request, bee.approvals.consume, bee.approvals.decide]
+    actions: [db.get, system.read, funcs.call, funcs.context, bee.approvals.request]
     resources: '*'
     effect: allow
 - name: peer_workspace_policy

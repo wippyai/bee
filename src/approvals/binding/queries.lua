@@ -284,8 +284,68 @@ local function op_feed_read_after(tx: sql.Transaction, actor: string, object: Ob
         events = events, next_cursor = next_cursor, more = truncated or value.more, head_cursor = head,
         earliest_cursor = 0, reset_required = false}, false)
 end
+local function list_filter(object: Object, now: integer): (store.ListFilter?, string?)
+    local filter: store.ListFilter = {now = now}
+    if object.policy ~= nil then
+        local policy = bounds.id(object.policy)
+        if not policy then return nil, "policy is not an identifier" end
+        filter.policy = policy
+    end
+    if object.ref ~= nil then
+        local ref = bounds.id(object.ref)
+        if not ref then return nil, "ref is not an identifier" end
+        filter.ref = ref
+    end
+    if object.states ~= nil then
+        local raw_states = bounds.dense_list(object.states, #part_model.STATES, "states")
+        if not raw_states or #raw_states == 0 then return nil, "states must be a non-empty list of approval states" end
+        local states: {string} = {}
+        for _, raw in ipairs(raw_states) do
+            local state = bounds.member(raw, part_model.STATES)
+            if not state then return nil, "state is invalid" end
+            states[#states + 1] = state
+        end
+        filter.states = states
+    end
+    if object.decision ~= nil then
+        local decision = bounds.member(object.decision, {"approved", "denied"})
+        if not decision then return nil, "decision must be approved or denied" end
+        filter.decision = decision
+    end
+    if object.active_window ~= nil then
+        if type(object.active_window) ~= "boolean" then return nil, "active_window must be a boolean" end
+        filter.active_window = object.active_window
+    end
+    if object.live_pending ~= nil then
+        if type(object.live_pending) ~= "boolean" then return nil, "live_pending must be a boolean" end
+        filter.live_pending = object.live_pending
+    end
+    if filter.active_window and filter.live_pending then
+        return nil, "active_window and live_pending cannot both be true"
+    end
+    if object.payload_match ~= nil then
+        local raw_match = bounds.object(object.payload_match)
+        if not raw_match then return nil, "payload_match must be an object" end
+        local keys: {string} = {}
+        for key, value in pairs(raw_match) do
+            if type(key) ~= "string" or #key > 64 or not key:match("^[a-z][a-z0-9_]*$") then
+                return nil, "payload_match key is invalid"
+            end
+            if not bounds.id(value) then return nil, "payload_match value for " .. key .. " is not an identifier" end
+            keys[#keys + 1] = key
+            if #keys > 8 then return nil, "payload_match exceeds 8 fields" end
+        end
+        table.sort(keys)
+        local pairs_list: {{key: string, value: string}} = {}
+        for _, key in ipairs(keys) do
+            pairs_list[#pairs_list + 1] = {key = key, value = tostring(raw_match[key])}
+        end
+        filter.payload_match = pairs_list
+    end
+    return filter, nil
+end
 local function op_list(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
-    local unknown_field = bounds.fields(object, {"workspace_id", "limit"})
+    local unknown_field = bounds.fields(object, {"workspace_id", "limit", "policy", "ref", "states", "decision", "active_window", "live_pending", "payload_match"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
     local limit = bounds.integer(object.limit == nil and part_model.MAX_LIST or object.limit)
     if not limit or limit < 1 or limit > part_model.MAX_LIST then return failure("INVALID_ARGUMENT", "limit must be between 1 and " .. tostring(part_model.MAX_LIST)) end
@@ -294,7 +354,9 @@ local function op_list(tx: sql.Transaction, actor: string, object: Object, now: 
         workspace_id = bounds.id(object.workspace_id)
         if not workspace_id then return failure("INVALID_ARGUMENT", "workspace_id is not an identifier") end
     end
-    local rows, err = store.list(tx, actor, workspace_id, limit)
+    local filter, filter_error = list_filter(object, now)
+    if not filter then return failure("INVALID_ARGUMENT", filter_error or "invalid list filter") end
+    local rows, err = store.list(tx, actor, workspace_id, limit, filter)
     if err or not rows then return storage("list approval requests") end
     local ids: {string} = {}
     for _, raw in ipairs(rows) do

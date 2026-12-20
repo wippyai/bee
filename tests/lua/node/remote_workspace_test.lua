@@ -88,9 +88,9 @@ local function approve_local_workspace(workspace: string, session: Session, key:
         approval_id = requested.approval_id})).status, "granted")
 end
 
--- approval_owner calls the approvals binding as bee.node.workspace.owner in target_ws.
-local function approval_owner(target_ws: string, method: string, request: Object): Object
-    local actor = assert(security.new_actor(workspace_remote.OWNER_ACTOR, {workspace_id = target_ws, actor_kind = "bee_owner"}))
+-- supervisor_approvals calls the approvals binding as bee.hive.supervisor (requester-only).
+local function supervisor_approvals(method: string, request: Object): Object
+    local actor = assert(security.new_actor(workspace_remote.SUPERVISOR))
     local raw, err = funcs.new():with_actor(actor):call("bee.approvals.binding:" .. method, request)
     assert(not err, tostring(err))
     local reply = assert(bounds.object(raw))
@@ -98,48 +98,67 @@ local function approval_owner(target_ws: string, method: string, request: Object
     return assert(bounds.object(reply.value))
 end
 
-local function pending_questions(target_ws: string, subject: string, binding_id: string?): {Object}
-    local listed = approval_owner(target_ws, "list", {workspace_id = target_ws, limit = 64})
+local function inbox_actor(target_ws: string): security.Actor
+    return assert(security.new_actor("bee.application:" .. target_ws .. ":needs-you",
+        {workspace_id = target_ws, definition_id = INBOX}))
+end
+
+local function inbox_call(target_ws: string, method: string, request: Object): Object
+    local raw, err = funcs.new():with_actor(inbox_actor(target_ws)):call("bee.approvals.binding:" .. method, request)
+    assert(not err, tostring(err))
+    return assert(bounds.object(raw))
+end
+
+local function pending_permissions(target_ws: string, subject: string, binding_id: string?): {Object}
+    local match: Object = {subject = subject, target_workspace = target_ws}
+    if binding_id ~= nil then match.binding_id = binding_id end
+    local listed = supervisor_approvals("list", {workspace_id = target_ws, policy = workspace_remote.POLICY,
+        ref = workspace_remote.REF, states = {"pending"}, live_pending = true, payload_match = match, limit = 64})
     local found: {Object} = {}
     for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
         local view = assert(bounds.object(raw))
-        local proposal = bounds.object(view.proposal)
-        local payload = proposal and bounds.object(proposal.payload) or nil
-        if view.policy == workspace_remote.POLICY and proposal and proposal.ref == workspace_remote.REF
-            and view.request_kind == "question" and view.state == "pending"
-            and payload and payload.subject == subject
-            and (binding_id == nil or payload.binding_id == binding_id) then
+        if view.request_kind == "permission" and view.state == "pending" then
             found[#found + 1] = view
         end
     end
     return found
 end
 
-local function decide_question(target_ws: string, view: Object, decision: string, response: Object?): Object
-    local actor = assert(security.new_actor("bee.application:" .. target_ws .. ":needs-you",
-        {workspace_id = target_ws, definition_id = INBOX}))
+local function decide_permission(target_ws: string, view: Object, decision: string, window_ttl_ms: integer?, window_permanent: boolean?): Object
     local request: Object = {approval_id = view.approval_id, expected_revision = view.revision,
         proposal_digest = view.proposal_digest, decision = decision}
-    if response ~= nil then request.response = response end
-    local raw, err = funcs.new():with_actor(actor):call("bee.approvals.binding:decide", request)
-    assert(not err, tostring(err))
-    return assert(bounds.object(raw))
+    if window_ttl_ms ~= nil then request.window_ttl_ms = window_ttl_ms end
+    if window_permanent ~= nil then request.window_permanent = window_permanent end
+    return inbox_call(target_ws, "decide", request)
 end
 
 local function revoke_workspace_grants(target_ws: string, subject: string, binding_id: string?): integer
-    local listed = approval_owner(target_ws, "grant", {operation = "list", workspace_id = target_ws})
     local revoked = 0
-    for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
-        local grant = assert(bounds.object(raw))
-        local meta = bounds.object(grant.metadata)
-        if grant.domain == "approval_window" and grant.state == "active" and meta and meta.policy == workspace_remote.POLICY then
-            local view = approval_owner(target_ws, "read", {approval_id = grant.grant_id})
-            local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
-            if payload.subject == subject and (binding_id == nil or payload.binding_id == binding_id) then
-                approval_owner(target_ws, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
-                revoked = revoked + 1
+    local after: string? = nil
+    while true do
+        local req: Object = {operation = "list", workspace_id = target_ws}
+        if after ~= nil then req.after_id = after end
+        local reply = inbox_call(target_ws, "grant", req)
+        assert(reply.ok == true, assert(json.encode(reply)))
+        local listed = assert(bounds.object(reply.value))
+        for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
+            local grant = assert(bounds.object(raw))
+            local meta = bounds.object(grant.metadata)
+            if grant.domain == "approval_window" and grant.state == "active" and meta and meta.policy == workspace_remote.POLICY then
+                local view_reply = inbox_call(target_ws, "read", {approval_id = grant.approval_id})
+                assert(view_reply.ok == true, assert(json.encode(view_reply)))
+                local view = assert(bounds.object(view_reply.value))
+                local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
+                if payload.subject == subject and (binding_id == nil or payload.binding_id == binding_id) then
+                    local revoked_reply = inbox_call(target_ws, "grant", {operation = "revoke", workspace_id = target_ws,
+                        grant_id = grant.grant_id, expected_revision = grant.revision})
+                    assert(revoked_reply.ok == true, assert(json.encode(revoked_reply)))
+                    revoked = revoked + 1
+                end
             end
         end
+        if listed.more ~= true then break end
+        after = tostring(listed.next_id)
     end
     return revoked
 end
@@ -193,12 +212,13 @@ local function cleanup_pending(target_ws: string)
                 proposal_digest = pending.proposal_digest, reviewed_digest = pending.reviewed_digest})
         end
     end
-    local listed = approval_owner(target_ws, "grant", {operation = "list", workspace_id = target_ws})
-    for _, raw in ipairs(bounds.array(listed.grants, 64) or {}) do
+    local listed_reply = inbox_call(target_ws, "grant", {operation = "list", workspace_id = target_ws})
+    local listed = listed_reply.ok == true and bounds.object(listed_reply.value) or nil
+    for _, raw in ipairs(listed and bounds.array(listed.grants, 64) or {}) do
         local grant = bounds.object(raw)
         local meta = grant and bounds.object(grant.metadata)
         if grant and grant.domain == "approval_window" and grant.state == "active" and meta and meta.policy == workspace_remote.POLICY then
-            approval_owner(target_ws, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
+            inbox_call(target_ws, "grant", {operation = "revoke", workspace_id = target_ws, grant_id = grant.grant_id, expected_revision = grant.revision})
         end
     end
 end
@@ -309,7 +329,7 @@ local function define_tests()
 
             local second = hive_workspace_call(exec, here, "list")
             test.eq(second.ok, false)
-            local questions = pending_questions(target_ws, subject)
+            local questions = pending_permissions(target_ws, subject)
             test.eq(#questions, 1)
 
             -- Verify clear review payload binds requester, source/target node and workspace, and narrow scope.
@@ -328,13 +348,17 @@ local function define_tests()
             test.contains(prompt_text, subject)
             test.contains(prompt_text, binding_id)
             test.contains(prompt_text, "list")
-            test.contains(prompt_text, "desktops")
-            test.contains(prompt_text, "arrange")
-            test.contains(prompt_text, "folder_add")
-            test.contains(prompt_text, "own windows")
+
+            -- Supervisor with workspace_allowance_authority cannot decide or consume its own request.
+            local self_scope = assert(security.new_scope({assert(security.policy("bee.node.security:workspace_allowance_authority"))}))
+            local self_decide = assert(bounds.object(funcs.new():with_actor(assert(security.new_actor(workspace_remote.SUPERVISOR)))
+                :with_scope(self_scope):call("bee.approvals.binding:decide", {approval_id = q.approval_id,
+                    expected_revision = q.revision, proposal_digest = q.proposal_digest, decision = "approved", window_ttl_ms = 3600000})))
+            test.eq(self_decide.ok, false)
+            test.eq(assert(bounds.object(self_decide.error)).code, "DENIED")
 
             -- Grant narrow scope "list": list works, mutations are denied.
-            test.eq(decide_question(target_ws, q, "approved", {scope = "list", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, q, "approved", 3600000).ok, true)
             local listed = hive_workspace_call(exec, here, "list")
             test.eq(listed.ok, true, assert(json.encode(listed)))
             local list_reply = assert(bounds.object(listed.value))
@@ -353,9 +377,11 @@ local function define_tests()
             test.eq(revoke_workspace_grants(target_ws, subject), 1)
             local ask_desk = hive_workspace_call(exec, here, "desktop_create", {title = "Desk", workspace = target_ws, key = "desk-scope"})
             test.eq(ask_desk.ok, false)
-            local q2 = pending_questions(target_ws, subject)[1]
+            local q2 = pending_permissions(target_ws, subject)[1]
             test.not_nil(q2)
-            test.eq(decide_question(target_ws, q2, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            test.eq(assert(bounds.object(assert(bounds.object(q2.proposal)).payload)).scope, "desktops")
+            test.contains(tostring(assert(bounds.object(q2.prompt)).text), "own windows")
+            test.eq(decide_permission(target_ws, q2, "approved", 3600000).ok, true)
 
             local created = hive_workspace_call(exec, here, "desktop_create", {title = "Remote Desk", workspace = target_ws, key = "rw-desk-1"})
             test.eq(created.ok, true, assert(json.encode(created)))
@@ -395,9 +421,11 @@ local function define_tests()
             -- Revoke desktops grant and grant "arrange": folder_add succeeds.
             test.eq(revoke_workspace_grants(target_ws, subject), 1)
             hive_workspace_call(exec, here, "folder_add", {path = source_path .. "/arranged-" .. tostring(uuid.v7())})
-            local q3 = pending_questions(target_ws, subject)[1]
+            local q3 = pending_permissions(target_ws, subject)[1]
             test.not_nil(q3)
-            test.eq(decide_question(target_ws, q3, "approved", {scope = "arrange", duration_ms = 3600000}).ok, true)
+            test.eq(assert(bounds.object(assert(bounds.object(q3.proposal)).payload)).scope, "arrange")
+            test.contains(tostring(assert(bounds.object(q3.prompt)).text), "folder_add")
+            test.eq(decide_permission(target_ws, q3, "approved", 3600000).ok, true)
 
             local added_path = source_path .. "/arranged-" .. tostring(uuid.v7())
             local added = hive_workspace_call(exec, here, "folder_add", {path = added_path, label = "Arranged"})
@@ -434,21 +462,21 @@ local function define_tests()
             local denied_subject = "bs:" .. here .. ":" .. source_ws .. ":rw-denied-" .. tostring(uuid.v7()):sub(1, 8)
             local denied_exec = remote_executor(denied_subject, source_ws, "bind-deny-1")
             test.eq(hive_workspace_call(denied_exec, here, "list").ok, false)
-            local dq = pending_questions(target_ws, denied_subject)[1]
+            local dq = pending_permissions(target_ws, denied_subject)[1]
             test.not_nil(dq)
-            test.eq(decide_question(target_ws, dq, "denied").ok, true)
+            test.eq(decide_permission(target_ws, dq, "denied").ok, true)
             local after_deny = hive_workspace_call(denied_exec, here, "list")
             test.eq(after_deny.ok, false)
             test.contains(tostring(assert(bounds.object(after_deny.error)).message), "declined")
-            test.eq(#pending_questions(target_ws, denied_subject), 0)
+            test.eq(#pending_permissions(target_ws, denied_subject), 0)
 
             -- Replay while granted succeeds from bee_hive_receipts; conflict on changed args; revocation fences BOTH new calls and replay.
             local subject = "bs:" .. here .. ":" .. source_ws .. ":rw-replay-" .. tostring(uuid.v7()):sub(1, 8)
             local exec = remote_executor(subject, source_ws, "bind-replay-1")
-            test.eq(hive_workspace_call(exec, here, "list").ok, false)
-            local q = pending_questions(target_ws, subject)[1]
+            test.eq(hive_workspace_call(exec, here, "desktop_create", {title = "Replay Desk", workspace = target_ws, key = "replay-desk-key"}).ok, false)
+            local q = pending_permissions(target_ws, subject)[1]
             test.not_nil(q)
-            test.eq(decide_question(target_ws, q, "approved", {scope = "arrange", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, q, "approved", 3600000).ok, true)
 
             local op_key = "op-" .. tostring(uuid.v7())
             local args = {title = "Replay Desk", workspace = target_ws, key = "replay-desk-key"}
@@ -500,17 +528,17 @@ local function define_tests()
             local exec_b = remote_executor(agent_b, source_ws, "bind-b")
 
             -- Authorize Agent A only.
-            test.eq(hive_workspace_call(exec_a, here, "list").ok, false)
-            local qa = pending_questions(target_ws, agent_a)[1]
+            test.eq(hive_workspace_call(exec_a, here, "desktop_create", {title = "Seed A", workspace = target_ws, key = "seed-a"}).ok, false)
+            local qa = pending_permissions(target_ws, agent_a)[1]
             test.not_nil(qa)
-            test.eq(decide_question(target_ws, qa, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, qa, "approved", 3600000).ok, true)
             test.eq(hive_workspace_call(exec_a, here, "list").ok, true)
 
             -- Agent B is still denied even on the same node and workspace.
-            test.eq(hive_workspace_call(exec_b, here, "list").ok, false)
-            local qb = pending_questions(target_ws, agent_b)[1]
+            test.eq(hive_workspace_call(exec_b, here, "desktop_create", {title = "Seed B", workspace = target_ws, key = "seed-b"}).ok, false)
+            local qb = pending_permissions(target_ws, agent_b)[1]
             test.not_nil(qb)
-            test.eq(decide_question(target_ws, qb, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, qb, "approved", 3600000).ok, true)
             test.eq(hive_workspace_call(exec_b, here, "list").ok, true)
 
             -- Same desktop key, window key, and wire operation_key stay isolated between Agent A and Agent B.
@@ -584,9 +612,9 @@ local function define_tests()
                 operation = "list", arguments = {}, origin = peer_a_origin}
             local ok_unauth = supervisor_authorize(peer_req, "{peer-a@bee.hive.binding:dispatch#lua.1|1}")
             test.is_false(ok_unauth)
-            local pq = pending_questions(target_ws, peer_a_origin.subject)[1]
+            local pq = pending_permissions(target_ws, peer_a_origin.subject)[1]
             test.not_nil(pq)
-            test.eq(decide_question(target_ws, pq, "approved", {scope = "list", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, pq, "approved", 3600000).ok, true)
 
             -- Authenticated peer-a succeeds; peer-b forging peer-a's origin is refused; wrong source_workspace is refused.
             test.is_true((supervisor_authorize(peer_req, "{peer-a@bee.hive.binding:dispatch#lua.1|2}")))
@@ -650,10 +678,10 @@ local function define_tests()
             local person_win = tostring(node_call("open", {app = PROBE, desktop = target_desk_a}).id)
 
             -- Approve bind_1 for target_ws with scope "desktops".
-            test.eq(hive_workspace_call(exec_1, here, "list", {}, target_ws).ok, false)
-            local q1 = pending_questions(target_ws, subject, bind_1)[1]
+            test.eq(hive_workspace_call(exec_1, here, "desktop_create", {workspace = target_ws, title = "Seed", key = "seed-1"}, target_ws).ok, false)
+            local q1 = pending_permissions(target_ws, subject, bind_1)[1]
             test.not_nil(q1)
-            test.eq(decide_question(target_ws, q1, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, q1, "approved", 3600000).ok, true)
 
             -- list returns ONLY target_ws, its desktops and windows; hides home_ws, other_ws, other_desk title/id, other windows and session.
             local list_raw = hive_workspace_call(exec_1, here, "list", {}, target_ws)
@@ -716,16 +744,16 @@ local function define_tests()
             expect_denied("window_move", {window = w1.window, desktop = other_desk})
 
             -- Replaced binding (bind_2, same subject/source/target) NEVER inherits bind_1's active grant.
-            local denied_b2 = hive_workspace_call(exec_2, here, "list", {}, target_ws)
+            local denied_b2 = hive_workspace_call(exec_2, here, "desktop_create", {title = "Seed2", workspace = target_ws, key = "seed-2"}, target_ws)
             test.eq(denied_b2.ok, false)
             test.eq(assert(bounds.object(denied_b2.error)).code, "DENIED")
-            local q2 = pending_questions(target_ws, subject, bind_2)[1]
+            local q2 = pending_permissions(target_ws, subject, bind_2)[1]
             test.not_nil(q2)
             local q2_payload = assert(bounds.object(assert(bounds.object(q2.proposal)).payload))
             test.eq(q2_payload.binding_id, bind_2)
 
             -- Even once bind_2 is explicitly approved, it gets a distinct opener and keys (never inherits bind_1's desktop, window, or receipt).
-            test.eq(decide_question(target_ws, q2, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            test.eq(decide_permission(target_ws, q2, "approved", 3600000).ok, true)
             local d2 = assert(bounds.object(assert(bounds.object(
                 hive_workspace_call(exec_2, here, "desktop_create", {title = "Bind2", workspace = target_ws, key = "same-desk"}, target_ws, shared_op).value
             )).value))
@@ -781,6 +809,130 @@ local function define_tests()
             wait_closed(tostring(w2.window))
             test.eq(revoke_workspace_grants(target_ws, subject, bind_2), 1)
             close_desktops({other_desk, target_desk_a, target_desk_b, tostring(d1.desktop), tostring(d2.desktop)})
+        end)
+
+        test.it("avoids 64-request truncation, enforces caller isolation and filter validation, and handles allow_once, permanent and expiry", function()
+            local here = node()
+            local target_ws = harness.isolated("rw-scale")
+            local source_ws = harness.isolated("rw-scale-src")
+            local granted_subject = "bs:" .. here .. ":" .. source_ws .. ":scale-grant-" .. tostring(uuid.v7()):sub(1, 8)
+            local denied_subject = "bs:" .. here .. ":" .. source_ws .. ":scale-deny-" .. tostring(uuid.v7()):sub(1, 8)
+            local pending_subject = "bs:" .. here .. ":" .. source_ws .. ":scale-pend-" .. tostring(uuid.v7()):sub(1, 8)
+            local once_subject = "bs:" .. here .. ":" .. source_ws .. ":scale-once-" .. tostring(uuid.v7()):sub(1, 8)
+            local exp_subject = "bs:" .. here .. ":" .. source_ws .. ":scale-exp-" .. tostring(uuid.v7()):sub(1, 8)
+
+            local granted_exec = remote_executor(granted_subject, source_ws, "bind-scale-grant")
+            local denied_exec = remote_executor(denied_subject, source_ws, "bind-scale-deny")
+            local pending_exec = remote_executor(pending_subject, source_ws, "bind-scale-pend")
+            local once_exec = remote_executor(once_subject, source_ws, "bind-scale-once")
+            local exp_exec = remote_executor(exp_subject, source_ws, "bind-scale-exp")
+
+            -- Create one permanent grant, one durable denial, and one live pending request FIRST.
+            test.eq(hive_workspace_call(granted_exec, here, "list", {}, target_ws).ok, false)
+            local qg = pending_permissions(target_ws, granted_subject)[1]
+            test.not_nil(qg)
+            test.eq(decide_permission(target_ws, qg, "approved", nil, true).ok, true)
+            test.eq(hive_workspace_call(granted_exec, here, "list", {}, target_ws).ok, true)
+
+            test.eq(hive_workspace_call(denied_exec, here, "list", {}, target_ws).ok, false)
+            local qd = pending_permissions(target_ws, denied_subject)[1]
+            test.not_nil(qd)
+            test.eq(decide_permission(target_ws, qd, "denied").ok, true)
+
+            test.eq(hive_workspace_call(pending_exec, here, "list", {}, target_ws).ok, false)
+            local qp = pending_permissions(target_ws, pending_subject)[1]
+            test.not_nil(qp)
+
+            -- Flood target_ws with 70 newer unrelated settled requests from bee.hive.supervisor
+            -- so any unindexed list(limit = 64) would truncate qg, qd and qp.
+            local sup = funcs.new():with_actor(assert(security.new_actor(workspace_remote.SUPERVISOR)))
+            for i = 1, 70 do
+                local req_raw = sup:call("bee.approvals.binding:request", {
+                    workspace_id = target_ws,
+                    idempotency_key = "noise-" .. tostring(i) .. "-" .. tostring(uuid.v7()),
+                    request_kind = "permission",
+                    policy = workspace_remote.POLICY,
+                    proposal = {kind = "operation", ref = workspace_remote.REF, revision = "1", payload = {
+                        source_node = here, source_workspace = source_ws,
+                        subject = "bs:" .. here .. ":" .. source_ws .. ":noise-" .. tostring(i),
+                        binding_id = "noise-bind-" .. tostring(i),
+                        target_node = here, target_workspace = target_ws, scope = "list"}},
+                    prompt = {text = "noise " .. tostring(i)},
+                })
+                local req_reply = assert(bounds.object(req_raw))
+                assert(req_reply.ok == true, assert(json.encode(req_reply)))
+                local noise = assert(bounds.object(req_reply.value))
+                local wd_raw = sup:call("bee.approvals.binding:withdraw", {
+                    approval_id = noise.approval_id, expected_revision = noise.revision,
+                    proposal_digest = noise.proposal_digest, reviewed_digest = noise.reviewed_digest})
+                assert(assert(bounds.object(wd_raw)).ok == true)
+            end
+
+            -- Verify exact indexed lookups still find grant, denial and pending behind 70 newer rows.
+            test.eq(hive_workspace_call(granted_exec, here, "list", {}, target_ws).ok, true, "granted behind 70 rows")
+            local still_denied = hive_workspace_call(denied_exec, here, "list", {}, target_ws)
+            test.eq(still_denied.ok, false, "denied behind 70 rows")
+            test.contains(tostring(assert(bounds.object(still_denied.error)).message), "declined")
+            test.eq(#pending_permissions(target_ws, denied_subject), 0, "denied no pending")
+            local still_pending = hive_workspace_call(pending_exec, here, "list", {}, target_ws)
+            test.eq(still_pending.ok, false, "pending behind 70 rows")
+            test.contains(tostring(assert(bounds.object(still_pending.error)).message), "Needs you holds the request")
+            test.eq(#pending_permissions(target_ws, pending_subject), 1, "pending count")
+
+            -- Caller isolation: another requester querying list with the exact payload_match sees zero rows.
+            local outsider = funcs.new():with_actor(assert(security.new_actor("unrelated-caller", {workspace_id = target_ws})))
+            local leak_raw = outsider:call("bee.approvals.binding:list", {
+                workspace_id = target_ws, policy = workspace_remote.POLICY, ref = workspace_remote.REF,
+                payload_match = {subject = granted_subject, target_workspace = target_ws}, limit = 64})
+            local leak_reply = assert(bounds.object(leak_raw))
+            test.eq(leak_reply.ok, true, "outsider list ok")
+            test.eq(#assert(bounds.array(assert(bounds.object(leak_reply.value)).requests, 64)), 0, "outsider sees 0")
+
+            -- Parameterized SQL metacharacters in payload_match values never broaden the query.
+            local metachar_reply = assert(bounds.object(outsider:call("bee.approvals.binding:list", {
+                workspace_id = target_ws, payload_match = {subject = "x' OR 1=1--"}})))
+            test.eq(metachar_reply.ok, true, "metachar safe")
+            test.eq(#assert(bounds.array(assert(bounds.object(metachar_reply.value)).requests, 64)), 0, "metachar returns 0")
+
+            -- Invalid list filter inputs are rejected at the boundary.
+            for idx, bad_filter in ipairs({
+                {workspace_id = target_ws, payload_match = {["a.b"] = "x"}},
+                {workspace_id = target_ws, payload_match = {["$foo"] = "x"}},
+                {workspace_id = target_ws, payload_match = {subject = "bad\nvalue"}},
+                {workspace_id = target_ws, payload_match = {subject = ""}},
+                {workspace_id = target_ws, states = {}},
+                {workspace_id = target_ws, active_window = true, live_pending = true},
+            }) do
+                local bad = assert(bounds.object(outsider:call("bee.approvals.binding:list", bad_filter)))
+                test.eq(bad.ok, false, "bad_filter " .. tostring(idx) .. ": " .. tostring(json.encode(bad)))
+                test.eq(assert(bounds.object(bad.error)).code, "INVALID_ARGUMENT", "bad_filter code " .. tostring(idx))
+            end
+
+            -- allow_once (approved without window_ttl_ms or window_permanent) fails closed.
+            test.eq(hive_workspace_call(once_exec, here, "list", {}, target_ws).ok, false, "once initial")
+            local qo = pending_permissions(target_ws, once_subject)[1]
+            test.not_nil(qo)
+            test.eq(decide_permission(target_ws, qo, "approved").ok, true, "once decide")
+            local after_once = hive_workspace_call(once_exec, here, "list", {}, target_ws)
+            test.eq(after_once.ok, false, "allow_once fails closed")
+            test.eq(assert(bounds.object(after_once.error)).code, "DENIED")
+
+            -- Short-lived grant succeeds while active and fails closed after expiry.
+            test.eq(hive_workspace_call(exp_exec, here, "list", {}, target_ws).ok, false, "exp initial")
+            local qe = pending_permissions(target_ws, exp_subject)[1]
+            test.not_nil(qe)
+            test.eq(decide_permission(target_ws, qe, "approved", 400).ok, true, "exp decide")
+            test.eq(hive_workspace_call(exp_exec, here, "list", {}, target_ws).ok, true, "exp active")
+            time.sleep("600ms")
+            local after_exp = hive_workspace_call(exp_exec, here, "list", {}, target_ws)
+            test.eq(after_exp.ok, false, "after expiry")
+            test.eq(assert(bounds.object(after_exp.error)).code, "DENIED")
+
+            -- Permanent grant stays valid until explicitly revoked.
+            test.eq(revoke_workspace_grants(target_ws, granted_subject), 1, "revoke permanent")
+            local after_perm_revoke = hive_workspace_call(granted_exec, here, "list", {}, target_ws)
+            test.eq(after_perm_revoke.ok, false, "after perm revoke")
+            test.eq(assert(bounds.object(after_perm_revoke.error)).code, "DENIED")
         end)
     end)
 end

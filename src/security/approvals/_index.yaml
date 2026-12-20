@@ -156,7 +156,6 @@ entries:
     allow_permanent: true
   - name: hive-workspace-agents
     approvers:
-    - bee.node.workspace.owner
     - definition_id: bee.approvals.inbox.app:app
     - hive_peers: true
     confirm: explicit

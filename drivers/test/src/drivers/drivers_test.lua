@@ -59,7 +59,7 @@ local function define_tests()
         test.it("prepares every MCP driver with 128 tools without growing its configuration", function()
             local tools: {string} = {}
             for index = 1, 128 do tools[index] = "tool_" .. string.rep("a", index // 26 + 1) .. string.char(97 + index % 26) end
-            for _, id in ipairs({"claude", "codex", "agy", "grok", "muse", "opencode"}) do
+            for _, id in ipairs({"claude", "codex", "agy", "grok", "muse", "opencode", "pi"}) do
                 local gateway: configuration_types.GatewayInput = {endpoint = "127.0.0.1:4100", action_id = "action", tools = {tools[1]}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}
                 local small, small_error = drivers.launch(id, {brief = "work", home = CLAUDE_HOME, placement = placements.DOCKER, gateway = gateway})
                 if not small then error(id .. ": " .. tostring(small_error)) end

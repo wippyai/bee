@@ -82,6 +82,15 @@ local function define_tests()
             test.eq(state.cursor, 0)
             test.is_nil(state.projections.a)
         end)
+        test.it("rejects an invalid next_key even when a snapshot is marked complete", function()
+            for _, bad_next in ipairs({123, ""}) do
+                local snapshot, err = protocol.snapshot({schema = "bee.sync-snapshot@1", owner_id = "node-a", feed = "approval",
+                    items = {}, next_key = bad_next, complete = true, cursor = 1, earliest_cursor = 0, reset_required = false},
+                    "node-a", "approval")
+                test.is_nil(snapshot)
+                test.eq(err, "sync snapshot has invalid fields")
+            end
+        end)
     end)
 end
 local cases = test.run_cases(define_tests)

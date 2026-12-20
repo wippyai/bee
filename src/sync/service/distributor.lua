@@ -25,58 +25,22 @@ type Destination = sender.Destination
 type Receiver = {prefix: string, name: string}
 type Find = (selector: {[string]: string}) -> ({Object}?, string?)
 
-local function object(value: unknown): Object?
-    if type(value) ~= "table" then return nil end
-    for key in pairs(value) do if type(key) ~= "string" then return nil end end
-    return value
-end
-
-local function fields(value: Object, allowed: {string}): string?
-    local known: {[string]: boolean} = {}
-    for _, name in ipairs(allowed) do known[name] = true end
-    for name in pairs(value) do if not known[name] then return "unknown field " .. name end end
-    return nil
-end
-
-local function failure(code: string, message: string): Result
-    return transaction.failure(code, message)
-end
-
-local function dense(raw: unknown, label: string, maximum: integer): ({unknown}?, string?)
-    if type(raw) ~= "table" then return nil, label .. " must be a list" end
-    local source = raw
-    local count = 0
-    for key in pairs(source) do
-        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then
-            return nil, label .. " must be a dense list"
-        end
-        count = count + 1
-    end
-    if count > maximum then return nil, label .. " exceeds its bound" end
-    local result: {unknown} = {}
-    for index = 1, count do
-        if source[index] == nil then return nil, label .. " must be a dense list" end
-        result[index] = source[index]
-    end
-    return result, nil
-end
-
 function M.configuration(raw: unknown): ({Export}?, string?)
-    local value = object(raw)
-    if not value or fields(value, {"exports"}) then
+    local value = bounds.object(raw)
+    if not value or bounds.fields(value, {"exports"}) then
         return nil, "Sync exports must be an object with an export list"
     end
-    local rows, rows_error = dense(value.exports, "Sync exports", MAX_EXPORTS)
+    local rows, rows_error = bounds.dense_list(value.exports, MAX_EXPORTS, "Sync exports")
     if not rows then return nil, rows_error end
     local result: {Export} = {}
     local feeds: {[string]: boolean} = {}
     for _, raw_export in ipairs(rows) do
-        local item = object(raw_export)
-        if not item or fields(item, {"feed", "content_kinds"}) then
+        local item = bounds.object(raw_export)
+        if not item or bounds.fields(item, {"feed", "content_kinds"}) then
             return nil, "Sync export is malformed"
         end
         local feed = bounds.id(item.feed)
-        local kinds, kinds_error = dense(item.content_kinds, "Sync export content kinds", MAX_KINDS)
+        local kinds, kinds_error = bounds.dense_list(item.content_kinds, MAX_KINDS, "Sync export content kinds")
         if not feed or not kinds or #kinds == 0 or feeds[feed] then
             return nil, kinds_error or "Sync export identity is invalid or duplicated"
         end
@@ -101,14 +65,14 @@ local function send_one(replica_store: replicas.Store, destination: Destination,
     raw_descriptor: unknown, source_cursor: integer): Result
     local descriptor, descriptor_error = version.decode(raw_descriptor)
     if not descriptor or descriptor.feed ~= export.feed or not export.content_kinds[descriptor.content_kind] then
-        return failure("INVALID", descriptor_error or "Sync feed contains a descriptor outside its export")
+        return transaction.failure("INVALID", descriptor_error or "Sync feed contains a descriptor outside its export")
     end
     local stored = replicas.read(replica_store, {source_owner = descriptor.owner_id, feed = descriptor.feed,
         version_key = descriptor.key, descriptor_digest = descriptor.digest})
     if not stored.ok then return stored end
-    local value = object(stored.value)
-    if not value or type(value.content) ~= "string" then return failure("INTERNAL", "exported Sync bytes are unavailable") end
-    return sender.send(destination, descriptor, value.content, {source_cursor = source_cursor, timeout = nil})
+    local value = bounds.object(stored.value)
+    if not value or type(value.content) ~= "string" then return transaction.failure("INTERNAL", "exported Sync bytes are unavailable") end
+    return sender.send_verified(destination, descriptor, value.content, {source_cursor = source_cursor, timeout = nil})
 end
 
 local function snapshot(feed_store: sync.Store, replica_store: replicas.Store, destination: Destination,
@@ -118,16 +82,16 @@ local function snapshot(feed_store: sync.Store, replica_store: replicas.Store, d
     while true do
         local page = sync.snapshot(feed_store, export.feed, PAGE, after, pinned)
         if not page.ok then return nil, page end
-        local value = object(page.value)
+        local value = bounds.object(page.value)
         local items = value and value.items
-        local cursor = value and bounds.count(value.cursor, 9007199254740991) or nil
+        local cursor = value and bounds.count(value.cursor, bounds.MAX_SAFE_INTEGER) or nil
         if type(items) ~= "table" or cursor == nil or (pinned ~= nil and cursor ~= pinned) then
-            return nil, failure("INTERNAL", "Sync export snapshot is malformed")
+            return nil, transaction.failure("INTERNAL", "Sync export snapshot is malformed")
         end
         pinned = cursor
         for _, raw in ipairs(items) do
-            local projection = object(raw)
-            if not projection then return nil, failure("INTERNAL", "Sync export projection is malformed") end
+            local projection = bounds.object(raw)
+            if not projection then return nil, transaction.failure("INTERNAL", "Sync export projection is malformed") end
             if projection.tombstone ~= true then
                 local sent = send_one(replica_store, destination, export, projection.value, cursor)
                 if not sent.ok then return nil, sent end
@@ -135,43 +99,43 @@ local function snapshot(feed_store: sync.Store, replica_store: replicas.Store, d
         end
         if value.complete == true then return cursor, nil end
         after = bounds.id(value.next_key)
-        if not after then return nil, failure("INTERNAL", "Sync export continuation is malformed") end
+        if not after then return nil, transaction.failure("INTERNAL", "Sync export continuation is malformed") end
     end
 end
 
 -- distribute brings destination up to the head of source's exported feed.
 function M.distribute(source: string, destination: Destination, export: Export): Result
     local feed_store, feed_error = sync.open({owner = source})
-    if not feed_store then return failure("UNAVAILABLE", feed_error or "open Sync export feed") end
+    if not feed_store then return transaction.failure("UNAVAILABLE", feed_error or "open Sync export feed") end
     local replica_store, replica_error = replicas.open()
-    if not replica_store then sync.close(feed_store); return failure("UNAVAILABLE", replica_error or "open Sync replicas") end
+    if not replica_store then sync.close(feed_store); return transaction.failure("UNAVAILABLE", replica_error or "open Sync replicas") end
     local cursor_store, cursor_error = cursors.open()
-    if not cursor_store then replicas.close(replica_store); sync.close(feed_store); return failure("UNAVAILABLE", cursor_error or "open Sync distribution cursors") end
+    if not cursor_store then replicas.close(replica_store); sync.close(feed_store); return transaction.failure("UNAVAILABLE", cursor_error or "open Sync distribution cursors") end
     local key = M.key(destination)
     local current = cursors.cursor(cursor_store, source, export.feed, key)
-    local current_value = object(current.value)
-    local cursor = current.ok and current_value and bounds.count(current_value.cursor, 9007199254740991) or nil
+    local current_value = bounds.object(current.value)
+    local cursor = current.ok and current_value and bounds.count(current_value.cursor, bounds.MAX_SAFE_INTEGER) or nil
     local outcome: Result = current
     if cursor ~= nil then
         while true do
             local page = sync.read_after(feed_store, export.feed, cursor, PAGE)
             if page.code == "RESET_REQUIRED" then
                 local pinned, snapshot_error = snapshot(feed_store, replica_store, destination, export)
-                if not pinned then outcome = snapshot_error or failure("INTERNAL", "snapshot Sync export"); break end
+                if not pinned then outcome = snapshot_error or transaction.failure("INTERNAL", "snapshot Sync export"); break end
                 outcome = cursors.advance(cursor_store, source, export.feed, key, cursor, pinned)
                 if outcome.ok then cursor = pinned end
                 break
             end
             if not page.ok then outcome = page; break end
-            local value = object(page.value)
+            local value = bounds.object(page.value)
             local rows = value and value.events
-            local next_cursor = value and bounds.count(value.next_cursor, 9007199254740991) or nil
-            if type(rows) ~= "table" or next_cursor == nil then outcome = failure("INTERNAL", "Sync export page is malformed"); break end
+            local next_cursor = value and bounds.count(value.next_cursor, bounds.MAX_SAFE_INTEGER) or nil
+            if type(rows) ~= "table" or next_cursor == nil then outcome = transaction.failure("INTERNAL", "Sync export page is malformed"); break end
             local failed: Result? = nil
             for _, raw in ipairs(rows) do
-                local event = object(raw)
-                local sequence = event and bounds.count(event.sequence, 9007199254740991) or nil
-                if not event or sequence == nil then failed = failure("INTERNAL", "Sync export event is malformed"); break end
+                local event = bounds.object(raw)
+                local sequence = event and bounds.count(event.sequence, bounds.MAX_SAFE_INTEGER) or nil
+                if not event or sequence == nil then failed = transaction.failure("INTERNAL", "Sync export event is malformed"); break end
                 local sent = send_one(replica_store, destination, export, event.payload, sequence)
                 if not sent.ok then failed = sent; break end
             end
@@ -212,7 +176,7 @@ function M.receivers(find: Find?): ({Receiver}?, string?)
     local entries, problem = (find or registry.find)({["meta.type"] = "bee.hive.route", ["meta.sync"] = M.RECEIVER})
     if not entries then return nil, tostring(problem or "registry find returned no entries") end
     for _, entry in ipairs(entries) do
-        local data = object(entry.data)
+        local data = bounds.object(entry.data)
         local prefix, name = data and bounds.id(data.prefix), data and bounds.id(data.name)
         if prefix and name then found[#found + 1] = {prefix = prefix, name = name} end
     end

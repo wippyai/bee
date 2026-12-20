@@ -21,38 +21,35 @@ type Snapshot = {owner_id: string, feed: string, items: {Projection}, next_key: 
 type State = {owner_id: string, feed: string, cursor: integer, earliest_cursor: integer, projections: {[string]: Projection},
     snapshot_cursor: integer?, snapshot_after: string?, scope_revision: string?}
 type EventReducer = (State, Event) -> (boolean?, string?)
-local function object(value: unknown): Object?
-    if type(value) ~= "table" then return nil end
-    for key in pairs(value) do if type(key) ~= "string" then return nil end end
-    return value
-end
-local function fields(value: Object, allowed: {string}): string?
-    local known: {[string]: boolean} = {}
-    for _, key in ipairs(allowed) do known[key] = true end
-    for key in pairs(value) do if not known[key] then return "unknown field " .. key end end
-    return nil
-end
-local function boolean(value: unknown): boolean?
-    if type(value) ~= "boolean" then return nil end
-    return value
-end
 local function envelope(value: Object, schema: string, owner: string, feed: string): string?
     if value.schema ~= schema then return "sync schema is unsupported" end
     if value.owner_id ~= owner then return "sync owner does not match" end
     if value.feed ~= feed then return "sync feed does not match" end
     return nil
 end
-function M.event(value: unknown, owner: string, feed: string, decode_payload: PayloadDecoder?): (Event?, string?)
-    local item = object(value)
-    if not item then return nil, "sync event is not an object" end
-    local unexpected = fields(item, {"schema", "owner_id", "feed", "sequence", "event_id", "event_type", "payload", "projection_key", "revision", "tombstone", "committed_at"})
+local function optional_scope(value: unknown, label: string): (string?, string?)
+    if value == nil then return nil, nil end
+    local scope = bounds.id(value)
+    if not scope then return nil, label .. " scope_revision is invalid" end
+    return scope, nil
+end
+local function open(value: unknown, schema: string, owner: string, feed: string, allowed: {string}, label: string): (Object?, string?)
+    local item = bounds.object(value)
+    if not item then return nil, label .. " is not an object" end
+    local unexpected = bounds.fields(item, allowed)
     if unexpected then return nil, unexpected end
-    local common = envelope(item, M.EVENT_SCHEMA, owner, feed)
+    local common = envelope(item, schema, owner, feed)
     if common then return nil, common end
-    local sequence, revision = bounds.count(item.sequence, 9007199254740991), bounds.count(item.revision, 9007199254740991)
+    return item, nil
+end
+function M.event(value: unknown, owner: string, feed: string, decode_payload: PayloadDecoder?): (Event?, string?)
+    local item, open_error = open(value, M.EVENT_SCHEMA, owner, feed,
+        {"schema", "owner_id", "feed", "sequence", "event_id", "event_type", "payload", "projection_key", "revision", "tombstone", "committed_at"}, "sync event")
+    if not item then return nil, open_error end
+    local sequence, revision = bounds.count(item.sequence, bounds.MAX_SAFE_INTEGER), bounds.count(item.revision, bounds.MAX_SAFE_INTEGER)
     local event_id, event_type, projection_key, committed_at = bounds.id(item.event_id), bounds.id(item.event_type), bounds.id(item.projection_key), bounds.id(item.committed_at)
-    local tombstone = boolean(item.tombstone)
-    if not sequence or sequence < 1 or not revision or revision < 1 or not event_id or not event_type or not projection_key or not committed_at or tombstone == nil or item.payload == nil then
+    local tombstone = item.tombstone
+    if not sequence or sequence < 1 or not revision or revision < 1 or not event_id or not event_type or not projection_key or not committed_at or type(tombstone) ~= "boolean" or item.payload == nil then
         return nil, "sync event has invalid fields"
     end
     local payload = item.payload
@@ -65,16 +62,15 @@ function M.event(value: unknown, owner: string, feed: string, decode_payload: Pa
         projection_key = projection_key, revision = revision, tombstone = tombstone, committed_at = committed_at}, nil
 end
 function M.projection(value: unknown, owner: string, feed: string, decode_value: PayloadDecoder?): (Projection?, string?)
-    local item = object(value)
-    if not item then return nil, "sync projection is not an object" end
-    local unexpected = fields(item, {"schema", "owner_id", "feed", "key", "revision", "value", "tombstone", "sequence", "updated_at"})
-    if unexpected then return nil, unexpected end
-    local common = envelope(item, M.PROJECTION_SCHEMA, owner, feed)
-    if common then return nil, common end
+    local item, open_error = open(value, M.PROJECTION_SCHEMA, owner, feed,
+        {"schema", "owner_id", "feed", "key", "revision", "value", "tombstone", "sequence", "updated_at"}, "sync projection")
+    if not item then return nil, open_error end
     local key, updated_at = bounds.id(item.key), bounds.id(item.updated_at)
-    local revision, sequence = bounds.count(item.revision, 9007199254740991), bounds.count(item.sequence, 9007199254740991)
-    local tombstone = boolean(item.tombstone)
-    if not key or not updated_at or not revision or revision < 1 or not sequence or sequence < 1 or tombstone == nil then return nil, "sync projection has invalid fields" end
+    local revision, sequence = bounds.count(item.revision, bounds.MAX_SAFE_INTEGER), bounds.count(item.sequence, bounds.MAX_SAFE_INTEGER)
+    local tombstone = item.tombstone
+    if not key or not updated_at or not revision or revision < 1 or not sequence or sequence < 1 or type(tombstone) ~= "boolean" then
+        return nil, "sync projection has invalid fields"
+    end
     if tombstone then
         if item.value ~= nil then return nil, "sync tombstone has a value" end
         return {owner_id = owner, feed = feed, key = key, revision = revision, value = nil, tombstone = true, sequence = sequence, updated_at = updated_at}, nil
@@ -88,38 +84,19 @@ function M.projection(value: unknown, owner: string, feed: string, decode_value:
     end
     return {owner_id = owner, feed = feed, key = key, revision = revision, value = decoded, tombstone = false, sequence = sequence, updated_at = updated_at}, nil
 end
-local function list(value: unknown): {unknown}?
-    if type(value) ~= "table" then return nil end
-    local count = 0
-    for key in pairs(value) do
-        if type(key) ~= "number" or key ~= math.floor(key) or key < 1 then return nil end
-        count = count + 1
-    end
-    if count > limits.MAX_PAGE then return nil end
-    local result: {unknown} = {}
-    for index = 1, count do
-        if value[index] == nil then return nil end
-        result[index] = value[index]
-    end
-    return result
-end
 function M.page(value: unknown, owner: string, feed: string, decode_payload: PayloadDecoder?): (Page?, string?)
-    local item = object(value)
-    if not item then return nil, "sync page is not an object" end
-    local unexpected = fields(item, {"schema", "owner_id", "feed", "events", "next_cursor", "more", "head_cursor", "earliest_cursor", "scope_revision", "reset_required"})
-    if unexpected then return nil, unexpected end
-    local common = envelope(item, M.PAGE_SCHEMA, owner, feed)
-    if common then return nil, common end
+    local item, open_error = open(value, M.PAGE_SCHEMA, owner, feed,
+        {"schema", "owner_id", "feed", "events", "next_cursor", "more", "head_cursor", "earliest_cursor", "scope_revision", "reset_required"}, "sync page")
+    if not item then return nil, open_error end
     if item.reset_required ~= false then return nil, "sync page requires reset" end
-    local raw_events = list(item.events)
-    local next, head, earliest = bounds.count(item.next_cursor, 9007199254740991), bounds.count(item.head_cursor, 9007199254740991), bounds.count(item.earliest_cursor, 9007199254740991)
-    local more = boolean(item.more)
-    local scope_revision: string? = nil
-    if item.scope_revision ~= nil then
-        scope_revision = bounds.id(item.scope_revision)
-        if not scope_revision then return nil, "sync page scope_revision is invalid" end
+    local raw_events = bounds.array(item.events, limits.MAX_PAGE)
+    local next_cursor, head, earliest = bounds.count(item.next_cursor, bounds.MAX_SAFE_INTEGER), bounds.count(item.head_cursor, bounds.MAX_SAFE_INTEGER), bounds.count(item.earliest_cursor, bounds.MAX_SAFE_INTEGER)
+    local more = item.more
+    local scope_revision, scope_error = optional_scope(item.scope_revision, "sync page")
+    if scope_error then return nil, scope_error end
+    if not raw_events or next_cursor == nil or head == nil or earliest == nil or type(more) ~= "boolean" or earliest > head or next_cursor > head then
+        return nil, "sync page has invalid fields"
     end
-    if not raw_events or next == nil or head == nil or earliest == nil or more == nil or earliest > head or next > head then return nil, "sync page has invalid fields" end
     local events: {Event} = {}
     local prior = 0
     for index, raw in ipairs(raw_events) do
@@ -129,31 +106,28 @@ function M.page(value: unknown, owner: string, feed: string, decode_payload: Pay
         prior = event.sequence
         events[index] = event
     end
-    if #events > 0 and events[#events].sequence > next then return nil, "sync page cursor precedes events" end
-    local page: Page = {owner_id = owner, feed = feed, events = events, next_cursor = next,
-        more = more, head_cursor = head, earliest_cursor = earliest,
-        scope_revision = scope_revision}
-    return page, nil
+    if #events > 0 and events[#events].sequence > next_cursor then return nil, "sync page cursor precedes events" end
+    return {owner_id = owner, feed = feed, events = events, next_cursor = next_cursor,
+        more = more, head_cursor = head, earliest_cursor = earliest, scope_revision = scope_revision}, nil
 end
 function M.snapshot(value: unknown, owner: string, feed: string, decode_value: PayloadDecoder?): (Snapshot?, string?)
-    local item = object(value)
-    if not item then return nil, "sync snapshot is not an object" end
-    local unexpected = fields(item, {"schema", "owner_id", "feed", "items", "next_key", "complete", "cursor", "earliest_cursor", "scope_revision", "reset_required"})
-    if unexpected then return nil, unexpected end
-    local common = envelope(item, M.SNAPSHOT_SCHEMA, owner, feed)
-    if common then return nil, common end
+    local item, open_error = open(value, M.SNAPSHOT_SCHEMA, owner, feed,
+        {"schema", "owner_id", "feed", "items", "next_key", "complete", "cursor", "earliest_cursor", "scope_revision", "reset_required"}, "sync snapshot")
+    if not item then return nil, open_error end
     if item.reset_required ~= false then return nil, "sync snapshot requires reset" end
-    local raw_items = list(item.items)
-    local cursor, earliest = bounds.count(item.cursor, 9007199254740991), bounds.count(item.earliest_cursor, 9007199254740991)
-    local complete = boolean(item.complete)
+    local raw_items = bounds.array(item.items, limits.MAX_PAGE)
+    local cursor, earliest = bounds.count(item.cursor, bounds.MAX_SAFE_INTEGER), bounds.count(item.earliest_cursor, bounds.MAX_SAFE_INTEGER)
+    local complete = item.complete
     local next_key: string? = nil
-    local scope_revision: string? = nil
-    if item.next_key ~= nil then next_key = bounds.id(item.next_key) end
-    if item.scope_revision ~= nil then
-        scope_revision = bounds.id(item.scope_revision)
-        if not scope_revision then return nil, "sync snapshot scope_revision is invalid" end
+    if item.next_key ~= nil then
+        next_key = bounds.id(item.next_key)
+        if not next_key then return nil, "sync snapshot has invalid fields" end
     end
-    if not raw_items or cursor == nil or earliest == nil or earliest > cursor or complete == nil or (not complete and not next_key) or (complete and next_key ~= nil) then return nil, "sync snapshot has invalid fields" end
+    local scope_revision, scope_error = optional_scope(item.scope_revision, "sync snapshot")
+    if scope_error then return nil, scope_error end
+    if not raw_items or cursor == nil or earliest == nil or earliest > cursor or type(complete) ~= "boolean" or (not complete and not next_key) or (complete and next_key ~= nil) then
+        return nil, "sync snapshot has invalid fields"
+    end
     local items: {Projection} = {}
     local prior = ""
     for index, raw in ipairs(raw_items) do
@@ -164,24 +138,18 @@ function M.snapshot(value: unknown, owner: string, feed: string, decode_value: P
         items[index] = projection
     end
     if next_key and #items > 0 and next_key ~= items[#items].key then return nil, "sync snapshot key does not match items" end
-    local snapshot: Snapshot = {owner_id = owner, feed = feed, items = items, next_key = next_key,
-        complete = complete, cursor = cursor, earliest_cursor = earliest,
-        scope_revision = scope_revision}
-    return snapshot, nil
+    return {owner_id = owner, feed = feed, items = items, next_key = next_key,
+        complete = complete, cursor = cursor, earliest_cursor = earliest, scope_revision = scope_revision}, nil
 end
 function M.new(owner: string, feed: string): State
-    local state: State = {owner_id = owner, feed = feed, cursor = 0, earliest_cursor = 0, projections = {},
+    return {owner_id = owner, feed = feed, cursor = 0, earliest_cursor = 0, projections = {},
         snapshot_cursor = nil, snapshot_after = nil, scope_revision = nil}
-    return state
 end
-local function fold(state: State, projection: Projection): boolean
+function M.fold_projection(state: State, projection: Projection): boolean
     local current = state.projections[projection.key]
     if current and current.revision >= projection.revision then return false end
     state.projections[projection.key] = projection
     return true
-end
-function M.fold_projection(state: State, projection: Projection): boolean
-    return fold(state, projection)
 end
 local function copy_state(state: State): State
     local projections: {[string]: Projection} = {}
@@ -189,10 +157,6 @@ local function copy_state(state: State): State
     return {owner_id = state.owner_id, feed = state.feed, cursor = state.cursor, earliest_cursor = state.earliest_cursor,
         projections = projections, snapshot_cursor = state.snapshot_cursor, snapshot_after = state.snapshot_after,
         scope_revision = state.scope_revision}
-end
-local function commit_state(destination: State, source: State)
-    destination.cursor, destination.earliest_cursor, destination.projections = source.cursor, source.earliest_cursor, source.projections
-    destination.snapshot_cursor, destination.snapshot_after, destination.scope_revision = source.snapshot_cursor, source.snapshot_after, source.scope_revision
 end
 function M.apply_page(state: State, page: Page, reduce_event: EventReducer?): (boolean?, string?)
     if state.snapshot_cursor ~= nil then return nil, "finish snapshot before reading events" end
@@ -218,8 +182,8 @@ function M.apply_page(state: State, page: Page, reduce_event: EventReducer?): (b
     if page.next_cursor < working.cursor then return nil, "sync page moves cursor backwards" end
     -- Invisible trailing events still advance the owner's scan cursor.
     if page.next_cursor < prior then return nil, "sync page cursor precedes events" end
-    working.cursor, working.earliest_cursor = page.next_cursor, page.earliest_cursor
-    commit_state(state, working)
+    state.cursor, state.earliest_cursor, state.projections = page.next_cursor, page.earliest_cursor, working.projections
+    state.snapshot_cursor, state.snapshot_after, state.scope_revision = working.snapshot_cursor, working.snapshot_after, working.scope_revision
     return changed, nil
 end
 function M.apply_snapshot(state: State, snapshot: Snapshot): (boolean?, string?)
@@ -235,7 +199,7 @@ function M.apply_snapshot(state: State, snapshot: Snapshot): (boolean?, string?)
         return nil, "sync snapshot scope changed"
     end
     local changed = false
-    for _, projection in ipairs(snapshot.items) do if fold(state, projection) then changed = true end end
+    for _, projection in ipairs(snapshot.items) do if M.fold_projection(state, projection) then changed = true end end
     state.snapshot_after = snapshot.next_key
     if snapshot.complete then
         state.cursor = snapshot.cursor

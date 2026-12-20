@@ -2,9 +2,6 @@
 local time = require("time")
 local seam = require("seam")
 local bounds = require("bounds")
-local configuration = require("configuration")
-local surface = require("surface")
-local access = require("access")
 local elevation = require("elevation")
 local capability_use = require("capability_use")
 local installation = require("installation")
@@ -111,6 +108,21 @@ function M.install_status(value: unknown): Reply
     local binding, policy_name, request, refusal = installation_call(value, {"request_id"})
     if not binding or not policy_name then return assert(refusal) end
     return installation.status(installation.port(binding), binding, policy_name, request)
+end
+function M.elevation(value: unknown): Reply
+    local object = bounds.object(value)
+    local operation = object and object.operation
+    if operation == "request" then return M.request_capability(value) end
+    if operation == "status" then return M.capability_status(value) end
+    return fail("INVALID", "operation must be request or status")
+end
+function M.hub_install(value: unknown): Reply
+    local object = bounds.object(value)
+    local operation = object and object.operation
+    if operation == "install" then return M.install_request(value) end
+    if operation == "uninstall" then return M.uninstall_request(value) end
+    if operation == "status" then return M.install_status(value) end
+    return fail("INVALID", "operation must be install, uninstall or status")
 end
 -- The bound-subject door for the sibling publication tool surface: those
 -- tools live in their own module (this one is at the checker's inference

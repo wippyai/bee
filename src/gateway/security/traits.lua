@@ -9,7 +9,6 @@ local app_traits = require("app_traits")
 local M = {}
 type Declaration = agent_trait.Declaration
 type Loader = (string) -> (Declaration?, string?)
-type Resolver = {load: Loader, review: (Declaration) -> (Declaration?, string?)}
 function M.session(binding: {subject: string, action_id: string}): string
     return binding.subject:match("^bs:") and binding.subject or binding.action_id
 end
@@ -115,7 +114,7 @@ function M.review(declared: Declaration, loader: Loader?): (Declaration?, string
 end
 -- resolver memoizes trait lookups against one registry snapshot and an optional
 -- workspace app catalog for the duration of one request.
-function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Resolver
+function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Loader
     local cached: {[string]: {trait: Declaration?, err: string?}} = {}
     local scanned = app_catalog ~= nil
     if app_catalog then
@@ -123,7 +122,7 @@ function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Resol
     end
     local pinned: registry.Snapshot? = nil
     local pin_error: string? = nil
-    local function load(ref: string): (Declaration?, string?)
+    return function(ref: string): (Declaration?, string?)
         local hit = cached[ref]
         if hit then return hit.trait, hit.err end
         if not pinned and not pin_error then
@@ -135,10 +134,6 @@ function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Resol
         cached[ref] = {trait = live, err = err}
         return live, err
     end
-    local function review(declared: Declaration): (Declaration?, string?)
-        return M.review(declared, load)
-    end
-    return {load = load, review = review}
 end
 function M.supported(declared: Declaration, session: string, workspace: string, admitted_hooks: {string}?): string?
     if #(declared.hooks or {}) == 0 then return nil end

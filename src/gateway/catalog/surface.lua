@@ -258,15 +258,12 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     end
     local combined: {catalog.Tool} = {}
     local names: {[string]: boolean} = {}
-    for _, tool in ipairs(valid_builtins) do
-        if names[tool.name] then return nil, nil, "invalid or duplicate tool declaration" end
-        names[tool.name] = true
-        combined[#combined + 1] = tool
-    end
-    for _, tool in ipairs(configured_tools) do
-        if names[tool.name] then return nil, nil, "invalid or duplicate tool declaration" end
-        names[tool.name] = true
-        combined[#combined + 1] = tool
+    for _, group in ipairs({valid_builtins, configured_tools}) do
+        for _, tool in ipairs(group) do
+            if names[tool.name] then return nil, nil, "invalid or duplicate tool declaration" end
+            names[tool.name] = true
+            combined[#combined + 1] = tool
+        end
     end
     local hosts, hosts_error = M.hosts(value)
     if not hosts then return nil, nil, hosts_error end
@@ -454,6 +451,12 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         fixed_context = fixed, dynamic_keys = keys, access = access, app_tools = app_descriptors}, {active = active, context = {}}, nil
 end
 
+local function copy_surface(source: Surface, allowed: {string}, access: Access?): Surface
+    return {authority_grant_id = source.authority_grant_id, resource_grants = source.resource_grants, profile = source.profile,
+        catalog = source.catalog, ceiling = source.ceiling, base_tools = source.base_tools, allowed_traits = allowed,
+        fixed_context = source.fixed_context, dynamic_keys = source.dynamic_keys, access = access, app_tools = source.app_tools}
+end
+
 -- A request can make only explicitly host-marked traits selectable. Return a
 -- new surface so a pending request never mutates the existing selection gate.
 function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
@@ -481,9 +484,7 @@ function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
     if select_error then return nil, select_error end
     local copied_access: Access = {policy = surface.access.policy, traits = {}}
     for _, id in ipairs(surface.access.traits) do copied_access.traits[#copied_access.traits + 1] = id end
-    return {authority_grant_id = surface.authority_grant_id,resource_grants = surface.resource_grants, profile = surface.profile, catalog = surface.catalog, ceiling = surface.ceiling, base_tools = surface.base_tools,
-        allowed_traits = allowed, fixed_context = surface.fixed_context, dynamic_keys = surface.dynamic_keys,
-        access = copied_access, app_tools = surface.app_tools}, nil
+    return copy_surface(surface, allowed, copied_access), nil
 end
 
 -- unlisted returns the declarations of application traits the catalog
@@ -526,11 +527,7 @@ function M.admit(surface: Surface, trait_ids: unknown): (Surface?, string?)
         if unlisted_error then return nil, unlisted_error end
         for _, id in ipairs(missing) do widened_traits[#widened_traits + 1] = id end
     end
-    local widened: Surface = {authority_grant_id = surface.authority_grant_id, resource_grants = surface.resource_grants, profile = surface.profile,
-        catalog = surface.catalog, ceiling = surface.ceiling, base_tools = surface.base_tools, allowed_traits = surface.allowed_traits,
-        fixed_context = surface.fixed_context, dynamic_keys = surface.dynamic_keys, access = {policy = access.policy, traits = widened_traits},
-        app_tools = surface.app_tools}
-    return M.grant(widened, requested)
+    return M.grant(copy_surface(surface, surface.allowed_traits, {policy = access.policy, traits = widened_traits}), requested)
 end
 
 function M.select(surface: Surface, active_value: unknown, dynamic: unknown): (Selection?, string?, {catalog.Tool}?, context.Values?)

@@ -1,6 +1,5 @@
 -- MIT. Model for the gateway authority.
 local configuration = require("configuration")
-local hooks = require("hooks")
 local surface = require("surface")
 local M = {}
 M.ADMIT = "bee.gateway.admit"
@@ -30,7 +29,7 @@ type Binding = {agent_traits: {string}?, agent_profile_write: boolean?, binding_
     approving_grant_id: string?, tools: {string}, hooks: {string}, epoch: integer, credential_generation: integer, expires_at: string, revoked: boolean, sealed: boolean, policy_ref: string?, workspace_id: string?, workspace_name: string, origin_view: OriginView?}
 type Generation = {epoch: integer, restarts: integer}
 type BoundSurface = {configuration: surface.Surface, selection: surface.Selection, revision: integer, digest: string,
-    tools: {surface.Tool}?, context: Object?, surface_json: string?, declaration: Object?}
+    tools: {surface.Tool}?, context: Object?, declaration: Object?}
 type RuntimeGrant = {access_approval_id: string, access_proposal_digest: string, surface_revision: integer, surface_digest: string}
 type Drain = {draining: boolean, past_deadline: boolean}
 type HookRecord = {event_id: string, event: string, occurrence: string, ambiguous: boolean, digest: string, fields: Object,

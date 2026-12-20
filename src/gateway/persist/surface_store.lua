@@ -225,28 +225,41 @@ function M.replace(tx: sql.Transaction, binding_id: string, expected_revision: i
     if updated.rows_affected ~= 1 then return nil, fault("CONFLICT", "binding surface changed or is absent") end
     return M.read(tx, binding_id)
 end
+type ActiveReceipt = {row: {[string]: unknown}, grant: authority.Grant, traits: {string}}
+local function active_receipts(tx: sql.Transaction, binding_id: string, now: integer?,
+    read_message: string, invalid_message: string): ({ActiveReceipt}?, Fault?)
+    local timestamp = now or clock.milliseconds()
+    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? ORDER BY a.approval_id ASC",
+        {binding_id, clock.stamp(timestamp)})
+    if not rows or err then return nil, fault("STORAGE", read_message) end
+    if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
+    local active: {ActiveReceipt} = {}
+    for _, raw in ipairs(rows) do
+        local grant_id = bounds.id(raw.grant_id)
+        if not grant_id then return nil, fault("STORAGE", "invalid grant receipt identity") end
+        local grant, grant_error = authority.read(tx, grant_id)
+        if grant_error then return nil, fault("STORAGE", grant_error) end
+        if grant and authority.state(grant, timestamp) == "active" then
+            local row = bounds.object(raw)
+            local encoded = row and bounds.text(row.traits_json, 8192)
+            if not row or not encoded then return nil, fault("STORAGE", invalid_message) end
+            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", invalid_message)
+            if not traits then return nil, invalid end
+            active[#active + 1] = {row = row, grant = grant, traits = traits}
+        end
+    end
+    return active, nil
+end
 -- The approval owner has consumed the exact effect before this transaction.
 -- Recording the receipt and revision together makes a lost commit reply replayable.
 function M.grants(tx: sql.Transaction, binding_id: string, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
-    local rows, err = tx:query("SELECT a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ?", {binding_id,clock.stamp(now or clock.milliseconds())})
-    if not rows or err then return nil, fault("STORAGE", "read MCP access grants") end
-    if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
+    local receipts, receipt_error = active_receipts(tx, binding_id, now, "read MCP access grants", "invalid grant traits")
+    if not receipts then return nil, receipt_error end
     local result: {string} = {}
     local seen: {[string]: boolean} = {}
-    for _, raw in ipairs(rows) do
-        local grant_id = bounds.id(raw.grant_id)
-        if not grant_id then return nil,fault("STORAGE","invalid grant receipt identity") end
-        local grant, grant_error = authority.read(tx,grant_id)
-        if grant_error then return nil,fault("STORAGE",grant_error) end
-        if grant and authority.state(grant,now or clock.milliseconds()) == "active" then
-            local row = bounds.object(raw)
-            local encoded = row and bounds.text(row.traits_json, 8192)
-            if not encoded then return nil, fault("STORAGE", "invalid grant receipt") end
-            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", "invalid grant traits")
-            if not traits then return nil, invalid end
-            for _, id in ipairs(traits) do
-                if not seen[id] and reviewed(grant, id, nil, loader) then seen[id] = true; result[#result + 1] = id end
-            end
+    for _, item in ipairs(receipts) do
+        for _, id in ipairs(item.traits) do
+            if not seen[id] and reviewed(item.grant, id, nil, loader) then seen[id] = true; result[#result + 1] = id end
         end
     end
     if #result > 64 then return nil, fault("STORAGE", "too many granted traits") end
@@ -302,27 +315,17 @@ end
 -- makes the provenance selected for a retried runtime call stable.
 function M.runtime_grant(tx: sql.Transaction, binding_id: string, trait_id: string, now: integer?, name: string?, loader: trait_access.Loader?): (Grant?, Fault?)
     if not bounds.id(binding_id) or not bounds.id(trait_id) then return nil, fault("INVALID", "invalid runtime receipt lookup") end
-    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? ORDER BY a.approval_id ASC", {binding_id,clock.stamp(now or clock.milliseconds())})
-    if not rows or err then return nil, fault("STORAGE", "read application runtime access receipt") end
-    if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
-    for _, raw in ipairs(rows) do
-        local grant_id = bounds.id(raw.grant_id)
-        if not grant_id then return nil,fault("STORAGE","invalid grant receipt identity") end
-        local grant, grant_error = authority.read(tx,grant_id)
-        if grant_error then return nil,fault("STORAGE",grant_error) end
-        if grant and authority.state(grant,now or clock.milliseconds()) == "active" then
-            local row = bounds.object(raw)
-            local approval_id = row and bounds.id(row.approval_id)
-            local proposal_digest = row and bounds.text(row.proposal_digest, 64)
-            local encoded = row and bounds.text(row.traits_json, 8192)
-            if not approval_id or not proposal_digest or #proposal_digest ~= 64
-                or not proposal_digest:match("^[0-9a-f]+$") or not encoded then
-                return nil, fault("STORAGE", "invalid application runtime access receipt")
-            end
-            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", "invalid application runtime access receipt")
-            if not traits then return nil, invalid end
-            for _, id in ipairs(traits) do
-                if id == trait_id and reviewed(grant, id, name, loader) then return {approval_id = approval_id, proposal_digest = proposal_digest, traits = traits}, nil end
+    local receipts, receipt_error = active_receipts(tx, binding_id, now, "read application runtime access receipt", "invalid application runtime access receipt")
+    if not receipts then return nil, receipt_error end
+    for _, item in ipairs(receipts) do
+        local approval_id = bounds.id(item.row.approval_id)
+        local proposal_digest = bounds.text(item.row.proposal_digest, 64)
+        if not approval_id or not proposal_digest or #proposal_digest ~= 64 or not proposal_digest:match("^[0-9a-f]+$") then
+            return nil, fault("STORAGE", "invalid application runtime access receipt")
+        end
+        for _, id in ipairs(item.traits) do
+            if id == trait_id and reviewed(item.grant, id, name, loader) then
+                return {approval_id = approval_id, proposal_digest = proposal_digest, traits = item.traits}, nil
             end
         end
     end

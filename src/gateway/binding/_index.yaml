@@ -154,11 +154,10 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: elevation
   kind: function.lua
-  source: file://elevation_method.lua
-  method: handle
+  source: file://methods.lua
+  method: elevation
   imports:
     gateway: bee.gateway.binding:gateway
-    bounds: bee.drivers.values:bounds
   security:
     policies:
     - bee.gateway.security:store_policy
@@ -204,11 +203,10 @@ entries:
     - bee.gateway.security:http_use_policy
 - name: hub_install
   kind: function.lua
-  source: file://hub_install_method.lua
-  method: handle
+  source: file://methods.lua
+  method: hub_install
   imports:
     gateway: bee.gateway.binding:gateway
-    bounds: bee.drivers.values:bounds
   security:
     policies:
     - bee.gateway.security:store_policy
@@ -244,8 +242,8 @@ entries:
     - bee.gateway.security:access_policy_read_policy
 - name: effect_binding
   kind: function.lua
-  source: file://effect_binding_method.lua
-  method: handle
+  source: file://methods.lua
+  method: effect_binding
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -458,7 +456,6 @@ entries:
   source: file://model.lua
   imports:
     configuration: bee.gateway.env:configuration
-    hooks: bee.gateway.hooks:hooks
     surface: bee.gateway.catalog:surface
 - name: values
   kind: library.lua
@@ -528,7 +525,6 @@ entries:
     surface_store: bee.gateway.persist:surface_store
     binding_store: bee.gateway.persist:binding_store
     hook_store: bee.gateway.persist:hook_store
-    access: bee.gateway.security:access
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
     part_records: bee.gateway.binding:records
@@ -546,7 +542,6 @@ entries:
     bounds: bee.drivers.values:bounds
     configuration: bee.gateway.env:configuration
     capability_model: bee.capability:model
-    hooks: bee.gateway.hooks:hooks
     binding_store: bee.gateway.persist:binding_store
     credential_store: bee.gateway.persist:credential_store
     subject_call: bee.gateway.security:subject_call
@@ -568,8 +563,6 @@ entries:
   - security
   imports:
     bounds: bee.drivers.values:bounds
-    configuration: bee.gateway.env:configuration
-    hooks: bee.gateway.hooks:hooks
     mcp: bee.gateway.api:mcp
     surface: bee.gateway.catalog:surface
     catalog: bee.gateway.catalog:catalog
@@ -590,9 +583,6 @@ entries:
   - time
   imports:
     bounds: bee.drivers.values:bounds
-    configuration: bee.gateway.env:configuration
-    surface: bee.gateway.catalog:surface
-    access: bee.gateway.security:access
     elevation: bee.gateway.security:elevation
     capability_use: bee.gateway.security:capability_use
     installation: bee.gateway.security:installation
@@ -624,7 +614,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    configuration: bee.gateway.env:configuration
     mcp: bee.gateway.api:mcp
     catalog: bee.gateway.catalog:catalog
     surface_store: bee.gateway.persist:surface_store

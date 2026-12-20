@@ -8,9 +8,9 @@ local json = require("json")
 local funcs = require("funcs")
 local system = require("system")
 local security = require("security")
-local registry = require("registry")
 local calls = require("calls")
 local surfaces = require("surfaces")
+local transport_admission = require("admission")
 local mcp = require("mcp")
 local tool_arguments = require("tool_arguments")
 local session_tools = require("session_tools")
@@ -27,22 +27,17 @@ type OwnerFault = {code: string, message: string, field: string?, retryable: boo
 type OwnerSuccess = {ok: true, value: unknown, replayed: boolean?}
 type OwnerFailure = {ok: false, value: unknown?, error: OwnerFault, replayed: boolean?}
 type OwnerReply = OwnerSuccess | OwnerFailure
-local function selected_policy(reference: string): (string?, string?)
-    if not mcp.is_tool_policy_reference(reference) then return reference, nil end
-    local entry, entry_error = registry.get(reference)
-    if entry_error or not entry then return nil, "built-in tool policy reference is unavailable" end
-    local data = bounds.object(entry.data)
-    local selected = data and bounds.id(data.resource_ref)
-    if not selected then return nil, "built-in tool policy is not linked by the host" end
-    return selected, nil
-end
 local function policies_for(names: {string}): ({security.Policy}?, string?)
     local policies: {security.Policy} = {}
     for index, name in ipairs(names) do
-        local selected, selected_error = selected_policy(name)
-        if not selected then return nil, selected_error or "tool policy is unavailable" end
-        local policy, err = security.policy(selected)
-        if err or not policy then return nil, "policy " .. selected .. " unavailable" end
+        local selected: string? = name
+        if mcp.is_tool_policy_reference(name) then
+            local target, link_error = subject_call.linked(name, "built-in tool policy")
+            if not target then return nil, link_error and link_error.error and link_error.error.message or "tool policy is unavailable" end
+            selected = target
+        end
+        local policy, err = security.policy(assert(selected))
+        if err or not policy then return nil, "policy " .. tostring(selected) .. " unavailable" end
         policies[index] = policy
     end
     return policies, nil
@@ -122,7 +117,7 @@ end
 -- The executor that runs a tool as the bound subject under the tool's
 -- host-named scope. The endpoint's own right to invoke these operations
 -- is a separate grant; membership is the thread owner's decision.
-local function subject_executor(binding: Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {calls.ResourceGrant}?): (funcs.Executor?, Object?)
+local function subject_executor(binding: Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?): (funcs.Executor?, Object?)
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return nil, refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
     local executor, setup_error = subject_call.executor(binding, policies, values or {}, runtime, grants)
@@ -163,8 +158,6 @@ local function describe_tools(available: {mcp.Tool}, app_descriptors: {[string]:
     return described
 end
 local function capabilities(binding: Binding, bound: BoundSurface, available: {mcp.Tool}): Object
-    local digest, digest_error = calls.surface_digest(bound)
-    if not digest then return reply_result(digest_error, nil) end
     local config = bound.configuration
     local tools: {Object} = {}
     for _, item in ipairs(available) do
@@ -175,7 +168,7 @@ local function capabilities(binding: Binding, bound: BoundSurface, available: {m
         traits[#traits + 1] = {id = trait.id, title = trait.title, prompt = trait.prompt, tools = trait.tools}
     end
     return reply_result({ok = true, value = {workspace_id = binding.workspace_id, thread_id = binding.thread_id,
-        action_id = binding.action_id, revision = bound.revision, digest = digest,
+        action_id = binding.action_id, revision = bound.revision, digest = bound.digest,
         tools = tools, traits = traits, allowed_traits = config.allowed_traits, active_traits = bound.selection.active,
         requestable_access = config.access, resource_grants = config.resource_grants,
         thread_access = {thread_id = binding.thread_id,
@@ -210,7 +203,7 @@ end
 -- contracts. The owner binding opens as the bound subject; the request is the
 -- validated payload and identity travels only in the authenticated context. A
 -- reply that violates the published schema is an owner fault, not a result.
-local function session_projection(binding: Binding, tool: mcp.Tool, request: Object, values: Object, grants: {calls.ResourceGrant}?): Object
+local function session_projection(binding: Binding, tool: mcp.Tool, request: Object, values: Object, grants: {surfaces.ResourceGrant}?): Object
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
     local contract_id = session_tools.target(tool.name)
@@ -238,11 +231,11 @@ local function session_projection(binding: Binding, tool: mcp.Tool, request: Obj
     return mcp.tool_result(encoded, checked.ok ~= true, checked)
 end
 local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool}, tool: mcp.Tool, request: Object,
-    values: Object, runtime: RuntimeGrant?, grants: {calls.ResourceGrant}?): Object
+    values: Object, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?): Object
     if session_tools.is_session_tool(tool.name) then return session_projection(binding, tool, request, values, grants) end
+    local executor, failure = subject_executor(binding, tool, values, runtime, grants)
+    if not executor then return assert(failure) end
     if tool.application then
-        local executor, failure = subject_executor(binding, tool, values, runtime, grants)
-        if not executor then return assert(failure) end
         local descriptor = bound.configuration.app_tools and bound.configuration.app_tools[tool.name] or nil
         if not descriptor then
             local found, err = app_tools.find(binding.workspace_id or "", tool.name)
@@ -254,8 +247,6 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
         if invalid then return refused("INVALID_REPLY", invalid) end
         return reply_result(reply, call_failure)
     end
-    local executor, failure = subject_executor(binding, tool, values, runtime, grants)
-    if not executor then return assert(failure) end
     if tool.name == "capabilities" then return capabilities(binding, bound, available) end
     if tool.name == "question" then
         local operation = request.operation
@@ -312,7 +303,7 @@ end
 local function app_listing(projection: mcp.AppProjection, node: unknown?): Object
     return reply_result({ok = true, value = mcp.app_listing(projection, node)}, nil)
 end
-local function trait_ceiling_of(config: calls.SurfaceConfig): {string}
+local function trait_ceiling_of(config: surfaces.SurfaceConfig): {string}
     local ceiling: {string} = {}
     for _, id in ipairs(config.allowed_traits) do ceiling[#ceiling + 1] = id end
     for _, id in ipairs(config.access and config.access.traits or {}) do
@@ -399,12 +390,12 @@ local function handle(): nil
     local response = http.response()
     if not request or not response then return nil end
     if request_error then answer(response, http.STATUS.BAD_REQUEST, mcp.failure(nil, mcp.INVALID_REQUEST, "unreadable request")); return nil end
-    local action_id = request:param("action")
-    if not action_id or action_id == "" then answer(response, http.STATUS.NOT_FOUND, mcp.failure(nil, mcp.INVALID_REQUEST, "no action")); return nil end
-    if request:header("Origin") then answer(response, http.STATUS.FORBIDDEN, mcp.failure(nil, mcp.INVALID_REQUEST, "browser origins are not admitted")); return nil end
-    local authorization = request:header("Authorization") or ""
-    local token = authorization:match("^Bearer%s+(%S+)$")
-    if not token then answer(response, http.STATUS.UNAUTHORIZED, mcp.failure(nil, mcp.INVALID_REQUEST, "bearer token required")); return nil end
+    local action_id, token, rejected = transport_admission.headers(request)
+    if not action_id or not token then
+        local fault = assert(rejected)
+        answer(response, fault.status, mcp.failure(nil, mcp.INVALID_REQUEST, fault.message))
+        return nil
+    end
     local authorized, http_fault = calls.authorize_mcp(token, action_id, request:host() or "", function(): (mcp.Call?, number?, integer?, string?)
         local body, body_error = request:body_json()
         if body_error then return nil, http.STATUS.BAD_REQUEST, mcp.PARSE_ERROR, "body is not JSON" end
@@ -417,15 +408,12 @@ local function handle(): nil
         answer(response, fault.status, mcp.failure(nil, fault.rpc_code or mcp.INVALID_REQUEST, fault.message))
         return nil
     end
-    if authorized.stage == "protocol" then
-        local call = authorized.call
-        if call.notification then response:set_status(http.STATUS.ACCEPTED); return nil end
-        if call.method == "initialize" then answer(response, http.STATUS.OK, mcp.result(call.id, mcp.initialize(mcp.INSTRUCTIONS))); return nil end
-        answer(response, http.STATUS.OK, mcp.result(call.id, {}))
-        return nil
-    end
     local call = authorized.call
     if call.notification then response:set_status(http.STATUS.ACCEPTED); return nil end
+    if authorized.stage == "protocol" then
+        answer(response, http.STATUS.OK, mcp.result(call.id, call.method == "initialize" and mcp.initialize(mcp.INSTRUCTIONS) or {}))
+        return nil
+    end
     if authorized.stage == "reply" then
         answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(authorized.reply, nil)))
         return nil

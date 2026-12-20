@@ -146,16 +146,21 @@ function M.list(workspace: string): Reply
     end
     return ok({clients = clients})
 end
-function M.revoke(client: string, workspace: string): Reply
-    if not manage(workspace) then return fail("DENIED", "caller cannot revoke external clients") end
+local function managed_client(client: string, workspace: string, verb: string): (Object?, gateway.Binding?, Reply?)
+    if not manage(workspace) then return nil, nil, fail("DENIED", "caller cannot " .. verb .. " external clients") end
     local row, failure = read(client)
-    if not row then return failure or fail("NOT_FOUND", "external client is unavailable") end
-    if row.workspace_id ~= workspace then return fail("DENIED", "external client belongs to another workspace") end
+    if not row then return nil, nil, failure or fail("NOT_FOUND", "external client is unavailable") end
+    if row.workspace_id ~= workspace then return nil, nil, fail("DENIED", "external client belongs to another workspace") end
     local binding_id = bounds.id(row.binding_id)
-    if not binding_id then return fail("STORAGE", "external binding is invalid") end
+    if not binding_id then return nil, nil, fail("STORAGE", "external binding is invalid") end
     local binding, missing = gateway.managed_binding(binding_id)
-    if not binding then return missing or fail("STORAGE", "read external binding") end
-    local revoked = gateway.revoke({binding_id = binding_id})
+    if not binding then return nil, nil, missing or fail("STORAGE", "read external binding") end
+    return row, binding, nil
+end
+function M.revoke(client: string, workspace: string): Reply
+    local row, binding, failure = managed_client(client, workspace, "revoke")
+    if not row or not binding then return assert(failure) end
+    local revoked = gateway.revoke({binding_id = binding.binding_id})
     if not revoked.ok then return revoked end
     local approval = bounds.id(row.approval_id)
     if approval then
@@ -172,14 +177,8 @@ function M.revoke(client: string, workspace: string): Reply
     return revoked
 end
 function M.records(client: string, workspace: string): Reply
-    if not manage(workspace) then return fail("DENIED", "caller cannot read external clients") end
-    local row, failure = read(client)
-    if not row then return failure or fail("NOT_FOUND", "external client is unavailable") end
-    if row.workspace_id ~= workspace then return fail("DENIED", "external client belongs to another workspace") end
-    local id = bounds.id(row.binding_id)
-    if not id then return fail("STORAGE", "external binding is invalid") end
-    local binding, missing = gateway.managed_binding(id)
-    if not binding then return missing or fail("STORAGE", "read external binding") end
+    local _, binding, failure = managed_client(client, workspace, "read")
+    if not binding then return assert(failure) end
     return subject_call.call(binding, {"bee.gateway.security:external_reader_policy"}, "bee.threads.binding:read_after",
         {thread_id = binding.thread_id, cursor = 0, limit = 64})
 end

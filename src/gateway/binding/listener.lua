@@ -252,16 +252,8 @@ function M.ready(value: unknown): Reply
     if not actor() then return fail("UNAUTHENTICATED", "no actor") end
     local db, open_failure = open()
     if not db then return open_failure end
-    local listener, listener_error = listener_of(db)
-    if listener_error or not listener then db:release(); return fail("UNAVAILABLE", listener_error or "the gateway listener has not been opened") end
-    local generation, generation_failure = M.generation(db)
-    if not generation then db:release(); return assert(generation_failure) end
-    local reconciled_listener, reconcile_error = listener_of(db)
-    if reconcile_error or not reconciled_listener then
-        db:release()
-        return fail("UNAVAILABLE", reconcile_error or "the gateway listener has not been opened")
-    end
-    listener = reconciled_listener
+    local generation, listener, generation_failure = M.generation_row(db, nil)
+    if not generation or not listener then db:release(); return assert(generation_failure) end
     local binding: Binding? = nil
     if object.binding_id ~= nil then
         local binding_id = bounds.id(object.binding_id)
@@ -310,11 +302,9 @@ end
 function M.ready_report(nonce: string): (Object?, Reply?)
     local db, open_failure = open()
     if not db then return nil, open_failure end
-    local listener, listener_error = listener_of(db)
-    if listener_error or not listener then db:release(); return nil, fail("UNAVAILABLE", listener_error or "not opened") end
-    local generation, generation_failure = M.generation(db)
+    local generation, listener, generation_failure = M.generation_row(db, nil)
     db:release()
-    if not generation then return nil, generation_failure end
+    if not generation or not listener then return nil, generation_failure end
     local secret = bounds.text(listener.secret, 128)
     if not secret then return nil, fail("STORAGE", "listener secret is corrupt") end
     local proof, proof_error = M.proof(secret, generation, nonce)

@@ -116,25 +116,28 @@ local function capability_arguments(params: Object): (Object?, string?)
     end
     return request, nil
 end
-local function capability_status_arguments(params: Object): (Object?, string?)
+local function id_field_arguments(params: Object, field: string): (Object?, string?)
     local arguments = bounds.object(params.arguments)
     if not arguments then return nil, "arguments must be an object" end
-    local unknown_field = bounds.fields(arguments, {"approval_id"})
+    local unknown_field = bounds.fields(arguments, {field})
     if unknown_field then return nil, unknown_field end
-    local approval_id = bounds.id(arguments.approval_id)
-    if not approval_id then return nil, "approval_id is required and must be an identifier" end
-    return {approval_id = approval_id}, nil
+    local id = bounds.id(arguments[field])
+    if not id then return nil, field .. " is required and must be an identifier" end
+    return {[field] = id}, nil
 end
-function M.elevation_arguments(params: Object): (Object?, string?)
-    local operation, rest, invalid = M.operation_arguments("elevation", params)
+local function folded_operation(tool: string, params: Object, dispatch: (string, Object) -> (Object?, string?)): (Object?, string?)
+    local operation, rest, invalid = M.operation_arguments(tool, params)
     if not operation or not rest then return nil, invalid end
-    local request: Object? = nil
-    local failure: string? = nil
-    if operation == "request" then request, failure = capability_arguments({arguments = rest})
-    else request, failure = capability_status_arguments({arguments = rest}) end
+    local request, failure = dispatch(operation, {arguments = rest})
     if not request then return nil, failure end
     request.operation = operation
     return request, nil
+end
+function M.elevation_arguments(params: Object): (Object?, string?)
+    return folded_operation("elevation", params, function(operation: string, body: Object): (Object?, string?)
+        if operation == "request" then return capability_arguments(body) end
+        return id_field_arguments(body, "approval_id")
+    end)
 end
 -- A held elevation's tools name the approval they exercise; the gateway
 -- reads everything else from that approval.
@@ -203,15 +206,6 @@ local function install_arguments(params: Object, uninstall: boolean): (Object?, 
     end
     return request, nil
 end
-local function install_status_arguments(params: Object): (Object?, string?)
-    local arguments = bounds.object(params.arguments)
-    if not arguments then return nil, "arguments must be an object" end
-    local unknown_field = bounds.fields(arguments, {"request_id"})
-    if unknown_field then return nil, unknown_field end
-    local request_id = bounds.id(arguments.request_id)
-    if not request_id then return nil, "request_id is required and must be an identifier" end
-    return {request_id = request_id}, nil
-end
 -- Publication requests name the exact package version, its visibility and
 -- the admitted locked source tree; the worker seals the tree into one pack.
 local function publish_request_arguments(params: Object): (Object?, string?)
@@ -229,36 +223,17 @@ local function publish_request_arguments(params: Object): (Object?, string?)
     if not source then return nil, "source is required as an absolute locked source tree" end
     return {component = component, version = version, visibility = visibility, source = source}, nil
 end
-local function publish_status_arguments(params: Object): (Object?, string?)
-    local arguments = bounds.object(params.arguments)
-    if not arguments then return nil, "arguments must be an object" end
-    local unknown_field = bounds.fields(arguments, {"request_id"})
-    if unknown_field then return nil, unknown_field end
-    local request_id = bounds.id(arguments.request_id)
-    if not request_id then return nil, "request_id is required and must be an identifier" end
-    return {request_id = request_id}, nil
-end
 function M.hub_install_arguments(params: Object): (Object?, string?)
-    local operation, rest, invalid = M.operation_arguments("hub_install", params)
-    if not operation or not rest then return nil, invalid end
-    local request: Object? = nil
-    local failure: string? = nil
-    if operation == "status" then request, failure = install_status_arguments({arguments = rest})
-    else request, failure = install_arguments({arguments = rest}, operation == "uninstall") end
-    if not request then return nil, failure end
-    request.operation = operation
-    return request, nil
+    return folded_operation("hub_install", params, function(operation: string, body: Object): (Object?, string?)
+        if operation == "status" then return id_field_arguments(body, "request_id") end
+        return install_arguments(body, operation == "uninstall")
+    end)
 end
 function M.hub_publish_arguments(params: Object): (Object?, string?)
-    local operation, rest, invalid = M.operation_arguments("hub_publish", params)
-    if not operation or not rest then return nil, invalid end
-    local request: Object? = nil
-    local failure: string? = nil
-    if operation == "publish" then request, failure = publish_request_arguments({arguments = rest})
-    else request, failure = publish_status_arguments({arguments = rest}) end
-    if not request then return nil, failure end
-    request.operation = operation
-    return request, nil
+    return folded_operation("hub_publish", params, function(operation: string, body: Object): (Object?, string?)
+        if operation == "publish" then return publish_request_arguments(body) end
+        return id_field_arguments(body, "request_id")
+    end)
 end
 -- The capability report takes no arguments: the binding selects the surface.
 function M.capabilities_arguments(params: Object): (Object?, string?)
@@ -410,22 +385,22 @@ function M.components_arguments(params: Object): (Object?, string?)
     return {operation = operation, request = arguments.request}, nil
 end
 local DECODERS: {[string]: (Object, string?) -> (Object?, string?)} = {
-    thread_read = function(params: Object): (Object?, string?) return M.read_arguments(params) end,
-    thread_message = function(params: Object): (Object?, string?) return M.message_arguments(params) end,
-    capabilities = function(params: Object): (Object?, string?) return M.capabilities_arguments(params) end,
-    elevation = function(params: Object): (Object?, string?) return M.elevation_arguments(params) end,
-    process_run = function(params: Object): (Object?, string?) return M.process_run_arguments(params) end,
-    http_request = function(params: Object): (Object?, string?) return M.http_request_arguments(params) end,
-    overlay = function(params: Object): (Object?, string?) return M.overlay_arguments(params) end,
-    docs = function(params: Object): (Object?, string?) return M.docs_arguments(params) end,
-    components = function(params: Object): (Object?, string?) return M.components_arguments(params) end,
-    hub_install = function(params: Object): (Object?, string?) return M.hub_install_arguments(params) end,
-    hub_publish = function(params: Object): (Object?, string?) return M.hub_publish_arguments(params) end,
-    delivery = function(params: Object, workspace_id: string?): (Object?, string?) return M.delivery_arguments(params, workspace_id) end,
-    publish = function(params: Object, workspace_id: string?): (Object?, string?) return M.publish_arguments(params, workspace_id) end,
-    application_open = function(params: Object): (Object?, string?) return M.open_arguments(params) end,
-    tests = function(params: Object): (Object?, string?) return M.tests_arguments(params) end,
-    app_tools = function(params: Object): (Object?, string?) return M.app_tools_arguments(params) end,
+    thread_read = M.read_arguments,
+    thread_message = M.message_arguments,
+    capabilities = M.capabilities_arguments,
+    elevation = M.elevation_arguments,
+    process_run = M.process_run_arguments,
+    http_request = M.http_request_arguments,
+    overlay = M.overlay_arguments,
+    docs = M.docs_arguments,
+    components = M.components_arguments,
+    hub_install = M.hub_install_arguments,
+    hub_publish = M.hub_publish_arguments,
+    delivery = M.delivery_arguments,
+    publish = M.publish_arguments,
+    application_open = M.open_arguments,
+    tests = M.tests_arguments,
+    app_tools = M.app_tools_arguments,
 }
 function M.decode(name: string, params: Object, workspace_id: string?): (Object?, string?, boolean)
     local decoder = DECODERS[name]

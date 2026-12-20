@@ -129,12 +129,4 @@ function M.intake_state(tx: sql.Transaction, binding_id: string)
     return tx:query("SELECT sealed_at, revoked_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id})
 end
 
-function M.intake_carrier_epoch(tx: sql.Transaction, attempt_id: string)
-    return tx:query("SELECT MAX(carrier_epoch) AS highest FROM bee_gateway_bindings WHERE attempt_id = ?", {attempt_id})
-end
-
-function M.intake_binding(db: sql.DB | sql.Transaction, binding_id: string)
-    return db:query("SELECT * FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id})
-end
-
 return M

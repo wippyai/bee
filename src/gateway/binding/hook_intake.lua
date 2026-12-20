@@ -217,7 +217,7 @@ end
 -- record commit; this only prevents a preflight read from letting an old
 -- gateway claim or acknowledgment race a later admission.
 local function intake_epoch(tx: sql.Transaction, attempt_id: string, carrier_epoch: integer): Reply?
-    local rows, err = binding_store.intake_carrier_epoch(tx, attempt_id)
+    local rows, err = binding_store.highest_carrier_epoch(tx, attempt_id)
     if err or not rows or #rows ~= 1 then return fail("STORAGE", "read bindings") end
     local row = bounds.object(rows[1])
     local highest = row and bounds.count(row.highest)
@@ -226,14 +226,6 @@ local function intake_epoch(tx: sql.Transaction, attempt_id: string, carrier_epo
         return fail("CONFLICT", "carrier epoch " .. tostring(carrier_epoch) .. " is below the highest epoch " .. tostring(highest) .. " admitted for attempt " .. attempt_id)
     end
     return nil
-end
-local function intake_binding(tx: sql.Transaction, binding_id: string): (Binding?, Reply?)
-    local rows, err = binding_store.intake_binding(tx, binding_id)
-    if err or not rows then return nil, fail("STORAGE", "read binding") end
-    if #rows == 0 then return nil, fail("NOT_FOUND", "binding does not exist") end
-    local binding, decode_error = binding_of(rows[1])
-    if not binding then return nil, fail("STORAGE", decode_error or "binding is corrupt") end
-    return binding, nil
 end
 local function intake_generation(tx: sql.Transaction): (Generation?, Reply?)
     local rows, err = listener_store.epoch(tx)
@@ -289,7 +281,7 @@ function M.hook_claim(value: unknown): Reply
     end
     local tx, begin_error = db:begin()
     if not tx then db:release(); return fail("STORAGE", "begin hook claim") end
-    local current_binding, binding_failure = intake_binding(tx, binding.binding_id)
+    local current_binding, binding_failure = binding_by_id(tx, binding.binding_id)
     if not current_binding then tx:rollback(); db:release(); return binding_failure end
     local generation, generation_failure = intake_generation(tx)
     if not generation then tx:rollback(); db:release(); return generation_failure end

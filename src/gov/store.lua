@@ -492,15 +492,24 @@ function M.cas_install(slot_raw: Slot, expected_generation: integer, patch: Patc
         if cerr then return cerr end
         local cur_gen = current and current.generation or 0
         local next_gen = patch.bump_generation == false and cur_gen or (cur_gen + 1)
-        local wanted = patch.set_wanted and patch.wanted_digest or (current and current.wanted_digest or nil)
-        local appr = patch.set_approval and patch.approval_id or (current and current.approval_id or nil)
-        local rev = patch.set_review and patch.review or (current and current.review or nil)
-        local app_dig = patch.set_applied and patch.applied_digest or (current and current.applied_digest or nil)
-        local app_rev = patch.set_applied_review and patch.applied_review or (current and current.applied_review or nil)
-        local prev_dig = patch.set_previous and patch.previous_digest or (current and current.previous_digest or nil)
-        local prev_rev = patch.set_previous_review and patch.previous_review or (current and current.previous_review or nil)
-        local prob = patch.set_problem and patch.problem or (current and current.problem or nil)
-        local follow_val = patch.set_follow and (patch.follow == true) or (current and current.follow == true or false)
+        local wanted: string? = current and current.wanted_digest or nil
+        if patch.set_wanted then wanted = patch.wanted_digest end
+        local appr: string? = current and current.approval_id or nil
+        if patch.set_approval then appr = patch.approval_id end
+        local rev: Object? = current and current.review or nil
+        if patch.set_review then rev = patch.review end
+        local app_dig: string? = current and current.applied_digest or nil
+        if patch.set_applied then app_dig = patch.applied_digest end
+        local app_rev: Object? = current and current.applied_review or nil
+        if patch.set_applied_review then app_rev = patch.applied_review end
+        local prev_dig: string? = current and current.previous_digest or nil
+        if patch.set_previous then prev_dig = patch.previous_digest end
+        local prev_rev: Object? = current and current.previous_review or nil
+        if patch.set_previous_review then prev_rev = patch.previous_review end
+        local prob: Refusal? = current and current.problem or nil
+        if patch.set_problem then prob = patch.problem end
+        local follow_val = current and current.follow == true or false
+        if patch.set_follow then follow_val = patch.follow == true end
         if not current then
             local _, ierr = tx:execute(
                 [[INSERT INTO gov_install(workspace, slot, generation, wanted_digest, approval_id, review, applied_digest, applied_review, previous_digest, previous_review, problem, follow, updated_at)

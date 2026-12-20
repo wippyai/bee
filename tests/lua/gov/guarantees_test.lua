@@ -108,6 +108,16 @@ local function define_tests()
             test.eq(after.generation, gen2)
             test.eq(after.applied_digest, art2.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G1 Second")
+            local _, rev1_digest = admission.encode_review(rev1)
+            local eff1 = approval.effect_key(slot, gen1, assert(rev1_digest))
+            local raw1 = funcs.call("bee.approvals.binding:read", {approval_id = approval1})
+            local view1 = assert(bounds.object(assert(bounds.object(raw1)).value))
+            assert(funcs.call("bee.approvals.binding:effect", {
+                operation = "claim", approval_id = approval1,
+                proposal_digest = view1.proposal_digest, reviewed_digest = view1.reviewed_digest,
+                effect_key = eff1, owner_incarnation = view1.owner_incarnation,
+            }))
+            approval.complete(approval1, {ok = false, applied = false, reason = "superseded"}, nil, eff1, "canceled")
         end)
 
         test.it("G2: changed host policy requires fresh review before apply", function()
@@ -133,8 +143,11 @@ local function define_tests()
             -- Narrow host ceiling in bee.gov:activation_profiles to drop json module before reconcile runs.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
             local orig_data = entry.data
-            local narrowed = bounds.copy(orig_data) :: Object
-            local wa = assert(bounds.object(narrowed.workspace_applications))
+            local narrowed: Object = {}
+            for k, v in pairs(assert(bounds.object(orig_data))) do narrowed[k] = v end
+            local wa: Object = {}
+            for k, v in pairs(assert(bounds.object(narrowed.workspace_applications))) do wa[k] = v end
+            narrowed.workspace_applications = wa
             local kept: {string} = {}
             for _, mod in ipairs(assert(bounds.array(wa.modules, 64))) do
                 if mod ~= "json" then kept[#kept + 1] = tostring(mod) end
@@ -193,6 +206,8 @@ local function define_tests()
             -- v1 remains running until person approves v2.
             test.eq(out2.install.applied_digest, art1.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G3 App")
+            harness.answer(workspace, assert(out2.install.approval_id), "denied")
+            assert(reconcile.reconcile(slot))
         end)
 
         test.it("G4: previous_digest/review advance only on successful replacement; back refuses unknown migrations", function()
@@ -235,8 +250,8 @@ local function define_tests()
 
             -- Upgrade to v3 with a migration -> back to v1 is refused plainly because v3 ran a migration v1 does not know.
             local mig_src = [[
-local migration = require("migration")
-return migration.define(function()
+local mig = require("migration")
+return mig.define(function()
     migration("create_notes", function()
         database("sqlite", function()
             up(function(db) db:execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)") end)
@@ -274,8 +289,8 @@ end)
             local profile = assert(admission.profile_for(workspace, name, node))
             local db_cap = {{capability = "app.database", parameters = {name = "items"}, reason = "Store items"}}
             local mig_src = [[
-local migration = require("migration")
-return migration.define(function()
+local mig = require("migration")
+return mig.define(function()
     migration("create_items", function()
         database("sqlite", function()
             up(function(db)

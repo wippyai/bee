@@ -157,8 +157,8 @@ local function define_tests()
 
             local db_cap = {{capability = "app.database", parameters = {name = "data"}, reason = "Store data"}}
             local mig_src = [[
-local migration = require("migration")
-return migration.define(function()
+local mig = require("migration")
+return mig.define(function()
     migration("stale_v1_table", function()
         database("sqlite", function()
             up(function(db) db:execute("CREATE TABLE IF NOT EXISTS stale_v1 (id INTEGER PRIMARY KEY)") end)
@@ -206,6 +206,7 @@ end)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v2")
             local cur = assert(install.get(slot))
             test.eq(cur.applied_digest, art2.digest)
+            approval.complete(assert(out1.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
         end)
 
         test.it("never clears a newer overlay on CAS conflict or stale fail_slot", function()
@@ -245,6 +246,7 @@ end)
             test.eq(assert(stale_err).code, "CONFLICT")
             test.not_nil(registry.get(ns .. ":app"))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Newer v2")
+            approval.complete(assert(out1.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
 
             -- Case 2: pause right before fail_slot clear when v3 fails apply after v4 replaces it.
             local art3 = make_artifact(ns, "3.0.0", "Failing v3", node, {code = "return {main = function() return 3 end}"})
@@ -277,6 +279,7 @@ end)
             test.eq(assert(fail_err).code, "CONFLICT")
             test.not_nil(registry.get(ns .. ":app"))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v4")
+            approval.complete(assert(out3.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
         end)
 
         test.it("fails closed on clear errors in remove, fail_slot, and migration staging", function()
@@ -321,8 +324,8 @@ end)
             -- Migration staging cleanup failure must fail closed.
             local db_cap = {{capability = "app.database", parameters = {name = "mclear"}, reason = "Store"}}
             local mig_src = [[
-local migration = require("migration")
-return migration.define(function()
+local mig = require("migration")
+return mig.define(function()
     migration("noop_tbl", function()
         database("sqlite", function()
             up(function(db) db:execute("CREATE TABLE IF NOT EXISTS noop_tbl (id INTEGER PRIMARY KEY)") end)
@@ -467,6 +470,8 @@ end)
             local still = assert(install.get(slot))
             test.eq(still.generation, gen)
             test.eq(still.approval_id, aid)
+            harness.answer(workspace, aid, "denied")
+            assert(reconcile.reconcile(slot))
         end)
 
         test.it("matches approval effect_key generation and handles pending rejection without breaking applied version", function()

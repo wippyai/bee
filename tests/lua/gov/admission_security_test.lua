@@ -120,7 +120,7 @@ local function define_tests()
             local workspace = harness.isolated("atk-role-" .. id)
             local name = "atkrole" .. id
             local ns = "app." .. name
-            local app = base_app(ns)
+            local app = base_app(ns);
             (app.meta.application :: Object).role = "library"
             local review, refusal = admit(workspace, name, {app})
             test.is_nil(review)

@@ -72,18 +72,18 @@ local function define_tests()
                 {name = "run\n", revision = "1", input = {}, output = {}},
                 {revision = "1", input = {}, output = {}}}
             for _, value in ipairs(invalid) do
-                local input = sdk()
+                local input = sdk();
                 (input[2].meta :: {[string]: unknown}).hive_operation = value
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
                 test.contains(msg(err), "Hive")
             end
             for _, field in ipairs({"hive", "hive_service", "hive_operation"}) do
-                local input = sdk()
+                local input = sdk();
                 (input[2].meta :: {[string]: unknown})[field] = nil
                 test.is_nil(artifact.create(input, ORIGIN))
             end
-            local input = sdk()
+            local input = sdk();
             (input[2].meta :: {[string]: unknown}).hive = "public"
             test.is_nil(artifact.create(input, ORIGIN))
             input = sdk()
@@ -101,7 +101,7 @@ local function define_tests()
         end)
         test.it("refuses malformed schema definitions before measuring a Hive operation", function()
             for _, schema in ipairs({{type = "unsupported"}, {properties = {configuration = {type = 7}}}}) do
-                local input = sdk()
+                local input = sdk();
                 ((input[2].meta :: {[string]: unknown}).hive_operation :: {[string]: unknown}).input = schema
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
@@ -110,23 +110,23 @@ local function define_tests()
         end)
         test.it("requires the explicit Hive application association to name an app in the measured artifact", function()
             for _, target in ipairs({"absent:app", "unrelated.tools:execute", ""}) do
-                local input = sdk()
+                local input = sdk();
                 (input[2].meta :: {[string]: unknown}).application_ref = target
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
                 test.contains(msg(err), "Hive application")
             end
-            local input = sdk()
+            local input = sdk();
             (input[2].meta :: {[string]: unknown}).application_ref = nil
             test.is_nil(artifact.create(input, ORIGIN))
         end)
         test.it("reads the title its application declares", function()
             test.eq(artifact.title_of(sdk() :: any), "Project SDK")
             test.is_nil(artifact.title_of(entries() :: any))
-            local untitled = sdk()
+            local untitled = sdk();
             ((untitled[1].meta :: {[string]: unknown}).application :: {[string]: unknown}).title = nil
             test.is_nil(artifact.title_of(untitled :: any))
-            local long = sdk()
+            local long = sdk();
             ((long[1].meta :: {[string]: unknown}).application :: {[string]: unknown}).title = string.rep("x", 81)
             test.is_nil(artifact.title_of(long :: any))
         end)
@@ -174,7 +174,7 @@ local function define_tests()
             test.is_true(assert(artifact.verify(first)))
             local decoded = assert(artifact.entries(assert(artifact.decode(first.bytes, first.digest, ORIGIN))))
             test.eq(decoded[1].id, "demo:database")
-            test.eq((decoded[2].data.dependencies :: {string})[1], "demo:database")
+            test.eq((decoded[2].data.dependencies :: {string})[1], "demo:database");
             (input[1].data :: {[string]: unknown}).lifecycle = {auto_start = false}
             test.is_true(assert(artifact.verify(first)))
         end)

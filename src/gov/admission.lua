@@ -784,9 +784,9 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if facts.kind == "process.lua" and facts.meta_type == "bee.application" then
             applications[#applications + 1] = facts.id
         end
-        if facts.kind == "function.lua" and agent_tool.valid(entry) then
-            local meta = bounds.object(entry.meta) or {}
-            if type(meta.llm_alias) == "string" then tool_aliases[facts.id] = meta.llm_alias :: string end
+        if facts.kind == "function.lua" and facts.meta_type == agent_tool.TYPE then
+            local tool = agent_tool.application(facts.id, entry)
+            if tool then tool_aliases[facts.id] = tool.alias end
         end
     end
 
@@ -906,10 +906,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 "remove the disallowed declaration; read the authoring guide")
         end
         for _, b in ipairs(f.binding_methods) do
-            local contract_owner = base_entries[b.contract] and base_entries[b.contract].package or (by_id[b.contract] and profile.component) or nil
             for _, target in ipairs(b.methods) do
-                local target_owner = by_id[target] and profile.component or (base_entries[target] and base_entries[target].package) or nil
-                if not target_owner or (target_owner ~= profile.component and target_owner ~= contract_owner) then
+                if not by_id[target] then
                     return nil, M.refusal("BINDING_DENIED", f.id, "binding routes " .. b.contract .. " to foreign function " .. target,
                         "bind only functions owned by this package")
                 end

@@ -135,6 +135,16 @@ entries:
     resources:
     - bee.gateway.binding:hub_publish
     effect: allow
+- name: gateway_tool_workspace_policy
+  kind: security.policy
+  meta:
+    comment: A bound MCP subject may see and arrange the node's folders, desktops and windows through the workspace tool's function, which holds the node operations it calls; this grants no node operation itself
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.node.binding:workspace
+    effect: allow
 - name: gateway_tool_install_policy
   kind: security.policy
   meta:

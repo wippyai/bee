@@ -30,6 +30,7 @@ local OPERATIONS: {[string]: {string}} = {
     elevation = {"request", "status"},
     hub_install = {"install", "uninstall", "status"},
     hub_publish = {"publish", "status"},
+    workspace = {"list", "folder_add", "desktop_create", "desktop_rename", "desktop_workspace", "window_open", "window_move", "window_close"},
 }
 M.OPERATIONS = OPERATIONS
 

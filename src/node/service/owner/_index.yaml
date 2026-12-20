@@ -21,12 +21,11 @@ entries:
 - name: instance
   kind: library.lua
   source: file://instance.lua
-  modules: [process, registry, tty, uuid, funcs]
+  modules: [process, registry, tty, uuid]
   imports:
     application: bee.node:application
     workspaces: bee.node.persist:workspaces
     appearance: bee.ui:appearance
-    bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     handover: bee.node.service.owner:handover
 - name: state

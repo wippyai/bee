@@ -6,8 +6,6 @@ local uuid = require("uuid")
 local appearance = require("appearance")
 local application = require("application")
 local workspaces = require("workspaces")
-local funcs = require("funcs")
-local bounds = require("bounds")
 local canonical = require("canonical")
 local handover = require("handover")
 local M = {}
@@ -61,24 +59,15 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
         resume_state = type(app_args.resume_state) == "string" and app_args.resume_state or "", arguments = words(app_args)}
     -- The host context names the workspace; the functions an app calls
     -- authorize workspace-bound operations by it, never by the request.
-    local launched, call_error = funcs.new():with_actor(actor):call("bee.node.service:launch", {terminal = grant, options = options})
-    local launch_result = bounds.object(launched)
-    local pid = launch_result and bounds.id(launch_result.pid)
-    local spawn_error = call_error or (launch_result and launch_result.error)
+    -- Spawn linked and monitored atomically in the owner process so an
+    -- immediate startup failure still delivers EXIT/LINK_DOWN to the owner.
+    local pid, spawn_error = process.with_options({terminal = grant}):with_context({["bee.workspace_id"] = workspace.id})
+        :with_actor(actor):with_scope(scope)
+        :spawn_linked_monitored(definition.process, "bee:workers", options)
     if not pid then
         retire(alias)
         abandon()
         return nil, "start " .. app .. ": " .. tostring(spawn_error)
-    end
-    local monitored, monitor_error = process.monitor(pid)
-    local linked, link_error = false, nil
-    if monitored then linked, link_error = process.link(pid) end
-    if not monitored or not linked then
-        process.cancel(pid)
-        if monitored then process.unmonitor(pid) end
-        retire(alias)
-        abandon()
-        return nil, "attach application ownership: " .. tostring(monitor_error or link_error)
     end
     local instance: Instance = {id = id, app = app, title = definition.title, desktop = desktop.id, workspace = workspace.id,
         view = view, pid = tostring(pid),

@@ -32,7 +32,7 @@ M.PROTECTED_KERNEL_TYPE = "bee.protected_kernel"
 M.KERNEL_DECLARATION = "bee.kernel"
 M.DRIVER_OWNER_PREFIX = "bee.gov.drivers:"
 M.APP_OWNER_PREFIX = "bee.gov.apps:"
-M.HUB_OWNER_PREFIX = "bee.gov.hub:"
+M.HUB_OWNER_PREFIX = "bee.packages:"
 M.REVIEW_VERSION = 1
 
 M.CONFIG_LISTS = {
@@ -341,6 +341,20 @@ function M.check_lua_source(source: string): string?
     return nil
 end
 
+local function format_syntax_error(id: string, source: string, err: string): string
+    local message = err:gsub("eval:(%d+):(%d+):", function(line: string, column: string): string
+        return id .. ":" .. line .. ":" .. column .. ":"
+    end)
+    if message:find("eval at EOF:", 1, true) then
+        local line = 1
+        for _ in source:gmatch("\n") do line = line + 1 end
+        local tail = source:match("[^\n]*$") or ""
+        local location = id .. ":" .. tostring(line) .. ":" .. tostring(#tail + 1) .. ":"
+        message = message:gsub("eval at EOF:", function(): string return location end)
+    end
+    return message
+end
+
 -- Single-decode boundary: decode runtime entry data ONCE into typed EntryFacts.
 function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boolean?): (EntryFacts?, Refusal?)
     local data = bounds.object(entry.data) or {}
@@ -440,7 +454,8 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
 
     local load_err: string? = nil
     if check_source == true and entry.kind:match("%.lua$") and type(data.source) == "string" then
-        load_err = M.check_lua_source(data.source :: string)
+        local raw_err = M.check_lua_source(data.source :: string)
+        if raw_err then load_err = format_syntax_error(entry.id, data.source :: string, raw_err) end
     end
 
     return {
@@ -468,14 +483,13 @@ function M.overlay_owner(workspace: string, slot_name: string): (string?, string
     if slot_name:sub(1, 4) == "hub:" then
         local comp = slot_name:sub(5)
         if not comp:match("^[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*$") then return nil, "invalid Hub component slot" end
-        local digest = hash.sha256(workspace .. "\n" .. comp)
-        return digest and (M.HUB_OWNER_PREFIX .. digest) or nil, nil
+        return M.HUB_OWNER_PREFIX .. workspace .. "." .. comp:gsub("/", "."), nil
     elseif slot_name:sub(1, 7) == "driver." then
         local dname = slot_name:sub(8)
-        if not dname:match("^[a-z][a-z0-9_]*$") then return nil, "invalid driver slot name" end
+        if #dname > 40 or not dname:match("^[a-z][a-z0-9]*$") then return nil, "invalid driver slot name" end
         return M.DRIVER_OWNER_PREFIX .. workspace .. "." .. dname, nil
     else
-        if not slot_name:match("^[a-z][a-z0-9_]*$") then return nil, "invalid application slot name" end
+        if #slot_name > 48 or not slot_name:match("^[a-z][a-z0-9]*$") then return nil, "invalid application slot name" end
         return M.APP_OWNER_PREFIX .. workspace .. "." .. slot_name, nil
     end
 end
@@ -637,7 +651,26 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host")
     end
     local owner, oerr = M.overlay_owner(workspace, slot_name)
-    if not owner then return nil, M.refusal("INVALID", slot_name, oerr or "invalid application slot") end
+    if not owner then
+        if slot_name:find(".", 1, true) and slot_name:match("^[a-z][a-z0-9_.]*$") then
+            local snap = registry.snapshot()
+            local state = snap and snap:state() or nil
+            local manifest = state and M.protected_kernel_build(state.entries) or nil
+            if manifest then
+                local area = M.protected_kernel_area(manifest, slot_name)
+                if area == "protected" then
+                    return nil, M.refusal("PROTECTED_KERNEL", slot_name,
+                        slot_name .. " is part of Bee's protected kernel; no overlay or edit grant can change it",
+                        "only a Bee update changes it; Edit mode in Bee Settings opens only " .. table.concat(M.protected_kernel_opened_areas(manifest), ", "))
+                elseif area == "opened" then
+                    return nil, M.refusal("BLOCKED", slot_name,
+                        slot_name .. " has no active edit grant in this workspace",
+                        "the person enables Edit mode for it in Bee Settings, then deliver this overlay again")
+                end
+            end
+        end
+        return nil, M.refusal("INVALID", slot_name, oerr or "invalid application slot")
+    end
     local root_ns = "app." .. slot_name
     return {
         id = "workspace_applications:" .. slot_name, slot = {workspace = workspace, name = slot_name},
@@ -790,6 +823,14 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
 
+    -- Protected kernel check runs before namespace collision so kernel edits always report PROTECTED_KERNEL.
+    for _, f in ipairs(facts_list) do
+        if is_guarded(f.id) then
+            return nil, M.refusal("PROTECTED_KERNEL", f.id, "entry is a protected kernel definition or dependency",
+                "put the app in its own app.<overlay> namespace")
+        end
+    end
+
     -- Check namespace collisions with existing host entries.
     local shared_ns: {[string]: boolean} = {}
     for id, existing in pairs(base_entries) do
@@ -825,7 +866,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 "remove this entry or use admitted entry kinds")
         end
         if f.load_error then
-            return nil, M.refusal("LUA_LOAD_FAILED", f.id, f.load_error, "fix the Lua syntax error and freeze again")
+            return nil, M.refusal("SOURCE_SYNTAX", f.id, f.load_error, "fix the Lua syntax error and freeze again")
         end
         if f.application_problem then
             return nil, M.refusal("APPLICATION_DESCRIPTOR", f.id, "the desktop cannot open this application: " .. f.application_problem,
@@ -847,8 +888,15 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
         for _, mod in ipairs(f.modules) do
             if not mod_set[mod] then
-                return nil, M.refusal("MODULE_DENIED", f.id, "unadmitted runtime module " .. mod,
-                    "remove " .. mod .. " or request the host capability that admits it")
+                local remedy = "No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities"
+                if mod == "registry" then
+                    remedy = "No app capability grants this change. Next step: remove registry from data.modules. For installed components, use the agent's components tool with operation installed (its host policy grants bee.hub.read). Apps can request hub.manage for Hub reads and changes; no read-only app capability exists"
+                elseif mod == "env" then
+                    remedy = "No app capability grants this change. Next step: remove env from data.modules; request workspace.files.read for a bounded workspace folder or app.database for an isolated app database"
+                elseif mod == "security" then
+                    remedy = "No app capability grants this change. Next step: remove security from data.modules; list the needed capability in the application's meta.application.capabilities and let the host assign the app's identity and policies"
+                end
+                return nil, M.refusal("MODULE_DENIED", f.id, "unadmitted runtime module " .. mod, remedy)
             end
         end
         if f.auto_start and profile.auto_start ~= true then
@@ -906,8 +954,17 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 "remove the disallowed declaration; read the authoring guide")
         end
         for _, b in ipairs(f.binding_methods) do
+            local contract_entry = base_entries[b.contract]
+            local is_driver_contract = profile.subject == "driver"
+                and (b.contract == "bee.drivers:driver" or b.contract == "bee.drivers:locate_facet")
+                and contract_entry ~= nil and contract_entry.kind == "contract.definition"
+                and contract_entry.package ~= ""
             for _, target in ipairs(b.methods) do
-                if not by_id[target] then
+                local target_entry = base_entries[target]
+                local shared_driver_fn = is_driver_contract and target_entry ~= nil
+                    and target_entry.kind == "function.lua"
+                    and target_entry.package == contract_entry.package
+                if not by_id[target] and not shared_driver_fn then
                     return nil, M.refusal("BINDING_DENIED", f.id, "binding routes " .. b.contract .. " to foreign function " .. target,
                         "bind only functions owned by this package")
                 end
@@ -915,13 +972,26 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             all_bindings[#all_bindings + 1] = b
         end
         for _, t in ipairs(f.targets) do
+            if not by_id[t.entry] then
+                return nil, M.refusal("REQUIREMENT_TARGET_DENIED", f.id, "requirement targets " .. t.entry .. ", outside this package",
+                    "target only this package's own entries")
+            end
             if is_guarded(t.entry) then
                 return nil, M.refusal("PROTECTED_KERNEL", f.id, "requirement targets protected kernel entry " .. t.entry,
                     "target only this package's own entries")
             end
-            if not by_id[t.entry] then
-                return nil, M.refusal("REQUIREMENT_TARGET_DENIED", f.id, "requirement targets " .. t.entry .. ", outside this package",
-                    "target only this package's own entries")
+            local norm_path = t.path:gsub("^%.", ""):gsub("^data%.", "")
+            local first_seg = norm_path:match("^([^.%s+]+)") or ""
+            if norm_path:find("..", 1, true) or norm_path:find("%c")
+                or first_seg == "security" or first_seg == "groups" or first_seg == "policies"
+                or first_seg == "actor" or first_seg == "registry" or first_seg == "id" or first_seg == "kind"
+                or norm_path:match("^lifecycle%.security") ~= nil
+                or norm_path:match("^meta%.type$") ~= nil
+                or norm_path:match("^meta%.command") ~= nil
+                or norm_path:match("^meta%.application%.role") ~= nil
+                or norm_path:match("^meta%.application%.capabilities") ~= nil then
+                return nil, M.refusal("REQUIREMENT_TARGET_DENIED", f.id, "requirement targets restricted path " .. t.path .. " on " .. t.entry,
+                    "target only non-security configuration fields of this package's own entries")
             end
             all_requirements[#all_requirements + 1] = {id = f.id, entry = t.entry, path = t.path, value = nil}
         end
@@ -1017,7 +1087,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         mig.ordinal = idx
         local db_rec = db_by_name[mig.database]
         if not db_rec then
-            return nil, M.refusal("DATABASE_DENIED", mig.id,
+            return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id,
                 "migration targets database '" .. mig.database .. "', which is not an admitted dedicated app.database",
                 "declare capability app.database with parameters {name: " .. mig.database .. "} on the application")
         end

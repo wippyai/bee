@@ -16,6 +16,7 @@ local M = {}
 
 M.ADMISSION_SCHEMA = "bee.governance-application-admission@1"
 M.ADMISSION_PREFIX = "bee.gov.admission:"
+local RESERVED_PREFIXES = {M.ADMISSION_PREFIX, "bee.gov.admissions:", "bee.gov:admission."}
 
 type Object = {[string]: unknown}
 type Refusal = admission.Refusal
@@ -39,21 +40,43 @@ function M.admission_id(owner: string): string
 end
 
 function M.admission_reserved(id: unknown): boolean
-    return type(id) == "string" and (id :: string):sub(1, #M.ADMISSION_PREFIX) == M.ADMISSION_PREFIX
+    if type(id) ~= "string" then return false end
+    for _, pfx in ipairs(RESERVED_PREFIXES) do
+        if (id :: string):sub(1, #pfx) == pfx then return true end
+    end
+    return false
 end
+
+local BINDING_FIELDS = {"definition_id", "policies", "thread_access",
+    "appearance_write", "application_stop", "scope_management", "close_grace_ms"}
 
 -- Decode host bee.node.application_admission bindings (used by src/node/application.lua).
 function M.bindings(raw: unknown): ({AppBinding}?, string?)
     local rows = bounds.dense_list(raw, 64, "application admission bindings")
     if not rows then return nil, "application admission bindings must be a list" end
     local out: {AppBinding} = {}
+    local seen: {[string]: boolean} = {}
     for _, item in ipairs(rows) do
         local b = bounds.object(item)
+        local extra = b and bounds.fields(b, BINDING_FIELDS) or nil
         local def = b and bounds.id(b.definition_id) or nil
-        if not b or not def then return nil, "application binding definition_id is invalid" end
-        local pols = bounds.ids(b.policies or {}, true)
+        if not b or extra or not def or seen[def] then
+            return nil, extra and ("application binding: " .. extra) or "application binding definition_id is invalid"
+        end
+        seen[def] = true
+        local pols = bounds.ids(b.policies or {}, true, 16)
         if not pols then return nil, "application binding policies are invalid" end
-        local ta = type(b.thread_access) == "string" and (b.thread_access :: string) or "none"
+        table.sort(pols)
+        local ta_raw = b.thread_access
+        if ta_raw ~= nil and ta_raw ~= "none" and ta_raw ~= "observe_post" then
+            return nil, "application binding thread_access is invalid"
+        end
+        local ta: string = ta_raw == "observe_post" and "observe_post" or "none"
+        for _, flag in ipairs({"appearance_write", "application_stop", "scope_management"}) do
+            if b[flag] ~= nil and type(b[flag]) ~= "boolean" then
+                return nil, "application binding " .. flag .. " is invalid"
+            end
+        end
         local grace = b.close_grace_ms == nil and 250 or bounds.integer(b.close_grace_ms)
         if not grace or grace < 0 then return nil, "application binding close_grace_ms is invalid" end
         out[#out + 1] = {
@@ -64,6 +87,7 @@ function M.bindings(raw: unknown): ({AppBinding}?, string?)
             close_grace_ms = grace,
         }
     end
+    table.sort(out, function(a: AppBinding, b: AppBinding): boolean return a.definition_id < b.definition_id end)
     return out, nil
 end
 

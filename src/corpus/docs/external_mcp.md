@@ -34,6 +34,10 @@ credential. The transcript stays available after revocation.
 bee mcp connect --name <name>
 ```
 
+Pass `--workspace <id>` to pair to another exact workspace registered on that
+running node instead of the folder's home workspace. Needs you opens in that
+workspace and names its path and id.
+
 2. Keep that terminal open. In Bee's Needs you, approve the named client and
    its requested access. Until approval, no token is issued and no traits are active.
 

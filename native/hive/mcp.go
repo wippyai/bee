@@ -13,26 +13,47 @@ import (
 )
 
 const (
-	connectUsage = "usage: bee mcp connect [--name NAME]"
+	connectUsage = "usage: bee mcp connect [--name NAME] [--workspace ID]"
 	serveUsage   = "usage: bee mcp serve --action ACTION; the token is read from " + mcpserve.TokenVariable
 )
 
-func mcpName(args []string) (string, error) {
-	name := "External MCP client"
-	if len(args) == 4 && args[2] == "--name" {
-		name = args[3]
-	} else if len(args) != 2 {
-		return "", errors.New(connectUsage)
+func connectArgs(args []string) (string, string, error) {
+	if len(args) < 2 || args[0] != "mcp" || args[1] != "connect" || len(args)%2 != 0 {
+		return "", "", errors.New(connectUsage)
 	}
-	if args[0] != "mcp" || args[1] != "connect" || len(name) == 0 || len(name) > 80 || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\r\n\t") {
-		return "", errors.New(connectUsage + "; NAME is one line of at most 80 bytes")
+	name := "External MCP client"
+	workspace := ""
+	nameSet, workspaceSet := false, false
+	for i := 2; i < len(args); i += 2 {
+		switch args[i] {
+		case "--name":
+			if nameSet {
+				return "", "", errors.New(connectUsage)
+			}
+			name, nameSet = args[i+1], true
+		case "--workspace":
+			if workspaceSet {
+				return "", "", errors.New(connectUsage)
+			}
+			workspace, workspaceSet = args[i+1], true
+		default:
+			return "", "", errors.New(connectUsage)
+		}
+	}
+	if len(name) == 0 || len(name) > 80 || strings.TrimSpace(name) == "" || strings.ContainsAny(name, "\r\n\t") {
+		return "", "", errors.New(connectUsage + "; NAME is one line of at most 80 bytes")
 	}
 	for _, char := range name {
 		if char < 32 || char == 127 {
-			return "", errors.New("bee mcp connect: NAME contains a control character")
+			return "", "", errors.New("bee mcp connect: NAME contains a control character")
 		}
 	}
-	return name, nil
+	if workspaceSet && (workspace == "" || len(workspace) > 160 || strings.ContainsFunc(workspace, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_:-.", r))
+	})) {
+		return "", "", errors.New("bee mcp connect: ID is a registered workspace id")
+	}
+	return name, workspace, nil
 }
 
 // serveAction returns the gateway action a bridge serves.

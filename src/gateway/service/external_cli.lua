@@ -12,15 +12,16 @@ local function value(raw: unknown): {[string]: unknown}
     end
     return assert(bounds.object(reply.value))
 end
-local function main(node: string, name: string, folder: string)
+local function main(node: string, name: string, folder: string, requested_workspace: string?)
     local state, state_error = node_client.call(node, "workspaces", {})
     if not state then error(state_error) end
-    local workspace = bounds.id(state.home)
-    if not workspace then error("The running node has no home workspace") end
-    local asked, ask_error = protocol.call(node, "mcp.connect", {name = name, workspace_id = workspace}, "10s")
+    local target, target_error = configuration.resolve_workspace(state, requested_workspace)
+    if not target then error(target_error) end
+    local asked, ask_error = protocol.call(node, "mcp.connect", {name = name, workspace_id = target.id}, "10s")
     if not asked or not asked.ok then error(ask_error or asked and asked.error or "MCP pairing is unavailable") end
     local pending = value(asked.value)
-    assert(io.print("Needs you: approve " .. name .. " to use the requested Bee traits. Keep this terminal open."))
+    local location = target.path ~= "" and (target.path .. " (" .. target.id .. ")") or target.id
+    assert(io.print("Needs you: approve " .. name .. " in " .. location .. " to use the requested Bee traits. Keep this terminal open."))
     local replied, wait_error = protocol.call(node, "mcp.wait", {client_id = pending.client_id}, "10m")
     if not replied or not replied.ok then error(wait_error or replied and replied.error or "MCP pairing outcome is unavailable") end
     local connected = value(replied.value)

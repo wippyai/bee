@@ -67,6 +67,96 @@ local function define_tests()
             test.eq(connection.status, "revoked")
             test.is_nil(connection.token)
         end)
+        test.it("pairs to a registered project workspace, names its trusted path in Needs you, and keeps workspace scope", function()
+            local node = assert(system.node.id())
+            local home_workspace = home(node)
+            local project_path = "/tmp/bee-external-project"
+            local added = assert(protocol.call(node, "node.workspace_add", {path = project_path, label = "project"}, "60s"))
+            assert(added.ok, added.error)
+            local project_workspace = assert(bounds.id(assert(bounds.object(added.value)).workspace))
+            local asked = assert(protocol.call(node, "mcp.connect",
+                {name = "Project Bee", workspace_id = project_workspace, workspace_path = "/spoofed/path"}, "60s"))
+            test.is_true(asked.ok)
+            local pairing = value(asked.value)
+            test.is_nil(pairing.token)
+            local home_approver = funcs.new():with_actor(security.new_actor("bee.application:" .. home_workspace .. ":home-approver",
+                {workspace_id = home_workspace, definition_id = "bee.approvals.inbox.app:app"}))
+            local home_inbox = value(home_approver:call("bee.approvals.binding:inbox", {workspace_id = home_workspace}))
+            for _, item in ipairs(assert(bounds.array(home_inbox.changes, 64))) do
+                test.neq(assert(bounds.object(item)).approval_id, pairing.approval_id)
+            end
+            local project_approver = funcs.new():with_actor(security.new_actor("bee.application:" .. project_workspace .. ":project-approver",
+                {workspace_id = project_workspace, definition_id = "bee.approvals.inbox.app:app"}))
+            local project_inbox = value(project_approver:call("bee.approvals.binding:inbox", {workspace_id = project_workspace}))
+            local seen_in_project = false
+            for _, item in ipairs(assert(bounds.array(project_inbox.changes, 64))) do
+                if assert(bounds.object(item)).approval_id == pairing.approval_id then seen_in_project = true end
+            end
+            test.is_true(seen_in_project)
+            local approval = value(project_approver:call("bee.approvals.binding:read", {approval_id = pairing.approval_id}))
+            test.eq(approval.workspace_id, project_workspace)
+            local prompt = assert(bounds.object(approval.prompt))
+            local prompt_text = tostring(prompt.text)
+            test.contains(prompt_text, project_path)
+            test.contains(prompt_text, project_workspace)
+            test.is_true(prompt_text:find("/spoofed/path", 1, true) == nil)
+            local proposal = assert(bounds.object(approval.proposal))
+            local payload = assert(bounds.object(proposal.payload))
+            local review = assert(bounds.object(payload.review))
+            test.contains(tostring(review.reason), project_path)
+            test.contains(tostring(review.reason), project_workspace)
+            test.is_true(tostring(review.reason):find("/spoofed/path", 1, true) == nil)
+            local home_manager = funcs.new():with_actor(security.new_actor("bee.application:" .. home_workspace .. ":home-manager",
+                {workspace_id = home_workspace, definition_id = "bee.gateway.app:app"}))
+            local home_clients = value(home_manager:call("bee.gateway.binding:external_call", {operation = "list"}))
+            for _, item in ipairs(assert(bounds.array(home_clients.clients, 128))) do
+                test.neq(assert(bounds.object(item)).client_id, pairing.client_id)
+            end
+            local cross_read = assert(bounds.object(home_manager:call("bee.gateway.binding:external_call", {operation = "read", client_id = pairing.client_id})))
+            test.is_false(cross_read.ok == true)
+            test.eq(assert(bounds.object(cross_read.error)).code, "DENIED")
+            local cross_revoke = assert(bounds.object(home_manager:call("bee.gateway.binding:external_call", {operation = "revoke", client_id = pairing.client_id})))
+            test.is_false(cross_revoke.ok == true)
+            test.eq(assert(bounds.object(cross_revoke.error)).code, "DENIED")
+            local completed = channel.new(1)
+            coroutine.spawn(function()
+                local finished, err = protocol.call(node, "mcp.wait", {client_id = pairing.client_id}, "60s")
+                assert(completed:send({reply = finished, error = err}))
+            end)
+            value(project_approver:call("bee.approvals.binding:decide", {approval_id = pairing.approval_id,
+                expected_revision = approval.revision, proposal_digest = approval.proposal_digest, reviewed_digest = approval.reviewed_digest, decision = "approved"}))
+            local delivered = assert(bounds.object(completed:receive()))
+            test.is_nil(delivered.error)
+            local reply = assert(bounds.object(delivered.reply))
+            test.is_true(reply.ok == true)
+            local connection = value(reply.value)
+            test.eq(connection.status, "connected")
+            test.is_true(type(connection.token) == "string")
+            local again = assert(protocol.call(node, "mcp.wait", {client_id = pairing.client_id}, "60s"))
+            test.is_nil(value(again.value).token)
+            local project_manager = funcs.new():with_actor(security.new_actor("bee.application:" .. project_workspace .. ":project-manager",
+                {workspace_id = project_workspace, definition_id = "bee.gateway.app:app"}))
+            local listed = value(project_manager:call("bee.gateway.binding:external_call", {operation = "list"}))
+            local found = false
+            for _, item in ipairs(assert(bounds.array(listed.clients, 128))) do
+                if assert(bounds.object(item)).client_id == pairing.client_id then found = true end
+            end
+            test.is_true(found)
+            value(project_manager:call("bee.gateway.binding:external_call", {operation = "revoke", client_id = pairing.client_id}))
+        end)
+        test.it("refuses unknown and missing workspace ids without falling back to home", function()
+            local node = assert(system.node.id())
+            local unknown = assert(protocol.call(node, "mcp.connect", {name = "Unknown WS", workspace_id = "00000000000000000000000000000000"}, "60s"))
+            test.is_true(unknown.ok)
+            local unknown_reply = assert(bounds.object(unknown.value))
+            test.is_false(unknown_reply.ok == true)
+            test.eq(assert(bounds.object(unknown_reply.error)).code, "DENIED")
+            local missing = assert(protocol.call(node, "mcp.connect", {name = "Missing WS"}, "60s"))
+            test.is_true(missing.ok)
+            local missing_reply = assert(bounds.object(missing.value))
+            test.is_false(missing_reply.ok == true)
+            test.eq(assert(bounds.object(missing_reply.error)).code, "DENIED")
+        end)
         test.it("refuses an agent using the client-management facade", function()
             local reply = assert(bounds.object(funcs.call("bee.gateway.binding:external_call", {operation = "list"})))
             test.is_false(reply.ok == true)

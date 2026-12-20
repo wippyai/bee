@@ -26,9 +26,10 @@ local function read(id: string): (Object?, Reply?)
 end
 function M.request(value: unknown): Reply
     local request = bounds.object(value)
-    if not request or bounds.fields(request, {"name", "workspace_id", "caller"}) then return fail("INVALID", "pairing needs name, workspace_id and caller") end
+    if not request or bounds.fields(request, {"name", "workspace_id", "caller", "workspace_path"}) then return fail("INVALID", "pairing needs name, workspace_id and caller") end
     local name, workspace, caller = bounds.line(request.name, 80), bounds.id(request.workspace_id), bounds.text(request.caller, 256)
-    if not name or name:match("^%s*$") or not workspace or not caller or #caller == 0 then return fail("INVALID", "pairing identity is invalid") end
+    local workspace_path = request.workspace_path == nil and nil or bounds.line(request.workspace_path, 512)
+    if not name or name:match("^%s*$") or not workspace or not caller or #caller == 0 or (request.workspace_path ~= nil and not workspace_path) then return fail("INVALID", "pairing identity is invalid") end
     if not manage(workspace) then return fail("DENIED", "caller cannot pair external clients in this workspace") end
     local endpoint, endpoint_error = gateway.endpoint()
     if not endpoint or not endpoint:match("^127%.") then return fail("DENIED", endpoint_error or "external MCP requires a loopback listener") end
@@ -69,8 +70,9 @@ function M.request(value: unknown): Reply
     if insert_error then return fail("STORAGE", "record external client") end
     local binding, binding_error = gateway.managed_binding(binding_id)
     if not binding then return binding_error or fail("STORAGE", "read external binding") end
+    local location = workspace_path and (workspace_path .. " (" .. workspace .. ")") or workspace
     local asked = gateway.request_access(binding, {idempotency_key = "pairing", traits = configured.traits,
-        reason = "Pair external MCP client " .. name .. ". Bee shows its configuration once in the requesting terminal."})
+        reason = "Pair external MCP client " .. name .. " in workspace " .. location .. ". Bee shows its configuration once in the requesting terminal."})
     if not asked.ok then return asked end
     local approval = bounds.object(asked.value)
     local approval_id = approval and bounds.id(approval.approval_id)

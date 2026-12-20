@@ -264,7 +264,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		}
 	}
 	if launch.Op == app.OpRun && len(launch.Args) > 0 && launch.Args[0] == "mcp" {
-		name, err := mcpName(launch.Args)
+		name, workspace, err := connectArgs(launch.Args)
 		if err != nil {
 			return app.Plan{}, err
 		}
@@ -282,6 +282,9 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		}
 		plan.Command = "mcp"
 		plan.Args = append(plan.Args, name, launch.State)
+		if workspace != "" {
+			plan.Args = append(plan.Args, workspace)
+		}
 		return plan, nil
 	}
 	if headless {

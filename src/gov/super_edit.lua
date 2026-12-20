@@ -296,7 +296,8 @@ function M.backend(raw: unknown): transaction.Result
         for _, raw_p in ipairs(bounds.array(data.profiles, MAX_PROFILES) or {}) do
             local p = bounds.object(raw_p)
             if p and p.workspace_id == ws and p.expires_at ~= nil and bounds.id(p.overlay_owner) then
-                materialize.clear(tostring(p.overlay_owner))
+                local ok_c, cerr = materialize.clear(tostring(p.overlay_owner))
+                if not ok_c then return transaction.failure("APPLY_FAILED", cerr and cerr.message or "clear edit overlay failed") end
             end
         end
         local derr: string? = nil
@@ -309,7 +310,10 @@ function M.backend(raw: unknown): transaction.Result
         updated, owners, derr = M.disable_all(data)
         if not updated or not owners then return transaction.failure("INVALID", derr or "disable_all failed") end
         if #owners == 0 then return transaction.success({changed = false, message = "No super-edit profiles are active"}, false) end
-        for _, owner in ipairs(owners) do materialize.clear(owner) end
+        for _, owner in ipairs(owners) do
+            local ok_c, cerr = materialize.clear(owner)
+            if not ok_c then return transaction.failure("APPLY_FAILED", cerr and cerr.message or "clear edit overlay failed") end
+        end
         notice = "Disabled all super-edit profiles for boot recovery"
     end
     local changes = assert(snap:changes())

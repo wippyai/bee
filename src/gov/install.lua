@@ -27,6 +27,14 @@ type Install = store.InstallRow
 type Proposal = {slot: admission.Slot, expected_generation: integer, artifact: string, review: admission.Review}
 type Choice = {slot: admission.Slot, expected_generation: integer, operation: "install" | "remove" | "back", proposal: Proposal?}
 type Outcome = {install: Install, phase: "waiting for you" | "installed" | "left out" | "removed"}
+type InstallOptions = {
+    requesting_session: string?, workspace_folder: Object?,
+    lease: store.SlotLease?, now_ms: store.ClockSource?, ttl_ms: integer?,
+    executor: funcs.Executor?, before_effect: ((string, store.SlotLease) -> ())?,
+    clear_overlay: ((string) -> (boolean, Refusal?))?,
+    apply_overlay: ((artifact.Artifact, admission.Review, integer, string, Object?) -> (boolean, Refusal?))?,
+    run_migrations: ((artifact.Artifact, admission.Review) -> (boolean, Refusal?))?,
+}
 
 local function wake_worker()
     pcall(demand.wake, "bee.gov.activation_worker")
@@ -34,9 +42,22 @@ end
 
 local function phase_of(row: Install): "waiting for you" | "installed" | "left out" | "removed"
     if row.approval_id ~= nil then return "waiting for you" end
-    if row.wanted_digest == nil then return "removed" end
+    if row.wanted_digest == nil then
+        if row.applied_digest ~= nil or row.problem ~= nil then return "left out" end
+        return "removed"
+    end
     if row.problem ~= nil or row.applied_digest ~= row.wanted_digest then return "left out" end
     return "installed"
+end
+
+local function resolve_owner(slot: admission.Slot, row: Install?): string?
+    local owner = admission.overlay_owner(slot.workspace, slot.name)
+    if owner then return owner end
+    local app_rev = row and row.applied_review or nil
+    if app_rev and bounds.id((app_rev :: Object).owner) then return bounds.id((app_rev :: Object).owner) end
+    local rev = row and row.review or nil
+    if rev and bounds.id((rev :: Object).owner) then return bounds.id((rev :: Object).owner) end
+    return nil
 end
 
 function M.get(slot: admission.Slot): (Install?, Refusal?)
@@ -52,101 +73,154 @@ function M.list(workspace: string): ({Install}?, Refusal?)
 end
 
 -- Propose an admitted artifact for installation (always requires person approval, G2 & G3).
-function M.propose(proposal: Proposal, opts: {requesting_session: string?, workspace_folder: Object?}?): (Outcome?, Refusal?)
+function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusal?)
     local cfg = opts or {}
-    local art, aerr = artifact.load(proposal.artifact)
-    if not art then return nil, aerr end
-    local node_id = system.node.id() or art.origin.node
-    local ws_folder = cfg.workspace_folder or reconcile.workspace_folder(proposal.slot.workspace)
-    local profile, perr = admission.profile_for(proposal.slot.workspace, proposal.slot.name, art.origin.node,
-        {local_node = node_id, workspace_folder = ws_folder})
-    if not profile then return nil, perr end
-
-    -- G2: verify proposed Review matches current host admission.
-    local live_review, adm_err = admission.admission(art, profile, {workspace_folder = ws_folder})
-    if not live_review then return nil, adm_err end
-    if not admission.review_equal(live_review, proposal.review) then
-        return nil, admission.refusal("POLICY_CHANGED", proposal.slot.name,
-            "proposal review does not match current host admission", "re-run admission and propose again")
+    local slot_obj = bounds.object(proposal and proposal.slot)
+    local exp_gen = bounds.integer(proposal and proposal.expected_generation)
+    local art_dig = bounds.digest_hex(proposal and proposal.artifact)
+    if not slot_obj or not bounds.id(slot_obj.workspace) or not bounds.id(slot_obj.name) or not exp_gen or exp_gen < 0 or not art_dig then
+        return nil, admission.refusal("INVALID", nil, "install proposal is malformed")
     end
+    local slot: admission.Slot = {workspace = tostring(slot_obj.workspace), name = tostring(slot_obj.name)}
+    local prop_rev, rerr = admission.decode_review(proposal.review)
+    if not prop_rev or not admission.review_matches_slot(prop_rev, slot, art_dig) then
+        return nil, rerr or admission.refusal("INVALID", slot.name, "proposal review does not match slot or artifact")
+    end
+    local node_id = bounds.id(system.node.id())
+    if not node_id then
+        return nil, admission.refusal("UNAVAILABLE", slot.name, "local node identity is unavailable")
+    end
+    local lock_opts: store.SlotOptions = {lease = cfg.lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
+    local out, err = store.with_slot_lock(slot, "propose", lock_opts, function(lease: store.SlotLease): (Outcome?, Refusal?)
+        local existing, gerr = store.get_install(slot)
+        if gerr then return nil, gerr end
+        local cur_gen = existing and existing.generation or 0
+        if cur_gen ~= exp_gen then
+            return nil, admission.refusal("CONFLICT", slot.name,
+                "install generation changed (expected " .. tostring(exp_gen) .. ", found " .. tostring(cur_gen) .. ")")
+        end
+        local art, aerr = artifact.load(art_dig)
+        if not art then return nil, aerr end
+        local ws_folder = cfg.workspace_folder or reconcile.workspace_folder(slot.workspace)
+        local profile, perr = admission.profile_for(slot.workspace, slot.name, art.origin.node,
+            {local_node = node_id, workspace_folder = ws_folder})
+        if not profile then return nil, perr end
 
-    local existing = store.get_install(proposal.slot)
-    local prev_review = existing and existing.applied_review and admission.decode_review(existing.applied_review) or nil
-    local out, ex_err = approval.exchange(proposal, nil, {
-        policy = profile.approval_policy, prev_review = prev_review, requesting_session = cfg.requesting_session,
-    })
-    if not out then return nil, ex_err end
+        -- G2: verify proposed Review matches current host admission.
+        local live_review, adm_err = admission.admission(art, profile, {workspace_folder = ws_folder})
+        if not live_review then return nil, adm_err end
+        if not admission.review_equal(live_review, prop_rev) then
+            return nil, admission.refusal("POLICY_CHANGED", slot.name,
+                "proposal review does not match current host admission", "re-run admission and propose again")
+        end
+
+        local prev_review: admission.Review? = nil
+        if existing and existing.applied_review and not existing.applied_review_malformed then
+            prev_review = admission.decode_review(existing.applied_review)
+        end
+        return approval.exchange({slot = slot, expected_generation = exp_gen, artifact = art_dig, review = prop_rev}, nil, {
+            policy = profile.approval_policy, prev_review = prev_review,
+            requesting_session = cfg.requesting_session, executor = cfg.executor,
+            lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
+        })
+    end)
+    if not out then return nil, err end
     wake_worker()
-    return out, nil
+    return out :: Outcome, nil
 end
 
--- Choose install, remove, or back for one slot (generation-fenced, G1/G4/G5).
-function M.choose(choice: Choice, opts: {requesting_session: string?, workspace_folder: Object?}?): (Outcome?, Refusal?)
+-- Choose install, remove, or back for one slot (generation-fenced and lease-serialized, G1/G4/G5).
+function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
+    local slot_obj = bounds.object(choice and choice.slot)
+    local exp_gen = bounds.integer(choice and choice.expected_generation)
+    if not slot_obj or not bounds.id(slot_obj.workspace) or not bounds.id(slot_obj.name) or not exp_gen or exp_gen < 0 then
+        return nil, admission.refusal("INVALID", nil, "install choice is malformed")
+    end
+    local slot: admission.Slot = {workspace = tostring(slot_obj.workspace), name = tostring(slot_obj.name)}
+    local cfg = opts or {}
+
     if choice.operation == "install" then
-        if not choice.proposal then return nil, admission.refusal("INVALID", choice.slot.name, "install choice requires a proposal") end
-        return M.propose(choice.proposal, opts)
+        if not choice.proposal then return nil, admission.refusal("INVALID", slot.name, "install choice requires a proposal") end
+        local p = choice.proposal
+        if not p.slot or p.slot.workspace ~= slot.workspace or p.slot.name ~= slot.name or p.expected_generation ~= exp_gen then
+            return nil, admission.refusal("INVALID", slot.name, "install choice proposal does not match slot or expected generation")
+        end
+        return M.propose(p, opts)
     end
 
     if choice.operation == "remove" then
-        local current, gerr = store.get_install(choice.slot)
-        if gerr then return nil, gerr end
-        if not current then return nil, admission.refusal("NOT_FOUND", choice.slot.name, "slot is not installed") end
-        local owner = admission.overlay_owner(choice.slot.workspace, choice.slot.name)
-        -- G5: clear overlay, retain generation tombstone, previous evidence, and gov_database rows.
-        local updated, cas_err = store.cas_install(choice.slot, choice.expected_generation, {
-            wanted_digest = nil, set_wanted = true,
-            approval_id = nil, set_approval = true,
-            applied_digest = nil, set_applied = true,
-            applied_review = nil, set_applied_review = true,
-            problem = nil, set_problem = true,
-        })
-        if not updated then return nil, cas_err end
-        if owner then materialize.clear(owner) end
-        return {install = updated, phase = "removed"}, nil
+        local lock_opts: store.SlotOptions = {lease = cfg.lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
+        local clear_fn = cfg.clear_overlay or materialize.clear
+        local out, err = store.with_slot_lock(slot, "remove", lock_opts, function(lease: store.SlotLease): (Outcome?, Refusal?)
+            local fence_opts: store.SlotOptions = {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
+            local current, gerr = store.get_install(slot)
+            if gerr then return nil, gerr end
+            if not current then return nil, admission.refusal("NOT_FOUND", slot.name, "slot is not installed") end
+            if current.generation ~= exp_gen then
+                return nil, admission.refusal("CONFLICT", slot.name,
+                    "install generation changed (expected " .. tostring(exp_gen) .. ", found " .. tostring(current.generation) .. ")")
+            end
+            local owner = resolve_owner(slot, current)
+            if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
+            -- G5: record removal intent first, clear overlay while fenced, retain tombstone/previous/databases.
+            local intent, cas_err = store.cas_install(slot, exp_gen, {
+                wanted_digest = nil, set_wanted = true,
+                approval_id = nil, set_approval = true,
+                review = nil, set_review = true,
+                problem = nil, set_problem = true,
+            }, fence_opts)
+            if not intent then return nil, cas_err end
+            if cfg.before_effect then cfg.before_effect("clear", lease) end
+            local ok_f, ferr = store.prove_slot_fence(lease, {
+                generation = intent.generation, check_wanted = true, wanted_digest = nil,
+            }, fence_opts)
+            if not ok_f then return nil, ferr end
+            local ok_clear, clear_err = clear_fn(owner)
+            if not ok_clear then
+                local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay on remove")
+                store.cas_install(slot, intent.generation, {
+                    problem = refusal, set_problem = true, bump_generation = false,
+                }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
+                return nil, refusal
+            end
+            local updated, final_err = store.cas_install(slot, intent.generation, {
+                applied_digest = nil, set_applied = true,
+                applied_review = nil, set_applied_review = true,
+                problem = nil, set_problem = true,
+                bump_generation = false,
+            }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
+            if not updated then return nil, final_err end
+            return {install = updated, phase = "removed"}, nil
+        end)
+        return out :: Outcome?, err
     end
 
     if choice.operation == "back" then
-        local current, gerr = store.get_install(choice.slot)
-        if gerr then return nil, gerr end
-        if not current or not current.previous_digest or not current.previous_review then
-            return nil, admission.refusal("BLOCKED", choice.slot.name,
-                "no previous successfully installed version is available to go back to", "install a version or remove the application")
-        end
-        local prev_rev, rerr = admission.decode_review(current.previous_review)
-        if not prev_rev then return nil, rerr end
-        -- G4: refuse plainly when newer version ran migrations absent from the older artifact.
-        local dbs = store.get_databases(choice.slot)
-        if #dbs > 0 then
-            local owner = admission.overlay_owner(choice.slot.workspace, choice.slot.name)
-            if owner then materialize.provide_databases(owner, dbs) end
-            local missing, merr = migrate.missing_for_back(prev_rev, dbs)
-            if not missing then return nil, merr end
-            if #missing > 0 then
-                return nil, admission.refusal("BLOCKED", choice.slot.name,
-                    "cannot go back because the newer version ran database migrations absent from the older version: " .. table.concat(missing, ", "),
-                    "remove the application or install a newer version that includes those migrations")
-            end
-        end
-        local updated, cas_err = store.cas_install(choice.slot, choice.expected_generation, {
-            wanted_digest = current.previous_digest, set_wanted = true,
-            review = prev_rev, set_review = true,
-            approval_id = nil, set_approval = true,
-            problem = nil, set_problem = true,
+        return reconcile.back(slot, exp_gen, {
+            workspace_folder = cfg.workspace_folder, lease = cfg.lease,
+            now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, executor = cfg.executor,
+            before_effect = cfg.before_effect, clear_overlay = cfg.clear_overlay,
+            apply_overlay = cfg.apply_overlay, run_migrations = cfg.run_migrations,
         })
-        if not updated then return nil, cas_err end
-        return reconcile.reconcile(choice.slot)
     end
 
-    return nil, admission.refusal("INVALID", choice.slot.name, "unknown choice operation " .. tostring(choice.operation))
+    return nil, admission.refusal("INVALID", slot.name, "unknown choice operation " .. tostring(choice.operation))
 end
 
-function M.set_follow(slot: admission.Slot, enabled: boolean, expected_generation: integer): (Install?, Refusal?)
-    local updated, err = store.cas_install(slot, expected_generation, {
-        follow = enabled == true, set_follow = true,
-    })
+function M.set_follow(slot: admission.Slot, enabled: boolean, expected_generation: integer, opts: store.SlotOptions?): (Install?, Refusal?)
+    local exp_gen = bounds.integer(expected_generation)
+    if not exp_gen or exp_gen < 0 then
+        return nil, admission.refusal("INVALID", slot and slot.name or nil, "expected_generation must be a nonnegative integer")
+    end
+    local cfg = opts or {}
+    local updated, err = store.with_slot_lock(slot, "follow", cfg, function(lease: store.SlotLease): (Install?, Refusal?)
+        return store.cas_install(slot, exp_gen, {
+            follow = enabled == true, set_follow = true,
+        }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms})
+    end)
     if not updated then return nil, err end
     if enabled then wake_worker() end
-    return updated, nil
+    return updated :: Install, nil
 end
 
 -- Public facade replies.
@@ -187,7 +261,8 @@ function M.destination_call(raw: unknown): transaction.Result
     if not actor or not security.can(action, workspace) then
         return transaction.failure("DENIED", "delivery operation is not authorized")
     end
-    local node_id = system.node.id() or "local"
+    local node_id = bounds.id(system.node.id())
+    if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
 
     if op == "available" then
         return transaction.success({owner_node = node_id, workspace_id = workspace, versions = share.available(workspace)}, false)
@@ -215,12 +290,16 @@ function M.destination_call(raw: unknown): transaction.Result
             local expanded, herr = admission.read_hub({component = comp, version = ver, parameters = (req.parameters :: {any}) or {}}, node_id)
             if not expanded then return transaction.failure("BLOCKED", herr or "cannot resolve Hub package") end
             art = expanded.artifact
-            artifact.save(art)
+            local _, save_err = artifact.save(art)
+            if save_err then return fail_reply(save_err) end
         elseif type(req.artifact_digest) == "string" then
             art, aerr = artifact.load(req.artifact_digest :: string)
         elseif type(req.source_owner) == "string" and type(req.version_key) == "string" and type(req.descriptor_digest) == "string" then
             art, aerr = share.read(req.source_owner :: string, req.version_key :: string, req.descriptor_digest :: string)
-            if art then artifact.save(art) end
+            if art then
+                local _, save_err = artifact.save(art)
+                if save_err then return fail_reply(save_err) end
+            end
         end
         if not slot_name or not art then return fail_reply(aerr or admission.refusal("INVALID", slot_name, "artifact and slot are required")) end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
@@ -229,18 +308,24 @@ function M.destination_call(raw: unknown): transaction.Result
         if not profile then return fail_reply(assert(perr)) end
         local review, adm_err = admission.admission(art, profile, {check_source = true, workspace_folder = ws_folder})
         if not review then return fail_reply(assert(adm_err)) end
-        local existing = store.get_install(slot)
+        local existing, gerr = store.get_install(slot)
+        if gerr then return fail_reply(gerr) end
         local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
         if not expected then return transaction.failure("INVALID", "expected_generation must be an integer") end
         local out, err = M.propose({slot = slot, expected_generation = expected, artifact = art.digest, review = review}, {workspace_folder = ws_folder})
         if not out then return fail_reply(assert(err)) end
-        if req.follow == true then M.set_follow(slot, true, out.install.generation) end
+        if req.follow == true then
+            local followed, ferr = M.set_follow(slot, true, out.install.generation)
+            if not followed then return fail_reply(assert(ferr)) end
+            out = {install = followed, phase = out.phase}
+        end
         return transaction.success(install_summary(out.install), false)
     elseif op == "remove" or op == "back" then
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name then return transaction.failure("INVALID", "slot is required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
-        local existing = store.get_install(slot)
+        local existing, gerr = store.get_install(slot)
+        if gerr then return fail_reply(gerr) end
         local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
         if not expected then return transaction.failure("INVALID", "expected_generation must be an integer") end
         local chosen_op: "remove" | "back" = op == "back" and "back" or "remove"
@@ -251,7 +336,8 @@ function M.destination_call(raw: unknown): transaction.Result
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name or type(req.enabled) ~= "boolean" then return transaction.failure("INVALID", "slot and boolean enabled are required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
-        local existing = store.get_install(slot)
+        local existing, gerr = store.get_install(slot)
+        if gerr then return fail_reply(gerr) end
         local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
         if not expected then return transaction.failure("INVALID", "expected_generation must be an integer") end
         local updated, err = M.set_follow(slot, req.enabled :: boolean, expected)
@@ -284,7 +370,8 @@ function M.delivery_call(raw: unknown): transaction.Result
     local slot_name = bounds.id(req.source_overlay_id) or bounds.id(req.slot)
     local version = bounds.id(req.version)
     if not slot_name or not version then return transaction.failure("INVALID", "source_overlay_id and version are required") end
-    local node_id = system.node.id() or "local"
+    local node_id = bounds.id(system.node.id())
+    if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
     local slot: admission.Slot = {workspace = workspace, name = slot_name}
 
     if op == "status" then
@@ -340,7 +427,8 @@ function M.delivery_call(raw: unknown): transaction.Result
     end
     local _, save_err = artifact.save(art)
     if save_err then return fail_reply(save_err) end
-    local existing = store.get_install(slot)
+    local existing, gerr = store.get_install(slot)
+    if gerr then return fail_reply(gerr) end
     local expected = existing and existing.generation or 0
     local session_id = meta and bounds.id(meta.session_id) or nil
     local out, perr2 = M.propose({slot = slot, expected_generation = expected, artifact = art.digest, review = review},

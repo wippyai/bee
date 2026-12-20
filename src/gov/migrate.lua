@@ -62,7 +62,10 @@ function M.missing_for_back(old_review: admission.Review, databases: {admission.
 end
 
 -- Execute pending migrations for `review` strictly scoped to the app's own dedicated SQLite DBs.
-function M.run(art: artifact.Artifact, review: admission.Review): (boolean, Refusal?)
+function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_stage: ((string) -> (boolean, Refusal?))?}?): (boolean, Refusal?)
+    if review.artifact ~= art.digest then
+        return false, admission.refusal("CONFLICT", review.slot.name, "migration review artifact does not match artifact digest")
+    end
     if #review.migrations == 0 then return true, nil end
     local entries, eerr = artifact.entries(art)
     if not entries then return false, eerr end
@@ -138,16 +141,24 @@ function M.run(art: artifact.Artifact, review: admission.Review): (boolean, Refu
         return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
     end)
 
-    -- Always clear temporary migration staging overlay.
-    materialize.clear(stage)
+    -- Always clear the migration staging overlay and fail closed if cleanup fails.
+    local clear_fn = (opts and opts.clear_stage) or materialize.clear
+    local ok_clear, clear_err = clear_fn(stage)
 
     if not ok_call then
-        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, tostring(exec_res),
+        local msg = tostring(exec_res)
+        if not ok_clear then msg = msg .. "; staging clear failed: " .. (clear_err and clear_err.message or "unknown") end
+        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
             "fix the migration and submit a new version")
     end
     if not exec_res or exec_err then
-        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, tostring(exec_err or "migration failed"),
+        local msg = tostring(exec_err or "migration failed")
+        if not ok_clear then msg = msg .. "; staging clear failed: " .. (clear_err and clear_err.message or "unknown") end
+        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
             "fix the migration and submit a new version")
+    end
+    if not ok_clear then
+        return false, clear_err or admission.refusal("APPLY_FAILED", stage, "failed to clear migration staging overlay")
     end
     return true, nil
 end

@@ -480,6 +480,41 @@ function M.overlay_owner(workspace: string, slot_name: string): (string?, string
     end
 end
 
+local function strict_ids(raw: unknown, label: string): ({string}?, Refusal?)
+    if raw == nil then return {}, nil end
+    local list, err = bounds.ids(raw, true)
+    if not list then
+        return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. "): " .. tostring(err))
+    end
+    return list, nil
+end
+
+local function decode_ceiling(raw: unknown, label: string): (Object?, {string}?, {string}?, {string}?, string?, boolean?, Refusal?)
+    if raw == nil then return nil, nil, nil, nil, nil, nil, nil end
+    local obj = bounds.object(raw)
+    if not obj then
+        return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. ")")
+    end
+    local kinds, kerr = strict_ids(obj.kinds, label .. ".kinds")
+    if not kinds then return nil, nil, nil, nil, nil, nil, kerr end
+    local mods, merr = strict_ids(obj.modules, label .. ".modules")
+    if not mods then return nil, nil, nil, nil, nil, nil, merr end
+    local types, terr = strict_ids(obj.types, label .. ".types")
+    if not types then return nil, nil, nil, nil, nil, nil, terr end
+    local apol = "workspace-application-delivery"
+    if obj.approval_policy ~= nil then
+        local valid = bounds.id(obj.approval_policy)
+        if not valid then
+            return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid approval_policy")
+        end
+        apol = valid
+    end
+    if obj.hive ~= nil and type(obj.hive) ~= "boolean" then
+        return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid hive flag")
+    end
+    return obj, kinds, mods, types, apol, obj.hive == true, nil
+end
+
 function M.profile_for(workspace: string, slot_name: string, source_node: string, opts: {workspace_folder: Object?, local_node: string?}?): (Profile?, Refusal?)
     if not bounds.id(workspace) or not valid_slot_name(slot_name) or not bounds.id(source_node) then
         return nil, M.refusal("INVALID", slot_name, "workspace, slot name, and source node must be valid identifiers")
@@ -488,23 +523,49 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     local data = entry and bounds.object(entry.data) or nil
     if not data then return nil, M.refusal("UNAVAILABLE", M.ACTIVATION_PROFILES_ID, "host activation profiles are unavailable") end
     local cfg = opts or {}
-    local local_node = cfg.local_node or source_node
+    local local_node = source_node
+    if cfg.local_node ~= nil then
+        local checked = bounds.id(cfg.local_node)
+        if not checked then return nil, M.refusal("INVALID", slot_name, "local node identity is malformed") end
+        local_node = checked
+    end
 
     -- Check explicit profiles (including time-bounded super-edit profiles).
-    for _, raw_p in ipairs(bounds.array(data.profiles, 64) or {}) do
+    local explicit: {unknown} = {}
+    if data.profiles ~= nil then
+        local parsed, perr = bounds.array(data.profiles, 64)
+        if not parsed then
+            return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles list is malformed: " .. tostring(perr))
+        end
+        explicit = parsed
+    end
+    for _, raw_p in ipairs(explicit) do
         local p = bounds.object(raw_p)
-        if p and p.workspace_id == workspace and p.source_workspace == slot_name and p.source_node == source_node then
-            if type(p.expires_at) == "string" then
+        if not p then
+            return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "explicit activation profile entry is malformed")
+        end
+        if p.workspace_id == workspace and p.source_workspace == slot_name and p.source_node == source_node then
+            if p.expires_at ~= nil then
+                if type(p.expires_at) ~= "string" then
+                    return nil, M.refusal("INVALID", slot_name, "explicit activation profile expiry is malformed")
+                end
                 local parsed = time.parse("2006-01-02T15:04:05.000Z07:00", p.expires_at :: string)
                 if not parsed or not parsed:after(time.now()) then
                     return nil, M.refusal("EXPIRED", slot_name, "edit mode profile for " .. slot_name .. " has expired", "re-enable Edit mode in Settings")
                 end
             end
-            local allow = bounds.object(p.allow) or {}
-            local kinds = bounds.ids(allow.kinds, true) or {}
-            local modules = bounds.ids(allow.modules, true) or {}
-            local types = bounds.ids(allow.types, true) or {}
-            local names = bounds.ids(allow.namespaces, true) or {}
+            local allow = bounds.object(p.allow)
+            if not allow then
+                return nil, M.refusal("INVALID", slot_name, "explicit activation profile allow section is malformed")
+            end
+            local kinds, kerr = strict_ids(allow.kinds, "profile.kinds")
+            if not kinds then return nil, kerr end
+            local modules, merr = strict_ids(allow.modules, "profile.modules")
+            if not modules then return nil, merr end
+            local types, terr = strict_ids(allow.types, "profile.types")
+            if not types then return nil, terr end
+            local names, nerr = strict_ids(allow.namespaces, "profile.namespaces")
+            if not names then return nil, nerr end
             local owner = bounds.id(p.overlay_owner)
             local comp = bounds.text(p.component, 160)
             local apol = bounds.id(p.approval_policy)
@@ -525,9 +586,10 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
 
     -- Driver slot: driver.<name>
     if slot_name:sub(1, 7) == "driver." then
-        local wd = bounds.object(data.workspace_drivers)
+        local wd, kinds, mods, types, apol, hive, wd_err = decode_ceiling(data.workspace_drivers, "workspace_drivers")
+        if wd_err then return nil, wd_err end
         if not wd then return nil, M.refusal("DENIED", slot_name, "host admits no workspace drivers") end
-        if source_node ~= local_node and wd.hive ~= true then
+        if source_node ~= local_node and hive ~= true then
             return nil, M.refusal("DENIED", slot_name, "remote drivers are not admitted on this host")
         end
         local dname = slot_name:sub(8)
@@ -537,19 +599,19 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return {
             id = "workspace_drivers:" .. dname, slot = {workspace = workspace, name = slot_name},
             owner = owner, component = base_ns,
-            kinds = bounds.ids(wd.kinds, true) or {}, modules = bounds.ids(wd.modules, true) or {},
-            types = bounds.ids(wd.types, true) or {},
+            kinds = assert(kinds), modules = assert(mods), types = assert(types),
             names = {base_ns, base_ns .. ".binding", base_ns .. ".descriptor", base_ns .. ".profiles",
                 base_ns .. ".security", base_ns .. ".types", base_ns .. ".credentials"},
             policies = {}, databases = {}, folders = {},
-            approval_policy = bounds.id(wd.approval_policy) or "workspace-application-delivery",
-            super_edit = false, hive = wd.hive == true, auto_start = false, subject = "driver",
+            approval_policy = assert(apol),
+            super_edit = false, hive = hive == true, auto_start = false, subject = "driver",
             workspace_folder = cfg.workspace_folder,
         }, nil
     end
 
     -- Application slot (local, hive-shared, or Hub governed app hub:<owner>/<name>).
-    local wa = bounds.object(data.workspace_applications)
+    local wa, kinds, mods, types, apol, hive, wa_err = decode_ceiling(data.workspace_applications, "workspace_applications")
+    if wa_err then return nil, wa_err end
     if not wa then return nil, M.refusal("DENIED", slot_name, "host admits no workspace applications") end
     if slot_name:sub(1, 4) == "hub:" then
         if source_node ~= local_node then
@@ -562,17 +624,16 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return {
             id = "hub_application:" .. comp, slot = {workspace = workspace, name = slot_name},
             owner = owner, component = comp,
-            kinds = bounds.ids(wa.kinds, true) or {}, modules = bounds.ids(wa.modules, true) or {},
-            types = bounds.ids(wa.types, true) or {},
+            kinds = assert(kinds), modules = assert(mods), types = assert(types),
             names = {"app." .. short},
             policies = {}, databases = {}, folders = {},
-            approval_policy = bounds.id(wa.approval_policy) or "workspace-application-delivery",
+            approval_policy = assert(apol),
             super_edit = false, hive = false, auto_start = false, subject = "app",
             workspace_folder = cfg.workspace_folder,
         }, nil
     end
 
-    if source_node ~= local_node and wa.hive ~= true then
+    if source_node ~= local_node and hive ~= true then
         return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host")
     end
     local owner, oerr = M.overlay_owner(workspace, slot_name)
@@ -581,12 +642,11 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     return {
         id = "workspace_applications:" .. slot_name, slot = {workspace = workspace, name = slot_name},
         owner = owner, component = root_ns,
-        kinds = bounds.ids(wa.kinds, true) or {}, modules = bounds.ids(wa.modules, true) or {},
-        types = bounds.ids(wa.types, true) or {},
+        kinds = assert(kinds), modules = assert(mods), types = assert(types),
         names = {root_ns},
         policies = {}, databases = {}, folders = {},
-        approval_policy = bounds.id(wa.approval_policy) or "workspace-application-delivery",
-        super_edit = false, hive = wa.hive == true, auto_start = false, subject = "app",
+        approval_policy = assert(apol),
+        super_edit = false, hive = hive == true, auto_start = false, subject = "app",
         workspace_folder = cfg.workspace_folder,
     }, nil
 end
@@ -1020,13 +1080,54 @@ function M.encode_review(review: Review): (string?, string?, Refusal?)
     return bytes, dig, nil
 end
 
+local REVIEW_LISTS = {
+    "policies", "bindings", "requirements", "databases", "folders",
+    "migrations", "dependencies", "capabilities", "applications",
+    "drivers", "roles", "commands",
+}
+
 function M.decode_review(raw: unknown): (Review?, Refusal?)
-    local obj = type(raw) == "string" and bounds.object(json.decode(raw :: string)) or bounds.object(raw)
+    local decoded: unknown = raw
+    if type(raw) == "string" then
+        local ok, parsed = pcall(json.decode, raw :: string)
+        if not ok then return nil, M.refusal("INVALID", nil, "review record JSON is malformed") end
+        decoded = parsed
+    end
+    local obj = bounds.object(decoded)
+    local slot = obj and bounds.object(obj.slot) or nil
     if not obj or obj.version ~= M.REVIEW_VERSION or not bounds.digest_hex(obj.artifact)
-        or not bounds.object(obj.slot) or not bounds.object(obj.origin) or not bounds.id(obj.owner) then
+        or not slot or not bounds.id(slot.workspace) or not bounds.id(slot.name)
+        or not bounds.id(obj.owner) or not bounds.id(obj.profile) or not bounds.line(obj.title, 160) then
         return nil, M.refusal("INVALID", nil, "review record is malformed")
     end
+    local valid_origin, oerr = artifact.decode_origin(obj.origin)
+    if not valid_origin then return nil, oerr or M.refusal("INVALID", nil, "review origin is malformed") end
+    for _, key in ipairs(REVIEW_LISTS) do
+        if type(obj[key]) ~= "table" then
+            return nil, M.refusal("INVALID", nil, "review field " .. key .. " is malformed")
+        end
+    end
+    for _, raw_db in ipairs(obj.databases :: {unknown}) do
+        local db = bounds.object(raw_db)
+        if not db or not bounds.id(db.name) or not bounds.id(db.id) or type(db.path) ~= "string" then
+            return nil, M.refusal("INVALID", nil, "review database entry is malformed")
+        end
+    end
+    for _, raw_mig in ipairs(obj.migrations :: {unknown}) do
+        local mig = bounds.object(raw_mig)
+        local ord = mig and bounds.integer(mig.ordinal) or nil
+        if not mig or not bounds.id(mig.id) or not bounds.id(mig.database) or not ord or ord < 1 or type(mig.checksum) ~= "string" then
+            return nil, M.refusal("INVALID", nil, "review migration entry is malformed")
+        end
+    end
     return obj :: Review, nil
+end
+
+function M.review_matches_slot(review: Review, slot: Slot, digest: string, owner: string?): boolean
+    if review.slot.workspace ~= slot.workspace or review.slot.name ~= slot.name then return false end
+    if review.artifact ~= digest then return false end
+    if owner ~= nil and review.owner ~= owner then return false end
+    return true
 end
 
 function M.review_equal(a: Review, b: Review): boolean

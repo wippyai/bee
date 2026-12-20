@@ -115,7 +115,7 @@ Hive operation.
 | `bee.approvals.service` | Authority and outbox worker processes and their services |
 | `bee.approvals.inbox.app` | The Approvals inbox application, the approver named by the stock approver policies |
 
-Approval views expose `requesting_session` when the authenticated requester is a SessionRef. The read-only `bee.approvals.binding:attention_count` accepts `{workspace_id}` and returns `{ok=true,value={count=N}}` for pending, unexpired requests. It requires the exact `bee.approvals.attention` grant for that workspace and provides neither request details nor decision authority.
+Approval views expose `requesting_session` when the authenticated requester is a SessionRef.
 
 The Approvals owner exposes runtime approval leases through `bee.approvals.binding:runtime_lease` (also `local.runtime_lease`). Its operations are `grant`, `check`, `use`, `revoke`, `list`; requests carry `operation`, `lease_ref?`, `workspace_id?`, `tool?`, `input_digest?`, `effect_key?`. An ordinary permission approval with operation proposal ref `bee.approvals:runtime-lease` carries `{subject, workspace_id, tool, input_digest, expires_ms, max_uses}`. The digest is lowercase SHA-256; expiry is within 30 days and uses are 1..10000. Approval creates its Grant automatically. The compatibility grant operation consumes the source effect and revalidates its owner incarnation after a restart. The common Grant ledger stores runtime authority and use receipts.
 

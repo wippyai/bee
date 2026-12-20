@@ -120,6 +120,66 @@ local function define_tests()
             test.eq(service.reads_only("grant",{operation = "revoke"}),false)
             db:release()
         end)
+        test.it("enforces atomic single-step consume, idempotent retries, scope conflicts, expiry, revocation and rollback",function()
+            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            local grant = record(workspace,"runtime_lease",now)
+            grant.max_uses = 2
+            local tx = assert(db:begin())
+            assert(not grants.create(tx,grant))
+            assert(tx:commit())
+
+            local digest_a, digest_b = string.rep("a",64),string.rep("b",64)
+            -- Rollback inside a caller transaction leaves neither used nor grant_uses mutated.
+            tx = assert(db:begin())
+            local rolled = assert(grants.read(tx,grant.grant_id))
+            local replayed, err = grants.use(tx,rolled,"consume","rolled-1",digest_a,rolled.revision,"subject",now)
+            assert(replayed == false,err)
+            assert(tx:rollback())
+            local untouched = assert(grants.read(db,grant.grant_id))
+            test.eq(untouched.used,0)
+            test.eq(untouched.revision,1)
+            test.eq(#assert(db:query("SELECT * FROM bee_approval_grant_uses WHERE grant_id = ?",{grant.grant_id})),0)
+
+            -- Atomic consume increments used and revision by 1; identical retry replays without spending another use.
+            tx = assert(db:begin())
+            local live = assert(grants.read(tx,grant.grant_id))
+            replayed, err = grants.use(tx,live,"consume","use-1",digest_a,live.revision,"subject",now)
+            assert(replayed == false,err)
+            test.eq(live.used,1)
+            test.eq(live.revision,2)
+            local retry, retry_err = grants.use(tx,live,"consume","use-1",digest_a,live.revision,"subject",now)
+            assert(retry == true,retry_err)
+            test.eq(live.used,1)
+            test.eq(live.revision,2)
+            -- Same effect_key with a different digest conflicts.
+            local conflict, conflict_err = grants.use(tx,live,"consume","use-1",digest_b,live.revision,"subject",now)
+            test.is_nil(conflict)
+            test.contains(tostring(conflict_err),"CONFLICT:")
+            -- Exact expiry boundary blocks new effects while already-admitted effect still replays.
+            local expired_use, expired_err = grants.use(tx,live,"consume","use-expired",digest_a,live.revision,"subject",now + 100)
+            test.is_nil(expired_use)
+            test.contains(tostring(expired_err),"DENIED:")
+            local expired_retry, expired_retry_err = grants.use(tx,live,"consume","use-1",digest_a,live.revision,"subject",now + 100)
+            assert(expired_retry == true,expired_retry_err)
+            -- Revocation blocks remaining uses and fences any pending reservation while preserving admitted replay.
+            local reserved, reserve_err = grants.use(tx,live,"reserve","use-reserved",digest_a,live.revision,"subject",now)
+            assert(reserved == false,reserve_err)
+            assert(not grants.revoke(tx,live,live.revision,"person",now + 1))
+            test.eq(live.state,"revoked")
+            local fenced = assert(tx:query("SELECT state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = 'use-reserved'",{grant.grant_id}))[1]
+            test.eq(fenced.state,"fenced")
+            local after_revoke, revoke_use_err = grants.use(tx,live,"consume","use-2",digest_a,live.revision,"subject",now + 2)
+            test.is_nil(after_revoke)
+            test.contains(tostring(revoke_use_err),"DENIED:")
+            local fenced_retry, fenced_err = grants.use(tx,live,"consume","use-reserved",digest_a,live.revision,"subject",now + 2)
+            test.is_nil(fenced_retry)
+            test.contains(tostring(fenced_err),"DENIED:")
+            local admitted_retry, admitted_retry_err = grants.use(tx,live,"consume","use-1",digest_a,live.revision,"subject",now + 2)
+            assert(admitted_retry == true,admitted_retry_err)
+            assert(tx:commit())
+            db:release()
+        end)
         test.it("lists all workspace domains in one place with legacy provenance and revocation history",function()
             local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
             local now, workspace = clock.milliseconds(),assert(uuid.v4())
@@ -141,6 +201,50 @@ local function define_tests()
                 test.eq(#assert(bounds.array(detail.history,64)),2)
             end
             test.eq(#assert(bounds.array(value(service.execute(db,"person","grant",{operation = "list",workspace_id = workspace},now)).grants,64)),5)
+            db:release()
+        end)
+        test.it("persists revocation on a physically active grant whose binding is already sealed",function()
+            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            local binding_id = "binding-" .. assert(uuid.v4())
+            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,expires_at TEXT,revoked_at TEXT,sealed_at TEXT)"))
+            assert(db:execute("INSERT INTO bee_gateway_bindings(binding_id,expires_at,revoked_at,sealed_at) VALUES (?,'2099-01-01T00:00:00.000Z',NULL,?)",{binding_id,clock.stamp(now)}))
+            local grant = record(workspace,"gateway_access",now)
+            grant.terms = {kind = "binding",time_basis = "absolute"}
+            grant.metadata = {binding_id = binding_id}
+            local tx = assert(db:begin())
+            assert(not grants.create(tx,grant))
+            assert(tx:commit())
+
+            -- Observed state is revoked due to sealed binding, while physical row is still active.
+            test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
+
+            -- Stale revision must still conflict without mutating the grant or adding history.
+            test.eq(service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 2},now).code,"CONFLICT")
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"active")
+            test.eq(#assert(db:query("SELECT kind FROM bee_approval_grant_history WHERE grant_id = ?",{grant.grant_id})),1)
+
+            -- Revoking at the live revision persists revocation and records grant.revoked once.
+            local revoked = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
+            test.eq(revoked.ok,true,tostring(revoked.message))
+            test.eq(revoked.replayed,false)
+            test.eq(assert(db:query("SELECT state FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id}))[1].state,"revoked")
+
+            -- Unsealing the binding cannot resurrect the explicitly revoked grant.
+            assert(db:execute("UPDATE bee_gateway_bindings SET sealed_at = NULL,expires_at = '2099-01-01T00:00:00.000Z' WHERE binding_id = ?",{binding_id}))
+            test.eq(assert(grants.read(db,grant.grant_id)).state,"revoked")
+
+            -- Repeated revoke replays without adding a second grant.revoked entry.
+            local replayed = service.execute(db,"person","grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = 1},now)
+            test.eq(replayed.ok,true,tostring(replayed.message))
+            test.eq(replayed.replayed,true)
+            local history = assert(db:query("SELECT kind FROM bee_approval_grant_history WHERE grant_id = ? ORDER BY revision",{grant.grant_id}))
+            test.eq(#history,2)
+            test.eq(history[1].kind,"grant.created")
+            test.eq(history[2].kind,"grant.revoked")
+
+            assert(db:execute("DELETE FROM bee_gateway_bindings WHERE binding_id = ?",{binding_id}))
             db:release()
         end)
     end)

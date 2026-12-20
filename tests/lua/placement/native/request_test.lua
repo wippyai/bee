@@ -1,9 +1,11 @@
 -- MIT. A launch request decodes exactly or not at all; its digest follows
 -- its content; the state machines move only along recorded edges.
 local test = require("test")
+local json = require("json")
 local principals = require("principals")
 local bounds = require("bounds")
 local request = require("request")
+local store = require("store")
 local transitions = require("transitions")
 local protocol = require("protocol")
 local resource_resolution = require("resource_resolution")
@@ -343,6 +345,45 @@ local function define_tests()
             test.is_false(transitions.may_clean("uncertain"))
             test.is_true(transitions.live("stopping"))
             test.is_false(transitions.live("intended"))
+        end)
+        test.it("freezes request and delivery at the serialized boundary and decodes with identity checks", function()
+            local raw = launch()
+            local decoded, err = request.decode(raw)
+            if not decoded then error(tostring(err)) end
+            local delivery: types.ConfigurationDelivery = {arguments = {"--flag"}, files = {}}
+            local encoded, encode_error = store.encode_stored(decoded, delivery)
+            if not encoded then error(tostring(encode_error)) end
+            -- Mutating caller tables after serialization must not mutate the frozen payload.
+            decoded.launch.argv[2] = "mutated"
+            decoded.environment.ANTHROPIC_BASE_URL = "http://mutated"
+            delivery.arguments[1] = "--mutated"
+            local row = {attempt_id = decoded.attempt_id, owner_id = decoded.owner_id, action_id = decoded.action_id, request_json = encoded}
+            local restored, restore_error = store.request(row)
+            if not restored then error(tostring(restore_error)) end
+            test.eq(restored.launch.argv[2], "hello world")
+            test.eq(restored.environment.ANTHROPIC_BASE_URL, "http://127.0.0.1:9")
+            test.eq(restored.delivery and restored.delivery.arguments[1], "--flag")
+            local wrong_row = {attempt_id = "other-attempt", owner_id = decoded.owner_id, action_id = decoded.action_id}
+            local mismatch, mismatch_error = store.decode_stored(encoded, wrong_row)
+            test.is_nil(mismatch)
+            test.eq(mismatch_error, "attempt request identity differs from its row")
+            local bad_json, bad_json_error = store.decode_stored("{not-json", row)
+            test.is_nil(bad_json)
+            test.eq(bad_json_error, "attempt request is unreadable")
+            local parsed = assert(bounds.object(assert(json.decode(encoded))))
+            parsed.delivery = {arguments = {"bad\0arg"}, files = {}}
+            local bad_delivery, bad_delivery_error = store.decode_stored(assert(json.encode(parsed)), row)
+            test.is_nil(bad_delivery)
+            test.not_nil(bad_delivery_error)
+            -- Even if a caller passes a request table carrying a stray delivery
+            -- field, encode_stored writes only the supplied delivery.
+            local leaked: {[string]: unknown} = {}
+            for key, item in pairs(decoded) do leaked[key] = item end
+            leaked.delivery = {arguments = {"--forged"}, files = {}}
+            local clean_delivery: types.ConfigurationDelivery = {arguments = {"--clean"}, files = {}}
+            local clean_encoded = assert(store.encode_stored(leaked, clean_delivery))
+            local clean_restored = assert(store.decode_stored(clean_encoded, row))
+            test.eq(clean_restored.delivery and clean_restored.delivery.arguments[1], "--clean")
         end)
     end)
 end

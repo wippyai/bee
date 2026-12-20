@@ -108,11 +108,14 @@ function M.selected_profile(workspace: string, id: string, revision: integer, de
     if not grant_id or value.grant_state ~= "active" then return nil, M.fail("DENIED", profile_authority(value.grant_state)) end
     return {grant_id = grant_id,profile_id = id, revision = revision, profile = profile}, nil
 end
+local function with_authority(value: profiles.LaunchPreferences, grant_id: string): placement_types.Preferences
+    return {context = value.context, requestable = value.requestable or {}, active_traits = value.active_traits or {}, authority_grant_id = grant_id, docker_overrides = value.docker_overrides, home = value.home, bee = value.bee, options = value.options, mcp_tools = value.mcp_tools, instructions = value.instructions}
+end
 function M.preference_value(selected: Selected?): placement_types.Preferences?
     if not selected then return nil end
     local value = profiles.preferences(selected.profile)
     if not value then return nil end
-    return {context = value.context, requestable = value.requestable or {}, active_traits = value.active_traits or {},authority_grant_id = selected.grant_id,docker_overrides = value.docker_overrides,home = value.home,bee = value.bee,options = value.options,mcp_tools = value.mcp_tools,instructions = value.instructions}
+    return with_authority(value, selected.grant_id)
 end
 -- agent_preferences: the carrier preferences for one admitted agent closure.
 -- The run offers exactly the closure's tool aliases through the gateway and
@@ -233,7 +236,14 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
     -- admission supplies that text, never the caller's profile.
     local agent: agent_resolver.Closure? = nil
     local checked: agent_resolver.Checked? = nil
-    local effective: placement_types.Preferences? = M.preference_value(selected)
+    local base_preferences: profiles.LaunchPreferences? = nil
+    local effective: placement_types.Preferences? = nil
+    if selected then
+        local computed, preference_error = profiles.preferences(selected.profile)
+        if not computed then return nil, M.fail("UNSUPPORTED_CAPABILITY", preference_error or "Profile preferences cannot be rendered") end
+        base_preferences = computed
+        effective = with_authority(computed, selected.grant_id)
+    end
     local launch_policy: policy_types.Policy
     local effective_agent_ref = (selected and selected.profile and selected.profile.agent_ref) or launch.agent_ref or req_agent_ref
     if selected and selected.profile and selected.profile.agent_ref then
@@ -288,14 +298,8 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         if not measured then return nil, M.fail("NOT_FOUND", measure_error or "policy") end
         launch_policy = measured
     else
-        local saved_preferences: placement_types.Preferences? = nil
-        if selected then
-            local validated, preference_error = profiles.preferences(selected.profile)
-            if not validated then return nil, M.fail("UNSUPPORTED_CAPABILITY", preference_error or "Profile preferences cannot be rendered") end
-            saved_preferences = validated
-        end
-        local decoded, policy_error = policy.decode(launch.policy_ref, policy_entry, nil, saved_preferences)
-        if not decoded then return nil, M.fail(saved_preferences and "UNSUPPORTED_CAPABILITY" or "INVALID", policy_error or "policy") end
+        local decoded, policy_error = policy.decode(launch.policy_ref, policy_entry, nil, base_preferences)
+        if not decoded then return nil, M.fail(base_preferences and "UNSUPPORTED_CAPABILITY" or "INVALID", policy_error or "policy") end
         launch_policy = decoded
     end
     -- Resolve placement alongside the driver and policy from this immutable

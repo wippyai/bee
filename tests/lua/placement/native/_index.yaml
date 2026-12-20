@@ -103,6 +103,7 @@ entries:
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
     - bee.tests.placement.native:fixture_read_attempt
+    - bee.tests.placement.native:fixture_prepare_decoded
     effect: allow
 - name: fixture_stop_materialization_policy
   kind: security.policy
@@ -138,11 +139,14 @@ entries:
   meta:
     type: test
     suite: bee
+  modules:
+  - json
   imports:
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     request: bee.placement:request
+    store: bee.placement.native.persist:store
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
     resource_resolution: bee.placement.native.service:resource_resolution
@@ -232,6 +236,23 @@ entries:
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
+- name: fixture_prepare_decoded
+  kind: function.lua
+  source: file://fixture_prepare_decoded.lua
+  method: handle
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_materialize_policy
+  imports:
+    service: bee.placement.native.service:service
+    types: bee.placement:types
 - name: preparer_temp_root
   kind: env.variable
   meta:
@@ -643,6 +664,7 @@ entries:
     configuration_protocol: bee.drivers.binding:configuration
     preferences: bee.drivers.descriptor:effective
     test: wippy.test:test
+    request: bee.placement:request
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes

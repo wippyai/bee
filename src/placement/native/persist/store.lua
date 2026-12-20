@@ -67,8 +67,7 @@ local function project(row: Row): (types.Attempt?, string?)
         or (row.session_ref ~= nil and not session_ref) or (row.runner_pid ~= nil and not runner) or (row.home_key ~= nil and not home_key) then
         return nil, "attempt identity, state or timestamp fields are corrupt"
     end
-    if owner_incarnation == nil then return nil, "attempt owner incarnation is corrupt" end
-    if owner_incarnation < 1 then return nil, "attempt owner incarnation is corrupt" end
+    if owner_incarnation == nil or owner_incarnation < 1 then return nil, "attempt owner incarnation is corrupt" end
     if attachment_generation == nil then return nil, "attempt attachment generation is corrupt" end
     if evidence_count == nil then return nil, "attempt evidence count is corrupt" end
     if (row.exit_code ~= nil and code == nil) or (row.exit_signal ~= nil and signal == nil) then return nil, "attempt exit status is corrupt" end
@@ -205,23 +204,33 @@ function M.session_held(db: sql.DB, owner_id: string, session_ref: string): (boo
     if err or not rows or #rows ~= 1 then return nil, "read session holders" end
     return (tonumber(rows[1].count) or 0) > 0, nil
 end
-function M.request(row: Row): (types.LaunchRequest?, string?)
-    local encoded = text(row.request_json)
-    if not encoded then return nil, "attempt request is missing" end
-    local decoded, err = json.decode(encoded)
-    if err or type(decoded) ~= "table" then return nil, "attempt request is unreadable" end
-    -- Persisted JSON is another typed boundary. Decode the original admitted
-    -- request separately from the private delivery callers cannot supply.
-    local stored = decoded
-    local admitted: {[string]: unknown} = {}
-    for key, value in pairs(stored) do
-        if key ~= "delivery" then admitted[key] = value end
+local function without_delivery(source: {[string]: unknown}): {[string]: unknown}
+    local out: {[string]: unknown} = {}
+    for key, value in pairs(source) do
+        if key ~= "delivery" then out[key] = value end
     end
-    local request, request_error = request_protocol.decode(admitted)
+    return out
+end
+-- Freeze the admitted request and validated driver delivery into one durable
+-- JSON payload, keeping no mutable alias to caller tables across the boundary.
+function M.encode_stored(request: {[string]: unknown}, delivery: types.ConfigurationDelivery): (string?, string?)
+    local stored = without_delivery(request)
+    stored.delivery = delivery
+    local encoded, encode_error = json.encode(stored)
+    if not encoded or encode_error then return nil, "request is not encodable" end
+    return encoded, nil
+end
+-- Persisted JSON is a typed boundary. Decode the original admitted request
+-- separately from the private delivery callers cannot supply.
+function M.decode_stored(encoded: string, identity: Row): (types.LaunchRequest?, string?)
+    local decoded, err = json.decode(encoded)
+    local stored = bounds.object(decoded)
+    if err or not stored then return nil, "attempt request is unreadable" end
+    local request, request_error = request_protocol.decode(without_delivery(stored))
     if not request then return nil, "attempt request: " .. tostring(request_error) end
     -- request_digest measures caller input for retry identity. The stored
     -- request contains owner-resolved resource grants, so it is not that input.
-    if request.attempt_id ~= row.attempt_id or request.owner_id ~= row.owner_id or request.action_id ~= row.action_id then
+    if request.attempt_id ~= identity.attempt_id or request.owner_id ~= identity.owner_id or request.action_id ~= identity.action_id then
         return nil, "attempt request identity differs from its row"
     end
     local delivery, delivery_error = configuration.decode_stored_delivery(stored.delivery)
@@ -229,6 +238,11 @@ function M.request(row: Row): (types.LaunchRequest?, string?)
     local retained: types.LaunchRequest = request
     retained.delivery = delivery
     return retained, nil
+end
+function M.request(row: Row): (types.LaunchRequest?, string?)
+    local encoded = text(row.request_json)
+    if not encoded then return nil, "attempt request is missing" end
+    return M.decode_stored(encoded, row)
 end
 -- Derive the retained session's HOME choice from the original admitted
 -- request. Callers receive only the choice, never either physical path.

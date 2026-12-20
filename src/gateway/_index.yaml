@@ -34,7 +34,7 @@ entries:
   data:
     approver: agent-access
     active: [bee.mcp:read, bee.mcp:notes, bee.mcp:sessions, bee.mcp:profiles, bee.mcp:authoring]
-    requestable: [bee.app:runtime, bee.app:share, bee.app:tools, bee.hub:library]
+    requestable: [bee.app:runtime, bee.app:share, bee.app:tools, bee.hub:library, bee.node:workspace]
 - name: batch
   kind: registry.entry
   meta:
@@ -52,7 +52,7 @@ entries:
   data:
     approver: agent-access
     requestable: [bee.mcp:read, bee.mcp:notes, bee.app:tools, bee.app:share, bee.app:runtime, bee.hub:library, bee.mcp:sessions,
-      bee.mcp:authoring, bee.mcp:packages, bee.mcp:capabilities]
+      bee.mcp:profiles, bee.mcp:authoring, bee.mcp:packages, bee.mcp:capabilities, bee.node:workspace]
 - name: external_route
   kind: registry.entry
   meta:

@@ -22,14 +22,13 @@ local function define_tests()
                 -- Application tools, opening apps and sharing reach the agent only through the
                 -- person: the stock surface offers them as access to approve.
                 local surface = assert(decoded.gateway_surface, ref .. " offers no access")
-                for _, tool in ipairs({"app_tools", "application_open", "publish", "components", "hub_install"}) do
+                for _, tool in ipairs({"app_tools", "application_open", "publish", "components", "hub_install", "workspace"}) do
                     test.is_true(bounds.member(tool, decoded.gateway_tools) ~= nil, ref .. " omits " .. tool)
                     test.is_nil(bounds.member(tool, surface.base_tools :: {string}), ref .. " grants " .. tool .. " without the person")
                 end
                 local access = assert(surface.access) :: {policy: string, traits: {string}}
                 test.eq(access.policy, "agent-access")
-                test.eq(table.concat(access.traits, ","), "bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library")
-                test.is_nil(bounds.member("workspace", decoded.gateway_tools))
+                test.eq(table.concat(access.traits, ","), "bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library,bee.node:workspace")
             end
         end)
     end)

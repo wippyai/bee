@@ -170,3 +170,20 @@ entries:
     application_tests: bee.node:application_tests
     activation_profiles: bee.gov.types:activation_profile_decoder
     bounds: bee.drivers.values:bounds
+- name: workspace
+  kind: function.lua
+  meta:
+    comment: The workspace tool. Lists and arranges this node's folders, desktops and windows as the authenticated agent through the node owner's operations; remote machines are rejected until separately implemented
+  source: file://workspace.lua
+  method: handle
+  modules: [security, system]
+  imports:
+    bounds: bee.drivers.values:bounds
+    arguments: bee.app:arguments
+    client: bee.node:client
+    machines: bee.node:machines
+  security:
+    policies:
+    - bee.hive.security:caller
+    - bee.hive.security:messaging
+    - bee.node.security:workspace_operations

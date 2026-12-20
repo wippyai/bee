@@ -71,6 +71,10 @@ local OPERATION_FIELDS: {[string]: {[string]: {string}}} = {
     elevation = {request = {"capability", "parameters", "ttl_ms"}, status = {"approval_id"}},
     hub_install = {install = {"component", "version", "parameters"}, uninstall = {"component"}, status = {"request_id"}},
     hub_publish = {publish = {"component", "version", "visibility", "source"}, status = {"request_id"}},
+    workspace = {list = {"node"}, folder_add = {"path", "label", "node"}, desktop_create = {"title", "workspace", "key", "node"},
+        desktop_rename = {"desktop", "title", "node"}, desktop_workspace = {"desktop", "workspace", "node"},
+        window_open = {"desktop", "key", "app", "session", "arguments", "node"}, window_move = {"window", "desktop", "node"},
+        window_close = {"window", "node"}},
 }
 M.OPERATION_FIELDS = OPERATION_FIELDS
 -- operation_arguments: the operation a call names and the arguments without

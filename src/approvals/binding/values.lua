@@ -10,17 +10,15 @@ local part_model = require("part_model")
 local M = {}
 type Result = part_model.Result
 type Object = part_model.Object
-local function failure(code: string, message: string, value: unknown?): Result
-    return transaction.failure(code, message, value)
-end
-local function refusal(code: string, message: string, value: unknown): Result
-    return transaction.refusal(code, message, value)
-end
+local failure = transaction.failure
+local refusal = transaction.refusal
+local success = transaction.success
 local function storage(what: string): Result
     return failure("STORAGE", what)
 end
-local function success(value: unknown, replayed: boolean): Result
-    return transaction.success(value, replayed)
+local function grant_failure(err: string?, fallback: string): Result
+    local code = err and err:match("^([A-Z_]+):") or "STORAGE"
+    return failure(code, err or fallback)
 end
 local function now_ms(): integer
     return math.floor(seam.now("bee.approvals.binding.clock"):unix_nano() / 1000000)
@@ -36,9 +34,7 @@ local function text(value: unknown): string?
     if type(value) ~= "string" then return nil end
     return value
 end
-local function integer(value: unknown): integer?
-    return bounds.integer(value)
-end
+local integer = bounds.integer
 local function advance_incarnation(value: unknown): (integer?, string?)
     if type(value) ~= "number" then return nil, "authority incarnation is corrupt" end
     local current: integer? = bounds.count(value)
@@ -62,6 +58,7 @@ end
 M.advance_incarnation = advance_incarnation
 M.digest_of = digest_of
 M.failure = failure
+M.grant_failure = grant_failure
 M.integer = integer
 M.node = node
 M.now_ms = now_ms

@@ -86,6 +86,26 @@ local function define_tests()
                 test.is_nil(outbound.authorize(changed, installed(), {workspace_id = WORKSPACE, definition_id = APP}, true))
             end
         end)
+        test.it("parses outbound requests once with bounded fields, timeout, key and size", function()
+            local default_timeout = request()
+            default_timeout.timeout = nil
+            local parsed = assert(outbound.parse(default_timeout))
+            test.eq(parsed.timeout, "30s")
+            test.eq(parsed.node, "runner")
+            test.eq(parsed.idempotency_key, "project-run-1")
+            local extra = request()
+            extra.caller = "spoof"
+            test.is_nil(outbound.parse(extra))
+            local bad_key = request()
+            bad_key.idempotency_key = 42
+            test.is_nil(outbound.parse(bad_key))
+            local bad_timeout = request()
+            bad_timeout.timeout = "31s"
+            test.is_nil(outbound.parse(bad_timeout))
+            local oversized = request()
+            oversized.arguments = {blob = string.rep("x", protocol.MAX_BYTES)}
+            test.is_nil(outbound.parse(oversized))
+        end)
         test.it("rejects untrusted senders and malformed or oversized correlated replies", function()
             local reply = {ok = true, value = {result = false, output = {type = "boolean"}, revision = "1"}}
             test.is_nil(protocol.decode_reply(reply, "attacker", "supervisor"))
@@ -94,7 +114,11 @@ local function define_tests()
             test.is_nil(protocol.decode_reply({ok = false}, "supervisor", "supervisor"))
             test.is_nil(protocol.decode_reply({ok = true, value = {blob = string.rep("x", 262145)}}, "supervisor", "supervisor"))
             test.is_nil(outbound.result({ok = true, value = {result = 7, output = {type = "string"}, revision = "1"}}))
+            test.is_nil(outbound.result({ok = true, value = {result = string.rep("x", protocol.MAX_BYTES), output = {type = "string"}, revision = "1"}}))
+            test.is_nil(outbound.result({ok = true, value = {result = 7, output = {type = "string"}, revision = "1"}}, true))
+            test.is_nil(outbound.result({ok = false, error = "denied"}, true))
             test.eq(outbound.result(reply), false)
+            test.eq(outbound.result(reply, true), false)
         end)
         test.it("ignores a correlated reply from a different process", function()
             local node = assert(system.node.id())

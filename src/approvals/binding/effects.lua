@@ -18,6 +18,7 @@ type Result = part_model.Result
 type Object = part_model.Object
 type Row = part_model.Row
 local failure = part_values.failure
+local grant_failure = part_values.grant_failure
 local refusal = part_values.refusal
 local storage = part_values.storage
 local success = part_values.success
@@ -121,7 +122,7 @@ local function op_consume(tx: sql.Transaction, actor: string, object: Object, no
         local uses = assert(tx:query("SELECT state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = ?",{authority.grant_id,use_key}))
         local operation = #uses == 1 and uses[1].state == "reserved" and "admit" or "consume"
         local admitted, err = grants.use(tx,authority,operation,use_key,digest,authority.revision,actor,now)
-        if admitted == nil then return failure(err and err:match("^(%u+):") or "STORAGE",err or "effect grant admission denied") end
+        if admitted == nil then return grant_failure(err,"effect grant admission denied") end
     end
     local lifecycle_error = lifecycle.consume(tx, row.approval_id, actor, effect_key, current, stamp(now), bound)
     if lifecycle_error then return storage(lifecycle_error) end
@@ -238,109 +239,115 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
     end
     local id = bounds.id(object.grant_id)
     if not id then return failure("INVALID_ARGUMENT", "grant_id is required") end
-    local rows, err = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?", {id})
-    if not rows or err then return storage("read grant") end
-    local grant = #rows == 1 and bounds.object(rows[1]) or nil
-    if not grant then return failure("NOT_FOUND", "grant does not exist") end
-    local record, invalid = grants.decode(grant)
+    local rows, read_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?", {id})
+    if not rows or read_error then return storage("read grant") end
+    if #rows ~= 1 then return failure("NOT_FOUND", "grant does not exist") end
+    local record, invalid = grants.decode(rows[1])
     if not record then return storage(invalid or "grant is corrupt") end
-    local context_error = grants.observe(tx,record)
+    local persisted_state = record.state
+    local context_error = grants.observe(tx, record)
     if context_error then return storage(context_error) end
     local definition = authenticated_definition(actor)
-    local owns = record.requester_id == actor or record.granted_by == actor or (definition ~= nil and definition == record.granted_definition) or security.can(part_model.MANAGE,record.workspace_id) or security.can("bee.approvals.grants",record.workspace_id)
+    local owns = record.requester_id == actor or record.granted_by == actor or (definition ~= nil and definition == record.granted_definition)
+        or security.can(part_model.MANAGE, record.workspace_id) or security.can("bee.approvals.grants", record.workspace_id)
     if object.operation == "read" or object.operation == "history" then
-        if not owns and not security.can("bee.approvals.grant.use",record.domain) then return failure("DENIED","caller cannot read this grant") end
+        if not owns and not security.can("bee.approvals.grant.use", record.domain) then return failure("DENIED", "caller cannot read this grant") end
         local after = object.after_revision == nil and 0 or bounds.integer(object.after_revision)
-        if not after or after < 0 then return failure("INVALID_ARGUMENT","after_revision is invalid") end
-        local history, err = tx:query("SELECT * FROM bee_approval_grant_history WHERE grant_id = ? AND revision > ? ORDER BY revision LIMIT 65",{id,after})
-        if not history or err then return storage("read grant history") end
+        if not after or after < 0 then return failure("INVALID_ARGUMENT", "after_revision is invalid") end
+        local history, history_error = tx:query("SELECT * FROM bee_approval_grant_history WHERE grant_id = ? AND revision > ? ORDER BY revision LIMIT 65", {id, after})
+        if not history or history_error then return storage("read grant history") end
         local more = #history > 64
         if more then history[65] = nil end
-        record.state = grants.state(record,now)
-        return success({grant = record,history = history,more = more,next_revision = more and history[#history].revision or nil},false)
+        record.state = grants.state(record, now)
+        return success({grant = record, history = history, more = more, next_revision = more and history[#history].revision or nil}, false)
     end
     if object.operation == "revoke" then
         if not owns and record.approval_id then
-            local source = load(tx,record.approval_id)
-            if source then owns = eligible(actor,source) == true end
+            local source = load(tx, record.approval_id)
+            if source then owns = eligible(actor, source) == true end
         end
-        if not owns then return failure("DENIED","caller cannot revoke this grant") end
-        if object.workspace_id ~= nil and object.workspace_id ~= record.workspace_id then return failure("DENIED","grant workspace differs") end
-        if grant.state == "revoked" then return success(record,true) end
+        if not owns then return failure("DENIED", "caller cannot revoke this grant") end
+        if object.workspace_id ~= nil and object.workspace_id ~= record.workspace_id then return failure("DENIED", "grant workspace differs") end
+        if persisted_state == "revoked" then return success(record, true) end
         local expected = bounds.integer(object.expected_revision)
-        if not expected then return failure("INVALID_ARGUMENT","expected_revision is required") end
-        local err = grants.revoke(tx,record,expected,actor,now)
-        if err then return failure(err:match("^(%u+):") or "STORAGE",err) end
+        if not expected then return failure("INVALID_ARGUMENT", "expected_revision is required") end
+        local revoke_error = grants.revoke(tx, record, expected, actor, now)
+        if revoke_error then return grant_failure(revoke_error, "revoke grant") end
         if record.approval_id and record.domain ~= "approval_window" then
-            local _, fence_error = tx:execute("UPDATE bee_approval_effects SET state = 'canceled',revision = revision + 1,updated_at = ? WHERE approval_id = ? AND state IN ('authorized','reserved')",{stamp(now),record.approval_id})
+            local _, fence_error = tx:execute("UPDATE bee_approval_effects SET state = 'canceled',revision = revision + 1,updated_at = ? WHERE approval_id = ? AND state IN ('authorized','reserved')", {stamp(now), record.approval_id})
             if fence_error then return storage("fence revoked grant effect") end
-            err = lifecycle.grant_revoked(tx,record.approval_id,record.requester_id,record.revision,stamp(now))
-            if err then return storage(err) end
+            local event_error = lifecycle.grant_revoked(tx, record.approval_id, record.requester_id, record.revision, stamp(now))
+            if event_error then return storage(event_error) end
         end
         local view: Object = {}
         for key, item in pairs(record) do view[key] = item end
-        local source = record.approval_id and load(tx,record.approval_id) or nil
+        local source = record.approval_id and load(tx, record.approval_id) or nil
         view.already_admitted = source ~= nil and source.consumed_effect ~= nil
-        return success(view,false)
+        return success(view, false)
     end
-    if grant.domain ~= "decision" and grant.domain ~= "approval_window" then
-        local definition = authenticated_definition(actor)
-        local owns = record.requester_id == actor or record.granted_by == actor or (definition ~= nil and definition == record.granted_definition) or security.can(part_model.MANAGE,record.workspace_id) or security.can("bee.approvals.grants",record.workspace_id) or security.can("bee.approvals.grant.use",record.domain)
-        if not owns then return failure("DENIED","caller cannot administer this grant") end
-        local subject, scope = canonical.encode(object.subject),canonical.encode(object.scope)
-        if subject ~= grant.subject_json or scope ~= grant.scope_json then return failure("CONFLICT","grant subject or scope differs") end
+    local decision_grant = record.domain == "decision" or record.domain == "approval_window"
+    local row: Row? = nil
+    if decision_grant then
+        local approval_id = record.approval_id
+        local loaded, row_error = approval_id and load(tx, approval_id) or nil, nil
+        if not loaded then return storage(row_error or "grant source is missing") end
+        row = loaded
+        if loaded.requester_id ~= actor or not security.can(part_model.CONSUME, loaded.workspace_id) then return failure("DENIED", "caller cannot use this grant") end
+    elseif not owns and not security.can("bee.approvals.grant.use", record.domain) then
+        return failure("DENIED", "caller cannot administer this grant")
+    end
+    local subject, scope = canonical.encode(object.subject), canonical.encode(object.scope)
+    if subject ~= canonical.encode(record.subject) or scope ~= canonical.encode(record.scope) then
+        return failure("CONFLICT", "grant subject or scope differs")
+    end
+    if not decision_grant then
         if object.operation == "check" then
-            local state = grants.state(record,now)
-            if state ~= "active" then return failure("INVALID_STATE","grant is " .. state,record) end
-            return success(record,false)
+            local state = grants.state(record, now)
+            if state ~= "active" then return failure("INVALID_STATE", "grant is " .. state, record) end
+            return success(record, false)
         end
-        local effect_key, expected = bounds.id(object.effect_key),bounds.integer(object.expected_revision)
-        if not effect_key or not expected then return failure("INVALID_ARGUMENT","effect_key and expected_revision are required") end
-        local use, use_error = grants.use(tx,record,tostring(object.operation),effect_key,assert(hash.sha256(scope)),expected,actor,now)
-        if use == nil then return failure(use_error and use_error:match("^(%u+):") or "STORAGE",use_error or "grant use failed") end
-        return success(record,use)
+        local effect_key, expected = bounds.id(object.effect_key), bounds.integer(object.expected_revision)
+        if not effect_key or not expected then return failure("INVALID_ARGUMENT", "effect_key and expected_revision are required") end
+        local replayed, use_error = grants.use(tx, record, tostring(object.operation), effect_key, assert(hash.sha256(assert(scope))), expected, actor, now)
+        if replayed == nil then return grant_failure(use_error, "grant use failed") end
+        return success(record, replayed)
     end
-    local approval_id = bounds.id(grant.approval_id)
-    local row, row_error = approval_id and load(tx, approval_id) or nil, nil
-    if not row then return storage(row_error or "grant source is missing") end
-    if row.requester_id ~= actor or not security.can(part_model.CONSUME, row.workspace_id) then return failure("DENIED", "caller cannot use this grant") end
-    local subject = canonical.encode(object.subject)
-    local scope = canonical.encode(object.scope)
-    if subject ~= grant.subject_json or scope ~= grant.scope_json then return failure("CONFLICT", "grant subject or exact scope differs") end
-    local deadline = bounds.integer(grant.until_ms)
-    if grant.state == "active" and deadline and deadline <= now then
-        local expire_error = grants.expire(tx,record,now)
+    local source = assert(row)
+    if record.state == "active" and record.until_ms and record.until_ms <= now then
+        local expire_error = grants.expire(tx, record, now)
         if expire_error then return storage(expire_error) end
         return refusal("INVALID_STATE", "grant expired", {grant_id = id, state = "expired"})
     end
     if object.operation == "admit" then
-        if row.consumed_effect == nil and object.expected_revision ~= grant.revision then return failure("CONFLICT", "grant revision differs", grant) end
-        return op_consume(tx, actor, {approval_id = approval_id, proposal_digest = row.proposal_digest,
+        if source.consumed_effect == nil and object.expected_revision ~= record.revision then return failure("CONFLICT", "grant revision differs", record) end
+        return op_consume(tx, actor, {approval_id = source.approval_id, proposal_digest = source.proposal_digest,
             effect_key = object.effect_key, owner_incarnation = object.owner_incarnation, reviewed_digest = object.reviewed_digest}, now, nil)
     end
-    if grant.state ~= "active" then return failure("INVALID_STATE", "grant is " .. tostring(grant.state), grant) end
-    if object.operation == "check" then return success(grant, false) end
-    if object.expected_revision ~= grant.revision then return failure("CONFLICT", "grant revision differs", grant) end
-    local state: string? = nil
-    local effect_state = row.effect.state
-    if object.operation == "reserve" then
-        if effect_state == "reserved" and row.effect.effect_id == object.effect_key then return success(grant, true) end
-        if effect_state ~= "authorized" then return failure("INVALID_STATE", "effect cannot reserve") end
-        if row.contract_version ~= 1 and row.effect.destination ~= nil and row.effect.effect_id ~= object.effect_key then return failure("CONFLICT", "effect identity differs") end
-        state = "reserved"
-    elseif object.operation == "release" then
-        if effect_state ~= "reserved" or row.effect.effect_id ~= object.effect_key then return failure("CONFLICT", "effect reservation differs") end
-        state = "authorized"
-    else return failure("INVALID_ARGUMENT", "grant operation must be check, reserve, admit, release or revoke") end
+    if record.state ~= "active" then return failure("INVALID_STATE", "grant is " .. record.state, record) end
+    if object.operation == "check" then
+        local state = grants.state(record, now)
+        if state ~= "active" then return failure("INVALID_STATE", "grant is " .. state, record) end
+        return success(record, false)
+    end
+    if object.expected_revision ~= record.revision then return failure("CONFLICT", "grant revision differs", record) end
     local effect_key = bounds.id(object.effect_key)
     if not effect_key then return failure("INVALID_ARGUMENT", "effect_key is required") end
-    local _, update_error = tx:execute("UPDATE bee_approval_effects SET effect_id = ?, state = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ?", {effect_key, state, stamp(now), approval_id})
+    local state: string? = nil
+    local effect_state = source.effect.state
+    if object.operation == "reserve" then
+        if effect_state == "reserved" and source.effect.effect_id == effect_key then return success(record, true) end
+        if effect_state ~= "authorized" then return failure("INVALID_STATE", "effect cannot reserve") end
+        if source.contract_version ~= 1 and source.effect.destination ~= nil and source.effect.effect_id ~= effect_key then return failure("CONFLICT", "effect identity differs") end
+        state = "reserved"
+    elseif object.operation == "release" then
+        if effect_state ~= "reserved" or source.effect.effect_id ~= effect_key then return failure("CONFLICT", "effect reservation differs") end
+        state = "authorized"
+    else return failure("INVALID_ARGUMENT", "grant operation must be check, reserve, admit, release or revoke") end
+    local _, update_error = tx:execute("UPDATE bee_approval_effects SET effect_id = ?, state = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ?", {effect_key, state, stamp(now), source.approval_id})
     if update_error then return storage("reserve or release effect") end
-    local used, use_error = grants.use(tx,record,tostring(object.operation),effect_key,assert(hash.sha256(scope)),record.revision,actor,now)
-    if used == nil then return failure(use_error and use_error:match("^(%u+):") or "STORAGE",use_error or "grant reservation failed") end
-    local updated, read_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?", {id})
-    if not updated or read_error then return storage("read updated grant") end
-    return success(updated[1], false)
+    local replayed, use_error = grants.use(tx, record, tostring(object.operation), effect_key, assert(hash.sha256(assert(scope))), record.revision, actor, now)
+    if replayed == nil then return grant_failure(use_error, "grant reservation failed") end
+    return success(record, replayed)
 end
 M.op_consume = op_consume
 M.op_effect = op_effect

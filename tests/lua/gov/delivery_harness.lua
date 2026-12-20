@@ -72,20 +72,20 @@ end
 -- freeze writes the pack into the agent's overlay and freezes it; the digest
 -- names the frozen snapshot.
 function M.freeze(writer: funcs.Executor, overlay: string, entries: {Object}, version: string): unknown
-    local listed = M.value(M.reply(writer:call("bee.gov.binding:overlay_call", {operation = "list"})))
+    local listed = M.value(M.reply(writer:call("bee.gov:overlay_call", {operation = "list"})))
     local revision = 0
     for _, raw in ipairs((listed.overlays or {}) :: {unknown}) do
         local row = assert(bounds.object(raw))
         if row.overlay_id == overlay then revision = math.floor(tonumber(row.revision) or 0) end
     end
     if revision == 0 then
-        revision = math.floor(tonumber(M.value(M.reply(writer:call("bee.gov.binding:overlay_call", {operation = "create",
+        revision = math.floor(tonumber(M.value(M.reply(writer:call("bee.gov:overlay_call", {operation = "create",
             overlay_id = overlay, expected_revision = 0, idempotency_key = overlay .. "-create"}))).revision) or 0)
     end
-    local put = M.value(M.reply(writer:call("bee.gov.binding:overlay_call", {operation = "put", overlay_id = overlay,
+    local put = M.value(M.reply(writer:call("bee.gov:overlay_call", {operation = "put", overlay_id = overlay,
         expected_revision = revision, idempotency_key = overlay .. "-put-" .. version, path = "entries.json",
         content = assert(json.encode(entries))})))
-    local frozen = M.value(M.reply(writer:call("bee.gov.binding:overlay_call", {operation = "freeze", overlay_id = overlay,
+    local frozen = M.value(M.reply(writer:call("bee.gov:overlay_call", {operation = "freeze", overlay_id = overlay,
         expected_revision = put.revision, idempotency_key = overlay .. "-freeze-" .. version})))
     return frozen.digest
 end
@@ -97,7 +97,7 @@ end
 
 -- request asks for delivery of a frozen snapshot again.
 function M.request(writer: funcs.Executor, overlay: string, workspace: string, version: string, digest: unknown): Object
-    return M.reply(writer:call("bee.gov.binding:delivery_call", {operation = "request", workspace_id = workspace,
+    return M.reply(writer:call("bee.gov:delivery_call", {operation = "request", workspace_id = workspace,
         source_overlay_id = overlay, version = version, snapshot_digest = digest}))
 end
 
@@ -127,22 +127,22 @@ end
 
 -- installed runs the worker's pass and reads the delivery status until the
 -- activation settles applied.
-function M.installed(writer: funcs.Executor, overlay: string, workspace: string, version: string, intent_id: unknown): Object
-    local changes = assert(cdc.stream("bee:changes", {tables = {"bee_governance_activation_execution"}, ops = {"update"}}))
+function M.installed(writer: funcs.Executor, overlay: string, workspace: string, version: string, _intent_id: unknown): Object
+    local changes = assert(cdc.stream("bee:changes", {tables = {"gov_install"}, ops = {"insert", "update"}}))
     local drained = M.drain()
     local updates = changes:channel()
     while true do
-        local status = M.value(M.reply(writer:call("bee.gov.binding:delivery_call", {operation = "status",
-            workspace_id = workspace, source_overlay_id = overlay, version = version, intent_id = intent_id})))
-        local activation = bounds.object(status.activation)
-        if activation and activation.phase == "settled" then
+        local status = M.value(M.reply(writer:call("bee.gov:delivery_call", {operation = "status",
+            workspace_id = workspace, source_overlay_id = overlay, version = version})))
+        if status.phase == "installed" then
             changes:close()
-            if activation.outcome ~= "applied" then
-                error("activation of " .. version .. " settled " .. tostring(activation.outcome) .. ": " .. tostring(json.encode(drained)))
-            end
-            return activation
+            return status
+        elseif status.phase == "left out" or status.phase == "removed" then
+            changes:close()
+            error("install of " .. version .. " settled " .. tostring(status.phase) .. ": " .. tostring(json.encode(status.problem or drained)))
         end
-        assert((updates:receive()), "activation change stream closed before settlement")
+        assert((updates:receive()), "install change stream closed before settlement")
+        M.drain()
     end
 end
 
@@ -168,7 +168,7 @@ function M.share(workspace: string, overlay: string, version: string): Object
     local scope = security.new_scope({assert(security.policy("bee.apps.library:destination_client")),
         assert(security.policy("bee.apps.library:delivery_operations")), assert(security.policy("bee.apps.library:delivery_share"))})
     return M.reply(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata))):with_scope(scope)
-        :call("bee.gov.binding:delivery_call", {operation = "publish", workspace_id = workspace, source_overlay_id = overlay, version = version}))
+        :call("bee.gov:delivery_call", {operation = "publish", workspace_id = workspace, source_overlay_id = overlay, version = version}))
 end
 
 -- library acts as the person in the Library.
@@ -178,7 +178,7 @@ function M.library(workspace: string, request: Object): Object
         assert(security.policy("bee.apps.library:delivery_operations"))})
     request.workspace_id = workspace
     return M.reply(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata))):with_scope(scope)
-        :call("bee.gov.binding:destination_call", request))
+        :call("bee.gov:destination_call", request))
 end
 
 return M

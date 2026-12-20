@@ -297,7 +297,7 @@ function M.catalog_revision(workspace_id: string): string
 end
 
 -- Driver admission readers (for harness and credentials).
-function M.driver_bindings(): Object
+function M.driver_bindings(): {string}
     local installs = store.list_all_installs() or {}
     local bindings: {string} = {}
     local seen: {[string]: boolean} = {}
@@ -313,10 +313,10 @@ function M.driver_bindings(): Object
         end
     end
     table.sort(bindings)
-    return {ok = true, value = {bindings = bindings}}
+    return bindings
 end
 
-function M.driver_logins(): Object
+function M.driver_logins(): {{provider: string, format: string, path: string}}
     local installs = store.list_all_installs() or {}
     local logins: {{provider: string, format: string, path: string}} = {}
     local seen: {[string]: boolean} = {}
@@ -332,7 +332,7 @@ function M.driver_logins(): Object
         end
     end
     table.sort(logins, function(a, b) return a.provider < b.provider end)
-    return {ok = true, value = {logins = logins}}
+    return logins
 end
 
 return M

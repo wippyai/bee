@@ -138,7 +138,7 @@ function M.run(art: artifact.Artifact, review: admission.Review): (boolean, Refu
         return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
     end)
 
-    -- Always clear temporary migration staging overlay.
+    -- Clear staging migration overlay.
     materialize.clear(stage)
 
     if not ok_call then

@@ -121,7 +121,8 @@ local function define_tests()
             local name = "atkrole" .. id
             local ns = "app." .. name
             local app = base_app(ns)
-            (app.meta.application :: Object).role = "library"
+            local app_meta = app.meta.application :: Object
+            app_meta.role = "library"
             local review, refusal = admit(workspace, name, {app})
             test.is_nil(review)
             test.eq(assert(refusal).code, "ROLE_DENIED")
@@ -200,19 +201,19 @@ local function define_tests()
             local name = "atkboot" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
-            local art = assert(artifact.create({
+            local art = assert((artifact.create({
                 base_app(ns),
                 {id = ns .. ":helper", kind = "library.lua", meta = {}, data = {source = "return {}", modules = {"json"}}},
-            }, {node = node, component = ns, version = "1.0.0", maker = "tester"}, "Boot Refusal"))
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
-            local out = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            }, {node = node, component = ns, version = "1.0.0", maker = "tester"}, "Boot Refusal")))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             harness.approve(workspace, assert(out.install.approval_id))
-            local settled = assert(reconcile.reconcile(slot))
+            local settled = assert((reconcile.reconcile(slot)))
             test.eq(settled.phase, "installed")
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
 
             -- Narrow ceiling so boot recovery refuses this app.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
@@ -241,8 +242,8 @@ local function define_tests()
                 test.not_nil(refused)
                 test.is_true(#assert(refused) >= 1)
                 -- Offending overlay was removed and problem persisted.
-                test.is_nil(registry.get(ns .. ":app"))
-                local row = assert(install.get(slot))
+                test.is_nil((registry.get(ns .. ":app")))
+                local row = assert((install.get(slot)))
                 test.not_nil(row.problem)
                 test.eq(assert(row.problem).code, "MODULE_DENIED")
             end)

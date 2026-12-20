@@ -61,7 +61,7 @@ local function define_tests()
         test.it("makes each newly committed policy available to the first gateway request", function()
             for index = 1, 32 do
                 local caller, _, _, created = admitted(BINDING, {"inspect"}, "firstrequest" .. tostring(index))
-                local reply, err = caller:call("bee.gov.binding:contract_call", {binding = BINDING, method = "inspect"})
+                local reply, err = caller:call("bee.gov:contract_call", {binding = BINDING, method = "inspect"})
                 test.eq(err, nil)
                 test.is_true(assert(bounds.object(reply)).ok == true)
                 local changes = assert(registry.snapshot()):changes()
@@ -70,10 +70,10 @@ local function define_tests()
             end
         end)
         test.it("refuses a caller that is not an application principal", function()
-            local contract = call("bee.gov.binding:contract_call", {binding = "app.peer:api", method = "get"})
+            local contract = call("bee.gov:contract_call", {binding = "app.peer:api", method = "get"})
             test.is_false(contract.ok == true)
             test.eq(code(contract), "DENIED")
-            local http = call("bee.gov.binding:http_request", {method = "GET", url = "https://api.example.com/v1"})
+            local http = call("bee.gov:http_request", {method = "GET", url = "https://api.example.com/v1"})
             test.is_false(http.ok == true)
             test.eq(code(http), "DENIED")
         end)
@@ -82,15 +82,15 @@ local function define_tests()
             local actor = security.new_actor("bee.application:" .. workspace .. ":instance-1",
                 {workspace_id = workspace, definition_id = "app.absent:app", definition_revision = "1",
                     execution_generation = 1})
-            local contract = call("bee.gov.binding:contract_call", {binding = "app.peer:api", method = "get"}, actor)
+            local contract = call("bee.gov:contract_call", {binding = "app.peer:api", method = "get"}, actor)
             test.eq(code(contract), "DENIED")
-            local http = call("bee.gov.binding:http_request", {method = "GET", url = "https://api.example.com/v1"},
+            local http = call("bee.gov:http_request", {method = "GET", url = "https://api.example.com/v1"},
                 actor)
             test.eq(code(http), "DENIED")
         end)
         test.it("calls an approved binding under the app actor without gateway authority", function()
             local caller, actor_id, policy_id = admitted(BINDING, {"inspect"}, "gateway_test")
-            local reply, err = caller:call("bee.gov.binding:contract_call", {binding = BINDING, method = "inspect"})
+            local reply, err = caller:call("bee.gov:contract_call", {binding = BINDING, method = "inspect"})
             test.eq(err, nil)
             local result = assert(bounds.object(reply))
             test.is_true(result.ok == true)
@@ -100,20 +100,20 @@ local function define_tests()
             test.is_false(value.registry_read == true)
             test.is_false(value.http_request == true)
             test.is_false(value.scope_create == true)
-            local denied = assert(bounds.object(caller:call("bee.gov.binding:contract_call",
+            local denied = assert(bounds.object(caller:call("bee.gov:contract_call",
                 {binding = BINDING, method = "unapproved"})))
             test.eq(code(denied), "DENIED")
             local changes = assert(registry.snapshot()):changes()
             changes:delete(policy_id)
             assert(changes:apply())
-            local revoked = assert(bounds.object(caller:call("bee.gov.binding:contract_call",
+            local revoked = assert(bounds.object(caller:call("bee.gov:contract_call",
                 {binding = BINDING, method = "inspect"})))
             test.eq(code(revoked), "DENIED")
         end)
         test.it("refuses malformed requests", function()
-            test.eq(code(call("bee.gov.binding:contract_call", {binding = "app.peer:api", method = "get",
+            test.eq(code(call("bee.gov:contract_call", {binding = "app.peer:api", method = "get",
                 extra = true})), "INVALID")
-            test.eq(code(call("bee.gov.binding:http_request", {method = "GET", url = "https://api.example.com/v1",
+            test.eq(code(call("bee.gov:http_request", {method = "GET", url = "https://api.example.com/v1",
                 timeout = 600})), "INVALID")
         end)
     end)

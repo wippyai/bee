@@ -12,7 +12,7 @@ local function fail(code: string, message: string): Reply
 end
 
 local function database(): (sql.DB?, string?)
-    local granted, call_error = funcs.call("bee.gov.binding:granted_resources", {})
+    local granted, call_error = funcs.call("bee.gov:granted_resources", {})
     if call_error then return nil, tostring(call_error) end
     local reply = granted :: {[string]: unknown}
     local value = type(reply) == "table" and reply.ok == true and reply.value :: {[string]: unknown} or nil

@@ -9,7 +9,7 @@ entries:
   imports:
     test: wippy.test:test
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
 - name: governed_test
   kind: function.lua
@@ -18,8 +18,7 @@ entries:
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
-    model: bee.gov.client:governed
-    preflight: bee.gov.binding:preflight
+    model: bee.gov:client
 - name: hub_test
   kind: function.lua
   source: file://hub_test.lua
@@ -50,12 +49,11 @@ entries:
   imports:
     test: wippy.test:test
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     view: bee.apps.library.app:view
     contents: bee.apps.library.app:contents
     appearance: bee.ui:appearance
-    preflight: bee.gov.binding:preflight
 - name: app_test
   kind: function.lua
   source: file://app_test.lua

@@ -1,11 +1,14 @@
--- MIT. One pass of the activation worker, which the suites run themselves
--- while the worker service stays stopped.
-local pass = require("pass")
+-- SPDX-License-Identifier: MIT
+-- One pass of the reconcile worker, which the suites run themselves while the
+-- worker service stays stopped.
+local reconcile = require("reconcile")
 
-local function drain(): {pass.Outcome}
-    local outcomes, pass_error = pass.run()
-    if not outcomes then error(tostring(pass_error)) end
-    return outcomes
+local function drain(): boolean
+    return reconcile.drain()
 end
 
-return {drain = drain, pending = pass.pending}
+local function pending(): boolean
+    return reconcile.backlog()
+end
+
+return {drain = drain, pending = pending}

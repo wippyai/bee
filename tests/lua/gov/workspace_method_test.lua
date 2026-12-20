@@ -6,14 +6,14 @@ local security = require("security")
 local time = require("time")
 
 local function call(request: unknown): {[string]: unknown}
-    local result, err = funcs.call("bee.gov.binding:overlay_call", request)
+    local result, err = funcs.call("bee.gov:overlay_call", request)
     if type(result) ~= "table" then error(tostring(err or "overlay call returned no result")) end
     return assert(bounds.object(result))
 end
 
 local function call_as(actor_id: string, workspace_id: string, request: unknown): {[string]: unknown}
     local actor = assert(security.new_actor(actor_id, {workspace_id = workspace_id}))
-    local result, err = funcs.new():with_actor(actor):call("bee.gov.binding:overlay_call", request)
+    local result, err = funcs.new():with_actor(actor):call("bee.gov:overlay_call", request)
     if type(result) ~= "table" then error(tostring(err or "overlay call returned no result")) end
     return assert(bounds.object(result))
 end

@@ -29,7 +29,7 @@ local function define_tests()
             local before = harness.running()
             local foreign = assert(json.decode((renamed:gsub("app%.dxstarter", "app.dxstarter_other")))) :: {Object}
             local foreign_digest = harness.freeze(author, "dxstarter", foreign, "bad-neighbor")
-            local refused = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local refused = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "dxstarter",
                 version = "bad-neighbor", snapshot_digest = foreign_digest})))
             test.eq(refused.ready, false)
@@ -39,7 +39,7 @@ local function define_tests()
             end
             test.is_true(namespace_denied)
             local digest = harness.freeze(author, "dxstarter", pack, "1")
-            local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local checked = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "dxstarter",
                 version = "1", snapshot_digest = digest})))
             test.eq(checked.ready, true, tostring(json.encode(checked)))
@@ -62,8 +62,7 @@ local function define_tests()
             test.eq(totals.passed, 2)
             test.eq(totals.failed, 0)
             test.eq(totals.errors, 0)
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = "dxstarter",
-                receipt_key = "dxstarter-remove"}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = "dxstarter"}))
             harness.close_presented(before)
         end)
     end)

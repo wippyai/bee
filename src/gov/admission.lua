@@ -1080,20 +1080,59 @@ function M.expand_hub(state: unknown, revision: integer, root: graph.Edge, local
     local changes: {{entry: Object, op: string}}, entries: {artifact.Entry}, modules: {Object} = {}, {}, {}
     local retained: {[string]: boolean} = {}
     local governed = false
+    local param_values: {[string]: unknown} = {}
+    for _, p in ipairs(root.parameters or {}) do
+        if type(p) == "table" and type((p :: Object).name) == "string" then
+            param_values[(p :: Object).name :: string] = (p :: Object).value
+        end
+    end
+    local function apply_path(target_entry: Object, path: string, val: unknown)
+        local segs: {string} = {}
+        for seg in path:gsub("^%.", ""):gmatch("[^%.]+") do segs[#segs + 1] = seg end
+        if #segs == 0 then return end
+        local cur: Object = target_entry
+        for i = 1, #segs - 1 do
+            local next_t = bounds.object(cur[segs[i]])
+            if not next_t then next_t = {}; cur[segs[i]] = next_t end
+            cur = next_t
+        end
+        cur[segs[#segs]] = val
+    end
+    local entry_by_id: {[string]: Object} = {}
     for _, pkg in ipairs(resolved.packages) do
         modules[#modules + 1] = {name = pkg.component, version = pkg.version, digest = pkg.digest}
         if pkg.component ~= root.component and resident[pkg.component] and versions[pkg.component] == pkg.version then
             retained[pkg.component] = true
         else
             for _, raw in ipairs(pkg.entries) do
+                local cloned_meta = bounds.object(json.decode(assert(json.encode(raw.meta or {})))) or {}
+                local cloned_data = bounds.object(json.decode(assert(json.encode(raw.data or {})))) or {}
+                local entry_obj: Object = {id = raw.id, kind = raw.kind, meta = cloned_meta, data = cloned_data}
+                entry_by_id[raw.id] = entry_obj
                 changes[#changes + 1] = {
-                    entry = {id = raw.id, kind = raw.kind, meta = raw.meta, data = raw.data, registry = {owner = pkg.component}},
+                    entry = {id = raw.id, kind = raw.kind, meta = cloned_meta, data = cloned_data, registry = {owner = pkg.component}},
                     op = existing[raw.id] and "update" or "create",
                 }
                 if raw.kind ~= "ns.dependency" then
-                    entries[#entries + 1] = {id = raw.id, kind = raw.kind, meta = raw.meta, data = raw.data}
+                    entries[#entries + 1] = entry_obj :: artifact.Entry
                 end
                 if raw.meta.type == "bee.application" then governed = true end
+            end
+            for _, hole in ipairs(pkg.requirements.requirements or {}) do
+                local val: unknown = param_values[hole.id]
+                if val == nil then val = hole.default end
+                if val ~= nil then
+                    for _, target in ipairs(hole.targets or {}) do
+                        local dest = target.entry
+                        if not dest:find(":", 1, true) then
+                            local ns = hole.id:match("^([^:]+):") or ""
+                            dest = ns .. ":" .. dest
+                        end
+                        if entry_by_id[dest] and type(target.path) == "string" then
+                            apply_path(entry_by_id[dest], target.path, val)
+                        end
+                    end
+                end
             end
         end
     end

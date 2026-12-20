@@ -32,7 +32,7 @@ local function define_tests()
         end)
         test.it("ships credential sources that read the logins governance approved", function()
             local data = assert(bounds.object(assert(registry.get(SOURCES)).data))
-            test.eq(data.admission, "bee.gov.binding:driver_logins")
+            test.eq(data.admission, "bee.gov:driver_logins")
         end)
 
         test.it("adds an approved driver's format and machine login file source beside the host's own", function()

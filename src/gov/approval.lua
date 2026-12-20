@@ -42,8 +42,13 @@ local function build_approval_payload(review: admission.Review, review_digest: s
     if review.executables and #review.executables > 0 then
         extra = " It runs " .. table.concat(review.executables, ", ") .. " with your user's access."
     end
+    if review.capability_lines and #review.capability_lines > 0 then
+        extra = extra .. " Permissions: " .. table.concat(review.capability_lines, "; ") .. "."
+    end
     if #review.migrations > 0 then
-        extra = extra .. " It runs " .. tostring(#review.migrations) .. " database migration(s)."
+        local names: {string} = {}
+        for _, m in ipairs(review.migrations) do names[#names + 1] = m.id .. " on " .. m.database end
+        extra = extra .. " It runs " .. tostring(#review.migrations) .. " database migration(s): " .. table.concat(names, ", ") .. "."
     end
     local prompt = "Install " .. subject .. " " .. review.origin.version .. "?" .. extra
         .. " Applies to this exact version in this workspace until replaced or removed."

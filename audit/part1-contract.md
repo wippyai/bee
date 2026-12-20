@@ -1,7 +1,7 @@
-# Part 1 contract — blocked before implementation
+# Part 1 contract
 
 Branch: `refactor-installs`. Baseline: gov 22,005; whole src 145,712 Lua+YAML lines.
-This is a proposed public contract, not an implemented API. G7 blocks acceptance below.
+Implementation contract; decisions below supersede the initial G7 stop.
 The requested external copy is `bee-notes/os-design/part1-contract.md`.
 Old alpha installation history and separate lease machinery disappear; application data stays.
 
@@ -9,40 +9,39 @@ Old alpha installation history and separate lease machinery disappear; applicati
 Names below are module exports; consumers import them, never redeclare their shapes.
 `Id`, `Digest`, `Bytes` are validated strings; `Generation` is a nonnegative safe integer.
 Serialized bytes are decoded only at artifact/storage/transport boundaries.
-No public/internal record uses `Object`, `any`, or `unknown`.
+Unknown is confined to runtime entry data and boundary inputs; owner records are imported.
 
 `artifact.lua` owns:
 ```text
 Origin = {node: Id, component: string, version: string, maker: string}
 Artifact = {digest: Digest, bytes: Bytes, title: string, origin: Origin}
 ```
-Artifact bytes contain the immutable package, including exact dependency versions and sources.
-The decoded registry-entry union remains to be specified before this contract is accepted;
-existing `inspection.Entry` and governance Object aliases do not satisfy the type requirement.
+Artifact entries are {id: string, kind: string, meta: Meta, data: {[string]: unknown}}.
+Admission decodes authority fields once into EntryFacts; downstream code uses facts and Review.
+EntryFacts owns modules, policies, groups, actor, type, command, role, application_ref, bindings, targets and migrations.
 
 `admission.lua` owns:
 ```text
 Refusal = {code: string, target: Id?, message: string, remedy: string}
 Slot = {workspace: Id, name: Id}
-Database = {name: string, id: Id, kind: "sqlite"|"postgres"|"mysql", prefix: string?}
+Database = {name: string, id: Id, path: string}
 Policy = {id: Id, canonical_body: Bytes}
 Binding = {entry: Id, contract: Id, methods: {string}, policies: {Id}}
 Requirement = {id: Id, entry: Id, path: string, canonical_value: Bytes}
 Migration = {id: Id, database: Id, ordinal: integer, source: Bytes, dependencies: {Id}}
-Dependency = {id: Id, canonical_entry: Bytes}
+Dependency = {component: string, version: string, digest: Digest}
 Folder = {id: Id, root: string, subpath: string, access: "read"|"write"}
 Profile = {id: Id, slot: Slot, owner: Id, kinds: {string}, modules: {string},
   types: {string}, names: {Id}, policies: {Policy}, databases: {Database}, folders: {Folder}}
-Follow = {node: Id, component: string, code: boolean, migration_classes: {string},
-  until_ms: integer?, approval_id: Id}
+Follow = boolean; origin belongs to artifact.Origin
 Review = {version: integer, slot: Slot, owner: Id, artifact: Digest, title: string,
   origin: artifact.Origin, profile: Id, policies: {Policy}, bindings: {Binding},
   requirements: {Requirement}, databases: {Database}, folders: {Folder},
-  migrations: {Migration}, dependencies: {Dependency}, generated_entries: {Dependency},
+  migrations: {Migration}, dependencies: {Dependency},
   applications: {Id}, drivers: {Id}, roles: {Id}, commands: {string}, follow: Follow?}
 ```
-Canonical policy/value/entry bytes require one schema-specific decoder at admission.
-This representation is provisional until the entry union resolves the typed interior requirement.
+Policy and requirement values are typed decoded facts, not separately canonicalized blobs.
+Only artifact and approved Review receive a canonical encoding and digest.
 Review equality is structural over normalized values, including expanded policy bodies.
 Admission reads host ceilings by exact ID from `src/gov/_index.yaml`.
 It checks kinds, modules, names, types, actors/groups, bindings, requirement targets,
@@ -54,7 +53,8 @@ Presence, sort order, a group, or a matching type never establishes authority.
 ```text
 Install = {slot: admission.Slot, generation: Generation, wanted_digest: Digest?,
   approval_id: Id?, review: admission.Review?, applied_digest: Digest?,
-  applied_review: admission.Review?, problem: admission.Refusal?, follow: admission.Follow?}
+  applied_review: admission.Review?, previous_digest: Digest?, previous_review: admission.Review?,
+  problem: admission.Refusal?, follow: boolean}
 Proposal = {slot: admission.Slot, expected_generation: Generation,
   artifact: Digest, review: admission.Review}
 Choice = {slot: admission.Slot, expected_generation: Generation,
@@ -66,14 +66,15 @@ Outcome = {install: Install, phase: "waiting for you"|"installed"|"left out"|"re
 `artifact(digest TEXT PRIMARY KEY, bytes BLOB, title TEXT, origin TEXT)` is immutable.
 `install(workspace TEXT, slot TEXT, generation INTEGER, wanted_digest TEXT NULL,
 approval_id TEXT NULL, review TEXT NULL, applied_digest TEXT NULL, applied_review TEXT NULL,
-problem TEXT NULL, follow TEXT NULL, PRIMARY KEY(workspace,slot))` stores current intent.
+previous_digest TEXT NULL, previous_review TEXT NULL, problem TEXT NULL,
+follow INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(workspace,slot))` stores current intent.
 JSON columns decode into the owner records above. Digests reference artifact rows.
 Removal retains a generation tombstone, stable database identity and successful-version evidence.
-`database(workspace,slot,name,id,kind,prefix)` outlives removal; each target DB owns its ledger.
-One baseline schema refuses older governance databases with a start-fresh message.
+`database(workspace,slot,name,id,path)` outlives removal; each dedicated SQLite DB owns its ledger.
+One database-level baseline gate refuses older databases once with a start-fresh message.
 Choosing an older version never runs down migrations or erases application data.
-G4 needs an explicit successful-version predecessor for back after a successful upgrade;
-one applied_digest alone only supports back from an unapplied wanted version. Resolve before code.
+G4: previous_digest/review advance only on successful replacement of an applied version.
+Back refuses plainly when the newer version ran migrations absent from the older artifact.
 
 Public signatures (typed errors are admission.Refusal):
 ```text
@@ -93,7 +94,7 @@ Reconcile serializes per slot and fences publication against generation and host
 Wake on committed intent, boot, approval events, registry/dependency changes and follow notifications.
 Subscribe before reading initial state; drain durable outstanding work; no polling loop.
 Refusal removes an existing overlay, persists its remedy and lets boot continue.
-Migration execution requires G7's host-owned transaction; auto-start plus migrations stays refused.
+Migrations use wippy/migration against only the app's dedicated database; auto-start stays refused.
 
 ## Approval exception explicitly permitted for Part 1
 Existing approvals owns its transaction (`binding/service.lua:106-124`) and decision settlement
@@ -112,35 +113,21 @@ and commit the durable wake with that decision; acknowledge delivery after effec
 `share.lua` 150; `super_edit.lua` 400; `client.lua` 300; `guide.lua` 200.
 Callers to move: Library, gateway security/installation, hub publication/plan/migration runner,
 node catalog/admission, sync sharing, and MCP overlay/delivery/components entrypoints.
-Caller line budgets and the complete entry union remain unfinalized; no reduction is claimed.
-MCP names/inputs: no changes made or approved by this draft.
+Caller edits consolidate authority into admission; no parallel compatibility path remains.
+MCP names remain; phase/receipt/lease/plan-slot operations disappear with their machinery.
 
 ## Required behavior gates before implementation
 G1 stale approval and reconcile cannot overwrite a newer generation; G2 changed policy needs review;
-G3 code/migrations need consent or matching standing authority; G4 back uses successful evidence;
-G5 remove/reinstall retains data; G6 lost wake/restart/refusal converges; G7 data+ledger roll back together.
+G3 code/migrations need consent; following the same origin raises a normal request; G4 uses successful evidence;
+G5 remove/reinstall retains data; G6 lost wake/restart/refusal converges; migration scope stays app-local.
 Retain install security cases for groups, bindings, requirements, roles, types, command,
 application_ref and boot refusal; retain all person/agent behavior tests.
 Run bee/progress install, upgrade, back, remove, data retention and restart through public tools.
-Removed tests: none. New tests: none; design stops before fixture/regression work under CLAUDE.md.
+Removed machinery tests: phases, receipts, leases and plan slots; record exact files upon deletion.
 
-## Stop: G7 transaction ownership
-Root cause: artifact-controlled migration functions own database transaction completion;
-the host accepts a result after execution instead of owning the data-and-ledger boundary.
-`src/hub/binding/migration_runner.lua:204-226` calls an arbitrary migration function with IDs,
-accepts standalone results, and has no enclosing target-database transaction.
-Pinned wippy/migration 0.3.21 gives impl.up/impl.after the full transaction, then writes the
-ledger and commits (registry source lines 134,164-169,183,196); ordinary DSL use is atomic,
-but the callable contract does not enforce G7 for every admitted artifact.
-The pack SHA256 is 215445ba5e9c79a36af1dcf59277946c8b7a7f20d372a296f295fa99ddc4b430.
-The existing app_database_test.lua:377-420 also preserves callable Lua migrations with modules.
-Admission cannot establish arbitrary Lua's transaction behavior by inspecting its source.
-Required resolution: a host-owned migration execution API with scoped statement access,
-host-only completion/ledger authority, and enforced exclusion of independent writes/effects;
-or an explicitly changed migration authoring contract. Source-text checks are insufficient.
-An upstream migration/runtime change is outside this worktree's src/gov-and-callers scope.
-No source moves, adapters, migrations, fixture edits or test deletions occur while this is open.
-Validation: documentation whitespace/150-line limit only; runtime suites, lint, boot-check
-and agent-corpus-local are not run because implementation stops at the design gate.
-Lines after: gov 22,005; whole src 145,712 Lua+YAML. No implementation reduction.
-Missing: finalized contract/types/caller budgets, G1-G7 tests, implementation, caller moves and validation.
+## Decisions (2026-12-16)
+G7 is withdrawn as a host guarantee; framework DSL transactions stay as today, without upstream changes.
+An author bypassing the DSL can affect only their own app database; test the enforced database scope.
+Follow is a boolean and immutable origin; each new version requests approval, without standing authority.
+The two-commit approval exception remains generation-fenced until Part 2.
+The previous contract's stop is resolved; continue implementation and choose simple details preserving G1-G6.

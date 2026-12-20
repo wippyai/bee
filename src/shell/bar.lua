@@ -25,13 +25,13 @@ end
 
 local function format_tab(win: model.Window, limit: integer, icons: boolean): (string, integer)
     local marker = MARKERS[win.mode] or ""
-    local label = clean(model.display_title(win))
-    local shown: string
+    local raw = (icons and win.icon ~= nil and win.icon ~= "") and win.icon or model.display_title(win)
+    local label = clean(raw)
     if icons then
-        local src = (win.icon ~= nil and win.icon ~= "") and clean(win.icon) or label
-        label = tty.text.truncate(src, 2, "")
+        label = tty.text.truncate(label, 2, "")
         if tty.text.width(label) == 0 then label = "•" end
     end
+    local shown: string
     if icons and limit < 4 then
         shown = tty.text.truncate(label, limit, "")
     elseif limit < 3 then
@@ -92,9 +92,7 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
     if origin + badge_w + restore_w + right_w > width then right, right_w = "", 0 end
     local room = width - origin - badge_w - restore_w - right_w
 
-    local parts: {string} = {}
-    local hits: {TabHit} = {}
-    local used = 0
+    local parts: {string}, hits: {TabHit}, used = {}, {}, 0
     local function emit(style: string, text: string) parts[#parts + 1] = style .. text .. RESET end
     local function place(style: string, text: string, w: integer, id: string)
         emit(style, text)
@@ -117,8 +115,7 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
     emit(bee_style, bee_text)
 
     if room > 0 then
-        local wins: {model.Window} = {}
-        local focused = 1
+        local wins: {model.Window}, focused = {}, 1
         for _, id in ipairs(order) do
             local win = by_id[id]
             if win then
@@ -134,8 +131,9 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
             local _, right_reserve = overflow(false, total - focused, compact, room - 1)
             local left_cap = room >= 3 and (room - right_reserve - 1) or 0
             local first = focused
-            texts[focused], widths[focused] = format_tab(wins[focused], room, icons)
-            local span = widths[focused]
+            local ft, fw = format_tab(wins[focused], room, icons)
+            texts[focused], widths[focused] = ft, fw
+            local span = fw
             while first > 1 do
                 local prev = first - 1
                 local t, w = format_tab(wins[prev], room, icons)
@@ -160,12 +158,9 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
                 if not shown or not shown_w then shown, shown_w = format_tab(wins[index], room, icons) end
                 if index > first and shown_w > available then break end
                 if shown_w > available then shown, shown_w = format_tab(wins[index], available, icons) end
-                if shown_w > 0 then
-                    place(tab_style(wins[index]), shown, shown_w, wins[index].id)
-                    last = index
-                elseif index == first then
-                    break
-                end
+                if shown_w == 0 then break end
+                place(tab_style(wins[index]), shown, shown_w, wins[index].id)
+                last = index
             end
             if last < total then
                 local rt, rw = overflow(false, total - last, compact, room - used)

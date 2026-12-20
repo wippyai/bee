@@ -546,3 +546,33 @@ entries:
   meta: {type: test, suite: bee}
   security: {policies: [bee.tests.memory:read_policy]}
   imports: {bounds: 'bee.drivers.values:bounds', surface: 'bee.gateway.catalog:surface', test: 'wippy.test:test'}
+- name: listener_guard_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [registry.snapshot, registry.apply]
+    resources: '*'
+    effect: allow
+- name: listener_guard_test
+  kind: function.lua
+  source: file://listener_guard_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [registry, funcs, security, json, uuid]
+  security:
+    policies:
+    - bee.tests.support:approval_effect_policy
+    - bee.tests.gateway:external_test_policy
+    - bee.tests.gateway:listener_guard_policy
+    - bee.gateway.security:access_call_policy
+    - bee.gateway.security:access_reference_policy
+    - bee.gateway.security:access_policy_read_policy
+  imports:
+    approval_effect: bee.tests.support:approval_effect
+    test: wippy.test:test
+    external: bee.gateway.binding:external
+    external_profile: bee.gateway.catalog:external
+    gateway: bee.gateway.binding:gateway
+    node_database: bee.persist:database
+    grant_store: bee.approvals.grants:store
+    bounds: bee.drivers.values:bounds

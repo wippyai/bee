@@ -575,6 +575,7 @@ entries:
     external_store: bee.gateway.persist:external_store
     access: bee.gateway.security:access
     part_model: bee.gateway.binding:model
+    part_listener: bee.gateway.binding:listener
     part_values: bee.gateway.binding:values
 - name: capabilities
   kind: library.lua
@@ -625,6 +626,7 @@ entries:
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
     part_credentials: bee.gateway.binding:credentials
+    part_listener: bee.gateway.binding:listener
     part_surfaces: bee.gateway.binding:surfaces
 - name: gateway
   kind: library.lua

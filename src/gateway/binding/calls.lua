@@ -16,6 +16,7 @@ local trait_access = require("trait_access")
 local part_model = require("part_model")
 local part_values = require("part_values")
 local part_credentials = require("part_credentials")
+local part_listener = require("part_listener")
 local part_surfaces = require("part_surfaces")
 local M = {}
 type Object = part_model.Object
@@ -35,7 +36,6 @@ type AuthorizeResult = {stage: "protocol", call: mcp.Call}
 local fail = part_values.fail
 local succeed = part_values.succeed
 local now_ms = part_values.now_ms
-local stamp = part_values.stamp
 local open = part_values.open
 function M.auth_status(code: string): number
     if code == "DENIED" then return 403 end
@@ -69,12 +69,12 @@ local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, nam
     local tx, err = db:begin({isolation = sql.isolation.SERIALIZABLE})
     if not tx then db:release(); return nil, fail("STORAGE", "begin call admission") end
     local function abort(code: string, message: string): (Admitted?, Reply?) tx:rollback(); db:release(); return nil, fail(code, message) end
-    local rows = binding_store.surface_authority(tx, binding.binding_id)
-    local row = rows and #rows == 1 and bounds.object(rows[1]) or nil
+    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
     local now = now_ms()
-    if not row or row.revoked_at ~= nil or row.sealed_at ~= nil or row.credential_generation ~= binding.credential_generation
-        or type(row.expires_at) ~= "string" or row.expires_at <= stamp(now) then
-        return abort("DENIED", "binding no longer admits calls")
+    local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now, "binding no longer admits calls")
+    if authority_failure then
+        local fault = authority_failure.error or {code = "DENIED", message = "binding no longer admits calls"}
+        return abort(fault.code, fault.message)
     end
     local stored, stored_error = surface_store.read(tx, binding.binding_id)
     if stored and (stored.revision ~= current.revision or hash.sha256(stored.surface_json) ~= current.digest) then

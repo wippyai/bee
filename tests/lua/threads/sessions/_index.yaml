@@ -336,12 +336,19 @@ entries:
     actions: [process.registry.lookup, process.send]
     resources: ['*']
     effect: allow
+- name: type_write_probe_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [db.get]
+    resources: [bee:db]
+    effect: allow
 - name: resume_probe
   kind: function.lua
   source: file://resume_probe.lua
   method: handle
   meta: {type: test_support}
-  modules: [process]
+  modules: [process, sql]
   security:
     policies: [bee.tests.threads.sessions:resume_probe_policy]
 - name: type_probe
@@ -349,7 +356,23 @@ entries:
   source: file://resume_probe.lua
   method: type_text
   meta: {type: test_support}
-  modules: [process]
+  modules: [process, sql]
+  security:
+    policies: [bee.tests.threads.sessions:resume_probe_policy]
+- name: type_write_probe
+  kind: function.lua
+  source: file://resume_probe.lua
+  method: type_write_db
+  meta: {type: test_support}
+  modules: [process, sql]
+  security:
+    policies: [bee.tests.threads.sessions:resume_probe_policy, bee.tests.threads.sessions:type_write_probe_policy]
+- name: type_fail_probe
+  kind: function.lua
+  source: file://resume_probe.lua
+  method: type_fail
+  meta: {type: test_support}
+  modules: [process, sql]
   security:
     policies: [bee.tests.threads.sessions:resume_probe_policy]
 - name: activity_probe
@@ -357,7 +380,7 @@ entries:
   source: file://resume_probe.lua
   method: activity
   meta: {type: test_support}
-  modules: [process]
+  modules: [process, sql]
   security:
     policies: [bee.tests.threads.sessions:resume_probe_policy]
 - name: interactive_lifecycle_policy

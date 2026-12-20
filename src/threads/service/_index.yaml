@@ -215,7 +215,6 @@ entries:
     transaction: bee.threads.persist:transaction
     thread_owner: bee.threads.persist:owner
     record: bee.drivers.records:record
-    observation: bee.drivers.records:observation
     record_types: bee.drivers.records:record_types
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

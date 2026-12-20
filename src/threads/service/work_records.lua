@@ -9,7 +9,6 @@ local journal = require("journal")
 local transaction = require("transaction")
 local thread_owner = require("thread_owner")
 local record = require("record")
-local observation = require("observation")
 local record_types = require("record_types")
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
@@ -173,9 +172,7 @@ local function append_event(tx: sql.Transaction, session: Session, actor: string
         type = "extension", event_key = record_id, observed_at = now,
         data = {type = "extension", event_name = "bee.sessions.event", event_revision = "1", payload_json = payload_json},
     }
-    local decoded_body, body_error = observation.decode(body)
-    if not decoded_body then return nil, nil, "validate journal event: " .. tostring(body_error) end
-    local payload: record_types.RecordPayload = {kind = "observation", body = decoded_body}
+    local payload: record_types.RecordPayload = {kind = "observation", body = body}
     local envelope: record_types.RecordEnvelope = {schema_revision = record_bounds.SCHEMA_REVISION, record_id = record_id,
         thread_id = session.thread_id, sequence = sequence, recorded_at = now, producer_id = actor, source = "bee"}
     local record_json, encode_error = record.encode_parts(envelope, payload)

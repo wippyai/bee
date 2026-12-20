@@ -98,12 +98,14 @@ function M.delivery_refusal(definition_ref: string): string?
     local pinned = harness_catalog.pin()
     local entry = pinned and harness_catalog.entry(pinned, definition_ref)
     local decoded = entry and definition.decode(definition_ref, entry)
-    local profile = decoded and driver_resolver.profile(pinned, decoded.binding_ref, decoded.profile_id)
-    if not pinned or not decoded or not profile or receives_work(profile) then return nil end
-    local binding = harness_catalog.binding(pinned, decoded.binding_ref)
-    local declared = binding and driver_resolver.declaration(pinned, binding)
+    local binding = pinned and decoded and harness_catalog.binding(pinned, decoded.binding_ref)
+    local declared = pinned and binding and driver_resolver.declaration(pinned, binding)
     local data = declared and bounds.object(declared.data)
     local described = data and profile_codec.decode(data.driver)
+    local profile = described and decoded and profile_codec.find(described, decoded.profile_id)
+    if not pinned or not decoded or not profile or receives_work(profile) then return nil end
+    local active = driver_resolver.active(pinned)
+    if not active or not active[decoded.binding_ref] then return nil end
     local title = described and described.title or "agent"
     local machine = machines.read()[system.node.id()]
     return "This " .. title .. " session" .. (machine and (" on " .. machine) or "") .. " can't receive work; choose an agent that can ("

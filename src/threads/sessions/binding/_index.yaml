@@ -42,6 +42,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
     replies: bee.threads.sessions.binding:replies
 - name: open
@@ -70,9 +72,10 @@ entries:
     delivery: bee.threads.sessions.binding:delivery
     remote: bee.threads.sessions.binding:remote
   security:
-    policies: &id001
+    policies: &send_policies
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
@@ -243,7 +246,7 @@ entries:
     delivery: bee.threads.sessions.binding:delivery
     remote: bee.threads.sessions.binding:remote
   security:
-    policies: *id001
+    policies: *send_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -427,7 +430,7 @@ entries:
     delivery: bee.threads.sessions.binding:delivery
     remote: bee.threads.sessions.binding:remote
   security:
-    policies: *id001
+    policies: *send_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -718,7 +721,16 @@ entries:
     delivery: bee.threads.sessions.binding:delivery
     remote: bee.threads.sessions.binding:remote
   security:
-    policies: *id001
+    policies: &id001
+    - bee.threads.sessions.security:owner_removal_policy
+    - bee.threads.security:sessions_owner
+    - bee.threads.sessions.security:owner_registry_read_policy
+    - bee.harness.security:carrier_environment_policy
+    - bee.threads.sessions.security:owner_admission_policy
+    - bee.threads.sessions.security:owner_setup_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.harness.security:profile_workspace_policy
+    - bee.threads.sessions.security:owner_delivery_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -2035,6 +2047,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
     replies: bee.threads.sessions.binding:replies
   security:
@@ -2052,6 +2066,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
     replies: bee.threads.sessions.binding:replies
   security:
@@ -2069,6 +2085,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
     replies: bee.threads.sessions.binding:replies
   security:

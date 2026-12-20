@@ -324,22 +324,11 @@ function M.send(raw_request: unknown): Reply
     if request.output ~= nil and request.output ~= "bee:Text@1" then
         return fail("INVALID", "an agent replies in text; output must be bee:Text@1", operation_key)
     end
-    local current, read_error = describe(session)
-    if not current then return fail("NOT_FOUND", read_error or "session is unavailable", operation_key) end
-    if current.lifecycle ~= "active" and current.lifecycle ~= "suspended" then return fail("CONFLICT", "session is not accepting work", operation_key) end
-    if current.terminal ~= true then
-        return fail("CONFLICT", "this session predates terminal sessions and cannot run; close it and open a new one", operation_key)
-    end
-    local undeliverable = type(current.definition) == "string" and catalog_service.delivery_refusal(current.definition) or nil
-    if undeliverable then return fail("CONFLICT", undeliverable, operation_key) end
-    local receipt, send_error = journal.invoke("work_send", {session = session, operation_key = operation_key,
-        input = request.input, output_schema = "bee:Text@1"})
-    if send_error or not receipt then return unavailable(send_error or "Threads returned no work receipt", operation_key) end
+    local reply, problem = delivery.send(session, operation_key, request.input, catalog_service.delivery_refusal)
     -- The message is queued either way; delivery that cannot happen immediately
     -- happens when the agent next starts or ends a turn.
-    local problem = delivery.deliver(session, "send:" .. operation_key)
     if problem then logger:warn("Session message not delivered yet", {session = session, cause = problem}) end
-    return succeed(receipt)
+    return reply
 end
 
 function M.catalog(raw_request: unknown): Reply

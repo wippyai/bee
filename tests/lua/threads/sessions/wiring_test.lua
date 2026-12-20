@@ -64,6 +64,30 @@ local function define_tests()
                 test.eq(target, "bee.threads.binding:" .. name)
             end
         end)
+        test.it("grants store access only to session send entrypoints, not unrelated session methods or callers", function()
+            local store_policy = "bee.threads.security:store"
+            local function has_policy(ref: string, policy_ref: string): boolean
+                local entry = assert(registry.get(ref), ref)
+                local security_data = entry.data and entry.data.security or entry.meta and entry.meta.security
+                if type(security_data) ~= "table" then return false end
+                local policies = (security_data :: {[string]: unknown}).policies
+                if type(policies) ~= "table" then return false end
+                for _, p in ipairs(policies :: {unknown}) do
+                    if p == policy_ref then return true end
+                end
+                return false
+            end
+            for _, name in ipairs({"send", "open", "run"}) do
+                test.is_true(has_policy("bee.threads.sessions.binding:" .. name, store_policy), name .. " needs store")
+            end
+            for _, name in ipairs({"await", "join", "get", "list", "history", "cancel", "close", "remove", "rename",
+                "attach", "restore", "detach", "launch_prompt", "idle_check", "hook_boundary", "attention_count"}) do
+                test.is_false(has_policy("bee.threads.sessions.binding:" .. name, store_policy), name .. " must not gain store")
+            end
+            local actor = assert(security.new_actor("fixture:caller", {}))
+            local gateway_scope = assert(security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_session_policy"))}))
+            test.is_false(gateway_scope:evaluate(actor, "db.get", "bee:db") == "allow")
+        end)
         test.it("registers the real owner and catalog bindings", function()
             for _, ref in ipairs({"bee.threads.sessions.binding:owner_binding", "bee.threads.sessions.binding:catalog_binding"}) do
                 local entry = assert(registry.get(ref))

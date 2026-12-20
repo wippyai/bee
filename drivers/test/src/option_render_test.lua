@@ -190,7 +190,7 @@ local function define_tests()
             test.eq(assert(bounds.object(assert(bounds.object(json.decode(delivered.files[1].content))).settings)).enabled, false)
         end)
         test.it("delivers every built-in prompt through descriptor file renders", function()
-            for _, provider in ipairs({"claude", "codex", "agy", "grok", "muse", "opencode"}) do
+            for _, provider in ipairs({"claude", "codex", "agy", "grok", "muse", "opencode", "pi"}) do
                 local selected = assert(descriptor.load("bee.drivers." .. provider .. ".descriptor:cli"))
                 local prompt = assert(bounds.object(assert(bounds.object(selected.options.fields)).system_prompt_append))
                 local files = assert(render.files({system_prompt_append = prompt}, {system_prompt_append = "append marker", system_prompt_files = {"/private/.bee/system-prompt-append.txt"}}, "first_turn", {}))

@@ -164,9 +164,9 @@ local function define_tests()
             local relative_refused = refusal(sessions.tool_call(session, "workspace", {operation = "folder_add", path = "relative/folder"}))
             test.is_true(relative_refused:find("INVALID", 1, true) ~= nil, relative_refused)
 
-            -- Remote machines are rejected until separately implemented.
+            -- Unknown remote machines are rejected before dispatch.
             local remote_refused = refusal(sessions.tool_call(session, "workspace", {operation = "list", node = "other-bee"}))
-            test.is_true(remote_refused:find("UNAVAILABLE", 1, true) ~= nil and remote_refused:find("not yet implemented", 1, true) ~= nil, remote_refused)
+            test.is_true(remote_refused:find("NOT_FOUND", 1, true) ~= nil and remote_refused:find("unknown Bee machine", 1, true) ~= nil, remote_refused)
 
             -- Privileged app arguments and direct session-launch args are refused.
             for _, bad in ipairs({

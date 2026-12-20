@@ -377,3 +377,47 @@ entries:
       bee.hive.call.node.close]
     resources: '*'
     effect: allow
+- name: workspace_remote_outbound
+  kind: security.policy.expr
+  meta:
+    comment: Lets the workspace tool invoke remote workspace operations through the Hive host exposure facade
+  policy:
+    actions: [bee.node.workspace.remote, funcs.call]
+    resources: '*'
+    expression: action == "bee.node.workspace.remote" || (action == "funcs.call" && resource == "bee.hive.binding:call")
+    effect: allow
+- name: workspace_origin_call_policy
+  kind: security.policy
+  meta:
+    comment: Lets the Hive call facade ask the workspace origin provider for the authenticated requester identity
+  policy:
+    actions: [funcs.call]
+    resources: [bee.node.binding:workspace_origin]
+    effect: allow
+- name: workspace_origin_policy
+  kind: security.policy.expr
+  meta:
+    comment: Reads this node's identity, cluster machine names and optional session label for remote workspace origin attestation
+  policy:
+    actions: [system.read, funcs.call]
+    resources: '*'
+    expression: (action == "system.read" && resource in ["node", "cluster"]) || (action == "funcs.call" && resource == "bee.threads.sessions.binding:agent_name")
+    effect: allow
+- name: workspace_allowance_authority
+  kind: security.policy
+  meta:
+    comment: Target-side remote workspace authorizer reads target workspaces and reconciles central approval windows under hive-workspace-agents
+  policy:
+    actions: [db.get, system.read, funcs.call, funcs.context, security.actor.create, funcs.security,
+      bee.approvals.request, bee.approvals.consume, bee.approvals.decide]
+    resources: '*'
+    effect: allow
+- name: peer_workspace_policy
+  kind: security.policy.expr
+  meta:
+    comment: A target-authorized remote workspace subject may call only the exposed remote workspace operations its live grant permits in that target workspace
+  policy:
+    actions: [bee.node.workspace.*, funcs.call]
+    resources: '*'
+    effect: allow
+    expression: (action == "funcs.call" && resource in actor.meta.workspace_operations) || (resource == actor.meta.workspace_id && action in actor.meta.workspace_permissions)

@@ -666,3 +666,50 @@ entries:
     harness: bee.tests.gov:delivery_harness
     stock_session: bee.tests.gov:stock_session
     external: bee.gateway.binding:external
+- name: workspace_authorize_probe
+  kind: function.lua
+  source: |
+    local receiver = require("receiver")
+    return {handle = function(args: {request: unknown, caller: string})
+        local peer = assert(args.caller:match("^{([^@|{}]+)@"))
+        local invocation, err = receiver.authorize(args.request, args.caller, peer)
+        return {ok = invocation ~= nil, error = err}
+    end}
+  method: handle
+  imports:
+    receiver: bee.hive:receiver
+- name: remote_workspace_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [funcs.call, funcs.security, funcs.context, security.actor.create, security.scope.create, security.policy.get,
+      registry.get, registry.snapshot, registry.apply,
+      bee.approvals.request, bee.approvals.decide, bee.approvals.consume, bee.sessions.allowance.manage]
+    resources: '*'
+    effect: allow
+- name: remote_workspace_test
+  kind: function.lua
+  source: file://remote_workspace_test.lua
+  method: run
+  modules: [json, system, uuid, channel, time, sql, registry, funcs, security]
+  meta: {type: test, suite: bee, timeout: 240s}
+  security:
+    policies:
+    - bee.tests.node:remote_workspace_test_policy
+    - bee.tests.support:approval_effect_policy
+    - bee.tests.support.principals:application_scope_policy
+    - bee.tests.gateway:external_test_policy
+    - bee.gateway.security:access_call_policy
+    - bee.gateway.security:access_reference_policy
+    - bee.gateway.security:access_policy_read_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    client: bee.node:client
+    application: bee.node:application
+    desktops: bee.tests.support:desktops
+    harness: bee.tests.gov:delivery_harness
+    stock_session: bee.tests.gov:stock_session
+    context: bee.gateway.catalog:context
+    workspace_core: bee.node.binding:workspace_core
+    workspace_remote: bee.node.binding:workspace_remote

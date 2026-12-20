@@ -170,20 +170,302 @@ entries:
     application_tests: bee.node:application_tests
     activation_profiles: bee.gov.types:activation_profile_decoder
     bounds: bee.drivers.values:bounds
-- name: workspace
-  kind: function.lua
-  meta:
-    comment: The workspace tool. Lists and arranges this node's folders, desktops and windows as the authenticated agent through the node owner's operations; remote machines are rejected until separately implemented
+- name: workspace_core
+  kind: library.lua
   source: file://workspace.lua
-  method: handle
-  modules: [security, system]
+  modules: [security, system, uuid]
   imports:
     bounds: bee.drivers.values:bounds
     arguments: bee.app:arguments
     client: bee.node:client
     machines: bee.node:machines
+    hive: bee.hive:hive
+- name: workspace
+  kind: function.lua
+  meta:
+    comment: The workspace tool. Lists and arranges this node's folders, desktops and windows, or dispatches to an explicitly chosen remote Bee machine through Hive host exposure and target-owner approval
+  source: file://workspace.lua
+  method: handle
+  modules: [security, system, uuid]
+  imports:
+    bounds: bee.drivers.values:bounds
+    arguments: bee.app:arguments
+    client: bee.node:client
+    machines: bee.node:machines
+    hive: bee.hive:hive
   security:
     policies:
     - bee.hive.security:caller
     - bee.hive.security:messaging
     - bee.node.security:workspace_operations
+    - bee.node.security:workspace_remote_outbound
+- name: workspace_remote
+  kind: library.lua
+  source: file://workspace_remote.lua
+  modules: [security, hash, funcs, ctx, system]
+  imports:
+    bounds: bee.drivers.values:bounds
+    workspaces: bee.node.persist:workspaces
+    windows: bee.approvals.types:windows
+    machines: bee.node:machines
+    workspace_core: bee.node.binding:workspace_core
+- name: workspace_origin
+  kind: function.lua
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = remote.origin}
+  method: handle
+  imports:
+    workspace_remote: bee.node.binding:workspace_remote
+  security:
+    policies:
+    - bee.node.security:workspace_origin_policy
+- name: workspace_authorize
+  kind: function.lua
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = remote.authorize}
+  method: handle
+  imports:
+    workspace_remote: bee.node.binding:workspace_remote
+  security:
+    policies:
+    - bee.node.security:workspace_allowance_authority
+- name: workspace_host_exposure
+  kind: registry.entry
+  meta:
+    type: bee.hive.host_exposure
+  data:
+    application_ref: bee.gateway.app:app
+    operations:
+    - bee.node.binding:workspace_remote_list
+    - bee.node.binding:workspace_remote_folder_add
+    - bee.node.binding:workspace_remote_desktop_create
+    - bee.node.binding:workspace_remote_desktop_rename
+    - bee.node.binding:workspace_remote_desktop_workspace
+    - bee.node.binding:workspace_remote_window_open
+    - bee.node.binding:workspace_remote_window_move
+    - bee.node.binding:workspace_remote_window_close
+    authorizer: bee.node.binding:workspace_authorize
+    permission_action: bee.node.workspace
+    outbound_action: bee.node.workspace.remote
+    origin_provider: bee.node.binding:workspace_origin
+- name: workspace_remote_list
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: list
+      revision: '1'
+      effect: read
+      input:
+        type: object
+        additionalProperties: false
+      output: &workspace_remote_output
+        type: object
+        additionalProperties: false
+        required: [ok]
+        properties:
+          ok: {type: boolean}
+          value: {type: object}
+          error:
+            type: object
+            additionalProperties: false
+            required: [code, message]
+            properties:
+              code: {type: string}
+              message: {type: string}
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("list", raw) end}
+  method: handle
+  imports: &workspace_remote_imports
+    workspace_remote: bee.node.binding:workspace_remote
+  security: &workspace_remote_security
+    policies:
+    - bee.hive.security:caller
+    - bee.hive.security:messaging
+    - bee.node.security:workspace_operations
+- name: workspace_remote_folder_add
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: folder_add
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [path, operation_key]
+        properties:
+          path: {type: string, minLength: 1, maxLength: 4096}
+          label: {type: string, minLength: 1, maxLength: 80}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("folder_add", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_desktop_create
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: desktop_create
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [title, workspace, key, operation_key]
+        properties:
+          title: {type: string, minLength: 1, maxLength: 80}
+          workspace: {type: string, minLength: 1, maxLength: 160}
+          key: {type: string, minLength: 1, maxLength: 64}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("desktop_create", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_desktop_rename
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: desktop_rename
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [desktop, title, operation_key]
+        properties:
+          desktop: {type: string, minLength: 1, maxLength: 160}
+          title: {type: string, minLength: 1, maxLength: 80}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("desktop_rename", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_desktop_workspace
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: desktop_workspace
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [desktop, workspace, operation_key]
+        properties:
+          desktop: {type: string, minLength: 1, maxLength: 160}
+          workspace: {type: string, minLength: 1, maxLength: 160}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("desktop_workspace", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_window_open
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: window_open
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [desktop, key, operation_key]
+        properties:
+          desktop: {type: string, minLength: 1, maxLength: 160}
+          key: {type: string, minLength: 1, maxLength: 64}
+          app: {type: string, minLength: 1, maxLength: 160}
+          session: {type: string, minLength: 1, maxLength: 256}
+          arguments:
+            type: array
+            maxItems: 16
+            items: {type: string, maxLength: 1024}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("window_open", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_window_move
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: window_move
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [window, desktop, operation_key]
+        properties:
+          window: {type: string, minLength: 1, maxLength: 160}
+          desktop: {type: string, minLength: 1, maxLength: 160}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("window_move", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security
+- name: workspace_remote_window_close
+  kind: function.lua
+  meta:
+    application_ref: bee.gateway.app:app
+    hive: policy
+    hive_service: workspace
+    hive_operation:
+      name: window_close
+      revision: '1'
+      effect: mutation
+      input:
+        type: object
+        additionalProperties: false
+        required: [window, operation_key]
+        properties:
+          window: {type: string, minLength: 1, maxLength: 160}
+          operation_key: {type: string, minLength: 1, maxLength: 128}
+      output: *workspace_remote_output
+  source: |
+    local remote = require("workspace_remote")
+    return {handle = function(raw) return remote.run("window_close", raw) end}
+  method: handle
+  imports: *workspace_remote_imports
+  security: *workspace_remote_security

@@ -23,7 +23,7 @@ local function call(raw: unknown): Reply
             if data and data.application_ref == asked.application then
                 if bounds.fields(asked, {"node", "workspace_id", "application", "service", "operation", "arguments", "timeout", "idempotency_key"}) then return fail("INVALID", "Hive call request is malformed") end
                 local node, action = bounds.id(asked.node), bounds.id(data.outbound_action)
-                if not node or not action or not security.can(action, node) then return fail("DENIED", "peer session calls require the caller's session permission") end
+                if not node or not action or not security.can(action, node) then return fail("DENIED", "peer host call requires the caller's outbound permission") end
                 local refs = bounds.ids(data.operations, true)
                 local selected: operations.Operation? = nil
                 for _, ref in ipairs(refs or {}) do
@@ -56,9 +56,9 @@ local function call(raw: unknown): Reply
                     if not provider then return fail("INVALID", "host origin provider is malformed") end
                     local supplied, supply_error = funcs.call(provider, {})
                     local envelope = bounds.object(supplied)
-                    if supply_error or not envelope or envelope.ok ~= true then return fail("DENIED", "source session identity is unavailable") end
+                    if supply_error or not envelope or envelope.ok ~= true then return fail("DENIED", "source identity is unavailable") end
                     local identity = bounds.object(envelope.value)
-                    if identity and identity.session ~= nil then origin = identity end
+                    if identity and next(identity) ~= nil then origin = identity end
                 end
                 local reply, err = protocol.call(node, "application.call", {application = asked.application, workspace_id = asked.workspace_id,
                     service = asked.service, operation = asked.operation, arguments = arguments, idempotency_key = asked.idempotency_key, origin = origin}, tostring(timeout), true)

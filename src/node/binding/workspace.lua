@@ -1,14 +1,17 @@
--- MIT. The workspace tool: an agent sees and arranges this machine's folders,
--- desktops and windows through the node owner's own operations, as the
+-- MIT. The workspace tool: an agent sees and arranges a machine's folders,
+-- desktops and windows through the node owner's operations, as the
 -- authenticated agent. Desktops and windows it makes carry its key, so the
 -- same setup run again finds what the first run made, and it closes only the
--- windows it opened. Remote machines are rejected until separately implemented.
+-- windows it opened. Remote machines are authorized on the target node through
+-- Hive host exposure and Needs you.
 local security = require("security")
 local system = require("system")
+local uuid = require("uuid")
 local bounds = require("bounds")
 local client = require("client")
 local machines = require("machines")
 local arguments = require("arguments")
+local hive = require("hive")
 
 type Object = {[string]: unknown}
 type Reply = {ok: boolean, value: Object?, error: {code: string, message: string}?}
@@ -16,6 +19,8 @@ type Reply = {ok: boolean, value: Object?, error: {code: string, message: string
 local AGENTS = "bee.harness.app:app"
 local TERMINAL = "bee.apps.terminal.app:app"
 local INBOX = "bee.approvals.inbox.app:app"
+local REMOTE_APP = "bee.gateway.app:app"
+local REMOTE_SERVICE = "workspace"
 local MAX_KEY_BYTES = 64
 local NO_AGENT_ARGS: {[string]: boolean} = {
     [TERMINAL] = true,
@@ -82,94 +87,195 @@ local function list(node: string, agent: string): Reply
         desktops = state.desktops, windows = windows, machines = peers})
 end
 
-local function window_open(node: string, agent: string, request: Object): Reply
+type ValidatedWindowOpen = {desktop: string, key: string, target: string, literal: {string}, wire: Object}
+
+local function validate_window_open(request: Object): (ValidatedWindowOpen?, Reply?)
     local desktop = bounds.id(request.desktop)
     local key = bounds.id(request.key)
-    if not desktop then return fail("INVALID", "desktop must be a desktop identifier") end
-    if not key or #key > MAX_KEY_BYTES then return fail("INVALID", "key must be a bounded identifier") end
+    if not desktop then return nil, fail("INVALID", "desktop must be a desktop identifier") end
+    if not key or #key > MAX_KEY_BYTES then return nil, fail("INVALID", "key must be a bounded identifier") end
     local app, session = request.app, request.session
-    if (app == nil) == (session == nil) then return fail("INVALID", "window_open takes app or session") end
+    if (app == nil) == (session == nil) then return nil, fail("INVALID", "window_open takes app or session") end
     local literal = arguments.decode(request.arguments == nil and {} or request.arguments)
-    if not literal then return fail("INVALID", "arguments must be bounded literal strings") end
+    if not literal then return nil, fail("INVALID", "arguments must be bounded literal strings") end
+    local wire: Object = {desktop = desktop, key = key}
     local target: string? = nil
     if session ~= nil then
         local ref = bounds.line(session, 256)
         if not ref or not ref:match("^bs:[^:%s]+:[^:%s]+:[^:%s]+$") or #literal > 0 then
-            return fail("INVALID", "session must be a session reference, opened without arguments")
+            return nil, fail("INVALID", "session must be a session reference, opened without arguments")
         end
         target, literal = AGENTS, {"--session", ref}
+        wire.session = ref
     else
         target = bounds.id(app)
-        if not target then return fail("INVALID", "app must be an application identifier") end
+        if not target then return nil, fail("INVALID", "app must be an application identifier") end
         if NO_AGENT_ARGS[target] and #literal > 0 then
-            return fail("INVALID", target .. " does not accept arguments through the workspace tool")
+            return nil, fail("INVALID", target .. " does not accept arguments through the workspace tool")
         end
+        wire.app = target
+        if request.arguments ~= nil then wire.arguments = literal end
     end
-    local opened, failure = owner(node, "open", {app = target, desktop = desktop, args = {arguments = literal},
-        opener = agent, request = key})
-    if not opened then return assert(failure) end
-    return succeed({window = opened.id, app = opened.app, title = opened.title, desktop = opened.desktop, existing = opened.existing == true})
+    return {desktop = desktop, key = key, target = target, literal = literal, wire = wire}, nil
 end
 
-local function local_call(node: string, agent: string, operation: string, request: Object): Reply
-    if operation == "list" then return list(node, agent) end
-    if operation == "window_open" then return window_open(node, agent, request) end
+-- validate checks one operation's arguments at the boundary and returns clean
+-- wire arguments without node or caller identity fields.
+local function validate(operation: string, request: Object): (Object?, Reply?)
+    if operation == "list" then return {}, nil end
+    if operation == "window_open" then
+        local checked, failure = validate_window_open(request)
+        if not checked then return nil, failure end
+        return checked.wire, nil
+    end
     if operation == "folder_add" then
         local path = bounds.line(request.path, 4096)
-        if not path or not is_absolute(path) then return fail("INVALID", "path must be an absolute single-line path") end
-        local label: string? = nil
+        if not path or not is_absolute(path) then return nil, fail("INVALID", "path must be an absolute single-line path") end
+        local wire: Object = {path = path}
         if request.label ~= nil then
-            label = bounds.line(request.label, 80)
-            if not label then return fail("INVALID", "label must be a non-empty single-line string") end
+            local label = bounds.line(request.label, 80)
+            if not label then return nil, fail("INVALID", "label must be a non-empty single-line string") end
+            wire.label = label
         end
-        local added, failure = owner(node, "workspace_add", {path = path, label = label})
-        if not added then return assert(failure) end
-        return succeed({workspace = added.workspace, path = added.path or path})
+        return wire, nil
     end
     if operation == "desktop_create" then
         local workspace = bounds.id(request.workspace)
         local title = bounds.line(request.title, 80)
         local key = bounds.id(request.key)
-        if not workspace then return fail("INVALID", "workspace must be a workspace identifier") end
-        if not title then return fail("INVALID", "title must be a non-empty single-line string") end
-        if not key or #key > MAX_KEY_BYTES then return fail("INVALID", "key must be a bounded identifier") end
-        local created, failure = owner(node, "desktop_create", {workspace = workspace, title = title,
-            opener = agent, request = key})
-        if not created then return assert(failure) end
-        return succeed({desktop = created.desktop, title = created.title, workspace = created.workspace, existing = created.existing == true})
+        if not workspace then return nil, fail("INVALID", "workspace must be a workspace identifier") end
+        if not title then return nil, fail("INVALID", "title must be a non-empty single-line string") end
+        if not key or #key > MAX_KEY_BYTES then return nil, fail("INVALID", "key must be a bounded identifier") end
+        return {workspace = workspace, title = title, key = key}, nil
     end
     if operation == "desktop_rename" then
         local desktop = bounds.id(request.desktop)
         local title = bounds.line(request.title, 80)
-        if not desktop then return fail("INVALID", "desktop must be a desktop identifier") end
-        if not title then return fail("INVALID", "title must be a non-empty single-line string") end
-        local renamed, failure = owner(node, "desktop_rename", {id = desktop, title = title})
-        if not renamed then return assert(failure) end
-        return succeed({desktop = renamed.desktop, title = renamed.title})
+        if not desktop then return nil, fail("INVALID", "desktop must be a desktop identifier") end
+        if not title then return nil, fail("INVALID", "title must be a non-empty single-line string") end
+        return {desktop = desktop, title = title}, nil
     end
     if operation == "desktop_workspace" then
         local desktop = bounds.id(request.desktop)
         local workspace = bounds.id(request.workspace)
-        if not desktop then return fail("INVALID", "desktop must be a desktop identifier") end
-        if not workspace then return fail("INVALID", "workspace must be a workspace identifier") end
-        local used, failure = owner(node, "desktop_workspace", {id = desktop, workspace = workspace})
-        if not used then return assert(failure) end
-        return succeed({desktop = used.desktop, workspace = used.workspace})
+        if not desktop then return nil, fail("INVALID", "desktop must be a desktop identifier") end
+        if not workspace then return nil, fail("INVALID", "workspace must be a workspace identifier") end
+        return {desktop = desktop, workspace = workspace}, nil
     end
     if operation == "window_move" then
         local window = bounds.id(request.window)
         local desktop = bounds.id(request.desktop)
-        if not window then return fail("INVALID", "window must be a window identifier") end
-        if not desktop then return fail("INVALID", "desktop must be a desktop identifier") end
-        local moved, failure = owner(node, "move", {id = window, desktop = desktop})
+        if not window then return nil, fail("INVALID", "window must be a window identifier") end
+        if not desktop then return nil, fail("INVALID", "desktop must be a desktop identifier") end
+        return {window = window, desktop = desktop}, nil
+    end
+    if operation == "window_close" then
+        local window = bounds.id(request.window)
+        if not window then return nil, fail("INVALID", "window must be a window identifier") end
+        return {window = window}, nil
+    end
+    return nil, fail("INVALID", "unknown workspace operation")
+end
+
+-- execute runs one validated workspace operation against the local node owner.
+local function execute(node: string, agent: string, operation: string, request: Object): Reply
+    local fields = FIELDS[operation]
+    if not fields then return fail("INVALID", "unknown workspace operation") end
+    local extra = bounds.fields(request, fields)
+    if extra then return fail("INVALID", extra) end
+    if operation == "list" then return list(node, agent) end
+    if operation == "window_open" then
+        local checked, invalid = validate_window_open(request)
+        if not checked then return assert(invalid) end
+        local opened, failure = owner(node, "open", {app = checked.target, desktop = checked.desktop,
+            args = {arguments = checked.literal}, opener = agent, request = checked.key})
+        if not opened then return assert(failure) end
+        return succeed({window = opened.id, app = opened.app, title = opened.title, desktop = opened.desktop, existing = opened.existing == true})
+    end
+    local wire, invalid = validate(operation, request)
+    if not wire then return assert(invalid) end
+    if operation == "folder_add" then
+        local added, failure = owner(node, "workspace_add", {path = wire.path, label = wire.label})
+        if not added then return assert(failure) end
+        return succeed({workspace = added.workspace, path = added.path or wire.path})
+    end
+    if operation == "desktop_create" then
+        local created, failure = owner(node, "desktop_create", {workspace = wire.workspace, title = wire.title,
+            opener = agent, request = wire.key})
+        if not created then return assert(failure) end
+        return succeed({desktop = created.desktop, title = created.title, workspace = created.workspace, existing = created.existing == true})
+    end
+    if operation == "desktop_rename" then
+        local renamed, failure = owner(node, "desktop_rename", {id = wire.desktop, title = wire.title})
+        if not renamed then return assert(failure) end
+        return succeed({desktop = renamed.desktop, title = renamed.title})
+    end
+    if operation == "desktop_workspace" then
+        local used, failure = owner(node, "desktop_workspace", {id = wire.desktop, workspace = wire.workspace})
+        if not used then return assert(failure) end
+        return succeed({desktop = used.desktop, workspace = used.workspace})
+    end
+    if operation == "window_move" then
+        local moved, failure = owner(node, "move", {id = wire.window, desktop = wire.desktop})
         if not moved then return assert(failure) end
         return succeed({window = moved.id, desktop = moved.desktop})
     end
-    local window = bounds.id(request.window)
-    if not window then return fail("INVALID", "window must be a window identifier") end
-    local closed, failure = owner(node, "close", {id = window, opener = agent})
+    local closed, failure = owner(node, "close", {id = wire.window, opener = agent})
     if not closed then return assert(failure) end
     return succeed({window = closed.id, closing = closed.closing == true})
+end
+
+-- resolve_target resolves an explicit machine identifier or name before any
+-- Hive dispatch, rejecting unknown, display-only and ambiguous targets.
+local function resolve_target(raw_node: unknown, here: string): (string?, Reply?)
+    if raw_node == nil then return here, nil end
+    local named = bounds.id(raw_node)
+    if not named then return nil, fail("INVALID", "node must be a machine identifier") end
+    if named == here then return here, nil end
+    local members = machines.members()
+    local bees = machines.bees(members)
+    if bounds.member(named, bees) then return named, nil end
+    local names = machines.resolve(members)
+    local matched: {string} = {}
+    for id, name in pairs(names) do
+        if name:lower() == named:lower() then matched[#matched + 1] = id end
+    end
+    if #matched > 1 then
+        table.sort(matched)
+        return nil, fail("INVALID", "machine name " .. named .. " is ambiguous: use one of the node ids " .. table.concat(matched, ", "))
+    end
+    if #matched == 1 then return matched[1], nil end
+    return nil, fail("NOT_FOUND", "unknown Bee machine: " .. named)
+end
+
+-- remote_call dispatches one validated workspace operation to target through
+-- the Hive host exposure so the target owner authorizes and executes it.
+local function remote_call(target: string, operation: string, wire: Object): Reply
+    local payload: Object = {}
+    for key, value in pairs(wire) do payload[key] = value end
+    local operation_key: string? = nil
+    if operation ~= "list" then
+        operation_key = tostring(uuid.v7())
+        payload.operation_key = operation_key
+    end
+    local result, err, code = hive.call({node = target, application = REMOTE_APP, service = REMOTE_SERVICE,
+        operation = operation, arguments = payload, timeout = client.TIMEOUT, idempotency_key = operation_key})
+    if err ~= nil then
+        local message = tostring(err)
+        if message:find("idempotency key names different", 1, true) then return fail("CONFLICT", message) end
+        return fail(code or "FAILED", message)
+    end
+    local reply = bounds.object(result)
+    if not reply or type(reply.ok) ~= "boolean" then return fail("FAILED", "invalid remote workspace reply") end
+    if reply.ok then
+        local value = bounds.object(reply.value)
+        if not value then return fail("FAILED", "invalid remote workspace reply") end
+        return succeed(value)
+    end
+    local fault = bounds.object(reply.error)
+    local fault_code = fault and bounds.id(fault.code) or "FAILED"
+    local fault_message = fault and bounds.text(fault.message, 4096) or "remote workspace call failed"
+    return fail(fault_code, fault_message)
 end
 
 local function handle(raw: unknown): Reply
@@ -185,14 +291,12 @@ local function handle(raw: unknown): Reply
     local agent = actor and actor:id() or ""
     if agent == "" then return fail("DENIED", "the workspace tool needs an authenticated agent") end
     local here = assert(system.node.id())
-    local node = here
-    if request.node ~= nil then
-        local named = bounds.id(request.node)
-        if not named then return fail("INVALID", "node must be a machine identifier") end
-        node = named
-    end
-    if node ~= here then return fail("UNAVAILABLE", "remote workspace control is not yet implemented") end
-    return local_call(node, agent, operation, request)
+    local target, target_failure = resolve_target(request.node, here)
+    if not target then return assert(target_failure) end
+    local wire, invalid = validate(operation, request)
+    if not wire then return assert(invalid) end
+    if target ~= here then return remote_call(target, operation, wire) end
+    return execute(here, agent, operation, wire)
 end
 
-return {handle = handle}
+return {handle = handle, execute = execute, validate = validate, resolve_target = resolve_target, FIELDS = FIELDS}

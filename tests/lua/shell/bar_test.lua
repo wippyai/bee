@@ -89,6 +89,15 @@ local function define_tests()
                 check_geometry(frame, width, known)
                 local with_status = bar.draw(scene, order, "Building long status message", "Desktop 1", appearance.defaults(), false, alert, false)
                 check_geometry(with_status, width, known)
+                if width >= 10 then
+                    local plain_bar = bar.draw(scene, order, "", "Desktop 1", appearance.defaults(), false, nil, false)
+                    check_geometry(plain_bar, width, known)
+                    local focused_hit = false
+                    for _, hit in ipairs(plain_bar.hits) do
+                        if hit.id == "w3" and hit.action == nil then focused_hit = true end
+                    end
+                    test.is_true(focused_hit, "focused tab must remain visible at width " .. tostring(width))
+                end
             end
         end)
 
@@ -195,6 +204,11 @@ local function define_tests()
                     test.is_true(idx ~= nil and idx > focus_index)
                 end
             end
+
+            local tight_scene, tight_order, tight_known = build_scene(22, {"OneTwoThr", "A", "Tail"}, 1)
+            local tight = bar.draw(tight_scene, tight_order, "", "Desktop 1", appearance.defaults(), false, nil, false)
+            check_geometry(tight, 22, tight_known)
+            test.contains(tty.text.plain(tight.text), " 2›")
         end)
 
         test.it("never clips wide glyphs or leaks ANSI and control sequences", function()

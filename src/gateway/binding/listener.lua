@@ -92,35 +92,40 @@ local function synchronize_native_listener(db: sql.DB): (boolean, string?)
     if not rechecked or rechecked.native_key ~= current.native_key then return false, recheck_error or "native listener changed during admission" end
     return true, nil
 end
-function M.generation(db: sql.DB): (Generation?, Reply?)
+function M.generation_row(db: sql.DB, selected: configuration.Listener?): (Generation?, Row?, Reply?)
     local listener, listener_error = listener_of(db)
-    if listener_error then return nil, fail("STORAGE", listener_error) end
-    if not listener then return nil, fail("UNAVAILABLE", "the gateway listener has not been opened") end
-    local current, current_error = configuration.current()
-    if not current then return nil, fail("UNAVAILABLE", current_error or "gateway endpoint is unavailable") end
+    if listener_error then return nil, nil, fail("STORAGE", listener_error) end
+    if not listener then return nil, nil, fail("UNAVAILABLE", "the gateway listener has not been opened") end
+    local current: configuration.Listener?, current_error: string? = selected, nil
+    if not current then current, current_error = configuration.current() end
+    if not current then return nil, nil, fail("UNAVAILABLE", current_error or "gateway endpoint is unavailable") end
     local stored_epoch = bounds.count(listener.epoch)
     local stored_address = bounds.line(listener.address, 120)
     local stored_native_key, native_key_valid = optional_text(listener.native_key, 160)
-    if not stored_epoch or not stored_address or not native_key_valid then return nil, fail("STORAGE", "listener identity is corrupt") end
+    if not stored_epoch or not stored_address or not native_key_valid then return nil, nil, fail("STORAGE", "listener identity is corrupt") end
     if current.address ~= stored_address or current.native_key ~= stored_native_key then
         local secret, secret_error = random_text()
-        if not secret then return nil, fail("STORAGE", secret_error or "listener secret") end
+        if not secret then return nil, nil, fail("STORAGE", secret_error or "listener secret") end
         local reconciled, reconcile_error = listener_store.reconcile(db, stored_epoch, stored_address, stored_native_key,
             current.address, secret, stamp(now_ms()), current.native_key)
-        if reconcile_error or not reconciled then return nil, fail("STORAGE", "reconcile host-selected listener") end
+        if reconcile_error or not reconciled then return nil, nil, fail("STORAGE", "reconcile host-selected listener") end
         local refreshed, refresh_error = listener_of(db)
-        if refresh_error or not refreshed then return nil, fail("STORAGE", refresh_error or "read reconciled listener") end
+        if refresh_error or not refreshed then return nil, nil, fail("STORAGE", refresh_error or "read reconciled listener") end
         local rechecked, recheck_error = configuration.current()
         if not rechecked or refreshed.address ~= rechecked.address or refreshed.native_key ~= rechecked.native_key then
-            return nil, fail("UNAVAILABLE", recheck_error or "gateway listener changed during reconciliation")
+            return nil, nil, fail("UNAVAILABLE", recheck_error or "gateway listener changed during reconciliation")
         end
         listener = refreshed
     end
     local count, count_error = restarts()
-    if not count then return nil, fail("UNAVAILABLE", count_error or "listener restarts unknown") end
+    if not count then return nil, nil, fail("UNAVAILABLE", count_error or "listener restarts unknown") end
     local epoch = bounds.count(listener.epoch)
-    if epoch == nil then return nil, fail("STORAGE", "listener epoch is corrupt") end
-    return {epoch = epoch, restarts = count}, nil
+    if epoch == nil then return nil, nil, fail("STORAGE", "listener epoch is corrupt") end
+    return {epoch = epoch, restarts = count}, listener, nil
+end
+function M.generation(db: sql.DB): (Generation?, Reply?)
+    local generation, _, failure = M.generation_row(db, nil)
+    return generation, failure
 end
 -- Binding validity requires a live, unrevoked binding issued under the current epoch; epoch 0 marks a binding no listener epoch fences.
 function M.valid(binding: Binding, generation: Generation): (boolean, string)
@@ -194,13 +199,7 @@ function M.drain(value: unknown): Reply
     if write_error then return fail("STORAGE", "record drain") end
     return succeed({drained = true, deadline_at = deadline_at})
 end
-function M.draining(): (Drain?, Reply?)
-    local db, open_failure = open()
-    if not db then return nil, open_failure end
-    local listener, listener_error = listener_of(db)
-    db:release()
-    if listener_error then return nil, fail("STORAGE", listener_error) end
-    if not listener then return nil, fail("UNAVAILABLE", "the gateway listener has not been opened") end
+function M.drain_state(listener: Row): (Drain?, Reply?)
     local drained = integer(listener.drained)
     if drained ~= 0 and drained ~= 1 then return nil, fail("STORAGE", "listener drain state is corrupt") end
     if drained == 0 then return {draining = false, past_deadline = false}, nil end
@@ -210,6 +209,15 @@ function M.draining(): (Drain?, Reply?)
     if parse_error or not deadline then return nil, fail("STORAGE", "drain deadline is corrupt") end
     local past = not seam.now("bee.gateway.binding.clock"):before(deadline)
     return {draining = true, past_deadline = past}, nil
+end
+function M.draining(): (Drain?, Reply?)
+    local db, open_failure = open()
+    if not db then return nil, open_failure end
+    local listener, listener_error = listener_of(db)
+    db:release()
+    if listener_error then return nil, fail("STORAGE", listener_error) end
+    if not listener then return nil, fail("UNAVAILABLE", "the gateway listener has not been opened") end
+    return M.drain_state(listener)
 end
 -- The readiness proof: an HMAC over the generation and the caller's nonce
 -- under the listener secret only this runtime's store holds. Another

@@ -8,16 +8,17 @@ local hook_capabilities = require("hook_capabilities")
 local app_traits = require("app_traits")
 local M = {}
 type Declaration = agent_trait.Declaration
+type Loader = (string) -> (Declaration?, string?)
+type Resolver = {load: Loader, review: (Declaration) -> (Declaration?, string?)}
 function M.session(binding: {subject: string, action_id: string}): string
     return binding.subject:match("^bs:") and binding.subject or binding.action_id
 end
--- load returns an installed application's trait: an agent.trait entry naming
--- its application, or a trait an admitted application declares.
-function M.load(ref: string): (Declaration?, string?)
-    local pinned, err = registry.snapshot()
-    if not pinned then return nil, tostring(err) end
-    local entry, entry_error = pinned:get(ref)
-    if not entry then return app_traits.load(ref) end
+local function load_from_snapshot(pinned: registry.Snapshot, ref: string, workspace: string?, app_scanned: boolean): (Declaration?, string?)
+    local entry = pinned:get(ref)
+    if not entry then
+        if app_scanned then return nil, "trait unavailable: " .. ref end
+        return app_traits.load(ref, workspace)
+    end
     local trait, trait_error = agent_trait.registry(ref, entry)
     if not trait then return nil, trait_error end
     local app = trait.application_ref
@@ -30,6 +31,13 @@ function M.load(ref: string): (Declaration?, string?)
     end
     return {id = ref, title = trait.title, prompt = trait.prompt, tools = trait.tool_refs, listens = trait.listens, hooks = trait.hooks,
         application_ref = app, application_revision = declared.definition_revision, digest = trait.digest}, nil
+end
+-- load returns an installed application's trait: an agent.trait entry naming
+-- its application, or a trait an admitted application declares.
+function M.load(ref: string): (Declaration?, string?)
+    local pinned, err = registry.snapshot()
+    if not pinned then return nil, tostring(err) end
+    return load_from_snapshot(pinned, ref, nil, false)
 end
 -- The host surfaces are Bee's own MCP surfaces, read by exact registry ID.
 M.HOST_SURFACE_TYPE = "bee.gateway.host_surface"
@@ -92,8 +100,8 @@ function M.expands(hosts: {[string]: Declaration}, id: string): boolean
     local trait = hosts[id]
     return trait ~= nil and bounds.member("app_tools", trait.tools) ~= nil
 end
-function M.review(declared: Declaration): (Declaration?, string?)
-    local live, err = M.load(declared.id)
+function M.review(declared: Declaration, loader: Loader?): (Declaration?, string?)
+    local live, err = (loader or M.load)(declared.id)
     if not live then return nil, err end
     if live.application_ref ~= declared.application_ref or live.application_revision ~= declared.application_revision
         or live.digest ~= declared.digest or canonical.encode(live.listens) ~= canonical.encode(declared.listens)
@@ -104,6 +112,33 @@ function M.review(declared: Declaration): (Declaration?, string?)
         if not bounds.member(name, live.tools) then return nil, "trait tool is no longer offered: " .. name end
     end
     return live, nil
+end
+-- resolver memoizes trait lookups against one registry snapshot and an optional
+-- workspace app catalog for the duration of one request.
+function M.resolver(workspace: string?, app_catalog: app_traits.Catalog?): Resolver
+    local cached: {[string]: {trait: Declaration?, err: string?}} = {}
+    local scanned = app_catalog ~= nil
+    if app_catalog then
+        for _, trait in ipairs(app_catalog.traits) do cached[trait.id] = {trait = trait} end
+    end
+    local pinned: registry.Snapshot? = nil
+    local pin_error: string? = nil
+    local function load(ref: string): (Declaration?, string?)
+        local hit = cached[ref]
+        if hit then return hit.trait, hit.err end
+        if not pinned and not pin_error then
+            local snap, err = registry.snapshot()
+            if snap then pinned = snap else pin_error = tostring(err) end
+        end
+        if not pinned then return nil, pin_error end
+        local live, err = load_from_snapshot(pinned, ref, workspace, scanned)
+        cached[ref] = {trait = live, err = err}
+        return live, err
+    end
+    local function review(declared: Declaration): (Declaration?, string?)
+        return M.review(declared, load)
+    end
+    return {load = load, review = review}
 end
 function M.supported(declared: Declaration, session: string, workspace: string, admitted_hooks: {string}?): string?
     if #(declared.hooks or {}) == 0 then return nil end

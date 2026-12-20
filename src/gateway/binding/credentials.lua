@@ -1,9 +1,11 @@
 -- MIT. Credentials for the gateway authority.
+local sql = require("sql")
 local time = require("time")
 local seam = require("seam")
 local uuid = require("uuid")
 local security = require("security")
 local bounds = require("bounds")
+local configuration = require("configuration")
 local capability_model = require("capability_model")
 local hooks = require("hooks")
 local binding_store = require("binding_store")
@@ -466,8 +468,7 @@ function M.check(value: unknown): Reply
         return fail("DENIED", "caller may not check this binding")
     end
     local generation, generation_failure = part_listener.generation(db)
-    db:release()
-    if not generation then return assert(generation_failure) end
+    if not generation then db:release(); return assert(generation_failure) end
     local ok, reason = part_listener.valid(binding, generation)
     local result = view(binding)
     result.valid = ok
@@ -475,10 +476,8 @@ function M.check(value: unknown): Reply
     result.generation = generation
     result.presented_count = 0
     if binding.credential_generation > 0 then
-        local db_again, again_failure = open()
-        if not db_again then return again_failure end
-        local presented, presented_error = binding_store.credential_presentation(db_again, binding.binding_id, binding.credential_generation)
-        db_again:release()
+        local presented, presented_error = binding_store.credential_presentation(db, binding.binding_id, binding.credential_generation)
+        db:release()
         if presented_error or not presented or #presented ~= 1 then return fail("STORAGE", "read credential") end
         local credential_row = bounds.object(presented[1])
         local presented_count = credential_row and bounds.count(credential_row.presented_count)
@@ -489,20 +488,20 @@ function M.check(value: unknown): Reply
         end
         result.presented_count = presented_count
         result.last_presented_at = last_presented_at
+    else
+        db:release()
     end
     return succeed(result)
 end
 -- A credential is valid only for its action, kind, current generation and expiry.
-function M.authenticate(token: string, action_id: string, kind: string): (Binding?, Reply?)
-    if #token == 0 or #token > 128 then return nil, fail("UNAUTHENTICATED", "token is not presentable") end
+function M.authenticate_on(db: sql.DB, token: string, action_id: string, kind: string, current: configuration.Listener?): (Binding?, part_model.Drain?, Reply?)
+    if #token == 0 or #token > 128 then return nil, nil, fail("UNAUTHENTICATED", "token is not presentable") end
     local sum, hash_error = token_hash(token)
-    if not sum then return nil, fail("STORAGE", hash_error or "hash token") end
-    local db, open_failure = open()
-    if not db then return nil, open_failure end
+    if not sum then return nil, nil, fail("STORAGE", hash_error or "hash token") end
     local rows, err = credential_store.by_hash(db, sum)
-    if err or not rows then db:release(); return nil, fail("STORAGE", "read credential") end
-    if #rows == 0 then db:release(); return nil, fail("UNAUTHENTICATED", "token is not admitted") end
-    if #rows ~= 1 then db:release(); return nil, fail("STORAGE", "credential hash is not unique") end
+    if err or not rows then return nil, nil, fail("STORAGE", "read credential") end
+    if #rows == 0 then return nil, nil, fail("UNAUTHENTICATED", "token is not admitted") end
+    if #rows ~= 1 then return nil, nil, fail("STORAGE", "credential hash is not unique") end
     local credential = bounds.object(rows[1])
     local credential_id = credential and bounds.id(credential.credential_id)
     local binding_id = credential and bounds.id(credential.binding_id)
@@ -511,25 +510,45 @@ function M.authenticate(token: string, action_id: string, kind: string): (Bindin
     local revoked_at, valid_revoked_at = optional_timestamp(credential and credential.revoked_at)
     if not credential or not credential_id or not binding_id or credential_generation == nil or credential_generation == 0
         or (credential_kind ~= "tool" and credential_kind ~= "hook") or not valid_revoked_at then
-        db:release()
-        return nil, fail("STORAGE", "credential row is corrupt")
+        return nil, nil, fail("STORAGE", "credential row is corrupt")
     end
-    if revoked_at then db:release(); return nil, fail("UNAUTHENTICATED", "token was replaced or revoked") end
-    if credential_kind ~= kind then db:release(); return nil, fail("UNAUTHENTICATED", "credential is a " .. credential_kind .. " credential, not admitted on this endpoint") end
+    if revoked_at then return nil, nil, fail("UNAUTHENTICATED", "token was replaced or revoked") end
+    if credential_kind ~= kind then return nil, nil, fail("UNAUTHENTICATED", "credential is a " .. credential_kind .. " credential, not admitted on this endpoint") end
     local binding, missing = binding_by_id(db, binding_id)
-    if not binding then db:release(); return nil, missing end
-    local generation, generation_failure = part_listener.generation(db)
-    if not generation then db:release(); return nil, generation_failure end
-    if credential_generation ~= binding.credential_generation then db:release(); return nil, fail("UNAUTHENTICATED", "token belongs to a superseded credential generation") end
-    if binding.action_id ~= action_id then db:release(); return nil, fail("DENIED", "token is bound to another action") end
+    if not binding then return nil, nil, missing end
+    local generation, listener, generation_failure = part_listener.generation_row(db, current)
+    if not generation or not listener then return nil, nil, generation_failure end
+    if credential_generation ~= binding.credential_generation then return nil, nil, fail("UNAUTHENTICATED", "token belongs to a superseded credential generation") end
+    if binding.action_id ~= action_id then return nil, nil, fail("DENIED", "token is bound to another action") end
     local ok, reason = part_listener.valid(binding, generation)
-    if not ok then db:release(); return nil, fail("UNAUTHENTICATED", reason) end
+    if not ok then return nil, nil, fail("UNAUTHENTICATED", reason) end
     -- An accepted presentation is counted; the count is what proves a
     -- client authenticated without any bytes in evidence.
     local _, count_error = credential_store.presented(db, credential_id, stamp(now_ms()))
+    if count_error then return nil, nil, fail("STORAGE", "count presentation") end
+    local drain, drain_error = part_listener.drain_state(listener)
+    if not drain then return nil, nil, drain_error end
+    return binding, drain, nil
+end
+function M.authenticate(token: string, action_id: string, kind: string): (Binding?, Reply?)
+    local db, open_failure = open()
+    if not db then return nil, open_failure end
+    local binding, _, refusal = M.authenticate_on(db, token, action_id, kind, nil)
     db:release()
-    if count_error then return nil, fail("STORAGE", "count presentation") end
-    return binding, nil
+    return binding, refusal
+end
+function M.admit_transport(token: string, action_id: string, kind: string, host: string): (Binding?, part_model.Drain?, Reply?)
+    local current = configuration.current()
+    if not current or not configuration.host_matches(host, current.address) then
+        return nil, nil, fail("DENIED", "host is not the selected listener")
+    end
+    local db, open_failure = open()
+    if not db then return nil, nil, open_failure end
+    local binding, drain, refusal = M.authenticate_on(db, token, action_id, kind, current)
+    db:release()
+    if not binding or not drain then return nil, nil, refusal end
+    if drain.past_deadline then return nil, nil, fail("DRAINING", "the gateway is shutting down") end
+    return binding, drain, nil
 end
 function M.managed_binding(binding_id: string): (Binding?, Reply?)
     if not actor() or not security.can(part_model.MANAGE, "bindings") then return nil, fail("DENIED", "caller does not manage bindings") end

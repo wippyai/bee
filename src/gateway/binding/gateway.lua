@@ -78,6 +78,7 @@ M.uninstall_request = part_capabilities.uninstall_request
 M.install_status = part_capabilities.install_status
 M.own_binding = part_capabilities.own_binding
 M.authenticate = part_credentials.authenticate
+M.admit_transport = part_credentials.admit_transport
 M.READ_WORKSPACE = part_model.READ_WORKSPACE
 M.MAX_DESCRIBED = part_model.MAX_DESCRIBED
 M.describe = part_directory.describe
@@ -91,4 +92,7 @@ M.hook_reject = part_hook_intake.hook_reject
 M.managed_binding = part_credentials.managed_binding
 M.admit_call = part_calls.admit_call
 M.record_external_call = part_calls.record_external_call
+M.record_external_note = part_calls.record_external_note
+M.authorize_mcp = part_calls.authorize_mcp
+M.surface_digest = part_calls.surface_digest
 return M

@@ -30,6 +30,29 @@ local function list(value: unknown, limit: integer): ({unknown}?, string?)
     end
     return result, nil
 end
+local function decode_traits(raw_traits: unknown, names: {[string]: boolean}): ({Trait}?, string?)
+    local traits, traits_error = list(raw_traits, 64)
+    if not traits then return nil, traits_error end
+    local result: {Trait} = {}
+    local ids: {[string]: boolean} = {}
+    for _, raw_trait in ipairs(traits) do
+        local trait, trait_error = agent_trait.declaration(raw_trait)
+        if not trait then return nil, trait_error end
+        if ids[trait.id] then return nil, "duplicate trait " .. trait.id end
+        for _, name in ipairs(trait.tools) do if not names[name] then return nil, "trait references unknown tool" end end
+        ids[trait.id] = true
+        result[#result + 1] = trait
+    end
+    return result, nil
+end
+-- decode_tools validates a tool list without round-tripping empty lists through JSON.
+function M.decode_tools(raw_tools: unknown): ({Tool}?, string?)
+    if type(raw_tools) == "table" and next(raw_tools) == nil then return {}, nil end
+    local decoded, err = M.decode({tools = raw_tools, traits = {}})
+    if not decoded then return nil, err end
+    return decoded.tools, nil
+end
+M.validate_traits = decode_traits
 function M.decode(raw: unknown): (Catalog?, string?)
     local encoded, encode_error = json.encode(raw)
     if not encoded or encode_error or #encoded > 131072 then return nil, "catalog exceeds JSON bound" end
@@ -40,9 +63,7 @@ function M.decode(raw: unknown): (Catalog?, string?)
     local extra = bounds.fields(value, {"tools", "traits"})
     if extra then return nil, extra end
     local tools, tools_error = list(value.tools, 128)
-    local traits, traits_error = list(value.traits, 64)
     if not tools then return nil, tools_error end
-    if not traits then return nil, traits_error end
     local result: Catalog = {tools = {}, traits = {}}
     local names: {[string]: boolean} = {}
     for _, raw_tool in ipairs(tools) do
@@ -70,15 +91,9 @@ function M.decode(raw: unknown): (Catalog?, string?)
         result.tools[#result.tools + 1] = {name = name, title = bounds.line(tool.title, 80), operation = operation, description = description,
             policies = policies, schema = schema, annotations = annotations, application = tool.application == true or nil, consent = tool.consent == true or nil}
     end
-    local ids: {[string]: boolean} = {}
-    for _, raw_trait in ipairs(traits) do
-        local trait, trait_error = agent_trait.declaration(raw_trait)
-        if not trait then return nil, trait_error end
-        if ids[trait.id] then return nil, "duplicate trait " .. trait.id end
-        for _, name in ipairs(trait.tools) do if not names[name] then return nil, "trait references unknown tool" end end
-        ids[trait.id] = true
-        result.traits[#result.traits + 1] = trait
-    end
+    local decoded_traits, traits_error = decode_traits(value.traits, names)
+    if not decoded_traits then return nil, traits_error end
+    result.traits = decoded_traits
     return result, nil
 end
 -- The base tool set and selectable traits are host-admitted. Activating a

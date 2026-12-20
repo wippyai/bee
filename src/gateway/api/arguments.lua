@@ -405,6 +405,30 @@ function M.components_arguments(params: Object): (Object?, string?)
     end
     return {operation = operation, request = arguments.request}, nil
 end
+local DECODERS: {[string]: (Object, string?) -> (Object?, string?)} = {
+    thread_read = function(params: Object): (Object?, string?) return M.read_arguments(params) end,
+    thread_message = function(params: Object): (Object?, string?) return M.message_arguments(params) end,
+    capabilities = function(params: Object): (Object?, string?) return M.capabilities_arguments(params) end,
+    elevation = function(params: Object): (Object?, string?) return M.elevation_arguments(params) end,
+    process_run = function(params: Object): (Object?, string?) return M.process_run_arguments(params) end,
+    http_request = function(params: Object): (Object?, string?) return M.http_request_arguments(params) end,
+    overlay = function(params: Object): (Object?, string?) return M.overlay_arguments(params) end,
+    docs = function(params: Object): (Object?, string?) return M.docs_arguments(params) end,
+    components = function(params: Object): (Object?, string?) return M.components_arguments(params) end,
+    hub_install = function(params: Object): (Object?, string?) return M.hub_install_arguments(params) end,
+    hub_publish = function(params: Object): (Object?, string?) return M.hub_publish_arguments(params) end,
+    delivery = function(params: Object, workspace_id: string?): (Object?, string?) return M.delivery_arguments(params, workspace_id) end,
+    publish = function(params: Object, workspace_id: string?): (Object?, string?) return M.publish_arguments(params, workspace_id) end,
+    application_open = function(params: Object): (Object?, string?) return M.open_arguments(params) end,
+    tests = function(params: Object): (Object?, string?) return M.tests_arguments(params) end,
+    app_tools = function(params: Object): (Object?, string?) return M.app_tools_arguments(params) end,
+}
+function M.decode(name: string, params: Object, workspace_id: string?): (Object?, string?, boolean)
+    local decoder = DECODERS[name]
+    if not decoder then return nil, nil, false end
+    local decoded, err = decoder(params, workspace_id)
+    return decoded, err, true
+end
 M.held_approval = held_approval
 M.with_workspace = with_workspace
 return M

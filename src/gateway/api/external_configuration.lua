@@ -2,6 +2,27 @@
 local json = require("json")
 local bounds = require("bounds")
 local M = {}
+type Workspace = {id: string, path: string, label: string}
+function M.resolve_workspace(catalog: unknown, requested: string?): (Workspace?, string?)
+    local state = bounds.object(catalog)
+    if not state then return nil, "The running node returned no workspace catalog" end
+    local id: string?
+    if requested ~= nil then
+        id = bounds.id(requested)
+    else
+        id = bounds.id(state.home)
+    end
+    if not id then return nil, requested ~= nil and "Workspace id is invalid" or "The running node has no home workspace" end
+    local entries = bounds.array(state.workspaces, 1024)
+    if not entries then return nil, "The running node returned no workspace list" end
+    for _, raw in ipairs(entries) do
+        local item = bounds.object(raw)
+        if item and type(item.id) == "string" and type(item.path) == "string" and type(item.label) == "string" and item.id == id then
+            return {id = item.id, path = item.path, label = item.label}, nil
+        end
+    end
+    return nil, requested ~= nil and ("Workspace " .. id .. " is not registered on the running node") or "The running node's home workspace is not registered"
+end
 local function absolute(state: string): boolean
     return #state > 1 and #state <= 4096 and (state:sub(1, 1) == "/" or state:match("^%a:[\\/]") ~= nil)
         and not state:find("[%c']")

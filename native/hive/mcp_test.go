@@ -13,19 +13,39 @@ import (
 
 func TestMCPArguments(t *testing.T) {
 	for _, tc := range []struct {
-		args []string
-		name string
+		args      []string
+		name      string
+		workspace string
 	}{
-		{[]string{"mcp", "connect"}, "External MCP client"},
-		{[]string{"mcp", "connect", "--name", "Terminal Claude"}, "Terminal Claude"},
+		{[]string{"mcp", "connect"}, "External MCP client", ""},
+		{[]string{"mcp", "connect", "--name", "Terminal Claude"}, "Terminal Claude", ""},
+		{[]string{"mcp", "connect", "--workspace", "0190abcd1234567890abcdef12345678"}, "External MCP client", "0190abcd1234567890abcdef12345678"},
+		{[]string{"mcp", "connect", "--name", "Project Claude", "--workspace", "proj_1:a-b.c"}, "Project Claude", "proj_1:a-b.c"},
+		{[]string{"mcp", "connect", "--workspace", "proj_1", "--name", "Project Claude"}, "Project Claude", "proj_1"},
 	} {
-		name, err := mcpName(tc.args)
-		require.NoError(t, err)
+		name, workspace, err := connectArgs(tc.args)
+		require.NoError(t, err, tc.args)
 		require.Equal(t, tc.name, name)
+		require.Equal(t, tc.workspace, workspace)
 	}
-	for _, args := range [][]string{{"mcp"}, {"mcp", "other"}, {"mcp", "connect", "--name"}, {"mcp", "connect", "--name", ""}, {"mcp", "connect", "--name", "bad\nname"}, {"mcp", "connect", "--traits", "all"}} {
-		_, err := mcpName(args)
-		require.Error(t, err)
+	for _, args := range [][]string{
+		{"mcp"},
+		{"mcp", "other"},
+		{"mcp", "connect", "--name"},
+		{"mcp", "connect", "--name", ""},
+		{"mcp", "connect", "--name", "bad\nname"},
+		{"mcp", "connect", "--name", "a", "--name", "b"},
+		{"mcp", "connect", "--workspace"},
+		{"mcp", "connect", "--workspace", ""},
+		{"mcp", "connect", "--workspace", "bad id"},
+		{"mcp", "connect", "--workspace", "bad/id"},
+		{"mcp", "connect", "--workspace", "bad\nid"},
+		{"mcp", "connect", "--workspace", "a", "--workspace", "b"},
+		{"mcp", "connect", "--traits", "all"},
+		{"mcp", "connect", "extra"},
+	} {
+		_, _, err := connectArgs(args)
+		require.Error(t, err, args)
 	}
 }
 
@@ -46,9 +66,17 @@ func TestMCPUsesTransientClientOnFolderNode(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, plan.Transient)
 	require.Equal(t, "mcp", plan.Command)
-	require.Equal(t, []string{node.Name, "Terminal Claude", state}, plan.Args, "the pairing prints the folder state the bridge serves")
+	require.Equal(t, []string{node.Name, "Terminal Claude", state}, plan.Args, "default home leaves plan args unchanged")
 	require.NotNil(t, plan.Prepare)
 	require.Nil(t, plan.Run)
+
+	projectPlan, err := Component().Plan(context.Background(), app.Launch{Command: "bee", State: state, Op: app.OpRun, Args: []string{"mcp", "connect", "--name", "Project Claude", "--workspace", "0190abcd1234567890abcdef12345678"}})
+	require.NoError(t, err)
+	require.True(t, projectPlan.Transient)
+	require.Equal(t, "mcp", projectPlan.Command)
+	require.Equal(t, []string{node.Name, "Project Claude", state, "0190abcd1234567890abcdef12345678"}, projectPlan.Args, "explicit workspace is passed after folder state")
+	require.NotNil(t, projectPlan.Prepare)
+	require.Nil(t, projectPlan.Run)
 }
 
 func TestMCPOnStandaloneNodeNamesTheHive(t *testing.T) {

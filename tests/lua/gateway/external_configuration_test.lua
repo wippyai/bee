@@ -37,6 +37,34 @@ local function define_tests()
             test.is_nil(configuration.render("client", STATE, "../client", "fixture-token"))
             test.is_nil(configuration.render("client", STATE, "client-1", "bad'\nvalue"))
         end)
+        test.it("resolves exact registered workspaces without falling back to home", function()
+            local catalog = {
+                home = "home-id",
+                workspaces = {
+                    {id = "home-id", path = "/srv/home", label = "home"},
+                    {id = "proj-id", path = "/srv/project", label = "project"},
+                },
+            }
+            local home, home_err = configuration.resolve_workspace(catalog, nil)
+            test.is_nil(home_err)
+            test.eq(assert(home).id, "home-id")
+            test.eq(assert(home).path, "/srv/home")
+            local project, project_err = configuration.resolve_workspace(catalog, "proj-id")
+            test.is_nil(project_err)
+            test.eq(assert(project).id, "proj-id")
+            test.eq(assert(project).path, "/srv/project")
+            for _, bad in ipairs({"unknown-id", "", " proj-id", "proj-id/", "bad\nid"}) do
+                local resolved, err = configuration.resolve_workspace(catalog, bad)
+                test.is_nil(resolved)
+                test.is_true(type(err) == "string")
+            end
+            local missing_home, missing_home_err = configuration.resolve_workspace({home = "absent", workspaces = catalog.workspaces}, nil)
+            test.is_nil(missing_home)
+            test.is_true(type(missing_home_err) == "string")
+            local no_home, no_home_err = configuration.resolve_workspace({workspaces = catalog.workspaces}, nil)
+            test.is_nil(no_home)
+            test.is_true(type(no_home_err) == "string")
+        end)
     end)
 end
 return test.run_cases(define_tests)

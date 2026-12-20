@@ -55,12 +55,19 @@ local function main()
     local function handle(request: protocol.Forwarded)
         if request.op == "connect" then
             local workspaces, workspace_error = node_client.call(assert(system.node.id()), "workspaces", {})
-            local workspace = workspaces and bounds.id(workspaces.home)
+            local requested = bounds.id(request.args.workspace_id)
+            local target: node_client.Workspace? = nil
+            if workspaces and requested then
+                for _, item in ipairs(node_client.workspaces(workspaces.workspaces)) do
+                    if item.id == requested then target = item; break end
+                end
+            end
             local reply: external.Reply
-            if not workspace or request.args.workspace_id ~= workspace then
-                reply = {ok = false, value = nil, error = {code = "DENIED", message = workspace_error or "Pairing names this node's home workspace"}}
+            if not target then
+                reply = {ok = false, value = nil, error = {code = "DENIED", message = workspace_error or "Pairing requires an exact workspace registered on this node"}}
             else
-                reply = external.request({name = request.args.name, workspace_id = workspace, caller = request.caller})
+                reply = external.request({name = request.args.name, workspace_id = target.id, caller = request.caller,
+                    workspace_path = target.path ~= "" and target.path or nil})
             end
             process.send(request.caller, request.reply_topic, protocol.ok(reply))
         elseif request.op == "wait" then

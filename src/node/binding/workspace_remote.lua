@@ -32,17 +32,19 @@ M.SCOPES = {
 
 local SCOPE_ORDER = {"list", "desktops", "arrange"}
 local SCOPE_TEXT: {[string]: string} = {
-    list = "list folders, desktops and windows",
-    desktops = "arrange desktops and its own windows",
-    arrange = "register folders and arrange desktops and windows",
+    list = "list only this workspace's folder, desktops and windows",
+    desktops = "create and rename desktops in this workspace, and open, move and close only its own windows in this workspace",
+    arrange = "register new folders on this machine as workspaces (folder_add, without granting filesystem access or access to their desktops or windows), create and rename desktops in this workspace, and open, move and close only its own windows in this workspace",
 }
 
 type Object = {[string]: unknown}
 type Origin = {source_node: string, source_workspace: string, subject: string, binding_id: string, requester_name: string}
+type BindingFields = {source_node: string, source_workspace: string, subject: string, binding_id: string,
+    target_node: string, target_workspace: string}
 type Proposal = {source_node: string, source_workspace: string, subject: string, binding_id: string,
     target_node: string, target_workspace: string, scope: string, requester_name: string}
-type ActiveGrant = {source_node: string, source_workspace: string, subject: string, target_node: string,
-    target_workspace: string, scope: string, grant_id: string, revision: integer?, grant_revision: integer?}
+type ActiveGrant = {source_node: string, source_workspace: string, subject: string, binding_id: string,
+    target_node: string, target_workspace: string, scope: string, grant_id: string, revision: integer?, grant_revision: integer?}
 
 local function failure(message: string): Object
     return {ok = false, error = message}
@@ -67,13 +69,14 @@ local function remote_ref(operation: string): string
 end
 
 -- remote_actor derives the canonical opener identity on the target node from
--- the Hive-authenticated peer node, originating workspace and subject.
-function M.remote_actor(peer: string, source_workspace: string, subject: string): string
-    return M.SUBJECT_PREFIX .. peer .. ":" .. assert(hash.sha256(source_workspace .. "\n" .. subject))
+-- the Hive-authenticated peer node, originating workspace, subject, exact
+-- approved binding and target workspace.
+function M.remote_actor(peer: string, source_workspace: string, subject: string, binding_id: string, target_workspace: string): string
+    return M.SUBJECT_PREFIX .. peer .. ":" .. assert(hash.sha256(source_workspace .. "\n" .. subject .. "\n" .. binding_id .. "\n" .. target_workspace))
 end
 
-local function question_key(peer: string, source_workspace: string, subject: string, target_node: string, target_workspace: string, round: integer): string
-    local seed = peer .. "\n" .. source_workspace .. "\n" .. subject .. "\n" .. target_node .. "\n" .. target_workspace
+local function question_key(peer: string, source_workspace: string, subject: string, binding_id: string, target_node: string, target_workspace: string, round: integer): string
+    local seed = peer .. "\n" .. source_workspace .. "\n" .. subject .. "\n" .. binding_id .. "\n" .. target_node .. "\n" .. target_workspace
     if round > 0 then seed = seed .. "\n" .. tostring(round) end
     return "bee.node.workspace.allowance:" .. assert(hash.sha256(seed))
 end
@@ -137,10 +140,11 @@ local function decode_proposal(view: Object): Proposal?
         scope = scope, requester_name = requester_name}
 end
 
-local function matches_binding(data: Proposal, origin: Origin, target_node: string, target_workspace: string): boolean
+local function matches_binding(data: BindingFields, origin: Origin, target_node: string, target_workspace: string): boolean
     return data.source_node == origin.source_node
         and data.source_workspace == origin.source_workspace
         and data.subject == origin.subject
+        and data.binding_id == origin.binding_id
         and data.target_node == target_node
         and data.target_workspace == target_workspace
 end
@@ -152,8 +156,9 @@ local function window_request(data: Proposal, scope: string, key: string, eviden
         scope = scope, requester_name = data.requester_name,
     }
     local text = "Allow " .. data.requester_name .. " from " .. data.source_node .. " (workspace "
-        .. data.source_workspace .. ", subject " .. data.subject .. ") to " .. SCOPE_TEXT[scope]
-        .. " on " .. data.target_node .. " (workspace " .. data.target_workspace .. "); person consent: " .. evidence
+        .. data.source_workspace .. ", subject " .. data.subject .. ", binding " .. data.binding_id .. ") to "
+        .. SCOPE_TEXT[scope] .. " on " .. data.target_node .. " (workspace " .. data.target_workspace
+        .. "); person consent: " .. evidence
     return approval("request", {workspace_id = data.target_workspace, idempotency_key = key, request_kind = "permission",
         policy = M.POLICY, proposal = {kind = "operation", ref = M.REF, revision = "1", payload = terms},
         prompt = {text = text}}, data.target_workspace)
@@ -241,8 +246,8 @@ local function active_windows(workspace: string): ({ActiveGrant}?, string?)
                 if data then
                     rows[#rows + 1] = {
                         source_node = data.source_node, source_workspace = data.source_workspace, subject = data.subject,
-                        target_node = data.target_node, target_workspace = data.target_workspace, scope = data.scope,
-                        grant_id = tostring(window.grant_id), revision = bounds.integer(metadata.granted_ms),
+                        binding_id = data.binding_id, target_node = data.target_node, target_workspace = data.target_workspace,
+                        scope = data.scope, grant_id = tostring(window.grant_id), revision = bounds.integer(metadata.granted_ms),
                         grant_revision = bounds.integer(window.revision),
                     }
                 end
@@ -265,20 +270,23 @@ local function ask(origin: Origin, target_node: string, target_workspace: string
         scope = scope, requester_name = origin.requester_name,
     }
     local prompt = origin.requester_name .. " from " .. source_label .. " (workspace " .. origin.source_workspace
-        .. ", subject " .. origin.subject .. ") asks to " .. SCOPE_TEXT[scope] .. " on " .. target_label
-        .. " (workspace " .. target_workspace .. "). Choose scope: list (read-only), desktops (desktops and its own windows), "
-        .. "or arrange (also register folders). Never permits closing desktops, removing workspaces, display control, "
-        .. "terminal commands, answers or attach. Leave duration_ms empty until revoked."
+        .. ", subject " .. origin.subject .. ", binding " .. origin.binding_id .. ") asks to " .. SCOPE_TEXT[scope]
+        .. " on " .. target_label .. " (workspace " .. target_workspace .. "). Choose scope: "
+        .. "list (read-only: see only workspace " .. target_workspace .. "'s folder, desktops and windows), "
+        .. "desktops (create/rename desktops in workspace " .. target_workspace .. " and open/move/close only its own windows in workspace " .. target_workspace .. "), "
+        .. "or arrange (same as desktops, plus folder_add to register new absolute folders on this machine as workspaces without granting filesystem access or access to those workspaces). "
+        .. "Never accesses other workspaces' desktops or windows, moves or closes other actors' windows, closes desktops, removes workspaces, "
+        .. "controls displays, runs terminal commands, answers or attaches. Leave duration_ms empty until revoked."
     return approval("request", {
         workspace_id = target_workspace,
-        idempotency_key = question_key(origin.source_node, origin.source_workspace, origin.subject, target_node, target_workspace, round),
+        idempotency_key = question_key(origin.source_node, origin.source_workspace, origin.subject, origin.binding_id, target_node, target_workspace, round),
         request_kind = "question",
         policy = M.POLICY,
         proposal = {kind = "operation", ref = M.REF, revision = "1", payload = payload},
         prompt = {text = prompt},
         response_schema = {type = "object", additionalProperties = false, required = {"scope"}, properties = {
             scope = {type = "string", enum = SCOPE_ORDER,
-                description = "list: see folders, desktops and windows; desktops: also arrange desktops and its own windows; arrange: also register folders as workspaces"},
+                description = "list: read-only view of this workspace's folder, desktops and windows; desktops: also create/rename desktops and open/move/close only its own windows in this workspace; arrange: also folder_add to register new folders on this machine as workspaces (without access to them)"},
             duration_ms = {type = "integer", minimum = 1, maximum = M.MAX_DURATION_MS,
                 description = "Milliseconds the grant lasts; leave empty until revoked"}}},
     }, target_workspace)
@@ -376,7 +384,7 @@ function M.authorize(raw: unknown): Object
             if apply_error then return failure(apply_error) end
             asked_count = asked_count + 1
             if view.state == "pending" then pending = true end
-            if view.state == "decided" and view.decision == "denied" and data.binding_id == origin.binding_id then
+            if view.state == "decided" and view.decision == "denied" then
                 declined_same_binding = true
             end
         end
@@ -385,9 +393,7 @@ function M.authorize(raw: unknown): Object
     if not active then return failure(tostring(active_error)) end
     local selected: ActiveGrant? = nil
     for _, grant in ipairs(active) do
-        if grant.source_node == origin.source_node and grant.source_workspace == origin.source_workspace
-            and grant.subject == origin.subject and grant.target_node == target_node
-            and grant.target_workspace == target_workspace then
+        if matches_binding(grant, origin, target_node, target_workspace) then
             if not selected or (selected.revision or 0) < (grant.revision or 0) then selected = grant end
         end
     end
@@ -412,7 +418,7 @@ function M.authorize(raw: unknown): Object
         actions[#actions + 1] = "bee.node.workspace." .. name
     end
     return {ok = true, value = {
-        subject = M.remote_actor(peer, origin.source_workspace, origin.subject),
+        subject = M.remote_actor(peer, origin.source_workspace, origin.subject, origin.binding_id, target_workspace),
         workspace_id = target_workspace,
         allowance_revision = selected.revision,
         origin = origin,
@@ -442,7 +448,7 @@ function M.run(operation: string, raw: unknown): workspace_core.Reply
     for key, value in pairs(arguments) do
         if key ~= "operation_key" then clean[key] = value end
     end
-    return workspace_core.execute(assert(system.node.id()), agent, operation, clean)
+    return workspace_core.execute(assert(system.node.id()), agent, operation, clean, workspace_id)
 end
 
 return M

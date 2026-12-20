@@ -98,7 +98,7 @@ local function approval_owner(target_ws: string, method: string, request: Object
     return assert(bounds.object(reply.value))
 end
 
-local function pending_questions(target_ws: string, subject: string): {Object}
+local function pending_questions(target_ws: string, subject: string, binding_id: string?): {Object}
     local listed = approval_owner(target_ws, "list", {workspace_id = target_ws, limit = 64})
     local found: {Object} = {}
     for _, raw in ipairs(assert(bounds.array(listed.requests, 64))) do
@@ -107,7 +107,8 @@ local function pending_questions(target_ws: string, subject: string): {Object}
         local payload = proposal and bounds.object(proposal.payload) or nil
         if view.policy == workspace_remote.POLICY and proposal and proposal.ref == workspace_remote.REF
             and view.request_kind == "question" and view.state == "pending"
-            and payload and payload.subject == subject then
+            and payload and payload.subject == subject
+            and (binding_id == nil or payload.binding_id == binding_id) then
             found[#found + 1] = view
         end
     end
@@ -125,7 +126,7 @@ local function decide_question(target_ws: string, view: Object, decision: string
     return assert(bounds.object(raw))
 end
 
-local function revoke_workspace_grants(target_ws: string, subject: string): integer
+local function revoke_workspace_grants(target_ws: string, subject: string, binding_id: string?): integer
     local listed = approval_owner(target_ws, "grant", {operation = "list", workspace_id = target_ws})
     local revoked = 0
     for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
@@ -134,7 +135,7 @@ local function revoke_workspace_grants(target_ws: string, subject: string): inte
         if grant.domain == "approval_window" and grant.state == "active" and meta and meta.policy == workspace_remote.POLICY then
             local view = approval_owner(target_ws, "read", {approval_id = grant.grant_id})
             local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
-            if payload.subject == subject then
+            if payload.subject == subject and (binding_id == nil or payload.binding_id == binding_id) then
                 approval_owner(target_ws, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
                 revoked = revoked + 1
             end
@@ -283,7 +284,8 @@ local function define_tests()
             local target_ws = home_workspace()
             local source_ws, source_path = harness.isolated("rw-scopes")
             local subject = "bs:" .. here .. ":" .. source_ws .. ":rw-agent-" .. tostring(uuid.v7()):sub(1, 8)
-            local exec = remote_executor(subject, source_ws, "bind-" .. tostring(uuid.v7()):sub(1, 8))
+            local binding_id = "bind-" .. tostring(uuid.v7()):sub(1, 8)
+            local exec = remote_executor(subject, source_ws, binding_id)
 
             -- Unrelated session consent (full open scope under hive-session-agents) never grants workspace.
             local session_grant, sg_err = funcs.call("bee.threads.sessions.binding:allowance", {
@@ -316,6 +318,7 @@ local function define_tests()
             test.eq(payload.source_node, here)
             test.eq(payload.source_workspace, source_ws)
             test.eq(payload.subject, subject)
+            test.eq(payload.binding_id, binding_id)
             test.eq(payload.target_node, here)
             test.eq(payload.target_workspace, target_ws)
             test.eq(payload.scope, "list")
@@ -323,9 +326,12 @@ local function define_tests()
             test.contains(prompt_text, source_ws)
             test.contains(prompt_text, target_ws)
             test.contains(prompt_text, subject)
+            test.contains(prompt_text, binding_id)
             test.contains(prompt_text, "list")
             test.contains(prompt_text, "desktops")
             test.contains(prompt_text, "arrange")
+            test.contains(prompt_text, "folder_add")
+            test.contains(prompt_text, "own windows")
 
             -- Grant narrow scope "list": list works, mutations are denied.
             test.eq(decide_question(target_ws, q, "approved", {scope = "list", duration_ms = 3600000}).ok, true)
@@ -398,8 +404,17 @@ local function define_tests()
             test.eq(added.ok, true, assert(json.encode(added)))
             local added_ws = tostring(assert(bounds.object(assert(bounds.object(added.value)).value)).workspace)
 
-            local switched = hive_workspace_call(exec, here, "desktop_workspace", {desktop = desk_id, workspace = added_ws})
-            test.eq(switched.ok, true)
+            -- Registering a folder does NOT expand the grant to that new workspace.
+            local cross_switch = hive_workspace_call(exec, here, "desktop_workspace", {desktop = desk_id, workspace = added_ws})
+            test.eq(cross_switch.ok, true)
+            local cross_inner = assert(bounds.object(cross_switch.value))
+            test.eq(cross_inner.ok, false)
+            test.eq(assert(bounds.object(cross_inner.error)).code, "DENIED")
+
+            local same_switch = hive_workspace_call(exec, here, "desktop_workspace", {desktop = desk_id, workspace = target_ws})
+            test.eq(same_switch.ok, true)
+            test.eq(assert(bounds.object(same_switch.value)).ok, true)
+
             local closed = hive_workspace_call(exec, here, "window_close", {window = win_id})
             test.eq(closed.ok, true)
             wait_closed(win_id)
@@ -534,6 +549,13 @@ local function define_tests()
             test.eq(assert(bounds.object(close_inner.error)).code, "DENIED")
             test.is_true(running(tostring(win_a.window)))
 
+            -- Agent B cannot move Agent A's window either.
+            local move_a_by_b = hive_workspace_call(exec_b, here, "window_move", {window = win_a.window, desktop = desk_b.desktop})
+            test.eq(move_a_by_b.ok, true)
+            local move_inner = assert(bounds.object(move_a_by_b.value))
+            test.eq(move_inner.ok, false)
+            test.eq(assert(bounds.object(move_inner.error)).code, "DENIED")
+
             -- Grant for target_ws does not authorize a different target workspace.
             local wrong_target = hive_workspace_call(exec_a, here, "list", {}, other_target_ws)
             test.eq(wrong_target.ok, false)
@@ -605,6 +627,160 @@ local function define_tests()
             test.eq(revoke_workspace_grants(target_ws, agent_b), 1)
             test.eq(revoke_workspace_grants(target_ws, peer_a_origin.subject), 1)
             close_desktops({tostring(desk_a.desktop), tostring(desk_b.desktop)})
+        end)
+
+        test.it("blocks cross-workspace reads/writes/titles/IDs, foreign window moves, and reused or replaced binding grants", function()
+            local here = node()
+            local target_ws = harness.isolated("rw-bound-target")
+            local other_ws = harness.isolated("rw-bound-other")
+            local source_ws = harness.isolated("rw-bound-src")
+            local subject = "bs:" .. here .. ":" .. source_ws .. ":rw-bound-" .. tostring(uuid.v7()):sub(1, 8)
+            local bind_1 = "bind-1-" .. tostring(uuid.v7()):sub(1, 8)
+            local bind_2 = "bind-2-" .. tostring(uuid.v7()):sub(1, 8)
+            local exec_1 = remote_executor(subject, source_ws, bind_1)
+            local exec_2 = remote_executor(subject, source_ws, bind_2)
+
+            -- Seed foreign workspace desktop + window with secret title and session window, plus a person's window in target_ws.
+            local other_desk = tostring(node_call("desktop_create", {workspace = other_ws, title = "SECRET-OTHER-DESK"}).desktop)
+            local other_win = tostring(node_call("open", {app = PROBE, desktop = other_desk}).id)
+            local other_session = "bs:" .. here .. ":" .. other_ws .. ":secret-sess"
+            local other_sess_win = tostring(node_call("open", {app = AGENTS, desktop = other_desk, args = {arguments = {"--session", other_session}}}).id)
+            local target_desk_a = tostring(node_call("desktop_create", {workspace = target_ws, title = "Target A"}).desktop)
+            local target_desk_b = tostring(node_call("desktop_create", {workspace = target_ws, title = "Target B"}).desktop)
+            local person_win = tostring(node_call("open", {app = PROBE, desktop = target_desk_a}).id)
+
+            -- Approve bind_1 for target_ws with scope "desktops".
+            test.eq(hive_workspace_call(exec_1, here, "list", {}, target_ws).ok, false)
+            local q1 = pending_questions(target_ws, subject, bind_1)[1]
+            test.not_nil(q1)
+            test.eq(decide_question(target_ws, q1, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+
+            -- list returns ONLY target_ws, its desktops and windows; hides home_ws, other_ws, other_desk title/id, other windows and session.
+            local list_raw = hive_workspace_call(exec_1, here, "list", {}, target_ws)
+            test.eq(list_raw.ok, true, assert(json.encode(list_raw)))
+            local list_val = assert(bounds.object(assert(bounds.object(list_raw.value)).value))
+            local encoded = tostring(json.encode(list_val))
+            test.is_nil(list_val.home)
+            test.is_nil(encoded:find(other_ws, 1, true), encoded)
+            test.is_nil(encoded:find(other_desk, 1, true), encoded)
+            test.is_nil(encoded:find("SECRET-OTHER-DESK", 1, true), encoded)
+            test.is_nil(encoded:find(other_win, 1, true), encoded)
+            test.is_nil(encoded:find(other_sess_win, 1, true), encoded)
+            test.is_nil(encoded:find(other_session, 1, true), encoded)
+            test.is_nil(encoded:find(home_workspace(), 1, true), encoded)
+            local ws_rows = assert(bounds.array(list_val.workspaces, 64))
+            test.eq(#ws_rows, 1)
+            test.eq(assert(bounds.object(ws_rows[1])).id, target_ws)
+
+            -- Cross-workspace mutations are all denied atomically by the node owner.
+            local function expect_denied(op: string, args: Object)
+                local res = hive_workspace_call(exec_1, here, op, args, target_ws)
+                test.eq(res.ok, true, op .. ": " .. tostring(json.encode(res)))
+                local inner = assert(bounds.object(res.value))
+                test.eq(inner.ok, false, op .. " unexpectedly succeeded")
+                test.eq(assert(bounds.object(inner.error)).code, "DENIED", op .. ": " .. tostring(json.encode(inner)))
+            end
+
+            expect_denied("desktop_create", {workspace = other_ws, title = "Bypass", key = "b-desk"})
+            expect_denied("desktop_rename", {desktop = other_desk, title = "Pwned"})
+            expect_denied("desktop_workspace", {desktop = other_desk, workspace = target_ws})
+            expect_denied("desktop_workspace", {desktop = target_desk_a, workspace = other_ws})
+            expect_denied("window_open", {desktop = other_desk, app = PROBE, key = "b-win"})
+            expect_denied("window_open", {desktop = target_desk_a, session = other_session, key = "b-sess"})
+            expect_denied("window_move", {window = other_win, desktop = target_desk_a})
+            expect_denied("window_close", {window = other_win})
+
+            -- Remote actor cannot move the person's window even within target_ws.
+            expect_denied("window_move", {window = person_win, desktop = target_desk_b})
+            for _, raw in ipairs(assert(bounds.array(node_call("list", {}).running, 4096))) do
+                local item = assert(bounds.object(raw))
+                if item.id == person_win then test.eq(item.desktop, target_desk_a) end
+                if item.id == other_win then test.eq(item.desktop, other_desk) end
+            end
+            for _, raw in ipairs(assert(bounds.array(node_call("list", {}).desktops, 4096))) do
+                local item = assert(bounds.object(raw))
+                if item.id == other_desk then test.eq(item.title, "SECRET-OTHER-DESK") end
+            end
+
+            -- bind_1 CAN open and move its own window inside target_ws, but NOT to other_desk.
+            local shared_op = "bind-op-" .. tostring(uuid.v7())
+            local d1 = assert(bounds.object(assert(bounds.object(
+                hive_workspace_call(exec_1, here, "desktop_create", {title = "Bind1", workspace = target_ws, key = "same-desk"}, target_ws, shared_op).value
+            )).value))
+            local w1 = assert(bounds.object(assert(bounds.object(
+                hive_workspace_call(exec_1, here, "window_open", {desktop = d1.desktop, app = PROBE, key = "same-win"}, target_ws).value
+            )).value))
+            local moved_own = hive_workspace_call(exec_1, here, "window_move", {window = w1.window, desktop = target_desk_b}, target_ws)
+            test.eq(moved_own.ok, true)
+            test.eq(assert(bounds.object(moved_own.value)).ok, true)
+            expect_denied("window_move", {window = w1.window, desktop = other_desk})
+
+            -- Replaced binding (bind_2, same subject/source/target) NEVER inherits bind_1's active grant.
+            local denied_b2 = hive_workspace_call(exec_2, here, "list", {}, target_ws)
+            test.eq(denied_b2.ok, false)
+            test.eq(assert(bounds.object(denied_b2.error)).code, "DENIED")
+            local q2 = pending_questions(target_ws, subject, bind_2)[1]
+            test.not_nil(q2)
+            local q2_payload = assert(bounds.object(assert(bounds.object(q2.proposal)).payload))
+            test.eq(q2_payload.binding_id, bind_2)
+
+            -- Even once bind_2 is explicitly approved, it gets a distinct opener and keys (never inherits bind_1's desktop, window, or receipt).
+            test.eq(decide_question(target_ws, q2, "approved", {scope = "desktops", duration_ms = 3600000}).ok, true)
+            local d2 = assert(bounds.object(assert(bounds.object(
+                hive_workspace_call(exec_2, here, "desktop_create", {title = "Bind2", workspace = target_ws, key = "same-desk"}, target_ws, shared_op).value
+            )).value))
+            test.neq(d2.desktop, d1.desktop)
+            local w2 = assert(bounds.object(assert(bounds.object(
+                hive_workspace_call(exec_2, here, "window_open", {desktop = d2.desktop, app = PROBE, key = "same-win"}, target_ws).value
+            )).value))
+            test.neq(w2.window, w1.window)
+
+            -- bind_2 sees bind_1's window as yours=false and cannot move or close it.
+            local list_2 = assert(bounds.object(assert(bounds.object(hive_workspace_call(exec_2, here, "list", {}, target_ws).value)).value))
+            local saw_w1_foreign, saw_w2_own = false, false
+            for _, raw in ipairs(assert(bounds.array(list_2.windows, 4096))) do
+                local w = assert(bounds.object(raw))
+                if w.id == w1.window then saw_w1_foreign = w.yours == false end
+                if w.id == w2.window then saw_w2_own = w.yours == true end
+            end
+            test.is_true(saw_w1_foreign)
+            test.is_true(saw_w2_own)
+
+            local move_b1_by_b2 = assert(bounds.object(hive_workspace_call(exec_2, here, "window_move", {window = w1.window, desktop = d2.desktop}, target_ws).value))
+            test.eq(move_b1_by_b2.ok, false)
+            test.eq(assert(bounds.object(move_b1_by_b2.error)).code, "DENIED")
+            local close_b1_by_b2 = assert(bounds.object(hive_workspace_call(exec_2, here, "window_close", {window = w1.window}, target_ws).value))
+            test.eq(close_b1_by_b2.ok, false)
+            test.eq(assert(bounds.object(close_b1_by_b2.error)).code, "DENIED")
+
+            -- Revoking bind_1 fences bind_1 immediately and does not allow bind_3 to inherit either.
+            test.eq(revoke_workspace_grants(target_ws, subject, bind_1), 1)
+            test.eq(hive_workspace_call(exec_1, here, "list", {}, target_ws).ok, false)
+            test.eq(hive_workspace_call(exec_2, here, "list", {}, target_ws).ok, true)
+
+            -- Local semantics remain unfiltered and local window_move still moves another actor's window.
+            local local_list = node_call("list", {})
+            local saw_other_desk = false
+            for _, raw in ipairs(assert(bounds.array(local_list.desktops, 4096))) do
+                if assert(bounds.object(raw)).id == other_desk then saw_other_desk = true end
+            end
+            test.is_true(saw_other_desk)
+            local local_moved = workspace_core.execute(here, "local-agent", "window_move", {window = person_win, desktop = target_desk_b})
+            test.eq(local_moved.ok, true)
+
+            -- Cleanup.
+            node_call("close", {id = other_win, force = true})
+            node_call("close", {id = other_sess_win, force = true})
+            node_call("close", {id = person_win, force = true})
+            node_call("close", {id = w1.window, force = true})
+            node_call("close", {id = w2.window, force = true})
+            wait_closed(other_win)
+            wait_closed(other_sess_win)
+            wait_closed(person_win)
+            wait_closed(tostring(w1.window))
+            wait_closed(tostring(w2.window))
+            test.eq(revoke_workspace_grants(target_ws, subject, bind_2), 1)
+            close_desktops({other_desk, target_desk_a, target_desk_b, tostring(d1.desktop), tostring(d2.desktop)})
         end)
     end)
 end

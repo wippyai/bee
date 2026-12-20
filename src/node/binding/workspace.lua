@@ -50,7 +50,11 @@ local function owner(node: string, op: string, args: Object): (Object?, Reply?)
     local value, err = client.call(node, op, args)
     if not value then
         local message = tostring(err)
-        if message:find("was not opened by this agent", 1, true) then return nil, fail("DENIED", message) end
+        if message:find("was not opened by this agent", 1, true)
+            or message:find("not available in the authorized workspace", 1, true)
+            or message:find("outside the authorized workspace", 1, true) then
+            return nil, fail("DENIED", message)
+        end
         if message:find("not found", 1, true) then return nil, fail("NOT_FOUND", message) end
         if message:find("already used for another window", 1, true) then return nil, fail("CONFLICT", message) end
         return nil, fail("FAILED", message)
@@ -63,10 +67,11 @@ local function window_of(item: Object, sessions: {[string]: string}, agent: stri
         yours = item.opener == agent}
 end
 
-local function list(node: string, agent: string): Reply
-    local state, failure = owner(node, "list", {})
+local function list(node: string, agent: string, scope_workspace: string?): Reply
+    local list_args: Object = scope_workspace and {scope_workspace = scope_workspace} or {}
+    local state, failure = owner(node, "list", list_args)
     if not state then return assert(failure) end
-    local agents, agents_failure = owner(node, "instances", {app = AGENTS})
+    local agents, agents_failure = owner(node, "instances", {app = AGENTS, scope_workspace = scope_workspace})
     if not agents then return assert(agents_failure) end
     local sessions: {[string]: string} = {}
     for _, raw in ipairs(bounds.array(agents.instances, 4096) or {}) do
@@ -178,17 +183,27 @@ local function validate(operation: string, request: Object): (Object?, Reply?)
 end
 
 -- execute runs one validated workspace operation against the local node owner.
-local function execute(node: string, agent: string, operation: string, request: Object): Reply
+-- When scope_workspace is set (remote calls), reads and writes are restricted
+-- atomically by the node owner to that workspace, and window_move requires
+-- the caller to have opened the window.
+local function execute(node: string, agent: string, operation: string, request: Object, scope_workspace: string?): Reply
     local fields = FIELDS[operation]
     if not fields then return fail("INVALID", "unknown workspace operation") end
     local extra = bounds.fields(request, fields)
     if extra then return fail("INVALID", extra) end
-    if operation == "list" then return list(node, agent) end
+    if operation == "list" then return list(node, agent, scope_workspace) end
     if operation == "window_open" then
         local checked, invalid = validate_window_open(request)
         if not checked then return assert(invalid) end
+        if scope_workspace ~= nil and checked.wire.session ~= nil then
+            local sn, sw = tostring(checked.wire.session):match("^bs:([^:%s]+):([^:%s]+):[^:%s]+$")
+            if sn ~= node or sw ~= scope_workspace then
+                return fail("DENIED", "session is outside the authorized workspace")
+            end
+        end
         local opened, failure = owner(node, "open", {app = checked.target, desktop = checked.desktop,
-            args = {arguments = checked.literal}, opener = agent, request = checked.key})
+            args = {arguments = checked.literal}, opener = agent, request = checked.key,
+            scope_workspace = scope_workspace})
         if not opened then return assert(failure) end
         return succeed({window = opened.id, app = opened.app, title = opened.title, desktop = opened.desktop, existing = opened.existing == true})
     end
@@ -201,26 +216,29 @@ local function execute(node: string, agent: string, operation: string, request: 
     end
     if operation == "desktop_create" then
         local created, failure = owner(node, "desktop_create", {workspace = wire.workspace, title = wire.title,
-            opener = agent, request = wire.key})
+            opener = agent, request = wire.key, scope_workspace = scope_workspace})
         if not created then return assert(failure) end
         return succeed({desktop = created.desktop, title = created.title, workspace = created.workspace, existing = created.existing == true})
     end
     if operation == "desktop_rename" then
-        local renamed, failure = owner(node, "desktop_rename", {id = wire.desktop, title = wire.title})
+        local renamed, failure = owner(node, "desktop_rename", {id = wire.desktop, title = wire.title,
+            scope_workspace = scope_workspace})
         if not renamed then return assert(failure) end
         return succeed({desktop = renamed.desktop, title = renamed.title})
     end
     if operation == "desktop_workspace" then
-        local used, failure = owner(node, "desktop_workspace", {id = wire.desktop, workspace = wire.workspace})
+        local used, failure = owner(node, "desktop_workspace", {id = wire.desktop, workspace = wire.workspace,
+            scope_workspace = scope_workspace})
         if not used then return assert(failure) end
         return succeed({desktop = used.desktop, workspace = used.workspace})
     end
     if operation == "window_move" then
-        local moved, failure = owner(node, "move", {id = wire.window, desktop = wire.desktop})
+        local moved, failure = owner(node, "move", {id = wire.window, desktop = wire.desktop,
+            opener = scope_workspace ~= nil and agent or nil, scope_workspace = scope_workspace})
         if not moved then return assert(failure) end
         return succeed({window = moved.id, desktop = moved.desktop})
     end
-    local closed, failure = owner(node, "close", {id = wire.window, opener = agent})
+    local closed, failure = owner(node, "close", {id = wire.window, opener = agent, scope_workspace = scope_workspace})
     if not closed then return assert(failure) end
     return succeed({window = closed.id, closing = closed.closing == true})
 end

@@ -111,24 +111,42 @@ local function main(saved: unknown)
         return part_handover.request({opener = args.opener, key = args.request})
     end
 
+    local function scope_of(args: {[string]: unknown}): (string?, boolean)
+        local raw = args.scope_workspace
+        if raw == nil then return nil, true end
+        if type(raw) ~= "string" or raw == "" then return nil, false end
+        return raw, true
+    end
+
     local function handle(request: protocol.Forwarded): protocol.Reply
         local op, args = request.op, request.args
-        if op == "list" then return protocol.ok(node_state.snapshot(state, request.caller)) end
+        local scope_workspace, scope_ok = scope_of(args)
+        if not scope_ok then return protocol.fail("invalid workspace scope") end
+        if op == "list" then return protocol.ok(node_state.snapshot(state, request.caller, scope_workspace)) end
         if op == "watch" then return desktops.watch(state, request.caller, args.desktop) end
         if op == "show" then return desktops.show(state, request.caller, args.desktop) end
         if op == "leave" then return desktops.leave(state, request.caller) end
-        if op == "open" then return apps.open(state, args.app, args.desktop, args.args, false, agent_request(args)) end
+        if op == "open" then return apps.open(state, args.app, args.desktop, args.args, false, agent_request(args), scope_workspace) end
         if op == "present" then return attention_events.open_requested(state, args.workspace, args.app, args.arguments, args.request) end
         if op == "attach" then return apps.attach(state, request.caller, args.id) end
-        if op == "close" then return apps.close(state, args.id, args.force, args.execution_id, args.opener) end
+        if op == "close" then return apps.close(state, args.id, args.force, args.execution_id, args.opener, scope_workspace) end
         if op == "answer" then return apps.answer(state, request.caller, args) end
         if op == "command" then return resolve_command(args.name, args.arguments, request.caller) end
         if op == "stats" then return stats() end
         if op == "instances" then
             if type(args.app) ~= "string" or args.app == "" then return protocol.fail("instances needs an app") end
-            return protocol.ok({instances = part_handover.app_instances(instances, args.app)})
+            local allowed_desktops: {[string]: boolean}? = nil
+            if scope_workspace then
+                local listed, list_error = workspaces.desktops()
+                if not listed then return protocol.fail(list_error or "desktops unavailable") end
+                allowed_desktops = {}
+                for _, desktop in ipairs(listed) do
+                    if desktop.workspace_id == scope_workspace then allowed_desktops[desktop.id] = true end
+                end
+            end
+            return protocol.ok({instances = part_handover.app_instances(instances, args.app, scope_workspace, allowed_desktops)})
         end
-        if op == "move" then return apps.move(state, args.id, args.desktop) end
+        if op == "move" then return apps.move(state, args.id, args.desktop, args.opener, scope_workspace) end
         if op == "themes" then return node_state.theme_list(state) end
         if op == "appearance" then return node_state.set_appearance(state, args) end
         if op == "workspaces" then
@@ -137,11 +155,11 @@ local function main(saved: unknown)
             return protocol.ok({node = node, home = home_id, workspaces = listed.workspaces, desktops = listed.desktops})
         end
         if op == "machine_rename" then return node_state.rename_machine(args.name) end
-        if op == "desktop_workspace" then return desktops.use_workspace(state, args.id, args.workspace) end
+        if op == "desktop_workspace" then return desktops.use_workspace(state, args.id, args.workspace, scope_workspace) end
         if op == "workspace_add" then return desktops.add_workspace(state, args.path, args.label) end
         if op == "workspace_remove" then return desktops.remove_workspace(state, args.id) end
-        if op == "desktop_create" then return desktops.create(state, args.workspace, args.title, agent_request(args)) end
-        if op == "desktop_rename" then return desktops.rename(state, args.id, args.title) end
+        if op == "desktop_create" then return desktops.create(state, args.workspace, args.title, agent_request(args), scope_workspace) end
+        if op == "desktop_rename" then return desktops.rename(state, args.id, args.title, scope_workspace) end
         if op == "desktop_confirmation" then return desktops.confirmation(state, request.caller, args) end
         if op == "desktop_close" then return desktops.close(state, request.caller, args) end
         return protocol.fail("unknown node operation " .. op)

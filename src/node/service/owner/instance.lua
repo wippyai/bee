@@ -63,7 +63,7 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
         return rollback(errors.is(current_entry_error, errors.NOT_FOUND) and "application changed before launch" or tostring(current_entry_error))
     end
     local current_digest, current_digest_error = canonical.digest(current_entry)
-    if not current_digest then return rollback(current_digest_error) end
+    if not current_digest then return rollback(current_digest_error or "application definition digest failed") end
     if version:string() ~= before_version:string() or current_digest ~= digest then
         return rollback("application changed before launch")
     end

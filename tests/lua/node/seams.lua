@@ -17,6 +17,9 @@ return {
         return controllers.registered("bee.test.retired.cancel", "bee.test.retired.release", "bee.test.retired.held",
             {id = (instance :: {id: string}).id})
     end,
+    ["bee.node.service.launch"] = function(payload)
+        return controllers.registered("bee.test.node.launch.hold", "bee.test.node.launch.release", "bee.test.node.launch.held", payload)
+    end,
     ["bee.node.service.desktop_chosen"] = function()
         return controllers.registered("bee.test.display.snapshot", "bee.test.display.release", nil, {})
     end,

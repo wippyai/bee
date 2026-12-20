@@ -54,8 +54,9 @@ end
 
 -- definition is the app process entry id declares, from its meta.application
 -- descriptor.
-function M.definition(id: string): (Definition?, string?)
-    local entry, err = registry.get(id)
+function M.definition(id: string, preloaded: registry.Entry?): (Definition?, string?)
+    local entry, err = preloaded, nil
+    if not entry then entry, err = registry.get(id) end
     if not entry then return nil, "unknown app " .. id .. ": " .. tostring(err) end
     if entry.kind ~= "process.lua" or entry.meta.type ~= descriptor.TYPE then return nil, id .. " is not an app" end
     local declared = descriptor.decode(id, entry.meta.application)

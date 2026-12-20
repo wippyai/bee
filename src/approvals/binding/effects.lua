@@ -239,9 +239,14 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
     end
     local id = bounds.id(object.grant_id)
     if not id then return failure("INVALID_ARGUMENT", "grant_id is required") end
-    local record, read_error = grants.read(tx, id)
-    if read_error then return storage(read_error) end
-    if not record then return failure("NOT_FOUND", "grant does not exist") end
+    local rows, read_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?", {id})
+    if not rows or read_error then return storage("read grant") end
+    if #rows ~= 1 then return failure("NOT_FOUND", "grant does not exist") end
+    local record, invalid = grants.decode(rows[1])
+    if not record then return storage(invalid or "grant is corrupt") end
+    local persisted_state = record.state
+    local context_error = grants.observe(tx, record)
+    if context_error then return storage(context_error) end
     local definition = authenticated_definition(actor)
     local owns = record.requester_id == actor or record.granted_by == actor or (definition ~= nil and definition == record.granted_definition)
         or security.can(part_model.MANAGE, record.workspace_id) or security.can("bee.approvals.grants", record.workspace_id)
@@ -263,7 +268,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
         end
         if not owns then return failure("DENIED", "caller cannot revoke this grant") end
         if object.workspace_id ~= nil and object.workspace_id ~= record.workspace_id then return failure("DENIED", "grant workspace differs") end
-        if record.state == "revoked" then return success(record, true) end
+        if persisted_state == "revoked" then return success(record, true) end
         local expected = bounds.integer(object.expected_revision)
         if not expected then return failure("INVALID_ARGUMENT", "expected_revision is required") end
         local revoke_error = grants.revoke(tx, record, expected, actor, now)

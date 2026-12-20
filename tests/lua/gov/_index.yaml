@@ -73,6 +73,32 @@ entries:
     install: bee.gov:install
     reconcile: bee.gov:reconcile
     harness: bee.tests.gov:delivery_harness
+- name: slot_fencing_test
+  kind: function.lua
+  source: file://slot_fencing_test.lua
+  method: run
+  modules: [funcs, registry, system, uuid]
+  meta: {type: test, suite: bee, timeout: 120s}
+  security:
+    policies:
+    - bee.tests.gov:app_database_test_policy
+    - bee.tests.gov:app_expiry_test_policy
+    - bee.gov:service_policy
+    - bee.security.approvals:approval_request_policy
+    - bee.security.approvals:approval_activation_effects_policy
+  imports:
+    test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
+    bounds: bee.drivers.values:bounds
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    install: bee.gov:install
+    reconcile: bee.gov:reconcile
+    approval: bee.gov:approval
+    store: bee.gov:store
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    harness: bee.tests.gov:delivery_harness
 - name: delivery_protocol_test
   kind: function.lua
   source: file://delivery_protocol_test.lua
@@ -401,7 +427,6 @@ entries:
     test: wippy.test:test
     capability_catalog: bee.capability:model
     capability_grants: bee.gov:capabilities
-    capability_gateway: bee.gov:capabilities
 - name: workspace_test
   kind: function.lua
   source: file://workspace_test.lua
@@ -424,7 +449,6 @@ entries:
   imports:
     test: wippy.test:test
     source: bee.gov:author
-    protocol: bee.gov:author
     bounds: bee.drivers.values:bounds
 - name: source_test_policy
   kind: security.policy
@@ -523,7 +547,6 @@ entries:
     test: wippy.test:test
     capability_grants: bee.gov:capabilities
     capability_model: bee.capability:model
-    capability_files: bee.gov:capabilities
 - name: process_grant_test
   kind: function.lua
   source: file://process_grant_test.lua

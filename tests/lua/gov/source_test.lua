@@ -2,7 +2,7 @@
 local test = require("test")
 local fs = require("fs")
 local source = require("source")
-local protocol = require("protocol")
+local protocol = source
 local bounds = require("bounds")
 local ROOT = {root_ref = "bee.env:workspace_root", directory = "/proof/work", subpath = ""}
 local function define_tests()

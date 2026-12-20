@@ -9,7 +9,7 @@ local test = require("test")
 local bounds = require("bounds")
 local grants = require("capability_grants")
 local model = require("capability_model")
-local files = require("capability_files")
+local files = grants
 
 local WORKSPACE = string.rep("f", 32)
 local NAME = "watchgrant"

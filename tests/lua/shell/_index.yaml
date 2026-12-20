@@ -59,6 +59,18 @@ entries:
     editor: bee.shell:title_editor
     frame: bee.ui:frame
     appearance: bee.ui:appearance
+- name: bar_test
+  kind: function.lua
+  source: file://bar_test.lua
+  method: run
+  modules: [tty]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    model: bee.shell:model
+    bar: bee.shell:bar
+    render: bee.shell:render
+    appearance: bee.ui:appearance
 - name: render_test
   kind: function.lua
   source: file://render_test.lua

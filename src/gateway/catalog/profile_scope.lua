@@ -36,7 +36,7 @@ function M.check(profile: access.Bee?, tool: string, operation: string, workspac
     local named = spec.node or arguments.node
     if type(named) == "string" and type(requested) == "string" and hosts[requested] == nil then hosts[requested] = named end
     for _, destination in ipairs(destinations) do
-        if destination ~= workspace then
+        if tool ~= "workspace" and destination ~= workspace then
             local granted = false
             for _, grant in ipairs(profile.workspaces or {}) do
                 if grant.workspace_id == destination and bounds.member(operation, grant.operations) then granted = true end

@@ -65,7 +65,9 @@ local function subject(selected: Object, asked: Request, operation: string?, cal
     local binding, _, admission_error = application.admission(asked.application, workspace)
     if not binding then return nil, admission_error or "application admission is absent or revoked" end
     local actor = assert(security.new_actor(name, {node = peer, workspace_id = workspace,
-        session_operations = bounds.ids(mapped.session_operations, true), workspace_permissions = bounds.ids(mapped.workspace_permissions, true)}))
+        session_operations = bounds.ids(mapped.session_operations, true),
+        workspace_operations = bounds.ids(mapped.workspace_operations, true),
+        workspace_permissions = bounds.ids(mapped.workspace_permissions, true)}))
     local loaded: {security.Policy} = {}
     for _, policy in ipairs(policies) do loaded[#loaded + 1] = assert(security.policy(policy)) end
     return {actor = actor, exposure = assert(security.named_scope("bee.security.hive:hive_exposure_scope")),
@@ -78,7 +80,8 @@ local function invocation_of(selected: Object, held: Subject, operation: operati
         return nil, "operation exposure is revoked: " .. held.peer .. " / " .. held.workspace .. " / " .. operation.ref
     end
     if held.scope:evaluate(held.actor, tostring(selected.permission_action) .. "." .. asked.operation, held.workspace) ~= "allow" then
-        return nil, "receiving workspace session permission is denied"
+        return nil, selected.permission_action == "bee.sessions.workspace"
+            and "receiving workspace session permission is denied" or "receiving workspace permission is denied"
     end
     return {request = asked, operation = operation, actor = held.actor, scope = held.scope,
         caller = {node = held.peer, pid = caller, origin = bounds.object(held.mapped.origin), allowance_revision = bounds.integer(held.mapped.allowance_revision)},
@@ -124,20 +127,26 @@ function M.exposed(selected: Object, caller: string, peer: string): ({{alias: st
     local app = bounds.id(selected.application_ref)
     local refs = bounds.ids(selected.operations, true)
     if not app or not bounds.id(selected.authorizer) or not refs then return nil, "invalid host exposure" end
-    local asked = inspected(app, "", "", "")
-    local held = subject(selected, asked, nil, caller, peer, true)
-    if not held then return {}, nil end
-    local found: {{alias: string, invocation: Invocation}} = {}
+    local candidates: {{alias: string, operation: operations.Operation}} = {}
     for _, ref in ipairs(refs) do
         local raw = registry.get(ref)
         local meta = raw and bounds.object(raw.meta)
         local alias = meta and bounds.line(meta.hive_alias, 64)
-        local decoded = operations.decode(raw, true)
+        local decoded = alias and operations.decode(raw, true) or nil
         if decoded and alias and decoded.application_ref == app then
-            local operation = inspected(app, held.workspace, decoded.service, decoded.name)
-            local invocation = invocation_of(selected, held, decoded, operation, caller)
-            if invocation then found[#found + 1] = {alias = alias, invocation = invocation} end
+            candidates[#candidates + 1] = {alias = alias, operation = decoded}
         end
+    end
+    if #candidates == 0 then return {}, nil end
+    local asked = inspected(app, "", "", "")
+    local held = subject(selected, asked, nil, caller, peer, true)
+    if not held then return {}, nil end
+    local found: {{alias: string, invocation: Invocation}} = {}
+    for _, item in ipairs(candidates) do
+        local decoded = item.operation
+        local operation = inspected(app, held.workspace, decoded.service, decoded.name)
+        local invocation = invocation_of(selected, held, decoded, operation, caller)
+        if invocation then found[#found + 1] = {alias = item.alias, invocation = invocation} end
     end
     return found, nil
 end
@@ -216,7 +225,7 @@ end
 function M.claim(invocation: Invocation): (boolean, protocol.Reply?, string?)
     local asked = invocation.request
     if invocation.owner_receipts or invocation.operation.effect == "read" then return true, nil, nil end
-    local key = assert(canonical.encode({peer = invocation.caller.node, workspace = asked.workspace_id,
+    local key = assert(canonical.encode({peer = invocation.caller.node, actor = invocation.actor:id(), workspace = asked.workspace_id,
         application = asked.application, service = asked.service, operation = asked.operation, key = asked.idempotency_key}, 4096))
     local fingerprint, fingerprint_error = canonical.encode({ref = invocation.operation.ref, revision = invocation.operation.revision,
         input = invocation.operation.input, output = invocation.operation.output, arguments = asked.arguments}, protocol.MAX_BYTES)

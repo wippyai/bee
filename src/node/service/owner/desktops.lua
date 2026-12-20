@@ -108,27 +108,54 @@ function M.remove_workspace(state: State, id: unknown): protocol.Reply
     return protocol.ok({workspace = id})
 end
 
+local function scoped_desktop(id: string, scope_workspace: string?): (workspaces.Desktop?, string?)
+    local desktop = workspaces.desktop(id)
+    if scope_workspace then
+        if not desktop or desktop.workspace_id ~= scope_workspace then
+            return nil, "desktop is not available in the authorized workspace"
+        end
+        return desktop, nil
+    end
+    if not desktop then return nil, "no such desktop" end
+    return desktop, nil
+end
+
 -- create adds a desktop working in workspace_id, or in the folder the node
 -- runs in; an agent's repeated request returns the desktop the first made.
-function M.create(state: State, workspace_id: unknown, title: unknown, request: workspaces.Request?): protocol.Reply
-    local folder = state.home_id
+function M.create(state: State, workspace_id: unknown, title: unknown, request: workspaces.Request?, scope_workspace: string?): protocol.Reply
+    local folder = scope_workspace or state.home_id
     if workspace_id ~= nil then
-        if type(workspace_id) ~= "string" or not workspaces.workspace(workspace_id) then return protocol.fail("no such workspace") end
+        if type(workspace_id) ~= "string" then return protocol.fail("no such workspace") end
+        if scope_workspace and workspace_id ~= scope_workspace then
+            return protocol.fail("workspace is outside the authorized workspace")
+        end
+        if not workspaces.workspace(workspace_id) then return protocol.fail("no such workspace") end
         folder = workspace_id
+    elseif scope_workspace and not workspaces.workspace(scope_workspace) then
+        return protocol.fail("no such workspace")
     end
     local name: string? = nil
     if type(title) == "string" and title ~= "" then name = title end
     local desktop, err, existing = workspaces.create_desktop(folder, name, request)
     if not desktop then return protocol.fail(err or "desktop not added") end
+    if scope_workspace and desktop.workspace_id ~= scope_workspace then
+        return protocol.fail("desktop is not available in the authorized workspace")
+    end
     if not existing then node_state.announce_workspaces(state) end
     return protocol.ok({desktop = desktop.id, title = desktop.title, workspace = desktop.workspace_id, existing = existing == true})
 end
 
 -- use_workspace makes desktop id work in workspace_id; apps opened on it
 -- from then on start there.
-function M.use_workspace(state: State, id: unknown, workspace_id: unknown): protocol.Reply
-    if type(id) ~= "string" or not workspaces.desktop(id) then return protocol.fail("no such desktop") end
-    if type(workspace_id) ~= "string" or not workspaces.workspace(workspace_id) then return protocol.fail("no such workspace") end
+function M.use_workspace(state: State, id: unknown, workspace_id: unknown, scope_workspace: string?): protocol.Reply
+    if type(id) ~= "string" then return protocol.fail("no such desktop") end
+    local _, desktop_error = scoped_desktop(id, scope_workspace)
+    if desktop_error then return protocol.fail(desktop_error) end
+    if type(workspace_id) ~= "string" then return protocol.fail("no such workspace") end
+    if scope_workspace and workspace_id ~= scope_workspace then
+        return protocol.fail("workspace is outside the authorized workspace")
+    end
+    if not workspaces.workspace(workspace_id) then return protocol.fail("no such workspace") end
     local used, err = workspaces.use_workspace(id, workspace_id)
     if not used then return protocol.fail(err or "workspace not used") end
     node_state.broadcast(state, {kind = "catalog"})
@@ -136,8 +163,10 @@ function M.use_workspace(state: State, id: unknown, workspace_id: unknown): prot
     return protocol.ok({desktop = id, workspace = workspace_id})
 end
 
-function M.rename(state: State, id: unknown, title: unknown): protocol.Reply
-    if type(id) ~= "string" or not workspaces.desktop(id) then return protocol.fail("no such desktop") end
+function M.rename(state: State, id: unknown, title: unknown, scope_workspace: string?): protocol.Reply
+    if type(id) ~= "string" then return protocol.fail("no such desktop") end
+    local _, desktop_error = scoped_desktop(id, scope_workspace)
+    if desktop_error then return protocol.fail(desktop_error) end
     if type(title) ~= "string" or title == "" then return protocol.fail("a desktop needs a title") end
     local renamed, err = workspaces.rename_desktop(id, title)
     if not renamed then return protocol.fail(err or "desktop not renamed") end

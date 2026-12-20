@@ -98,19 +98,23 @@ end
 
 -- workspace_catalog lists the workspaces and the desktops, each with the
 -- workspace it works in and whether a display shows it.
-function M.workspace_catalog(state: State): ({[string]: unknown}?, string?)
+function M.workspace_catalog(state: State, scope_workspace: string?): ({[string]: unknown}?, string?)
     local found, err = workspaces.list()
     if not found then return nil, err end
     local desktops, desktops_error = workspaces.desktops()
     if not desktops then return nil, desktops_error end
     local listed_workspaces: {{[string]: unknown}} = {}
     for _, workspace in ipairs(found) do
-        listed_workspaces[#listed_workspaces + 1] = {id = workspace.id, path = workspace.path, label = workspace.label}
+        if not scope_workspace or workspace.id == scope_workspace then
+            listed_workspaces[#listed_workspaces + 1] = {id = workspace.id, path = workspace.path, label = workspace.label}
+        end
     end
     local listed_desktops: {{[string]: unknown}} = {}
     for _, desktop in ipairs(desktops) do
-        listed_desktops[#listed_desktops + 1] = {id = desktop.id, title = desktop.title, workspace = desktop.workspace_id,
-            shown = M.shown_elsewhere(state, desktop.id, "")}
+        if not scope_workspace or desktop.workspace_id == scope_workspace then
+            listed_desktops[#listed_desktops + 1] = {id = desktop.id, title = desktop.title, workspace = desktop.workspace_id,
+                shown = M.shown_elsewhere(state, desktop.id, "")}
+        end
     end
     return {workspaces = listed_workspaces, desktops = listed_desktops}, nil
 end
@@ -133,31 +137,51 @@ function M.announce_workspaces(state: State)
 end
 
 -- dialogs lists the dialogs apps wait on, for a display that starts watching.
-local function dialogs(state: State): {{[string]: unknown}}
+local function dialogs(state: State, allowed_instances: {[string]: boolean}?): {{[string]: unknown}}
     local found: {{[string]: unknown}} = {}
     for _, instance in pairs(state.instances) do
-        local dialog = part_handover.dialog_of(instance)
-        if dialog then found[#found + 1] = dialog end
+        if not allowed_instances or allowed_instances[instance.id] then
+            local dialog = part_handover.dialog_of(instance)
+            if dialog then found[#found + 1] = dialog end
+        end
     end
     table.sort(found, function(a, b) return tostring(a.id) < tostring(b.id) end)
     return found
 end
 
 -- snapshot is the node's state as caller, a watching display, sees it.
-function M.snapshot(state: State, caller: string?): {[string]: unknown}
+function M.snapshot(state: State, caller: string?, scope_workspace: string?): {[string]: unknown}
+    local listed = M.workspace_catalog(state, scope_workspace) or {}
+    local allowed_desktops: {[string]: boolean}? = nil
+    local allowed_instances: {[string]: boolean}? = scope_workspace and {} or nil
+    if scope_workspace then
+        allowed_desktops = {}
+        for _, raw in ipairs((listed.desktops :: {{[string]: unknown}}?) or {}) do
+            allowed_desktops[tostring(raw.id)] = true
+        end
+    end
     local running: {{[string]: unknown}} = {}
-    for _, instance in pairs(state.instances) do running[#running + 1] = part_handover.describe(instance) end
+    for _, instance in pairs(state.instances) do
+        if not scope_workspace or (instance.workspace == scope_workspace and allowed_desktops ~= nil and allowed_desktops[instance.desktop]) then
+            running[#running + 1] = part_handover.describe(instance)
+            if allowed_instances then allowed_instances[instance.id] = true end
+        end
+    end
     table.sort(running, function(a, b) return tostring(a.id) < tostring(b.id) end)
-    local listed = M.workspace_catalog(state) or {}
     local watched = caller and state.watchers[caller]
     local desktop = watched and workspaces.desktop(watched) or nil
-    local visible_apps, visible_error = part_catalog.admitted(state.installed_apps, desktop and desktop.workspace_id or state.home_id)
+    local visible_apps, visible_error = part_catalog.admitted(state.installed_apps, scope_workspace or (desktop and desktop.workspace_id) or state.home_id)
     local pending_alerts: {client.Alert} = {}
-    for _, alert in pairs(state.alerts) do if alert.count > 0 or alert.failed or alert.installed then pending_alerts[#pending_alerts + 1] = alert end end
+    for _, alert in pairs(state.alerts) do
+        if (alert.count > 0 or alert.failed or alert.installed) and (not scope_workspace or alert.workspace == scope_workspace) then
+            pending_alerts[#pending_alerts + 1] = alert
+        end
+    end
+    local home = (not scope_workspace or state.home_id == scope_workspace) and state.home_id or nil
     return {node = state.node, owner = tostring(process.pid()), supervisor = protocol.supervisor_pid() or "",
-        revision = state.revision, home = state.home_id, appearance = state.current, running = running,
-        apps = visible_apps or {}, workspaces = listed.workspaces, desktops = listed.desktops, dialogs = dialogs(state), alerts = pending_alerts,
-        problem = visible_error or M.problem(state)}
+        revision = state.revision, home = home, appearance = state.current, running = running,
+        apps = visible_apps or {}, workspaces = listed.workspaces, desktops = listed.desktops, dialogs = dialogs(state, allowed_instances), alerts = pending_alerts,
+        problem = visible_error or (not scope_workspace and M.problem(state) or nil)}
 end
 
 function M.theme_list(state: State): protocol.Reply

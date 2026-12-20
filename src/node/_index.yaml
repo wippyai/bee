@@ -74,7 +74,7 @@ entries:
 - name: workspace
   kind: registry.entry
   meta: {type: agent.trait, title: "Arrange folders, desktops and windows"}
-  prompt: See this machine's folders, desktops and windows and arrange them with the workspace tool. Remote machines are not yet supported. A repeated setup with the same keys changes nothing; you close only windows you opened.
+  prompt: See this machine's folders, desktops and windows and arrange them with the workspace tool. Naming another known Bee machine asks the person on that machine in Needs you before any remote call succeeds. A repeated setup with the same keys changes nothing; you close only windows you opened.
   tools: [workspace]
 - name: roots
   kind: registry.entry

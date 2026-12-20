@@ -21,3 +21,13 @@ entries:
     resources: '*'
     effect: allow
     expression: actor.id matches "^bee[.]hive[.]member[.]" && resource in actor.meta.session_operations
+- name: workspace_exposure
+  kind: security.policy.expr
+  groups:
+  - hive_exposure_scope
+  policy:
+    actions:
+    - hive.expose.policy
+    resources: '*'
+    effect: allow
+    expression: actor.id matches "^bee[.]hive[.]workspace[.]" && resource in actor.meta.workspace_operations

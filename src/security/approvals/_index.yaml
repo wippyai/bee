@@ -154,6 +154,14 @@ entries:
     request_ttl_ms: 86400000
     max_ttl_ms: 2592000000
     allow_permanent: true
+  - name: hive-workspace-agents
+    approvers:
+    - definition_id: bee.approvals.inbox.app:app
+    - hive_peers: true
+    confirm: explicit
+    request_ttl_ms: 86400000
+    max_ttl_ms: 2592000000
+    allow_permanent: true
 - name: approval_installation_effects_policy
   kind: security.policy
   meta:

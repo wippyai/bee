@@ -158,12 +158,68 @@ function M.snapshot(tx: sql.Transaction, owner_node: string, workspace_id: strin
         {owner_node, workspace_id, after_key, limit})
 end
 
-function M.list(tx: sql.Transaction, requester_id: string, workspace_id: string?, limit: integer): ({unknown}?, string?)
+type ListFilter = {
+    policy: string?,
+    ref: string?,
+    states: {string}?,
+    decision: string?,
+    active_window: boolean?,
+    live_pending: boolean?,
+    payload_match: {{key: string, value: string}}?,
+    now: integer?,
+}
+
+function M.list(tx: sql.Transaction, requester_id: string, workspace_id: string?, limit: integer, filter: ListFilter?): ({unknown}?, string?)
+    local clauses: {string} = {"r.requester_id = ?"}
+    local params: {unknown} = {requester_id}
     if workspace_id then
-        return query(tx, "SELECT * FROM bee_approval_requests WHERE requester_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT ?",
-            {requester_id, workspace_id, limit})
+        clauses[#clauses + 1] = "r.workspace_id = ?"
+        params[#params + 1] = workspace_id
     end
-    return query(tx, "SELECT * FROM bee_approval_requests WHERE requester_id = ? ORDER BY created_at DESC LIMIT ?", {requester_id, limit})
+    if filter then
+        if filter.policy then
+            clauses[#clauses + 1] = "r.policy = ?"
+            params[#params + 1] = filter.policy
+        end
+        if filter.ref then
+            clauses[#clauses + 1] = "json_extract(r.proposal_json, '$.ref') = ?"
+            params[#params + 1] = filter.ref
+        end
+        if filter.states and #filter.states > 0 then
+            local marks: {string} = {}
+            for _, state in ipairs(filter.states) do
+                marks[#marks + 1] = "?"
+                params[#params + 1] = state
+            end
+            clauses[#clauses + 1] = "r.state IN (" .. table.concat(marks, ",") .. ")"
+        end
+        if filter.decision then
+            clauses[#clauses + 1] = "r.decision = ?"
+            params[#params + 1] = filter.decision
+        end
+        if filter.live_pending and filter.now then
+            clauses[#clauses + 1] = "r.state = 'pending' AND r.expires_ms > ?"
+            params[#params + 1] = filter.now
+        end
+        if filter.active_window and filter.now then
+            clauses[#clauses + 1] = "r.state = 'decided' AND r.decision = 'approved'"
+                .. " AND EXISTS (SELECT 1 FROM bee_approval_grants g WHERE g.grant_id = r.window_grant_id"
+                .. " AND g.owner_node = r.owner_node AND g.workspace_id = r.workspace_id"
+                .. " AND g.requester_id = r.requester_id AND g.domain = 'approval_window'"
+                .. " AND g.state = 'active' AND g.revoked_at IS NULL AND g.until_ms > ?)"
+            params[#params + 1] = filter.now
+        end
+        if filter.payload_match then
+            for _, pair in ipairs(filter.payload_match) do
+                clauses[#clauses + 1] = "json_extract(r.proposal_json, ?) = ?"
+                params[#params + 1] = "$.payload." .. pair.key
+                params[#params + 1] = pair.value
+            end
+        end
+    end
+    params[#params + 1] = limit
+    return query(tx, "SELECT r.* FROM bee_approval_requests r WHERE " .. table.concat(clauses, " AND ")
+        .. " ORDER BY r.created_at DESC, r.approval_id DESC LIMIT ?", params)
 end
 
 function M.due(tx: sql.Transaction, now: integer, limit: integer): ({unknown}?, string?)

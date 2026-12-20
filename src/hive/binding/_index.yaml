@@ -32,6 +32,7 @@ entries:
     - bee.hive.security:admission_store
     - bee.hive.security:application_call_operation
     - bee.threads.sessions.security:source_identity_call_policy
+    - bee.node.security:workspace_origin_call_policy
   modules:
   - security
   - registry

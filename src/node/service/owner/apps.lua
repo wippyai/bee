@@ -141,13 +141,27 @@ local function navigate(instance: Instance, given: {string})
         execution_generation = 1, launch_token = instance.token, arguments = given})
 end
 
+local function in_scope(desktop_id: string, scope_workspace: string?): boolean
+    if not scope_workspace then return true end
+    local desktop = workspaces.desktop(desktop_id)
+    return desktop ~= nil and desktop.workspace_id == scope_workspace
+end
+
+local function instance_in_scope(instance: Instance?, scope_workspace: string?): boolean
+    if not scope_workspace then return true end
+    return instance ~= nil and instance.workspace == scope_workspace and in_scope(instance.desktop, scope_workspace)
+end
+
 -- open starts app on desktop; attention marks an app opened to ask for the
 -- person, which displays bring forward without taking the keyboard;
 -- request names the agent open request that starts it, and a repeated
 -- request returns the window the first one opened.
-function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?): protocol.Reply
+function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?, scope_workspace: string?): protocol.Reply
     if type(app) ~= "string" then return protocol.fail("open needs an app id") end
     if type(desktop) ~= "string" then return protocol.fail("open needs a desktop") end
+    if scope_workspace and not in_scope(desktop, scope_workspace) then
+        return protocol.fail("desktop is not available in the authorized workspace")
+    end
     local opened_args: {[string]: unknown} = {}
     if app_args ~= nil then
         if type(app_args) ~= "table" then return protocol.fail("open args must be a table") end
@@ -157,6 +171,9 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
         for _, running in pairs(state.instances) do
             local earlier = running.request
             if earlier and earlier.opener == request.opener and earlier.key == request.key then
+                if not instance_in_scope(running, scope_workspace) then
+                    return protocol.fail("window is not available in the authorized workspace")
+                end
                 if not attention then
                     if running.app ~= app or arguments.fingerprint(words(running.args)) ~= arguments.fingerprint(words(opened_args)) then
                         return protocol.fail("request key " .. request.key .. " was already used for another window")
@@ -177,7 +194,7 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
     local definition = application.definition(app)
     if definition and definition.singleton then
         for _, running in pairs(state.instances) do
-            if running.app == app and running.desktop == desktop then
+            if running.app == app and running.desktop == desktop and instance_in_scope(running, scope_workspace) then
                 local given = words(opened_args)
                 if #given > 0 then navigate(running, given) end
                 local value = describe(running)
@@ -250,9 +267,12 @@ end
 -- answers with accept, cancel or a confirmation for the person. force
 -- stops it without asking. An agent's close names the agent (opener) and
 -- closes only a window that agent's request opened.
-function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown, opener: unknown): protocol.Reply
+function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown, opener: unknown, scope_workspace: string?): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("close needs an instance id") end
     local instance = state.instances[id]
+    if scope_workspace and not instance_in_scope(instance, scope_workspace) then
+        return protocol.fail("window is not available in the authorized workspace")
+    end
     if not instance then
         if opener ~= nil then return protocol.fail("window " .. id .. " not found") end
         return protocol.ok({id = id})
@@ -415,11 +435,22 @@ end
 
 -- move puts a running app on another desktop; displays showing either
 -- desktop follow it.
-function M.move(state: State, id: unknown, desktop: unknown): protocol.Reply
+function M.move(state: State, id: unknown, desktop: unknown, opener: unknown, scope_workspace: string?): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("move needs an instance id") end
     local instance = state.instances[id]
+    if scope_workspace and not instance_in_scope(instance, scope_workspace) then
+        return protocol.fail("window is not available in the authorized workspace")
+    end
     if not instance then return protocol.fail("no running instance " .. id) end
-    if type(desktop) ~= "string" or not workspaces.desktop(desktop) then return protocol.fail("no such desktop") end
+    if opener ~= nil and (not instance.request or instance.request.opener ~= opener) then
+        return protocol.fail("window " .. id .. " was not opened by this agent")
+    end
+    if type(desktop) ~= "string" then return protocol.fail("no such desktop") end
+    if scope_workspace then
+        if not in_scope(desktop, scope_workspace) then return protocol.fail("desktop is not available in the authorized workspace") end
+    elseif not workspaces.desktop(desktop) then
+        return protocol.fail("no such desktop")
+    end
     local moved, err = workspaces.move_instance(id, desktop)
     if not moved then return protocol.fail(err or "app not moved") end
     instance.desktop = desktop

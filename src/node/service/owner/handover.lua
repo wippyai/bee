@@ -106,10 +106,10 @@ end
 -- app_instances is the wire form of one app's running instances with the
 -- arguments the node keeps for each, so the app's owner can tell which of its
 -- windows show what.
-local function app_instances(instances: {[string]: Instance}, app: string): {{[string]: unknown}}
+local function app_instances(instances: {[string]: Instance}, app: string, scope_workspace: string?, allowed_desktops: {[string]: boolean}?): {{[string]: unknown}}
     local found: {{[string]: unknown}} = {}
     for _, instance in pairs(instances) do
-        if instance.app == app then
+        if instance.app == app and (not scope_workspace or (instance.workspace == scope_workspace and allowed_desktops ~= nil and allowed_desktops[instance.desktop])) then
             found[#found + 1] = {id = instance.id, execution_id = instance.execution_id, workspace = instance.workspace, arguments = words(instance.args),
                 resume_state = type(instance.args.resume_state) == "string" and instance.args.resume_state or nil}
         end

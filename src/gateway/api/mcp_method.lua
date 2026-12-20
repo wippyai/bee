@@ -21,6 +21,7 @@ local app_tools = require("app_tools")
 local profile_scope = require("profile_scope")
 local transport_admission = require("admission")
 local subject_call = require("subject_call")
+local profile_proposals = require("profile_proposals")
 type Object = {[string]: unknown}
 type RuntimeGrant = {access_approval_id: string, access_proposal_digest: string,
     surface_revision: integer, surface_digest: string}
@@ -123,9 +124,13 @@ end
 -- The executor that runs a tool as the bound subject under the tool's
 -- host-named scope. The endpoint's own right to invoke these operations
 -- is a separate grant; membership is the thread owner's decision.
-local function subject_executor(binding: gateway.Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?): (funcs.Executor?, Object?)
+local function subject_executor(binding: gateway.Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?, with_approvals: boolean?): (funcs.Executor?, Object?)
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return nil, refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
+    if with_approvals then
+        policies, policy_error = profile_proposals.policies(policies)
+        if not policies then return nil, refused("UNAVAILABLE", policy_error or "approval policy is unavailable") end
+    end
     local executor, setup_error = subject_call.executor(binding, policies, values or {}, runtime, grants)
     if not executor then
         local fault = setup_error and setup_error.error
@@ -227,7 +232,7 @@ local function session_projection(binding: gateway.Binding, tool: mcp.Tool, requ
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded", nil, true, remedy) end
     return mcp.tool_result(encoded, checked.ok ~= true, checked)
 end
-local function run(binding: gateway.Binding, tool: mcp.Tool, request: Object, values: Object, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?): Object
+local function run(binding: gateway.Binding, bound: gateway.BoundSurface, tool: mcp.Tool, request: Object, values: Object, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?): Object
     if session_tools.is_session_tool(tool.name) then return session_projection(binding, tool, request, values, grants) end
     if tool.application then
         local executor, failure = subject_executor(binding, tool, values, runtime, grants)
@@ -239,9 +244,14 @@ local function run(binding: gateway.Binding, tool: mcp.Tool, request: Object, va
         if invalid then return refused("INVALID_REPLY", invalid) end
         return reply_result(reply, failure)
     end
-    local executor, failure = subject_executor(binding, tool, values, runtime, grants)
+    local profile_approval = profile_proposals.needs_approvals(tool.name, request)
+    local executor, failure = subject_executor(binding, tool, values, runtime, grants, profile_approval)
     if not executor then return failure end
     if tool.name == "capabilities" then return capabilities(binding) end
+    if profile_approval then
+        local reply, call_error = profile_proposals.run(binding, bound, executor, request)
+        return reply_result(reply, call_error)
+    end
     if tool.name == "question" then
         local operation = request.operation
         if operation == "ask" then
@@ -290,6 +300,9 @@ local function run(binding: gateway.Binding, tool: mcp.Tool, request: Object, va
         request.context = {action_id = binding.action_id, attempt_id = binding.attempt_id}
     end
     local reply, call_error = executor:call(tool.operation, request)
+    if tool.name == "profile" and request.operation == "put" and not call_error then
+        reply = profile_proposals.annotate_denial(reply)
+    end
     return reply_result(reply, call_error)
 end
 -- The app_tools tool reports the projection: what is offered under which
@@ -506,8 +519,8 @@ local function handle(): nil
         runtime = granted
     end
     binding.agent_traits = trait_ceiling
-    binding.agent_profile_write = tool.name == "profile" and arguments.operation == "put"
-    answer(response, http.STATUS.OK, mcp.result(call.id, run(binding, tool, arguments, values, runtime, bound.configuration.resource_grants)))
+    binding.agent_profile_write = tool.name == "profile" and (arguments.operation == "put" or arguments.operation == "propose")
+    answer(response, http.STATUS.OK, mcp.result(call.id, run(binding, bound, tool, arguments, values, runtime, bound.configuration.resource_grants)))
     return nil
 end
 return {handle = handle}

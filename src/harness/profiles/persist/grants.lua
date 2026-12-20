@@ -7,10 +7,12 @@ local ctx = require("ctx")
 local funcs = require("funcs")
 local profile_values = require("profile_values")
 local protocol = require("protocol")
+local proposal = require("proposal")
 local profile_grants = require("profile_grants")
 local profile_consent = require("profile_consent")
 local trait_access = require("trait_access")
 local M = {}
+type ProposalDecision = {approval_id: string, decision_id: string, decider_id: string, granted_definition: string?, decided_at: string}
 function M.id(owner: string, workspace: string, profile: string, revision: integer): string
     return grants.identity("profile_choices",owner,workspace,profile .. ":" .. tostring(revision))
 end
@@ -63,20 +65,84 @@ local function trait_consents(configuration: unknown): {[string]: unknown}?
     end
     return any and pinned or nil
 end
-function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, legacy: boolean, at: string, approving: grants.Grant?): (grants.Grant?, string?)
+function M.check_proposal_profile(profile: protocol.Profile): string?
+    local env_error = protocol.no_literal_env(profile)
+    if env_error then return env_error end
+    local person_only = profile_values.person_only(profile.driver_binding_ref, profile.provider)
+    if person_only then return "DENIED: " .. person_only end
+    return nil
+end
+function M.proposal_decision(approval: string, workspace: string, input: protocol.Request, stored: {[string]: unknown}): (ProposalDecision?, string?)
+    local profile = input.profile
+    if not profile or input.expected_revision ~= 0 then
+        return nil, "DENIED: approved profile proposal only creates a new saved profile"
+    end
+    local profile_error = M.check_proposal_profile(profile)
+    if profile_error then return nil, profile_error end
+    local bound = bounds.object(ctx.get("bee.gateway.binding"))
+    local issuer = grants.principal("")
+    local binding_id = bound and bounds.id(bound.binding_id)
+    local subject = bound and bounds.id(bound.subject)
+    local action_id = bound and bounds.id(bound.action_id)
+    local attempt_id = bound and bounds.id(bound.attempt_id)
+    local thread_id = bound and bounds.id(bound.thread_id)
+    local generation = bound and bounds.count(bound.credential_generation)
+    if not bound or not binding_id or not subject or not action_id or not attempt_id or not thread_id
+        or not generation or generation < 1 or subject ~= issuer then
+        return nil, "DENIED: approved profile save requires an authenticated gateway binding"
+    end
+    local storage_digest, digest_error = proposal.digest(stored)
+    if not storage_digest then return nil, digest_error or "DENIED: measure saved profile" end
+    local effect_key = proposal.effect_key(approval)
+    local reply, err = funcs.new():call("bee.approvals.binding:consumed_decision",
+        {approval_id = approval, workspace_id = workspace, effect_key = effect_key})
+    local result = bounds.object(reply)
+    local row = result and result.ok == true and bounds.object(result.value) or nil
+    if not row or err then return nil, "DENIED: profile save requires a consumed person approval" end
+    if row.approval_id ~= approval or row.workspace_id ~= workspace or row.consumer_id ~= issuer or row.effect_key ~= effect_key then
+        return nil, "DENIED: profile approval belongs to another effect or consumer"
+    end
+    local decider = bounds.object(row.decider)
+    local decider_id = bounds.id(row.decider_id)
+    local decision_id = bounds.id(row.decision_id)
+    local decided_at = bounds.timestamp(row.decided_at)
+    if not decider_id or not decision_id or not decided_at then
+        return nil, "DENIED: profile approval decision evidence is incomplete"
+    end
+    local binding_ref: proposal.BindingRef = {binding_id = binding_id, credential_generation = generation,
+        subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id}
+    local _, verify_error = proposal.verify(row.proposal, binding_ref, workspace,
+        {profile_id = input.profile_id, expected_revision = input.expected_revision,
+            idempotency_key = input.idempotency_key, profile = profile, storage_digest = storage_digest})
+    if verify_error then return nil, "DENIED: " .. verify_error end
+    return {approval_id = approval, decision_id = decision_id, decider_id = decider_id,
+        granted_definition = decider and bounds.id(decider.definition_id) or nil, decided_at = decided_at}, nil
+end
+function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, legacy: boolean, at: string, approving: grants.Grant?, approved_proposal: ProposalDecision?): (grants.Grant?, string?)
     local id = M.id(owner,workspace,profile,revision)
     local existing, read_error = grants.read(tx,id)
     if existing or read_error then return existing,read_error end
     local issuer, definition = grants.principal(actor)
     local parent, authorization_error = approving, nil
-    if not legacy and not parent then parent, authorization_error = M.authorize(tx, workspace, configuration) end
+    if not legacy and not parent and not approved_proposal then parent, authorization_error = M.authorize(tx, workspace, configuration) end
     if authorization_error then return nil, authorization_error end
     local provenance: {[string]: unknown} = {kind = legacy and "legacy" or "consent", source = "saved_profile", consenting_actor = legacy and (actor:match("^legacy:") and "unrecorded" or actor) or issuer}
     if parent then provenance = {kind = "delegated", source = "saved_profile", approving_grant_id = parent.grant_id, delegated_actor = issuer} end
+    local granted_by = parent and parent.granted_by or (legacy and actor or issuer)
     local granting_definition = definition
+    local approval_id: string? = nil
+    local decision_id: string? = nil
     if parent then granting_definition = parent.granted_definition end
+    if approved_proposal then
+        provenance = {kind = "consent", source = "saved_profile", consenting_actor = approved_proposal.decider_id,
+            approval_id = approved_proposal.approval_id, proposed_by = issuer}
+        granted_by = approved_proposal.decider_id
+        granting_definition = approved_proposal.granted_definition
+        approval_id = approved_proposal.approval_id
+        decision_id = approved_proposal.decision_id
+    end
     if legacy then granting_definition = nil end
-    local record: grants.Grant = {grant_id = id,domain = "profile_choices",owner_node = owner,workspace_id = workspace,requester_id = legacy and actor or issuer,granted_by = parent and parent.granted_by or (legacy and actor or issuer),granted_definition = granting_definition,
+    local record: grants.Grant = {grant_id = id,approval_id = approval_id,decision_id = decision_id,domain = "profile_choices",owner_node = owner,workspace_id = workspace,requester_id = legacy and actor or issuer,granted_by = granted_by,granted_definition = granting_definition,
         subject = {principal_id = owner,audience = profile},scope = {type = "exact",parameters = {profile_id = profile,profile_revision = revision,configuration = configuration,trait_consents = trait_consents(configuration)}},terms = {kind = "until_revoked",time_basis = "absolute"},
         provenance = provenance,metadata = {profile_id = profile,profile_revision = revision},state = "active",revision = 1,used = 0,reserved = 0,created_at = at}
     local err = grants.create(tx,record)

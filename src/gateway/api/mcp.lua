@@ -92,15 +92,17 @@ local function operation_schema(tool: string, properties: Object, required: {[st
     return schema
 end
 local TOOLS: {Tool} = {
-    {name = "profile", title = "Read and save agent profiles", description = "Read and write saved agent profiles in the bound workspace by operation. get {profile_id} returns one profile; list {after_key?, expected_cursor?, limit?, definition_ref?, query?, sort?} lists profiles with the names the person gave them, query matching a name; put {profile_id, expected_revision, idempotency_key, profile} saves one, and a name another profile of the same driver holds is refused. Writes use compare-and-swap revisions and never approve gated traits.",
+    {name = "profile", title = "Read and save agent profiles", description = "Read, propose and write saved agent profiles in the bound workspace by operation. get {profile_id} returns one profile; list {after_key?, expected_cursor?, limit?, definition_ref?, query?, sort?} lists profiles with the names the person gave them, query matching a name; propose {profile_id, expected_revision: 0, idempotency_key, profile} asks the person in Needs you to review and approve a specific new saved profile (provider/model, role, context, folder access, privileges) before save; status {approval_id} reads that proposal's decision state; put {profile_id, expected_revision, idempotency_key, profile, approval_id?} saves a delegated profile within its approving grant or saves the exact approved new profile when approval_id is supplied, refusing names already held in the workspace. Writes use compare-and-swap revisions and never auto-approve gated traits.",
         operation = "bee.harness.binding:profile_tool",
         policies = {TOOL_POLICY_REFS.session}, annotations = WRITE_ANNOTATIONS,
         schema = operation_schema("profile", {profile_id = {type = "string", minLength = 1, maxLength = 160},
             after_key = {type = "string"}, expected_cursor = {type = "integer", minimum = 0}, limit = {type = "integer", minimum = 1, maximum = 64},
             definition_ref = {type = "string"}, query = {type = "string", maxLength = 80}, sort = {enum = {"name", "driver"}},
             expected_revision = {type = "integer", minimum = 0}, idempotency_key = {type = "string", minLength = 1, maxLength = 160},
+            approval_id = {type = "string", minLength = 1, maxLength = 160},
             profile = session_tools.profile_schema()},
-            {get = {"profile_id"}, put = {"profile_id", "expected_revision", "idempotency_key", "profile"}},
+            {get = {"profile_id"}, put = {"profile_id", "expected_revision", "idempotency_key", "profile"},
+                propose = {"profile_id", "expected_revision", "idempotency_key", "profile"}, status = {"approval_id"}},
             {{operation = "list", query = "review"}, {operation = "get", profile_id = "0198f1c2-0000-7000-8000-000000000000"}})},
     {name = "question", title = "Question", description = "Ask the person a typed question in Needs you. Ask with an idempotency_key, prompt and response_schema (JSON Schema). Read the approval_id until terminal: decided responses contain the validated answer; expired, withdrawn or denied finishes without an answer. Withdraw an abandoned question with its observed revision and digests.", operation = "bee.approvals.binding:request",
         policies = {TOOL_POLICY_REFS.question}, annotations = WRITE_ANNOTATIONS,

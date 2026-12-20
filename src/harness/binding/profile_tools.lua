@@ -11,7 +11,7 @@ end
 function M.call(raw: unknown): {[string]: unknown}
     local arguments = bounds.object(raw)
     if not arguments then return fail("INVALID", "profile arguments must be an object") end
-    if not bounds.member(arguments.operation, {"get", "list", "put"}) then return fail("INVALID", "operation must be get, list or put") end
+    if not bounds.member(arguments.operation, {"get", "list", "put", "propose"}) then return fail("INVALID", "operation must be get, list, put or propose") end
     if arguments.workspace_id ~= nil then return fail("INVALID", "profile workspace is host owned") end
     local request: {[string]: unknown} = {}
     for key, value in pairs(arguments) do request[key] = value end

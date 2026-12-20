@@ -302,8 +302,24 @@ local function define_tests()
             test.eq(foreign, "profile_id does not belong to operation list")
             local _, incomplete = mcp.folded_arguments(tool, {arguments = {operation = "put", profile_id = "p1", expected_revision = 0, idempotency_key = "k"}})
             test.not_nil(incomplete)
+            local proposed = mcp.folded_arguments(tool, {arguments = {operation = "propose", profile_id = "p1", expected_revision = 0, idempotency_key = "k",
+                profile = {schema_revision = "bee.agent-profile@3", name = "Agy", definition_ref = "bee.driver.agy.profiles:default_window",
+                    driver_binding_ref = "bee.drivers.agy.binding:binding", provider = {model = "gemini-helium"}, bee = {mcp = {}}}}})
+            test.eq(proposed and proposed.operation, "propose")
+            local _, propose_approval = mcp.folded_arguments(tool, {arguments = {operation = "propose", profile_id = "p1", expected_revision = 0, idempotency_key = "k", approval_id = "a1",
+                profile = {schema_revision = "bee.agent-profile@3", name = "Agy", definition_ref = "bee.driver.agy.profiles:default_window",
+                    driver_binding_ref = "bee.drivers.agy.binding:binding", provider = {}, bee = {}}}})
+            test.eq(propose_approval, "approval_id does not belong to operation propose")
+            local polled = mcp.folded_arguments(tool, {arguments = {operation = "status", approval_id = "a1"}})
+            test.eq(polled and polled.approval_id, "a1")
+            local _, status_profile = mcp.folded_arguments(tool, {arguments = {operation = "status", approval_id = "a1", profile_id = "p1"}})
+            test.eq(status_profile, "profile_id does not belong to operation status")
+            local approved = mcp.folded_arguments(tool, {arguments = {operation = "put", profile_id = "p1", expected_revision = 0, idempotency_key = "k", approval_id = "a1",
+                profile = {schema_revision = "bee.agent-profile@3", name = "Agy", definition_ref = "bee.driver.agy.profiles:default_window",
+                    driver_binding_ref = "bee.drivers.agy.binding:binding", provider = {}, bee = {}}}})
+            test.eq(approved and approved.approval_id, "a1")
             local _, removal = mcp.folded_arguments(tool, {arguments = {operation = "remove", profile_id = "p1"}})
-            test.eq(removal, "operation must be one of get, list, put")
+            test.eq(removal, "operation must be one of get, list, put, propose, status")
         end)
         test.it("refuses workspace fields that its operation does not take", function()
             local tool = mcp.tool("workspace")

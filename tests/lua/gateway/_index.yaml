@@ -492,6 +492,26 @@ entries:
     external: bee.gateway.binding:external
     gateway: bee.gateway.binding:gateway
     bounds: bee.drivers.values:bounds
+- name: external_profile_proposal_test
+  kind: function.lua
+  source: file://external_profile_proposal_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [funcs, security, json, sql, uuid, http_client]
+  security:
+    policies:
+    - bee.tests.support:approval_effect_policy
+    - bee.tests.gateway:external_test_policy
+    - bee.gateway.security:access_call_policy
+    - bee.gateway.security:access_reference_policy
+    - bee.gateway.security:access_policy_read_policy
+  imports:
+    approval_effect: bee.tests.support:approval_effect
+    test: wippy.test:test
+    external: bee.gateway.binding:external
+    gateway: bee.gateway.binding:gateway
+    review_lines: bee.approvals.inbox.app:review_lines
+    bounds: bee.drivers.values:bounds
 - name: package_trait
   kind: registry.entry
   meta: {type: agent.trait, title: Package consent tools, comment: An agent.trait entry a package ships without naming an application}

@@ -20,3 +20,22 @@ entries:
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
+- name: proposal
+  kind: library.lua
+  source: file://proposal.lua
+  modules: [hash]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    protocol: bee.harness.profiles:protocol
+- name: proposal_display
+  kind: registry.entry
+  meta:
+    type: bee.approvals.display
+    operation_ref: bee.harness.profiles:propose
+    comment: How Needs you words a client's request to save a new agent profile
+  data:
+    requester: External MCP client
+    duration: One new saved profile
+    subject: Saved profile
+    consequence: Approving saves this exact new profile in this workspace. It does not approve other profiles or edits.

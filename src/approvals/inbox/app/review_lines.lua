@@ -144,7 +144,143 @@ end
 
 local ALLOWANCE_INBOUND = "bee.threads.sessions:allowance"
 local ALLOWANCE_OUTBOUND = "bee.threads.sessions:peer_access"
+local PROFILE_PROPOSE = "bee.harness.profiles:propose"
 local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
+
+local function sorted_keys(map: Object): {string}
+    local keys: {string} = {}
+    for key in pairs(map) do keys[#keys + 1] = tostring(key) end
+    table.sort(keys)
+    return keys
+end
+
+local function bullet(text: string): string
+    return glyphs.capability .. " " .. wire.text(text, wire.LINE_LIMIT)
+end
+
+local function text_list(raw: unknown): string
+    local items = bounds.array(raw, 64)
+    if not items or #items == 0 then return "none" end
+    local parts: {string} = {}
+    for _, item in ipairs(items) do parts[#parts + 1] = wire.text(item, 160) end
+    return table.concat(parts, ", ")
+end
+
+local function profile_card(view: ApprovalView): Card
+    local payload = view.proposal.payload
+    local profile = bounds.object(payload.profile)
+    local provider = profile and bounds.object(profile.provider)
+    local bee = profile and bounds.object(profile.bee)
+    if not profile or not provider or not bee then
+        return {glyph = glyphs.driver, title = "Save new profile", maker = nil,
+            sections = {{heading = "Review unavailable", lines = {"Profile proposal payload is incomplete"}}},
+            scope = "For this new saved profile in this workspace."}
+    end
+    local provider_lines: {string} = {
+        bullet("Definition: " .. wire.text(profile.definition_ref, 160)),
+        bullet("Driver: " .. wire.text(profile.driver_binding_ref, 160)),
+        bullet("Model: " .. (provider.model ~= nil and wire.text(provider.model, 160) or "default")),
+    }
+    if provider.effort ~= nil then provider_lines[#provider_lines + 1] = bullet("Effort: " .. wire.text(provider.effort, 160)) end
+    if provider.permission_mode ~= nil then provider_lines[#provider_lines + 1] = bullet("Permission mode: " .. wire.text(provider.permission_mode, 160)) end
+    if provider.tool_allow ~= nil then provider_lines[#provider_lines + 1] = bullet("Provider allow: " .. text_list(provider.tool_allow)) end
+    if provider.tool_deny ~= nil then provider_lines[#provider_lines + 1] = bullet("Provider deny: " .. text_list(provider.tool_deny)) end
+    local options = bounds.object(provider.options)
+    if options and next(options) ~= nil then
+        provider_lines[#provider_lines + 1] = bullet("Provider options: " .. wire.text(json.encode(options) or "{}", wire.LINE_LIMIT))
+    end
+    local env = bounds.object(provider.env)
+    if env and next(env) ~= nil then
+        local refs: {string} = {}
+        for _, key in ipairs(sorted_keys(env)) do
+            local item = bounds.object(env[key])
+            if item and item.kind == "credential" then refs[#refs + 1] = key .. "=credential:" .. wire.text(item.credential_ref, 120) end
+        end
+        provider_lines[#provider_lines + 1] = bullet("Environment credentials: " .. (#refs > 0 and table.concat(refs, ", ") or "none"))
+    end
+    if type(provider.system_prompt_append) == "string" and provider.system_prompt_append ~= "" then
+        provider_lines[#provider_lines + 1] = bullet("Instructions: " .. wire.text(provider.system_prompt_append, wire.LINE_LIMIT))
+    end
+    local role_lines: {string} = {
+        bullet("Role: " .. (profile.role ~= nil and wire.text(profile.role, 256) or "none")),
+    }
+    local context = bounds.object(profile.context)
+    if context and next(context) ~= nil then
+        local entries: {string} = {}
+        for _, key in ipairs(sorted_keys(context)) do entries[#entries + 1] = wire.text(key, 128) .. "=" .. wire.text(context[key], 160) end
+        role_lines[#role_lines + 1] = bullet("Context: " .. table.concat(entries, ", "))
+    else
+        role_lines[#role_lines + 1] = bullet("Context: none")
+    end
+    if profile.agent_ref ~= nil then role_lines[#role_lines + 1] = bullet("Agent ref: " .. wire.text(profile.agent_ref, 160)) end
+    local folder_lines: {string} = {}
+    local workdir = bounds.object(profile.workdir)
+    if workdir then
+        local subpath = workdir.path == "" and "." or wire.text(workdir.path, 256)
+        folder_lines[#folder_lines + 1] = bullet("Working folder: " .. wire.text(workdir.root_ref, 160) .. ":" .. subpath)
+    else
+        folder_lines[#folder_lines + 1] = bullet("Working folder: workspace default")
+    end
+    local placement = bounds.object(profile.placement)
+    if placement and placement.kind == "native" then
+        folder_lines[#folder_lines + 1] = bullet("Placement: native (" .. wire.text(placement.home, 40) .. " home)")
+    elseif placement and placement.kind == "docker" then
+        local text = "Placement: docker (" .. wire.text(placement.profile_ref, 160) .. ")"
+        local overrides = bounds.object(placement.overrides)
+        if overrides and next(overrides) ~= nil then text = text .. " " .. wire.text(json.encode(overrides) or "{}", wire.LINE_LIMIT) end
+        folder_lines[#folder_lines + 1] = bullet(text)
+    else
+        folder_lines[#folder_lines + 1] = bullet("Placement: default")
+    end
+    local files = bounds.array(bee.files, 64) or {}
+    if #files == 0 then
+        folder_lines[#folder_lines + 1] = bullet("Folder grants: none")
+    else
+        for _, raw_file in ipairs(files) do
+            local file = bounds.object(raw_file)
+            if file then
+                local subpath = file.subpath == "" and "." or wire.text(file.subpath, 256)
+                folder_lines[#folder_lines + 1] = bullet("Folder grant: " .. wire.text(file.access, 16) .. " " .. wire.text(file.workspace_id, 120) .. "/" .. wire.text(file.resource, 120) .. ":" .. subpath)
+            end
+        end
+    end
+    local mcp_items = bounds.array(bee.mcp, 64) or {}
+    local mcp_parts: {string} = {}
+    for _, raw_item in ipairs(mcp_items) do
+        local item = bounds.object(raw_item)
+        if item then
+            local scope = bounds.object(item.scope)
+            local suffix = scope and next(scope) ~= nil and (" " .. wire.text(json.encode(scope) or "{}", 200)) or ""
+            mcp_parts[#mcp_parts + 1] = wire.text(item.tool, 80) .. suffix
+        end
+    end
+    local ws_parts: {string} = {}
+    for _, raw_ws in ipairs(bounds.array(bee.workspaces, 64) or {}) do
+        local ws = bounds.object(raw_ws)
+        if ws then ws_parts[#ws_parts + 1] = wire.text(ws.workspace_id, 120) .. " (" .. text_list(ws.operations) .. ")" end
+    end
+    local privilege_lines: {string} = {
+        bullet("MCP tools: " .. (#mcp_parts > 0 and table.concat(mcp_parts, "; ") or "none")),
+        bullet("Workspace access: " .. (#ws_parts > 0 and table.concat(ws_parts, "; ") or "current workspace only")),
+        bullet("Permission answers: " .. (bee.permission_answers ~= nil and wire.text(bee.permission_answers, 40) or "default")),
+        bullet("Active traits: " .. text_list(profile.active_traits)),
+        bullet("Requestable traits: " .. text_list(profile.requestable)),
+    }
+    if bee.credential_refs ~= nil then privilege_lines[#privilege_lines + 1] = bullet("Credential refs: " .. text_list(bee.credential_refs)) end
+    if bee.approval_leases ~= nil then privilege_lines[#privilege_lines + 1] = bullet("Approval leases: " .. text_list(bee.approval_leases)) end
+    return {
+        glyph = glyphs.driver,
+        title = "Save new profile " .. wire.text(profile.name, 80),
+        maker = wire.text(payload.profile_id, 160) .. " · new profile (revision 0)",
+        sections = {
+            {heading = "Provider and model", lines = provider_lines},
+            {heading = "Role and context", lines = role_lines},
+            {heading = "Folder access", lines = folder_lines},
+            {heading = "Requested privileges", lines = privilege_lines},
+        },
+        scope = "Saves this exact new profile once in workspace " .. wire.text(view.workspace_id, 160) .. ".",
+    }
+end
 
 -- allowance_text words a hive session allowance request from its payload, the
 -- peer named by its machine; nil for any other request.
@@ -179,6 +315,7 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
         return {glyph = glyphs.app, title = allowance, maker = nil, sections = {},
             scope = "Choose what they may do and for how long. You can revoke in Agents."}
     end
+    if view.proposal.ref == PROFILE_PROPOSE then return profile_card(view) end
     if view.proposal.ref ~= "bee.gov:establish-overlay" then return nil end
     local payload = view.proposal.payload
     if payload.title == nil and payload.source_workspace == nil then return nil end

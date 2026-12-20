@@ -91,4 +91,5 @@ M.hook_reject = part_hook_intake.hook_reject
 M.managed_binding = part_credentials.managed_binding
 M.admit_call = part_calls.admit_call
 M.record_external_call = part_calls.record_external_call
+M.external_name = part_calls.external_name
 return M

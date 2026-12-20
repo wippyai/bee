@@ -27,7 +27,7 @@ type Profile = {schema_revision: string, definition_ref: string, driver_binding_
     provider: Provider, bee: Bee, placement: Placement?, active_traits: {string}?, requestable: {string}?, role: string?, context: Context?,
     workdir: Workdir?, thread: Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?}
 type Request = {operation: string, workspace_id: string, profile_id: string, profile: Profile?, expected_revision: integer,
-    idempotency_key: string, after_key: string, expected_cursor: integer?, limit: integer, definition_ref: string?, query: string?, sort: string?}
+    idempotency_key: string, approval_id: string?, after_key: string, expected_cursor: integer?, limit: integer, definition_ref: string?, query: string?, sort: string?}
 local MAX_STRINGS = 64
 local MAX_STRING_BYTES = 512
 local function strings(value: unknown, label: string): ({string}?, string?)
@@ -382,15 +382,23 @@ function M.agent_preferences(profile: Profile, tool_names: {string}): (LaunchPre
     return selected, nil
 end
 
+function M.no_literal_env(profile: Profile): string?
+    for name, item in pairs(profile.provider.env or {}) do
+        if item.kind ~= "credential" then return "Proposed profile provider.env." .. name .. " must use a credential reference, not a literal value" end
+    end
+    return nil
+end
+
 function M.decode(value: unknown): (Request?, string?)
     local object = bounds.object(value)
     if not object then return nil, "request must be an object" end
-    local operation = bounds.member(object.operation, {"get", "list", "put", "remove", "reset_home"})
+    local operation = bounds.member(object.operation, {"get", "list", "put", "propose", "remove", "reset_home"})
     if not operation then return nil, "unknown profile operation" end
     local fields: {string}
     if operation == "get" then fields = {"operation", "workspace_id", "profile_id"}
     elseif operation == "list" then fields = {"operation", "workspace_id", "after_key", "expected_cursor", "limit", "definition_ref", "query", "sort"}
-    elseif operation == "put" then fields = {"operation", "workspace_id", "profile_id", "expected_revision", "idempotency_key", "profile"}
+    elseif operation == "put" then fields = {"operation", "workspace_id", "profile_id", "expected_revision", "idempotency_key", "profile", "approval_id"}
+    elseif operation == "propose" then fields = {"operation", "workspace_id", "profile_id", "expected_revision", "idempotency_key", "profile"}
     elseif operation == "remove" or operation == "reset_home" then fields = {"operation", "workspace_id", "profile_id", "expected_revision", "idempotency_key"}
     else return nil, "unknown profile operation" end
     local extra = bounds.fields(object, fields)
@@ -427,9 +435,19 @@ function M.decode(value: unknown): (Request?, string?)
     if not key then return nil, "idempotency_key must be an identifier" end
     request.expected_revision = revision
     request.idempotency_key = key
-    if operation == "put" then
+    if operation == "put" or operation == "propose" then
         local profile, profile_error = M.profile(object.profile)
         if not profile then return nil, profile_error end
+        if operation == "put" and object.approval_id ~= nil then
+            local approval_id = bounds.id(object.approval_id)
+            if not approval_id then return nil, "approval_id must be an identifier" end
+            request.approval_id = approval_id
+        end
+        if operation == "propose" or request.approval_id ~= nil then
+            if revision ~= 0 then return nil, "only a new saved profile (expected_revision 0) can be proposed or saved from a proposal" end
+            local env_error = M.no_literal_env(profile)
+            if env_error then return nil, env_error end
+        end
         request.profile = profile
     end
     return request, nil

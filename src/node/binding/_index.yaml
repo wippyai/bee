@@ -173,16 +173,15 @@ entries:
 - name: workspace
   kind: function.lua
   meta:
-    comment: The workspace tool. Lists and arranges a node's folders, desktops and windows as the authenticated agent through the node owner's operations, and asks another node through the Hive
+    comment: The workspace tool. Lists and arranges this node's folders, desktops and windows as the authenticated agent through the node owner's operations; remote machines are rejected until separately implemented
   source: file://workspace.lua
   method: handle
-  modules: [security, system, uuid]
+  modules: [security, system]
   imports:
     bounds: bee.drivers.values:bounds
     arguments: bee.app:arguments
     client: bee.node:client
     machines: bee.node:machines
-    hive: bee.hive:hive
   security:
     policies:
     - bee.hive.security:caller

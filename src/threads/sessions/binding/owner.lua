@@ -324,10 +324,7 @@ function M.send(raw_request: unknown): Reply
     if request.output ~= nil and request.output ~= "bee:Text@1" then
         return fail("INVALID", "an agent replies in text; output must be bee:Text@1", operation_key)
     end
-    local reply, problem, refused = delivery.send(session, operation_key, request.input, catalog_service.undeliverable_definitions())
-    if refused then
-        return fail("CONFLICT", catalog_service.delivery_refusal(refused) or "session cannot receive work", operation_key)
-    end
+    local reply, problem = delivery.send(session, operation_key, request.input, catalog_service.delivery_refusal)
     -- The message is queued either way; delivery that cannot happen immediately
     -- happens when the agent next starts or ends a turn.
     if problem then logger:warn("Session message not delivered yet", {session = session, cause = problem}) end

@@ -68,20 +68,18 @@ local function message_text(turn: string, input: unknown, sender: Object?, sessi
     return marker(turn) .. " from " .. name .. "]\n" .. prompt
 end
 
-local function resume_terminal(session: string): string?
-    local resumed, resume_error = funcs.call(RESUME, {session = session})
-    local reply = object(resumed)
-    if resume_error or not reply or reply.ok ~= true then
-        local fault = reply and object(reply.error)
-        return tostring(resume_error or (fault and fault.message) or "the session's terminal could not resume")
-    end
-    return nil
-end
-
 local SEND_CODES: {[string]: string} = {
     NOT_FOUND = "NOT_FOUND", DENIED = "DENIED", CONFLICT = "CONFLICT",
     BUDGET_EXCEEDED = "BUDGET_EXCEEDED", STALE = "STALE", INVALID_ARGUMENT = "INVALID",
 }
+
+local function with_db(fn: (any) -> work_store.Result): (work_store.Result?, string?)
+    local db, err = database.open()
+    if not db then return nil, err or "thread database unavailable" end
+    local res = fn(db)
+    db:release()
+    return res, nil
+end
 
 -- settle_reserved_via_journal accepts and settles a reserved turn through the
 -- journal contract when the caller has no direct store authority.
@@ -95,18 +93,9 @@ local function settle_reserved_via_journal(turn: string, claim: string, input_di
     return settle_error
 end
 
-local function fail_undelivered_turn(caller: string?, turn: string, claim: string,
-    input_digest: unknown, attempt_id: string, key_seed: string, reason: string): string?
-    if caller then
-        local db, open_error = database.open()
-        if not db then return open_error or "thread database unavailable" end
-        local settled = work_store.fail_undelivered(db, caller, turn, claim, tostring(input_digest), attempt_id, key_seed, reason)
-        db:release()
-        return not settled.ok and (settled.message or "could not settle undelivered turn") or nil
-    end
-    return settle_reserved_via_journal(turn, claim, input_digest, {attempt_id = attempt_id},
-        "deliver-accept:" .. key_seed, "deliver-failed:" .. key_seed,
-        {state = "failed", error = {code = "UNDELIVERED", message = "The session's terminal could not take the message: " .. reason}})
+local function derived_key(prefix: string, seed: string): string
+    if #prefix + #seed <= 128 then return prefix .. seed end
+    return prefix .. assert(hash.sha256(seed)):sub(1, 64)
 end
 
 -- execute_delivery performs post-commit terminal IO for a delivery plan
@@ -115,47 +104,78 @@ local function execute_delivery(session: string, plan: Object, key_seed: string,
     local kind = plan.kind
     if kind == "none" then return nil end
     if kind == "warn" then return tostring(plan.message or "session delivery deferred") end
-    if kind == "resume" then return resume_terminal(session) end
+    if kind == "resume" then
+        local resumed, err = funcs.call(RESUME, {session = session})
+        local reply = object(resumed)
+        if not err and reply and reply.ok == true then return nil end
+        local fault = reply and object(reply.error)
+        return tostring(err or (fault and fault.message) or "the session's terminal could not resume")
+    end
     if kind == "idle" then
-        local _, idle_error = funcs.call(ACTIVITY, {session = session, state = "idle"})
-        return idle_error and tostring(idle_error) or nil
+        local _, err = funcs.call(ACTIVITY, {session = session, state = "idle"})
+        return err and tostring(err) or nil
     end
     if kind ~= "type" then return nil end
     local turn, claim = tostring(plan.turn), tostring(plan.claim)
     local sender_title = caller and (type(plan.sender_title) == "string" and plan.sender_title or "") or nil
     local text = message_text(turn, plan.input, object(plan.sender), session, sender_title)
     if not text then return "the queued message is unreadable" end
-    local typed, type_error = funcs.call(TYPE, {session = session, text = text})
+    local typed, err = funcs.call(TYPE, {session = session, text = text})
     local reply = object(typed)
-    if not type_error and reply and reply.ok == true then return nil end
+    if not err and reply and reply.ok == true then return nil end
     local fault = reply and object(reply.error)
-    local reason = tostring(type_error or (fault and fault.message) or "no reply")
-    return fail_undelivered_turn(caller, turn, claim, plan.input_digest, tostring(plan.native_attempt_id or turn), key_seed, reason)
+    local reason = tostring(err or (fault and fault.message) or "no reply")
+    local attempt_id = tostring(plan.native_attempt_id or turn)
+    if caller then
+        local settled, open_err = with_db(function(db: any): work_store.Result
+            return work_store.fail_undelivered(db, caller, turn, claim, tostring(plan.input_digest), attempt_id, key_seed, reason)
+        end)
+        if not settled then return open_err end
+        return not settled.ok and (settled.message or "could not settle undelivered turn") or nil
+    end
+    local message = ("The session's terminal could not take the message: " .. reason):sub(1, 4096)
+    return settle_reserved_via_journal(turn, claim, plan.input_digest, {attempt_id = attempt_id},
+        derived_key("deliver-accept:", key_seed), derived_key("deliver-failed:", key_seed),
+        {state = "failed", error = {code = "UNDELIVERED", message = message}})
 end
 
--- send executes local session send/reserve/pull in one authorized owner
--- transaction, releases the database before any terminal IO, and atomically
--- settles undelivered turns if the terminal refuses the typed message.
-function M.send(session: string, operation_key: string, input: unknown, undeliverable: {[string]: boolean}?): (Reply, string?, string?)
+-- send checks the session's immutable launch definition outside any
+-- transaction, then queues and (when ready) reserves/pulls in one write
+-- transaction, releasing the database before any registry or terminal IO.
+function M.send(session: string, operation_key: string, input: unknown, check_delivery: ((string) -> string?)?): (Reply, string?)
     local caller = identity()
-    if not caller then return fail("DENIED", "the authenticated caller has no workspace identity", operation_key), nil, nil end
-    local db, open_error = database.open()
-    if not db then return unavailable(open_error or "thread database unavailable", operation_key), nil, nil end
-    local result = work_store.session_send(db, caller, {session = session, operation_key = operation_key,
-        input = input, output_schema = "bee:Text@1"}, undeliverable)
-    db:release()
-    if not result.ok then
-        if result.code == "UNDELIVERABLE" and type(result.message) == "string" then
-            return fail("CONFLICT", "session cannot receive work", operation_key), nil, result.message
-        end
+    if not caller then return fail("DENIED", "the authenticated caller has no workspace identity", operation_key), nil end
+    local request = {session = session, operation_key = operation_key, input = input, output_schema = "bee:Text@1"}
+    local checked_def: string? = nil
+    local checked_refusal: string? = nil
+    local function error_reply(result: work_store.Result): Reply
         local code = result.code and SEND_CODES[result.code]
-        if code then return fail(code, result.message or "send refused", operation_key), nil, nil end
-        return unavailable(result.message or "Threads returned no work receipt", operation_key), nil, nil
+        return code and fail(code, result.message or "send refused", operation_key) or unavailable(result.message or "Threads returned no work receipt", operation_key)
     end
+    local last: work_store.Result? = nil
+    for _ = 1, 3 do
+        local info, open_err = with_db(function(db: any): work_store.Result
+            return work_store.session_route(db, caller, session)
+        end)
+        if not info then return unavailable(assert(open_err), operation_key), nil end
+        if not info.ok then return error_reply(info), nil end
+        local route = object(info.value) or {}
+        local def = route.deliverable == true and type(route.definition) == "string" and route.definition or nil
+        if def and check_delivery and def ~= checked_def then checked_def, checked_refusal = def, check_delivery(def) end
+        local check = {revision = bounds.integer(route.revision), definition = def, refusal = def and checked_refusal or nil}
+        local result, send_err = with_db(function(db: any): work_store.Result
+            return work_store.session_send(db, caller, request, check)
+        end)
+        if not result then return unavailable(assert(send_err), operation_key), nil end
+        last = result
+        if result.ok or result.code ~= "STALE" then break end
+    end
+    local result = assert(last)
+    if not result.ok then return error_reply(result), nil end
     local value = object(result.value)
     local receipt, plan = value and value.receipt, value and object(value.delivery)
-    if not receipt or not plan then return unavailable("Threads returned no work receipt", operation_key), nil, nil end
-    return succeed(receipt), execute_delivery(session, plan, "send:" .. operation_key, caller), nil
+    if not receipt or not plan then return unavailable("Threads returned no work receipt", operation_key), nil end
+    return succeed(receipt), execute_delivery(session, plan, "send:" .. operation_key, caller)
 end
 
 -- typed_for is whether the prompt the agent submitted is the message Bee typed
@@ -167,13 +187,33 @@ local function typed_for(submitted: string, turn: string): boolean
     return after == "]" or after == " "
 end
 
--- claimed is the active turn's current claim, recovered after an owner restart.
-local function claimed(active: Object, operation_key: string): (string?, string?)
-    local recovered, recovery_error = journal.invoke("turn_recover", {turn = active.turn, operation_key = operation_key})
+local function pull_turn(turn: string, claim: string): (Object?, string?)
+    local pulled, pull_error = journal.invoke("turn_pull", {turn = turn, claim = claim})
+    local value = object(pulled)
+    if pull_error or not value then return nil, pull_error or "turn input is unavailable" end
+    return value, nil
+end
+
+local function reserve_and_pull(session: string, op_key: string, work: unknown): (string?, string?, Object?, string?)
+    local reserved, err = journal.invoke("turn_reserve", {session = session, operation_key = op_key, work = work})
+    local next_turn = object(reserved)
+    if err or not next_turn then return nil, nil, nil, err or "the next message could not be reserved" end
+    if not next_turn.turn then return nil, nil, next_turn, nil end
+    local turn, claim = tostring(next_turn.turn), tostring(next_turn.claim)
+    local pulled, pull_err = pull_turn(turn, claim)
+    if not pulled then return nil, nil, nil, pull_err end
+    return turn, claim, pulled, nil
+end
+
+-- claimed_and_pulled recovers an active turn's claim and pulls its envelope.
+local function claimed_and_pulled(active: Object, op_key: string): (string?, Object?, string?)
+    local recovered, err = journal.invoke("turn_recover", {turn = active.turn, operation_key = op_key})
     local claim = object(recovered)
     local value = claim and bounds.text(claim.claim, 128)
-    if recovery_error or not value then return nil, recovery_error or "the turn's claim is unavailable" end
-    return value, nil
+    if err or not value then return nil, nil, err or "the turn's claim is unavailable" end
+    local pulled, pull_err = pull_turn(tostring(active.turn), value)
+    if not pulled then return nil, nil, pull_err end
+    return value, pulled, nil
 end
 
 -- launch_prompt hands a window that starts its agent the message waiting for
@@ -195,24 +235,21 @@ function M.launch_prompt(raw_request: unknown): Reply
     if stored.state ~= "active" then return succeed({}) end
     local active = object(stored.active_turn)
     local turn: string? = nil
-    local claim: string? = nil
+    local input: Object? = nil
     if active then
         if active.phase ~= "reserved" then return succeed({}) end
-        local current, claim_error = claimed(active, "launch-recover:" .. tostring(route.native_attempt_id))
-        if not current then return unavailable(claim_error or "the waiting message's claim is unavailable", nil) end
-        turn, claim = tostring(active.turn), current
+        local _, pulled, err = claimed_and_pulled(active, "launch-recover:" .. tostring(route.native_attempt_id))
+        if not pulled then return unavailable(err or "the waiting message is unreadable", nil) end
+        turn, input = tostring(active.turn), pulled
     else
-        local reserved, reserve_error = journal.invoke("turn_reserve", {session = session,
-            operation_key = "launch:" .. tostring(route.native_attempt_id) .. ":" .. tostring(stored.head_sequence)})
-        local next_turn = object(reserved)
-        if reserve_error or not next_turn then return unavailable(reserve_error or "the next message could not be reserved", nil) end
-        if not next_turn.turn then return succeed({}) end
-        turn, claim = tostring(next_turn.turn), tostring(next_turn.claim)
+        local reserved_turn, _, pulled, err = reserve_and_pull(session,
+            "launch:" .. tostring(route.native_attempt_id) .. ":" .. tostring(stored.head_sequence), nil)
+        if not pulled then return unavailable(err or "the waiting message is unreadable", nil) end
+        if not reserved_turn then return succeed({}) end
+        turn, input = reserved_turn, pulled
     end
-    local pulled, pull_error = journal.invoke("turn_pull", {turn = turn, claim = claim})
-    local input = object(pulled)
-    local text = input and message_text(assert(turn), input.input, object(input.sender), session)
-    if pull_error or not input or not text then return unavailable(pull_error or "the waiting message is unreadable", nil) end
+    local text = message_text(assert(turn), input.input, object(input.sender), session)
+    if not text then return unavailable("the waiting message is unreadable", nil) end
     return succeed({prompt = text})
 end
 
@@ -246,16 +283,11 @@ local function deliver_next(session: string, key_seed: string): string?
     if read_error or not stored or not route then return read_error or "the session is unavailable" end
     if route.delivery ~= "hook" or stored.state ~= "active" or stored.active_turn ~= nil then return nil end
     if stored.attempt_turn_ended ~= true then return execute_delivery(session, {kind = "resume"}, key_seed, nil) end
-    local reserved, reserve_error = journal.invoke("turn_reserve", {session = session, operation_key = "deliver:" .. key_seed})
-    local next_turn = object(reserved)
-    if reserve_error or not next_turn then return reserve_error or "the next message could not be reserved" end
-    if not next_turn.turn then
-        return next_turn.state == "idle" and execute_delivery(session, {kind = "idle"}, key_seed, nil) or nil
+    local turn, claim, input, err = reserve_and_pull(session, derived_key("deliver:", key_seed), nil)
+    if not input then return err end
+    if not turn or not claim then
+        return input.state == "idle" and execute_delivery(session, {kind = "idle"}, key_seed, nil) or nil
     end
-    local turn, claim = tostring(next_turn.turn), tostring(next_turn.claim)
-    local pulled, pull_error = journal.invoke("turn_pull", {turn = turn, claim = claim})
-    local input = object(pulled)
-    if pull_error or not input then return pull_error or "the queued message is unreadable" end
     return execute_delivery(session, {kind = "type", turn = turn, claim = claim, input_digest = input.input_digest,
         input = input.input, sender = object(input.sender), native_attempt_id = route.native_attempt_id}, key_seed, nil)
 end
@@ -309,11 +341,8 @@ function M.hook_boundary(raw_request: unknown): Reply
         extension_response = assert(bounds.object(reply.value))
         if extension_response.denied == true then
             if event == "UserPromptSubmit" and active_turn and active_turn.phase == "reserved" then
-                local current, claim_error = claimed(active_turn, "hook-deny:" .. event_key)
-                if not current then return unavailable(claim_error or "denied turn recovery unavailable", event_key) end
-                local pulled, pull_error = journal.invoke("turn_pull", {turn = active_turn.turn, claim = current})
-                local input = bounds.object(pulled)
-                if pull_error or not input then return unavailable(pull_error or "denied turn input unavailable", event_key) end
+                local current, input, pull_error = claimed_and_pulled(active_turn, "hook-deny:" .. event_key)
+                if not current or not input then return unavailable(pull_error or "denied turn input unavailable", event_key) end
                 local settle_error = settle_reserved_via_journal(tostring(active_turn.turn), current, input.input_digest,
                     {attempt_id = attempt, hook_event = event_key}, "hook-deny-accept:" .. event_key, "hook-deny-settle:" .. event_key,
                     {state = "rejected", error = {code = "HOOK_DENIED", message = extension_response.reason}})
@@ -348,12 +377,9 @@ function M.hook_boundary(raw_request: unknown): Reply
     local active = object(stored.active_turn)
     if event ~= "UserPromptSubmit" then
         if not active or active.phase ~= "accepted" then return succeed({}) end
-        local claim, claim_error = claimed(active, "hook-recover:" .. boundary_key)
-        if not claim then return unavailable(claim_error or "interactive recovery unavailable", event_key) end
-        local pulled, pull_error = journal.invoke("turn_pull", {turn = active.turn, claim = claim})
-        local turn = object(pulled)
+        local claim, turn, pull_error = claimed_and_pulled(active, "hook-recover:" .. boundary_key)
         local checkpoint = turn and object(turn.checkpoint)
-        if pull_error or not checkpoint then return unavailable(pull_error or "interactive checkpoint unavailable", event_key) end
+        if not claim or not checkpoint then return unavailable(pull_error or "interactive checkpoint unavailable", event_key) end
         if checkpoint.attempt_id ~= attempt then return succeed({}) end
         local settled, settle_error = journal.invoke("work_settle", {turn = active.turn, claim = claim,
             operation_key = "hook-stop:" .. boundary_key, result = event == "Stop" and {state = "succeeded", schema = "bee:Text@1", value = {text = reply_of(request.answer)}}
@@ -366,40 +392,33 @@ function M.hook_boundary(raw_request: unknown): Reply
     -- A prompt the agent submits is either the message Bee typed for the
     -- reserved turn, which accepts that turn, or the person's own prompt,
     -- which becomes the session's work when no turn is in flight.
+    local function submit_reply(): Reply
+        return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil})
+    end
     local turn_ref: string? = nil
     local claim: string? = nil
     local input: Object? = nil
     if active and active.phase == "reserved" then
-        local current, claim_error = claimed(active, "hook-recover:" .. boundary_key)
-        if not current then return unavailable(claim_error or "interactive recovery unavailable", event_key) end
-        local pulled, pull_error = journal.invoke("turn_pull", {turn = active.turn, claim = current})
-        local typed = object(pulled)
-        if pull_error or not typed then return unavailable(pull_error or "interactive turn input unavailable", event_key) end
-        if type(request.input) ~= "string" or not typed_for(request.input, tostring(active.turn)) then return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil}) end
+        local current, typed, pull_error = claimed_and_pulled(active, "hook-recover:" .. boundary_key)
+        if not current or not typed then return unavailable(pull_error or "interactive turn input unavailable", event_key) end
+        if type(request.input) ~= "string" or not typed_for(request.input, tostring(active.turn)) then return submit_reply() end
         turn_ref, claim, input = tostring(active.turn), current, typed
     elseif not active and request.input ~= nil then
         local sent, send_error = journal.invoke("work_send", {session = session, operation_key = "hook-native:" .. boundary_key,
             input = request.input, output_schema = "bee:Text@1"})
         local native_work = object(sent)
         if send_error or not native_work then return unavailable(send_error or "native prompt journal unavailable", event_key) end
-        local reserved, reserve_error = journal.invoke("turn_reserve", {session = session, work = native_work.work,
-            operation_key = "hook-native-start:" .. boundary_key})
-        local native = object(reserved)
-        if reserve_error or not native then return unavailable(reserve_error or "native prompt turn unavailable", event_key) end
-        if not native.turn then return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil}) end
-        turn_ref, claim = tostring(native.turn), tostring(native.claim)
+        local reserved_turn, reserved_claim, pulled, pull_err = reserve_and_pull(session, "hook-native-start:" .. boundary_key, native_work.work)
+        if not pulled then return unavailable(pull_err or "native prompt turn unavailable", event_key) end
+        if not reserved_turn or not reserved_claim then return submit_reply() end
+        turn_ref, claim, input = reserved_turn, reserved_claim, pulled
     else
-        return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil})
+        return submit_reply()
     end
-    if not input then
-        local pulled, pull_error = journal.invoke("turn_pull", {turn = turn_ref, claim = claim})
-        input = object(pulled)
-        if pull_error or not input then return unavailable(pull_error or "interactive turn input unavailable", event_key) end
-    end
-    if input.phase == "settled" then return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil}) end
-    local accepted, accept_error = journal.invoke("turn_accept", {turn = turn_ref, claim = claim, input_digest = input.input_digest,
+    if assert(input).phase == "settled" then return submit_reply() end
+    local accepted, accept_error = journal.invoke("turn_accept", {turn = turn_ref, claim = claim, input_digest = assert(input).input_digest,
         checkpoint = {attempt_id = route.native_attempt_id, hook_event = event_key}, operation_key = "hook-accept:" .. boundary_key})
     if accept_error or not accepted then return unavailable(accept_error or "interactive turn accept unavailable", event_key) end
-    return succeed({extension_response = extension_response, hook_driver = extension_response and route.provider or nil})
+    return submit_reply()
 end
 return M

@@ -91,24 +91,18 @@ local function window_drivers(pinned: harness_catalog.Pinned): {string}
     return names
 end
 
-local function definition_driver(pinned: harness_catalog.Pinned, definition_ref: string, entry: Object): (definition.Definition?, driver_types.Binding?, driver_types.Profile?)
-    local decoded = definition.decode(definition_ref, entry)
-    local binding = decoded and harness_catalog.binding(pinned, decoded.binding_ref)
-    local declared = binding and driver_resolver.declaration(pinned, binding)
-    local data = declared and bounds.object(declared.data)
-    local described = data and profile_codec.decode(data.driver)
-    if not decoded or not described then return nil, nil, nil end
-    return decoded, described, profile_codec.find(described, decoded.profile_id)
-end
-
 -- delivery_refusal is why work sent to a session of the launch definition
 -- cannot be delivered, or nil when its driver receives work in that mode.
 -- It names the machine this bee runs on.
 function M.delivery_refusal(definition_ref: string): string?
     local pinned = harness_catalog.pin()
     local entry = pinned and harness_catalog.entry(pinned, definition_ref)
-    local decoded, described, profile = nil, nil, nil
-    if pinned and entry then decoded, described, profile = definition_driver(pinned, definition_ref, entry) end
+    local decoded = entry and definition.decode(definition_ref, entry)
+    local binding = pinned and decoded and harness_catalog.binding(pinned, decoded.binding_ref)
+    local declared = pinned and binding and driver_resolver.declaration(pinned, binding)
+    local data = declared and bounds.object(declared.data)
+    local described = data and profile_codec.decode(data.driver)
+    local profile = described and decoded and profile_codec.find(described, decoded.profile_id)
     if not pinned or not decoded or not profile or receives_work(profile) then return nil end
     local active = driver_resolver.active(pinned)
     if not active or not active[decoded.binding_ref] then return nil end
@@ -116,28 +110,6 @@ function M.delivery_refusal(definition_ref: string): string?
     local machine = machines.read()[system.node.id()]
     return "This " .. title .. " session" .. (machine and (" on " .. machine) or "") .. " can't receive work; choose an agent that can ("
         .. table.concat(window_drivers(pinned), ", ") .. ")."
-end
-
--- undeliverable_definitions is the set of active launch definitions whose
--- window profile declares no turn-end hook and therefore cannot receive work.
-function M.undeliverable_definitions(): {[string]: boolean}
-    local refused: {[string]: boolean} = {}
-    local pinned = harness_catalog.pin()
-    local found = pinned and pinned:find({["meta.type"] = definition.TYPE})
-    if not pinned or not found then return refused end
-    local active: {[string]: boolean}? = nil
-    for _, raw in ipairs(found) do
-        local entry = object(raw)
-        local ref = entry and bounds.id(entry.id) or nil
-        if ref and entry then
-            local decoded, _, profile = definition_driver(pinned, ref, entry)
-            if decoded and profile and not receives_work(profile) then
-                if active == nil then active = driver_resolver.active(pinned) or {} end
-                if active[decoded.binding_ref] then refused[ref] = true end
-            end
-        end
-    end
-    return refused
 end
 
 local function dense_rows(value: unknown): {unknown}?

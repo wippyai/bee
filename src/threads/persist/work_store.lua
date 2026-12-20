@@ -92,195 +92,188 @@ local function result_value(value: unknown, expected_schema: string?): (string?,
     return encoded, result, nil
 end
 
-type PreparedSend = {caller: string, home: string, workspace: string, session: string, operation_key: string,
-    input: unknown, input_json: string, input_digest: string, output_schema: string, budget_json: string, origin: Row?, arguments: Row}
+type RouteCheck = {revision: integer?, definition: string?, refusal: string?}
 
-local function prepare_send(actor: string, request: unknown): (PreparedSend?, Result?)
+local function derived_key(prefix: string, seed: string): string
+    if #prefix + #seed <= 128 then return prefix .. seed end
+    return prefix .. assert(digest(seed)):sub(1, 64)
+end
+
+-- session_route reads state, revision and launch definition without a writer lock.
+function M.session_route(db: sql.DB, actor: string, session_raw: unknown): Result
     local caller, home, denied = authenticated(actor)
-    if denied then return nil, denied end
+    if denied then return denied end
+    assert(caller)
+    local session_ref = ref(session_raw)
+    if not session_ref then return missing_request() end
+    local workspace = mutation_workspace(session_ref, home, "send")
+    if not workspace then return failure("DENIED", "sending requires a host workspace grant") end
+    return transaction.read(db, function(tx: sql.Transaction): Result
+        local session, err = journal.session(tx, session_ref, target_workspace(session_ref, workspace))
+        if err then return transaction.storage_failure(err) end
+        if not session then return transaction.success({found = false}, false) end
+        local route = object(decode_json(session.route_json))
+        local deliverable = (session.state == "active" or session.state == "suspended") and route ~= nil and route.delivery == "hook"
+        return transaction.success({found = true, revision = session.revision, deliverable = deliverable,
+            definition = deliverable and route and type(route.definition) == "string" and route.definition or nil}, false)
+    end)
+end
+
+local function reserve_work_tx(tx: sql.Transaction, session: Session, caller: string, epoch: integer,
+    operation_key: string, selected_work: string?, request_digest: string): (Work?, Row?, Result?)
+    local row, work_error = selected_work and journal.queued_work_ref(tx, session.session_ref, selected_work)
+        or journal.queued_work(tx, session.session_ref)
+    if work_error then return nil, nil, transaction.storage_failure(work_error) end
+    if not row then return nil, nil, nil end
+    local work, decode_error = journal.decode_work(row)
+    if not work then return nil, nil, failure("INTERNAL", decode_error or "queued work is corrupt") end
+    local scope_workspace = session.workspace_id
+    local node, op_ref, ref_error = node_and_operation(nil, scope_workspace)
+    local turn_id, turn_id_error = allocate_id()
+    local claim, claim_error = allocate_id()
+    if not node or not op_ref then return nil, nil, failure("UNAVAILABLE", ref_error or "cannot allocate operation reference") end
+    if not turn_id or not claim then return nil, nil, failure("INTERNAL", turn_id_error or claim_error or "allocate turn claim") end
+    local turn_ref, now = qualified("bturn", node, scope_workspace, turn_id), transaction.now()
+    local record_id, sequence, event_error = append_event(tx, session, caller, op_ref, "turn.reserved", work.work_ref,
+        work.revision + 1, {turn = turn_ref, input_digest = work.input_digest, owner_epoch = epoch})
+    if not record_id or not sequence then return nil, nil, failure("INTERNAL", event_error or "append turn reservation") end
+    local write_error = journal.insert_turn(tx, turn_ref, session.session_ref, work.work_ref, claim, epoch, work.input_digest, record_id, now)
+        or journal.reserve_work(tx, work.work_ref)
+    if write_error then return nil, nil, failure("CONFLICT", write_error) end
+    local receipt: Row = {session = session.session_ref, work = work.work_ref, turn = turn_ref, claim = claim,
+        input_digest = work.input_digest, owner_epoch = epoch, state = "reserved", operation = op_ref,
+        committed_at = now, sequence = sequence}
+    local save_error = save_operation(tx, caller, scope_workspace, operation_key, op_ref, "turn_reserve", request_digest, work.work_ref, receipt, now)
+    if save_error then return nil, nil, failure("INTERNAL", save_error) end
+    return work, receipt, nil
+end
+
+local function plan_delivery_tx(tx: sql.Transaction, session: Session, route: Row, caller: string, home: string, operation_key: string): (Row?, Result?)
+    if session.state == "suspended" then return {kind = "resume"}, nil end
+    local active, active_error = journal.active_turn(tx, session.session_ref)
+    if active_error then return nil, transaction.storage_failure(active_error) end
+    if active then return {kind = active.phase == "reserved" and "resume" or "none"}, nil end
+    local attempt = text(route.native_attempt_id, 160)
+    if not attempt then return {kind = "resume"}, nil end
+    local ended, ended_error = journal.attempt_turn_ended(tx, session.session_ref, attempt)
+    if ended == nil then return nil, transaction.storage_failure(ended_error or "read attempt turns") end
+    if ended ~= true then return {kind = "resume"}, nil end
+    local epoch, epoch_error = current_epoch(tx)
+    if not epoch then return {kind = "warn", message = epoch_error or "owner epoch is unavailable"}, nil end
+    local deliver_key = derived_key("deliver:send:", operation_key)
+    local digest_val, replay, ctx_error = operation_context(tx, caller, session.workspace_id, deliver_key, "turn_reserve", {session = session.session_ref, work = nil})
+    if ctx_error then return nil, failure("INTERNAL", ctx_error) end
+    if replay then return {kind = "none"}, nil end
+    local work, reserved, reserve_error = reserve_work_tx(tx, session, caller, epoch, deliver_key, nil, assert(digest_val))
+    if reserve_error then return nil, reserve_error end
+    if not work or not reserved then return {kind = "idle"}, nil end
+    local input_value, input_error = decode_json(work.input_json)
+    if input_error then return nil, failure("INTERNAL", input_error) end
+    local sender_title: string? = nil
+    if work.sender_kind == "session" and work.sender_id ~= session.session_ref then
+        local sender = journal.session(tx, work.sender_id, target_workspace(work.sender_id, home))
+        local title = sender and shown_title(tx, sender) or nil
+        if title and title ~= "" then sender_title = title end
+    end
+    return {kind = "type", turn = reserved.turn, claim = reserved.claim, input_digest = work.input_digest, input = input_value,
+        sender = {kind = work.sender_kind, id = work.sender_id}, sender_title = sender_title, native_attempt_id = attempt}, nil
+end
+
+local function send_work(db: sql.DB, actor: string, request: unknown, route_check: RouteCheck?, with_delivery: boolean): Result
+    local caller, home, denied = authenticated(actor)
+    if denied then return denied end
     local caller, home = assert(caller), assert(home)
     local input = object(request)
-    if not input or not has_only(input, {session = true, operation_key = true, input = true, output_schema = true, budget = true}) then
-        return nil, missing_request()
-    end
+    if not input or not has_only(input, {session = true, operation_key = true, input = true, output_schema = true, budget = true}) then return missing_request() end
     local session_ref, operation_key = ref(input.session), key(input.operation_key)
     local output_schema = input.output_schema == nil and "bee:Text@1" or text(input.output_schema, MAX_REF_BYTES)
     local input_json, input_error = encode(input.input, MAX_INPUT_BYTES)
     local selected_budget_json, budget_error = budget_json(input.budget)
     if not session_ref or not operation_key or not output_schema or input.input == nil or not input_json or not selected_budget_json then
-        return nil, failure("INVALID_ARGUMENT", input_error or budget_error or "session, key, input, output schema or budget is invalid")
+        return failure("INVALID_ARGUMENT", input_error or budget_error or "session, key, input, output schema or budget is invalid")
     end
     local input_digest = digest(input_json)
-    if not input_digest then return nil, failure("INTERNAL", "measure immutable work input") end
+    if not input_digest then return failure("INTERNAL", "measure immutable work input") end
     local peer_context = bounds.object(ctx.get("bee.hive.caller"))
     local origin = peer_context and bounds.object(peer_context.origin)
     if origin and (not access.forwarded(caller) or not bounds.id(origin.thread_id) or not bounds.id(origin.session)
         or tostring(origin.session):match("^bs:([^:]+):") ~= peer_context.node) then
-        return nil, failure("DENIED", "session origin requires an authenticated Hive peer")
+        return failure("DENIED", "session origin requires an authenticated Hive peer")
     end
     local workspace = mutation_workspace(session_ref, home, "send")
-    if not workspace then return nil, failure("DENIED", "sending requires a host workspace grant") end
-    return {caller = caller, home = home, workspace = workspace, session = session_ref, operation_key = operation_key,
-        input = input.input, input_json = input_json, input_digest = input_digest, output_schema = output_schema,
-        budget_json = selected_budget_json, origin = origin,
-        arguments = {session = session_ref, input_digest = input_digest, output_schema = output_schema, budget = selected_budget_json}}, nil
-end
-
-local function queue_work_tx(tx: sql.Transaction, session: Session, route: Row?, prepared: PreparedSend, request_digest: string): (Row?, Result?)
-    local budgets, budget_error = budget_values.budgets(route and route.budgets)
-    if budget_error then return nil, failure("INTERNAL", budget_error) end
-    local ceiling = budgets and budgets.session
-    if ceiling then
-        local used, used_error = consumption(tx, prepared.session)
-        if not used then return nil, failure("INTERNAL", used_error or "session consumption unavailable") end
-        for _, field in ipairs({"wall_time_ms", "provider_steps", "tool_calls", "tokens"}) do
-            local limit, amount = ceiling[field], bounds.count(used[field])
-            if limit and amount and amount >= limit then return nil, failure("BUDGET_EXCEEDED", "session " .. field .. " intake ceiling reached") end
-        end
-    end
-    local node, op_ref, reference_error = node_and_operation(nil, prepared.workspace)
-    if not node or not op_ref then return nil, failure("UNAVAILABLE", reference_error or "cannot allocate operation reference") end
-    local id, id_error = allocate_id()
-    if not id then return nil, failure("INTERNAL", id_error or "allocate work reference") end
-    local work_ref = qualified("bw", node, prepared.workspace, id)
-    local now = transaction.now()
-    local sender_kind = prepared.origin and "session" or prepared.caller:match("^bs:") and "session" or "principal"
-    local sender_id = prepared.origin and tostring(prepared.origin.session) or prepared.caller
-    local record_id, sequence, event_error = append_event(tx, session, prepared.caller, op_ref, "work.queued", work_ref, 1,
-        {session = prepared.session, input_digest = prepared.input_digest, output_schema = prepared.output_schema,
-            sender = {kind = sender_kind, id = sender_id}})
-    if not record_id or not sequence then return nil, failure("INTERNAL", event_error or "append work event") end
-    if prepared.origin then
-        local refused = inbox.session_request(tx, session, prepared.caller, work_ref, prepared.input, prepared.origin)
-        if refused then return nil, refused end
-    end
-    local work_error = journal.insert_work(tx, work_ref, prepared.session, prepared.workspace, sequence,
-        prepared.input_json, prepared.input_digest, prepared.output_schema, sender_kind, sender_id, op_ref, now, prepared.budget_json)
-    if work_error then return nil, failure("INTERNAL", work_error) end
-    local receipt: Row = {work = work_ref, session = prepared.session, operation = op_ref, committed_at = now, sequence = sequence,
-        kind = "request", state = "queued", output_schema = prepared.output_schema, sender = {kind = sender_kind, id = sender_id}}
-    local save_error = save_operation(tx, prepared.caller, prepared.workspace, prepared.operation_key, op_ref,
-        "work_send", request_digest, work_ref, receipt, now)
-    if save_error then return nil, failure("INTERNAL", save_error) end
-    return receipt, nil
-end
-
-function M.work_send(db: sql.DB, actor: string, request: unknown): Result
-    local prepared, prepare_error = prepare_send(actor, request)
-    if not prepared then return assert(prepare_error) end
+    if not workspace then return failure("DENIED", "sending requires a host workspace grant") end
+    local arguments = {session = session_ref, input_digest = input_digest, output_schema = output_schema, budget = selected_budget_json}
     return transaction.write(db, function(tx: sql.Transaction): Result
-        local request_digest, replay, context_error = operation_context(tx, prepared.caller, prepared.workspace, prepared.operation_key, "work_send", prepared.arguments)
+        local request_digest, replay, context_error = operation_context(tx, caller, workspace, operation_key, "work_send", arguments)
         if context_error then return failure("INTERNAL", context_error) end
-        if replay then return replay end
-        local session, session_error = journal.session(tx, prepared.session, target_workspace(prepared.session, prepared.workspace))
+        if replay then return (with_delivery and replay.ok) and transaction.success({receipt = replay.value, delivery = {kind = "none"}}, true) or replay end
+        local session, session_error = journal.session(tx, session_ref, target_workspace(session_ref, workspace))
         if session_error then return transaction.storage_failure(session_error) end
         if not session then return failure("NOT_FOUND", "session does not exist") end
-        if session.state == "closing" or session.state == "closed" then return failure("CONFLICT", "session is not accepting work") end
-        local receipt, queue_error = queue_work_tx(tx, session, object(decode_json(session.route_json)), prepared, assert(request_digest))
-        if not receipt then return assert(queue_error) end
-        return transaction.success(receipt, false)
+        if session.state == "closing" or session.state == "closed" or (with_delivery and session.state ~= "active" and session.state ~= "suspended") then
+            return failure("CONFLICT", "session is not accepting work")
+        end
+        local route = object(decode_json(session.route_json))
+        if with_delivery then
+            if not route or route.delivery ~= "hook" then
+                return failure("CONFLICT", "this session predates terminal sessions and cannot run; close it and open a new one")
+            end
+            if route_check then
+                local def = type(route.definition) == "string" and route.definition or nil
+                if route_check.revision ~= session.revision or route_check.definition ~= def then
+                    return failure("STALE", "session route changed; retry with the same operation key")
+                end
+                if route_check.refusal then return failure("CONFLICT", route_check.refusal) end
+            end
+        end
+        local budgets, budget_err = budget_values.budgets(route and route.budgets)
+        if budget_err then return failure("INTERNAL", budget_err) end
+        local ceiling = budgets and budgets.session
+        if ceiling then
+            local used, used_error = consumption(tx, session_ref)
+            if not used then return failure("INTERNAL", used_error or "session consumption unavailable") end
+            for _, field in ipairs({"wall_time_ms", "provider_steps", "tool_calls", "tokens"}) do
+                local limit, amount = ceiling[field], bounds.count(used[field])
+                if limit and amount and amount >= limit then return failure("BUDGET_EXCEEDED", "session " .. field .. " intake ceiling reached") end
+            end
+        end
+        local node, op_ref, ref_error = node_and_operation(nil, workspace)
+        local id, id_error = allocate_id()
+        if not node or not op_ref then return failure("UNAVAILABLE", ref_error or "cannot allocate operation reference") end
+        if not id then return failure("INTERNAL", id_error or "allocate work reference") end
+        local work_ref, now = qualified("bw", node, workspace, id), transaction.now()
+        local sender_kind = origin and "session" or caller:match("^bs:") and "session" or "principal"
+        local sender_id = origin and tostring(origin.session) or caller
+        local record_id, sequence, event_error = append_event(tx, session, caller, op_ref, "work.queued", work_ref, 1,
+            {session = session_ref, input_digest = input_digest, output_schema = output_schema, sender = {kind = sender_kind, id = sender_id}})
+        if not record_id or not sequence then return failure("INTERNAL", event_error or "append work event") end
+        if origin then
+            local refused = inbox.session_request(tx, session, caller, work_ref, input.input, origin)
+            if refused then return refused end
+        end
+        local write_error = journal.insert_work(tx, work_ref, session_ref, workspace, sequence, input_json, input_digest,
+            output_schema, sender_kind, sender_id, op_ref, now, selected_budget_json)
+        if write_error then return failure("INTERNAL", write_error) end
+        local receipt: Row = {work = work_ref, session = session_ref, operation = op_ref, committed_at = now, sequence = sequence,
+            kind = "request", state = "queued", output_schema = output_schema, sender = {kind = sender_kind, id = sender_id}}
+        local save_error = save_operation(tx, caller, workspace, operation_key, op_ref, "work_send", assert(request_digest), work_ref, receipt, now)
+        if save_error then return failure("INTERNAL", save_error) end
+        if not with_delivery then return transaction.success(receipt, false) end
+        local plan, plan_error = plan_delivery_tx(tx, session, assert(route), caller, home, operation_key)
+        if not plan then return assert(plan_error) end
+        return transaction.success({receipt = receipt, delivery = plan}, false)
     end)
 end
 
-local function reserve_work_tx(tx: sql.Transaction, session: Session, caller: string, work: Work,
-    epoch: integer, operation_key: string, request_digest: string): (Row?, Result?)
-    local scope_workspace = session.workspace_id
-    local node, op_ref, reference_error = node_and_operation(nil, scope_workspace)
-    if not node or not op_ref then return nil, failure("UNAVAILABLE", reference_error or "cannot allocate operation reference") end
-    local turn_id, turn_id_error = allocate_id()
-    local claim, claim_error = allocate_id()
-    if not turn_id or not claim then return nil, failure("INTERNAL", turn_id_error or claim_error or "allocate turn claim") end
-    local turn_ref = qualified("bturn", node, scope_workspace, turn_id)
-    local now = transaction.now()
-    local record_id, sequence, event_error = append_event(tx, session, caller, op_ref, "turn.reserved", work.work_ref,
-        work.revision + 1, {turn = turn_ref, input_digest = work.input_digest, owner_epoch = epoch})
-    if not record_id or not sequence then return nil, failure("INTERNAL", event_error or "append turn reservation") end
-    local insert_error = journal.insert_turn(tx, turn_ref, session.session_ref, work.work_ref, claim, epoch, work.input_digest, record_id, now)
-    if insert_error then return nil, failure("CONFLICT", insert_error) end
-    local work_update_error = journal.reserve_work(tx, work.work_ref)
-    if work_update_error then return nil, failure("CONFLICT", work_update_error) end
-    local receipt: Row = {session = session.session_ref, work = work.work_ref, turn = turn_ref, claim = claim,
-        input_digest = work.input_digest, owner_epoch = epoch, state = "reserved", operation = op_ref,
-        committed_at = now, sequence = sequence}
-    local save_error = save_operation(tx, caller, scope_workspace, operation_key, op_ref, "turn_reserve",
-        request_digest, work.work_ref, receipt, now)
-    if save_error then return nil, failure("INTERNAL", save_error) end
-    return receipt, nil
-end
-
-local function plan_delivery_tx(tx: sql.Transaction, session: Session, route: Row, prepared: PreparedSend): (Row?, Result?)
-    if session.state == "suspended" then return {kind = "resume"}, nil end
-    local active_row, active_error = journal.active_turn(tx, prepared.session)
-    if active_error then return nil, transaction.storage_failure(active_error) end
-    if active_row then return {kind = active_row.phase == "reserved" and "resume" or "none"}, nil end
-    local native_attempt = text(route.native_attempt_id, 160)
-    if not native_attempt then return {kind = "resume"}, nil end
-    local ended, ended_error = journal.attempt_turn_ended(tx, prepared.session, native_attempt)
-    if ended == nil then return nil, transaction.storage_failure(ended_error or "read attempt turns") end
-    if ended ~= true then return {kind = "resume"}, nil end
-    local epoch, epoch_error = current_epoch(tx)
-    if not epoch then return {kind = "warn", message = epoch_error or "owner epoch is unavailable"}, nil end
-    local deliver_key = "deliver:send:" .. prepared.operation_key
-    local reserve_digest, reserve_replay, reserve_ctx_error = operation_context(tx, prepared.caller, session.workspace_id,
-        deliver_key, "turn_reserve", {session = prepared.session, work = nil})
-    if reserve_ctx_error then return nil, failure("INTERNAL", reserve_ctx_error) end
-    if reserve_replay then return {kind = "none"}, nil end
-    local work_row_data, work_error = journal.queued_work(tx, prepared.session)
-    if work_error then return nil, transaction.storage_failure(work_error) end
-    if not work_row_data then return {kind = "idle"}, nil end
-    local work, decode_error = journal.decode_work(work_row_data)
-    if not work then return nil, failure("INTERNAL", decode_error or "queued work is corrupt") end
-    local input_value, input_error = decode_json(work.input_json)
-    if input_error then return nil, failure("INTERNAL", input_error) end
-    local reserved, reserve_error = reserve_work_tx(tx, session, prepared.caller, work, epoch, deliver_key, assert(reserve_digest))
-    if not reserved then return nil, assert(reserve_error) end
-    local sender_title: string? = nil
-    if work.sender_kind == "session" and work.sender_id ~= prepared.session then
-        local sender = journal.session(tx, work.sender_id, target_workspace(work.sender_id, prepared.home))
-        local title = sender and shown_title(tx, sender) or nil
-        if title and title ~= "" then sender_title = title end
-    end
-    return {kind = "type", turn = reserved.turn, claim = reserved.claim, input_digest = work.input_digest, input = input_value,
-        sender = {kind = work.sender_kind, id = work.sender_id}, sender_title = sender_title, native_attempt_id = native_attempt}, nil
+function M.work_send(db: sql.DB, actor: string, request: unknown): Result
+    return send_work(db, actor, request, nil, false)
 end
 
 -- session_send queues a message and, when the session's terminal is ready to
 -- take typed input, reserves and pulls the FIFO turn in the same owner
 -- transaction. Terminal IO runs after commit with no database lock held.
-function M.session_send(db: sql.DB, actor: string, request: unknown, undeliverable: {[string]: boolean}?): Result
-    local prepared, prepare_error = prepare_send(actor, request)
-    if not prepared then return assert(prepare_error) end
-    return transaction.write(db, function(tx: sql.Transaction): Result
-        local request_digest, replay, context_error = operation_context(tx, prepared.caller, prepared.workspace, prepared.operation_key, "work_send", prepared.arguments)
-        if context_error then return failure("INTERNAL", context_error) end
-        if replay and not replay.ok then return replay end
-        local session, session_error = journal.session(tx, prepared.session, target_workspace(prepared.session, prepared.workspace))
-        if session_error then return transaction.storage_failure(session_error) end
-        local receipt: unknown = replay and replay.value or nil
-        local route = session and object(decode_json(session.route_json)) or nil
-        if replay then
-            if not session or (session.state ~= "active" and session.state ~= "suspended") or not route or route.delivery ~= "hook" then
-                return transaction.success({receipt = receipt, delivery = {kind = "none"}}, true)
-            end
-        else
-            if not session then return failure("NOT_FOUND", "session does not exist") end
-            if session.state ~= "active" and session.state ~= "suspended" then
-                return failure("CONFLICT", "session is not accepting work")
-            end
-            if not route or route.delivery ~= "hook" then
-                return failure("CONFLICT", "this session predates terminal sessions and cannot run; close it and open a new one")
-            end
-            if undeliverable and type(route.definition) == "string" and undeliverable[route.definition] then
-                return failure("UNDELIVERABLE", route.definition)
-            end
-            local queued, queue_error = queue_work_tx(tx, session, route, prepared, assert(request_digest))
-            if not queued then return assert(queue_error) end
-            receipt = queued
-        end
-        local plan, plan_error = plan_delivery_tx(tx, assert(session), assert(route), prepared)
-        if not plan then return assert(plan_error) end
-        return transaction.success({receipt = receipt, delivery = plan}, replay ~= nil)
-    end)
+function M.session_send(db: sql.DB, actor: string, request: unknown, route_check: RouteCheck?): Result
+    return send_work(db, actor, request, route_check, true)
 end
 
 function M.work_cancel(db: sql.DB, actor: string, request: unknown): Result
@@ -411,16 +404,12 @@ function M.turn_reserve(db: sql.DB, actor: string, request: unknown): Result
         end
         -- A named work is reserved itself, ahead of older queued work: a
         -- prompt the agent submitted is the turn it runs.
-        local work_row_data, work_error
-        if selected_work then work_row_data, work_error = journal.queued_work_ref(tx, session_ref, selected_work)
-        else work_row_data, work_error = journal.queued_work(tx, session_ref) end
-        if work_error then return transaction.storage_failure(work_error) end
-        if selected_work and not work_row_data then return failure("CONFLICT", "the named work is not queued in this session") end
-        if not work_row_data then return no_turn("idle") end
-        local work, decode_error = journal.decode_work(work_row_data)
-        if not work then return failure("INTERNAL", decode_error or "queued work is corrupt") end
-        local receipt, reserve_error = reserve_work_tx(tx, session, caller, work, epoch, operation_key, assert(request_digest))
-        if not receipt then return assert(reserve_error) end
+        local work, receipt, reserve_error = reserve_work_tx(tx, session, caller, epoch, operation_key, selected_work, assert(request_digest))
+        if reserve_error then return reserve_error end
+        if not work or not receipt then
+            if selected_work then return failure("CONFLICT", "the named work is not queued in this session") end
+            return no_turn("idle")
+        end
         return transaction.success(receipt, false)
     end)
 end
@@ -473,20 +462,26 @@ function M.turn_recover(db: sql.DB, actor: string, request: unknown): Result
     end)
 end
 
+local function verify_claim(tx: sql.Transaction, turn: Turn, session: Session, claim_token: string): (Work?, Result?)
+    if turn.claim_token ~= claim_token then return nil, failure("DENIED", "turn claim is invalid") end
+    local epoch, epoch_error = current_epoch(tx)
+    if not epoch then return nil, failure("UNAVAILABLE", epoch_error or "owner epoch is unavailable") end
+    if turn.owner_epoch ~= epoch then return nil, failure("STALE", "turn belongs to an earlier owner epoch") end
+    local work, work_error = journal.work(tx, turn.work_ref, target_workspace(turn.work_ref, session.workspace_id))
+    if work_error then return nil, transaction.storage_failure(work_error) end
+    if not work then return nil, failure("NOT_FOUND", "turn work does not exist") end
+    return work, nil
+end
+
 local function claimed_turn(tx: sql.Transaction, turn_ref: string, claim_token: string, workspace: string?): (Turn?, Work?, Session?, Result?)
     local turn, turn_error = journal.turn(tx, turn_ref)
     if turn_error then return nil, nil, nil, transaction.storage_failure(turn_error) end
     if not turn then return nil, nil, nil, failure("NOT_FOUND", "turn does not exist") end
-    if turn.claim_token ~= claim_token then return nil, nil, nil, failure("DENIED", "turn claim is invalid") end
-    local epoch, epoch_error = current_epoch(tx)
-    if not epoch then return nil, nil, nil, failure("UNAVAILABLE", epoch_error or "owner epoch is unavailable") end
-    if turn.owner_epoch ~= epoch then return nil, nil, nil, failure("STALE", "turn belongs to an earlier owner epoch") end
     local session, session_error = journal.session(tx, turn.session_ref, target_workspace(turn.session_ref, workspace))
     if session_error then return nil, nil, nil, transaction.storage_failure(session_error) end
     if not session then return nil, nil, nil, failure("NOT_FOUND", "turn session does not exist") end
-    local work, work_error = journal.work(tx, turn.work_ref, target_workspace(turn.work_ref, session.workspace_id))
-    if work_error then return nil, nil, nil, transaction.storage_failure(work_error) end
-    if not work then return nil, nil, nil, failure("NOT_FOUND", "turn work does not exist") end
+    local work, work_error = verify_claim(tx, turn, session, claim_token)
+    if work_error then return nil, nil, nil, work_error end
     return turn, work, session, nil
 end
 
@@ -570,18 +565,17 @@ end
 local function claimed_operation_tx(tx: sql.Transaction, caller: string, workspace: string?, turn_ref: string,
     claim_token: string, operation_key: string, operation: string, arguments: unknown,
     required_phase: string, conflict_message: string): (Turn?, Work?, Session?, string?, Result?)
-    local turn_identity, turn_error = journal.turn(tx, turn_ref)
+    local turn, turn_error = journal.turn(tx, turn_ref)
     if turn_error then return nil, nil, nil, nil, transaction.storage_failure(turn_error) end
-    if not turn_identity then return nil, nil, nil, nil, failure("NOT_FOUND", "turn does not exist") end
-    local session_identity, session_error = journal.session(tx, turn_identity.session_ref, target_workspace(turn_identity.session_ref, workspace))
+    if not turn then return nil, nil, nil, nil, failure("NOT_FOUND", "turn does not exist") end
+    local session, session_error = journal.session(tx, turn.session_ref, target_workspace(turn.session_ref, workspace))
     if session_error then return nil, nil, nil, nil, transaction.storage_failure(session_error) end
-    if not session_identity then return nil, nil, nil, nil, failure("NOT_FOUND", "turn session does not exist") end
-    local request_digest, replay, context_error = operation_context(tx, caller, session_identity.workspace_id, operation_key, operation, arguments)
+    if not session then return nil, nil, nil, nil, failure("NOT_FOUND", "turn session does not exist") end
+    local request_digest, replay, context_error = operation_context(tx, caller, session.workspace_id, operation_key, operation, arguments)
     if context_error then return nil, nil, nil, nil, failure("INTERNAL", context_error) end
     if replay then return nil, nil, nil, nil, replay end
-    local turn, work, session, claim_error = claimed_turn(tx, turn_ref, claim_token, session_identity.workspace_id)
-    if claim_error then return nil, nil, nil, nil, claim_error end
-    if not turn or not work or not session then return nil, nil, nil, nil, failure("INTERNAL", "turn context is incomplete") end
+    local work, claim_error = verify_claim(tx, turn, session, claim_token)
+    if claim_error or not work then return nil, nil, nil, nil, assert(claim_error) end
     if turn.phase ~= required_phase or work.phase ~= required_phase then return nil, nil, nil, nil, failure("CONFLICT", conflict_message) end
     return turn, work, session, request_digest, nil
 end
@@ -764,18 +758,15 @@ function M.fail_undelivered(db: sql.DB, actor: string, turn_ref: string, claim_t
     local caller = assert(caller)
     local checkpoint_json, checkpoint_error = encode({attempt_id = attempt_id})
     if not checkpoint_json then return failure("INVALID_ARGUMENT", checkpoint_error or "turn checkpoint is invalid") end
-    local failed_result: Row = {state = "failed", error = {code = "UNDELIVERED", message = "The session's terminal could not take the message: " .. reason}}
+    local message = ("The session's terminal could not take the message: " .. reason):sub(1, 4096)
+    local failed_result: Row = {state = "failed", error = {code = "UNDELIVERED", message = message}}
     local result_json, checked_result, result_error = result_value(failed_result, nil)
     if not result_json or not checked_result then return failure("INVALID_ARGUMENT", result_error or "undelivered result is invalid") end
-    local accept_key, settle_key = "deliver-accept:" .. key_seed, "deliver-failed:" .. key_seed
+    local accept_key, settle_key = derived_key("deliver-accept:", key_seed), derived_key("deliver-failed:", key_seed)
     return transaction.write(db, function(tx: sql.Transaction): Result
         local turn, work, session, claim_error = claimed_turn(tx, turn_ref, claim_token, workspace)
         if claim_error then return claim_error end
         if not turn or not work or not session then return failure("INTERNAL", "undelivered turn context is incomplete") end
-        if turn.phase ~= "reserved" or work.phase ~= "reserved" then return failure("CONFLICT", "only a reserved turn can fail delivery") end
-        if input_digest ~= turn.input_digest or input_digest ~= work.input_digest then
-            return failure("CONFLICT", "accepted input digest does not match the frozen work")
-        end
         local accept_digest, accept_replay, accept_ctx_error = operation_context(tx, caller, session.workspace_id, accept_key, "turn_accept",
             {turn = turn_ref, claim = claim_token, input_digest = input_digest, checkpoint = checkpoint_json})
         if accept_ctx_error then return failure("INTERNAL", accept_ctx_error) end
@@ -784,6 +775,10 @@ function M.fail_undelivered(db: sql.DB, actor: string, turn_ref: string, claim_t
             {turn = turn_ref, claim = claim_token, result = result_json})
         if settle_ctx_error then return failure("INTERNAL", settle_ctx_error) end
         if settle_replay then return settle_replay end
+        if turn.phase ~= "reserved" or work.phase ~= "reserved" then return failure("CONFLICT", "only a reserved turn can fail delivery") end
+        if input_digest ~= turn.input_digest or input_digest ~= work.input_digest then
+            return failure("CONFLICT", "accepted input digest does not match the frozen work")
+        end
         local now = transaction.now()
         local accept_receipt, accept_error = accept_turn_tx(tx, session, caller, turn, work, input_digest, checkpoint_json, now, accept_key, assert(accept_digest))
         if not accept_receipt then return assert(accept_error) end

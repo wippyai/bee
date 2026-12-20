@@ -46,8 +46,9 @@ local function type_write_db(request: unknown): {[string]: unknown}
 end
 local function type_fail(request: unknown): {[string]: unknown}
     local body = request :: {[string]: unknown}
+    local msg = type(body.text) == "string" and body.text:find("long-error", 1, true) and string.rep("x", 4200) or "terminal unavailable"
     report("bee.test.typed", {session = body.session, text = body.text, failed = true})
-    return {ok = false, error = {code = "UNAVAILABLE", message = "terminal unavailable"}}
+    return {ok = false, error = {code = "UNAVAILABLE", message = msg}}
 end
 local function activity(request: unknown): {[string]: unknown}
     local body = request :: {[string]: unknown}

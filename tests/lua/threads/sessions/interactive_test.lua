@@ -769,8 +769,9 @@ local function define_tests()
                 hook("Stop", nil, "done two")
             end)
 
-            -- 2. When present_type fails, work is atomically accepted + settled as UNDELIVERED with no stranded turn.
-            local fail_key = harness.key()
+            -- 2. When present_type fails, work is atomically accepted + settled as UNDELIVERED with no stranded turn,
+            -- including with a 128-byte operation key and an oversized (>4096-byte) terminal error message.
+            local fail_key = string.rep("k", 128)
             with_type_probe("type_fail_probe", function(typed: process.Listener)
                 local sent = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
                 local report = assert(received(typed), "expected failed type report")
@@ -785,6 +786,24 @@ local function define_tests()
                 -- Replay after UNDELIVERED failure returns the same work and does NOT re-type.
                 local replayed = owner_call("send", {session = opened.session, input = "will fail typing", operation_key = fail_key})
                 test.eq(replayed.work, sent.work)
+
+                local long_sent = owner_call("send", {session = opened.session, input = "long-error", operation_key = harness.key()})
+                local long_report = assert(received(typed), "expected long-error type report")
+                test.is_true(long_report.failed == true)
+                local long_described = harness.value(journal:call("work_describe", {work = long_sent.work}))
+                test.eq(long_described.phase, "settled")
+                local long_result = assert(bounds.object(long_described.result))
+                test.eq(long_result.state, "failed")
+                test.eq(assert(bounds.object(long_result.error)).code, "UNDELIVERED")
+                test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
+
+                -- 3. Replaying an earlier work_send key must not reserve or type an unrelated queued message.
+                local queued_key = harness.key()
+                local first_queued = harness.value(journal:call("work_send", {session = opened.session, input = "queued-one", operation_key = queued_key}))
+                local replay_queued = owner_call("send", {session = opened.session, input = "queued-one", operation_key = queued_key})
+                test.eq(replay_queued.work, first_queued.work)
+                test.eq(harness.value(journal:call("work_describe", {work = first_queued.work})).phase, "queued")
+                test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
             end)
         end)
     end)

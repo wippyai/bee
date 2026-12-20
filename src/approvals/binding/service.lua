@@ -3,6 +3,7 @@ local sql = require("sql")
 local funcs = require("funcs")
 local json = require("json")
 local registry = require("registry")
+local security = require("security")
 local process = require("process")
 local events = require("events")
 local logger = require("logger")
@@ -10,7 +11,7 @@ local bounds = require("bounds")
 local node_database = require("node_database")
 local transaction = require("transaction")
 local store = require("store")
-local runtime_lease = require("runtime_lease")
+local outbox = require("outbox")
 local lifecycle = require("lifecycle")
 local dispatch = require("dispatch")
 local part_decisions = require("part_decisions")
@@ -85,7 +86,12 @@ function M.reply(result: Result): Reply
     return {ok = false, error = {code = result.code or "INTERNAL", message = result.message or "approval operation failed"}, value = result.value, replayed = false}
 end
 -- reads_only: the operation of a mutating-class method that commits nothing.
-local READS: {[string]: {[string]: boolean}} = {grant = {list = true, read = true, history = true, check = true}, effect = {read = true}}
+local READS: {[string]: {[string]: boolean}} = {
+    grant = {list = true, read = true, history = true, check = true},
+    effect = {read = true},
+    runtime_lease = {list = true, check = true},
+    grant_window = {list = true},
+}
 local function reads_only(name: string, request: unknown): boolean
     local object = bounds.object(request)
     if name == "events" then
@@ -299,6 +305,43 @@ function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot
 function M.feed_read_after(value: unknown): Reply return run(value, "feed_read_after") end
 function M.list(value: unknown): Reply return run(value, "list") end
 function M.reconcile(value: unknown): Reply return run(value, "reconcile") end
+function M.deliveries(request: unknown): Reply
+    local object = bounds.object(request) or {}
+    local unknown_field = bounds.fields(object, {"approval_id", "redeliver"})
+    if unknown_field then return M.reply(failure("INVALID_ARGUMENT", unknown_field)) end
+    local read = M.read({approval_id = object.approval_id})
+    if not read.ok then return read end
+    local view = bounds.object(read.value)
+    if not view then return M.reply(storage("approval view is malformed")) end
+    local approval_id = tostring(view.approval_id)
+    local db, open_error = M.open()
+    if not db then return M.reply(storage(open_error or "open approval store")) end
+    if object.redeliver ~= nil then
+        local event_id = bounds.id(object.redeliver)
+        if not event_id then
+            db:release()
+            return M.reply(failure("INVALID_ARGUMENT", "redeliver is not an event identifier"))
+        end
+        if not security.can(part_model.MANAGE, tostring(view.workspace_id)) then
+            db:release()
+            return M.reply(failure("DENIED", "only a workspace manager returns a delivery to the queue"))
+        end
+        if event_id:sub(1, #approval_id + 1) ~= approval_id .. ":" then
+            db:release()
+            return M.reply(failure("INVALID_ARGUMENT", "event does not belong to this request"))
+        end
+        local _, redeliver_error = outbox.redeliver(db, event_id)
+        if redeliver_error then
+            db:release()
+            local code, message = redeliver_error:match("^([A-Z_]+): (.*)$")
+            return M.reply(failure(code or "STORAGE", message or redeliver_error))
+        end
+    end
+    local deliveries, list_error = outbox.deliveries(db, approval_id)
+    db:release()
+    if not deliveries then return M.reply(storage(list_error or "read deliveries")) end
+    return M.reply(success({approval_id = approval_id, deliveries = deliveries}, false))
+end
 -- next_deadline: the delay, on the store's clock, after which the owner
 -- worker next has stored work due without a write, or nil when none waits.
 function M.next_deadline(db: sql.DB): (integer?, string?)

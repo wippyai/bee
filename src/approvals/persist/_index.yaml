@@ -8,6 +8,7 @@ entries:
   - sql
   imports:
     canonical: bee.drivers.values:canonical
+    grants: bee.approvals.grants:store
     lifecycle: bee.approvals.persist:lifecycle
     windows: bee.approvals.types:windows
     bounds: bee.drivers.values:bounds

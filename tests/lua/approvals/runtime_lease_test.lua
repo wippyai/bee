@@ -71,6 +71,77 @@ local function define_tests()
             request.effect_key = "effect-1"; test.eq(call(ACTOR, "runtime_lease", request).replayed, true)
             request.effect_key = "effect-3"; test.eq(call(ACTOR, "runtime_lease", request).ok, false)
         end)
+        test.it("atomically consumes bounded uses, replays retries idempotently, and enforces revocation", function()
+            install()
+            local now = math.floor(time.now():unix_nano() / 1000000)
+            local workspace = "runtime-lease-atomic-" .. assert(uuid.v4())
+            local approval = create(workspace, now + 60000, 2)
+            local granted = grant(approval)
+            local grant_id = assert(bounds.id(granted.grant_id))
+            local db = assert(service.open())
+            local before = assert(db:query("SELECT revision, used, reserved, state FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
+            test.eq(before.revision, 1)
+            test.eq(before.used, 0)
+            test.eq(before.reserved, 0)
+            db:release()
+
+            local first: Object = {operation = "use", lease_ref = approval.approval_id, workspace_id = workspace,
+                tool = "Bash", input_digest = string.rep("a", 64), effect_key = "atomic-1"}
+            local first_reply = call(ACTOR, "runtime_lease", first)
+            test.eq(first_reply.replayed, false)
+            local first_view = value(first_reply)
+            test.eq(first_view.consumed, true)
+            test.eq(first_view.used, 1)
+
+            db = assert(service.open())
+            local after_first = assert(db:query("SELECT revision, used, reserved FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
+            test.eq(after_first.revision, 2)
+            test.eq(after_first.used, 1)
+            test.eq(after_first.reserved, 0)
+            local uses = assert(db:query("SELECT state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = 'atomic-1'", {grant_id}))
+            test.eq(#uses, 1)
+            test.eq(uses[1].state, "admitted")
+            db:release()
+
+            -- Idempotent retry does not spend a second use or advance revision.
+            local retry_reply = call(ACTOR, "runtime_lease", first)
+            test.eq(retry_reply.replayed, true)
+            test.eq(value(retry_reply).used, 1)
+            db = assert(service.open())
+            local after_retry = assert(db:query("SELECT revision, used FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
+            test.eq(after_retry.revision, 2)
+            test.eq(after_retry.used, 1)
+            db:release()
+
+            -- Revocation while uses remain blocks fresh effects and check, while preserving already-admitted replay.
+            local revoked = call(ACTOR, "runtime_lease", {operation = "revoke", lease_ref = approval.approval_id})
+            test.eq(revoked.replayed, false)
+            test.not_nil(value(revoked).revoked_at)
+            local revoked_again = call(ACTOR, "runtime_lease", {operation = "revoke", lease_ref = approval.approval_id})
+            test.eq(revoked_again.replayed, true)
+            test.eq(call(ACTOR, "runtime_lease", {operation = "check", lease_ref = approval.approval_id, workspace_id = workspace}).ok, false)
+            local blocked: Object = {operation = "use", lease_ref = approval.approval_id, workspace_id = workspace,
+                tool = "Bash", input_digest = string.rep("a", 64), effect_key = "atomic-2"}
+            test.eq(call(ACTOR, "runtime_lease", blocked).ok, false)
+            local replay_after_revoke = call(ACTOR, "runtime_lease", first)
+            test.eq(replay_after_revoke.replayed, true)
+            test.eq(value(replay_after_revoke).used, 1)
+
+            -- Revoking through the common grant API immediately enforces revocation on runtime_lease use and check.
+            local second_approval = create(workspace, now + 60000, 2)
+            local second_granted = grant(second_approval)
+            local use_one: Object = {operation = "use", lease_ref = second_approval.approval_id, workspace_id = workspace,
+                tool = "Bash", input_digest = string.rep("a", 64), effect_key = "cross-1"}
+            test.eq(value(call(ACTOR, "runtime_lease", use_one)).used, 1)
+            local read_grant = value(call(APPROVER, "grant", {operation = "read", grant_id = second_granted.grant_id}))
+            local current = assert(bounds.object(read_grant.grant))
+            value(call(APPROVER, "grant", {operation = "revoke", grant_id = second_granted.grant_id, expected_revision = current.revision}))
+            test.eq(call(ACTOR, "runtime_lease", {operation = "check", lease_ref = second_approval.approval_id, workspace_id = workspace}).ok, false)
+            local use_two: Object = {operation = "use", lease_ref = second_approval.approval_id, workspace_id = workspace,
+                tool = "Bash", input_digest = string.rep("a", 64), effect_key = "cross-2"}
+            test.eq(call(ACTOR, "runtime_lease", use_two).ok, false)
+            test.eq(call(ACTOR, "runtime_lease", use_one).replayed, true)
+        end)
         test.it("rejects expired and foreign lease ceilings before approval", function()
             install()
             local now = math.floor(time.now():unix_nano() / 1000000)

@@ -212,11 +212,9 @@ local function decode_row(raw: unknown, tx: sql.Transaction, fetched: lifecycle.
         scope_digest = digest
     end
     if grant_id then
-        local raw_grant, read_error = store.window(tx, grant_id)
-        if read_error then return nil, read_error end
-        local grant_error: string? = nil
-        grant, grant_error = windows.decode(raw_grant)
-        if not grant then return nil, grant_error end
+        local loaded_grant, read_error = store.window(tx, grant_id)
+        if read_error or not loaded_grant then return nil, read_error or "approval window is missing" end
+        grant = loaded_grant
         if grant.owner_node ~= owner_node or grant.workspace_id ~= workspace_id or grant.requester_id ~= requester_id
             or grant.policy ~= policy or grant.scope_digest ~= scope_digest or state ~= "decided" or decision ~= "approved" then
             return nil, "approval window does not cover this request"

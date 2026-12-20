@@ -10,7 +10,7 @@ function M.read(db: sql.DB, id: string)
     return db:query([[SELECT c.*, b.subject, b.action_id, b.attempt_id, b.thread_id, b.owner_incarnation, b.carrier_epoch,
         b.revoked_at, b.expires_at FROM bee_gateway_external_clients c JOIN bee_gateway_bindings b USING(binding_id) WHERE c.client_id = ?]], {id})
 end
-function M.by_binding(db: sql.DB, binding: string)
+function M.by_binding(db: sql.DB | sql.Transaction, binding: string)
     return db:query("SELECT client_id, name FROM bee_gateway_external_clients WHERE binding_id = ?", {binding})
 end
 function M.claim(db: sql.DB, id: string)

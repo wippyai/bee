@@ -12,7 +12,6 @@ local session_traits = require("session_traits")
 local surface_store = require("surface_store")
 local binding_store = require("binding_store")
 local hook_store = require("hook_store")
-local access = require("access")
 local part_listener = require("part_listener")
 local part_model = require("part_model")
 local part_records = require("part_records")
@@ -219,16 +218,19 @@ function M.admit(value: unknown): Reply
     local epoch = bounds.count(listener.epoch)
     if not epoch or epoch == 0 then db:release(); return fail("STORAGE", "listener epoch is corrupt") end
     local binding_epoch = fenced and epoch or 0
+    local function replay_binding(stored: part_model.Row, conflict_message: string): Reply
+        local binding, decode_error = binding_of(stored)
+        if not binding then return fail("STORAGE", decode_error or "binding is corrupt") end
+        if stored.request_digest ~= request_digest then return fail("CONFLICT", conflict_message) end
+        return admission_reply(binding, resolved_surface, true)
+    end
     if idempotency_key then
         local replay, replay_error = binding_store.by_idempotency_key(db, caller, idempotency_key)
         if replay_error or not replay then db:release(); return fail("STORAGE", "read bindings") end
         if #replay == 1 then
             local stored = replay[1]
             db:release()
-            local binding, decode_error = binding_of(stored)
-            if not binding then return fail("STORAGE", decode_error or "binding is corrupt") end
-            if stored.request_digest ~= request_digest then return fail("CONFLICT", "idempotency key reused with a different request") end
-            return admission_reply(binding, resolved_surface, true)
+            return replay_binding(stored, "idempotency key reused with a different request")
         end
     end
     local binding_id, id_error = uuid.v7()
@@ -240,63 +242,58 @@ function M.admit(value: unknown): Reply
     -- epochs hold. The decision and the insert share one transaction.
     local tx, begin_error = db:begin()
     if not tx then db:release(); return fail("STORAGE", "begin admission") end
+    local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
     -- An epoch below the highest the attempt was ever admitted under is a
     -- delayed admission from a fenced carrier, live binding or not.
     local highest_rows, highest_error = binding_store.highest_carrier_epoch(tx, attempt_id)
-    if highest_error or not highest_rows then tx:rollback(); db:release(); return fail("STORAGE", "read bindings") end
-    if #highest_rows ~= 1 then tx:rollback(); db:release(); return fail("STORAGE", "binding carrier epoch is corrupt") end
+    if highest_error or not highest_rows then return abort("STORAGE", "read bindings") end
+    if #highest_rows ~= 1 then return abort("STORAGE", "binding carrier epoch is corrupt") end
     local highest_raw = (bounds.object(highest_rows[1]) or {}).highest
     local highest = highest_raw == nil and nil or bounds.count(highest_raw)
-    if highest_raw ~= nil and (highest == nil or highest == 0) then tx:rollback(); db:release(); return fail("STORAGE", "binding carrier epoch is corrupt") end
+    if highest_raw ~= nil and (highest == nil or highest == 0) then return abort("STORAGE", "binding carrier epoch is corrupt") end
     if highest and carrier_epoch < highest then
-        tx:rollback()
-        db:release()
-        return fail("CONFLICT", "carrier epoch " .. tostring(carrier_epoch) .. " is below the highest epoch " .. tostring(highest) .. " admitted for attempt " .. attempt_id)
+        return abort("CONFLICT", "carrier epoch " .. tostring(carrier_epoch) .. " is below the highest epoch " .. tostring(highest) .. " admitted for attempt " .. attempt_id)
     end
     local live, live_error = binding_store.live_at_carrier_epoch(tx, attempt_id, carrier_epoch)
-    if live_error or not live then tx:rollback(); db:release(); return fail("STORAGE", "read bindings") end
+    if live_error or not live then return abort("STORAGE", "read bindings") end
     if #live > 0 then
         local stored = live[1]
-        tx:rollback()
-        db:release()
-        local binding, decode_error = binding_of(stored)
-        if not binding then return fail("STORAGE", decode_error or "binding is corrupt") end
-        if stored.request_digest ~= request_digest then return fail("CONFLICT", "attempt " .. attempt_id .. " already holds a different binding under carrier epoch " .. tostring(carrier_epoch)) end
-        return admission_reply(binding, resolved_surface, true)
+        tx:rollback(); db:release()
+        return replay_binding(stored, "attempt " .. attempt_id .. " already holds a different binding under carrier epoch " .. tostring(carrier_epoch))
     end
     if workspace_id then
         local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch)
-        if name_error or not names then tx:rollback(); db:release(); return fail("STORAGE", "read workspace session names") end
-        if #names > 0 then tx:rollback(); db:release(); return fail("CONFLICT", "workspace_name is already assigned to another live action") end
+        if name_error or not names then return abort("STORAGE", "read workspace session names") end
+        if #names > 0 then return abort("CONFLICT", "workspace_name is already assigned to another live action") end
     end
     -- A claimed row may already be in the thread even though its later
     -- acknowledgement was lost. Supersession fences future intake, but it
     -- cannot truthfully reject that durable uncertainty; a replacement can
     -- reclaim the row under its newer carrier epoch.
     local _, reject_superseded = hook_store.reject_superseded(tx, stamp(created), attempt_id, carrier_epoch)
-    if reject_superseded then tx:rollback(); db:release(); return fail("STORAGE", "reject superseded hooks") end
+    if reject_superseded then return abort("STORAGE", "reject superseded hooks") end
     local _, supersede_error = binding_store.supersede_older(tx, stamp(created), attempt_id, carrier_epoch)
-    if supersede_error then tx:rollback(); db:release(); return fail("STORAGE", "supersede earlier bindings") end
+    if supersede_error then return abort("STORAGE", "supersede earlier bindings") end
     local origin_json = origin_view and json.encode(origin_view) or ""
-    if origin_view and not origin_json then tx:rollback(); db:release(); return fail("INVALID", "origin_view is not JSON") end
+    if origin_view and not origin_json then return abort("INVALID", "origin_view is not JSON") end
     local _, insert_error = binding_store.insert(tx, binding_id, subject, action_id, attempt_id, thread_id, incarnation, carrier_epoch,
         json.encode(tools), json.encode(admitted_hooks), binding_epoch, stamp(created + ttl), ttl, idempotency_key, request_digest, stamp(created),
         policy_ref or "", workspace_id or "", workspace_name, origin_json)
-    if insert_error then tx:rollback(); db:release(); return fail("STORAGE", "record binding") end
+    if insert_error then return abort("STORAGE", "record binding") end
     local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,resolved_surface,policy_ref)
-    if not authorized_surface then tx:rollback(); db:release(); return fail("STORAGE",authority_error and authority_error.message or "record surface authority") end
+    if not authorized_surface then return abort("STORAGE",authority_error and authority_error.message or "record surface authority") end
     surface_json = authorized_surface
     if workspace_id and subject:match("^bs:") then
         local carried, carry_error = surface_store.carry(tx, binding_id, subject, workspace_id,
             function(traits: {string}): boolean return surface.admit(prepared, traits) ~= nil end, created)
-        if not carried then tx:rollback(); db:release(); return fail(carry_error and carry_error.code or "STORAGE", carry_error and carry_error.message or "carry session access") end
+        if not carried then return abort(carry_error and carry_error.code or "STORAGE", carry_error and carry_error.message or "carry session access") end
         for _, id in ipairs(carried) do if not bounds.member(id, initial.active) then initial.active[#initial.active + 1] = id end end
     end
     local saved, saved_error = surface_store.saved_consent(tx, binding_id, workspace_id, resolved_surface, created)
-    if not saved then tx:rollback(); db:release(); return fail("DENIED", saved_error and saved_error.message or "read saved consent") end
+    if not saved then return abort("DENIED", saved_error and saved_error.message or "read saved consent") end
     for _, id in ipairs(saved) do if not bounds.member(id, initial.active) then initial.active[#initial.active + 1] = id end end
     local initialized, initialize_error = surface_store.initialize(tx, binding_id, surface_json, json.encode(initial.active) or "[]", "{}")
-    if not initialized then tx:rollback(); db:release(); return fail("STORAGE", initialize_error and initialize_error.message or "record binding surface") end
+    if not initialized then return abort("STORAGE", initialize_error and initialize_error.message or "record binding surface") end
     local _, commit_error = tx:commit()
     db:release()
     if commit_error then return fail("STORAGE", "commit admission") end

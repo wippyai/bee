@@ -3,17 +3,12 @@
 -- them, with the built-in tool descriptions. Configured component tools join
 -- these at admission. Nothing here executes a tool or reads a store.
 local bounds = require("bounds")
-local message = require("message")
 local workspace_protocol = require("workspace_protocol")
 local docs_protocol = require("docs_protocol")
 local delivery_protocol = require("delivery_protocol")
-local arguments = require("arguments")
 local session_tools = require("session_tools")
-local node_tests = require("node_tests")
-local app_requests = require("app_requests")
 local json_schema = require("json_schema")
 local canonical = require("canonical")
-local requirements = require("requirements")
 local tool_folds = require("tool_folds")
 local M = {}
 local part_arguments = require("part_arguments")
@@ -585,6 +580,7 @@ function M.folded_arguments(tool: Tool, params: Object): (Object?, string?)
     if not operation then return nil, invalid end
     return M.configured_arguments(tool, params)
 end
+M.profile_arguments = M.folded_arguments
 -- A tool result carries one text content block with the operation's JSON
 -- reply plus the same reply as structured content; a refused call is a tool
 -- error, not a protocol error.

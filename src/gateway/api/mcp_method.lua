@@ -8,43 +8,37 @@ local json = require("json")
 local funcs = require("funcs")
 local system = require("system")
 local security = require("security")
-local registry = require("registry")
-local gateway = require("gateway")
+local calls = require("calls")
+local surfaces = require("surfaces")
+local transport_admission = require("admission")
 local mcp = require("mcp")
 local tool_arguments = require("tool_arguments")
-local catalog = require("catalog")
-local context = require("context")
 local session_tools = require("session_tools")
 local machines = require("machines")
 local bounds = require("bounds")
 local app_tools = require("app_tools")
 local profile_scope = require("profile_scope")
-local transport_admission = require("admission")
 local subject_call = require("subject_call")
 local profile_proposals = require("profile_proposals")
 type Object = {[string]: unknown}
-type RuntimeGrant = {access_approval_id: string, access_proposal_digest: string,
-    surface_revision: integer, surface_digest: string}
+type Binding = calls.Binding
+type BoundSurface = calls.BoundSurface
+type RuntimeGrant = calls.RuntimeGrant
 type OwnerFault = {code: string, message: string, field: string?, retryable: boolean?, remedy: string?}
 type OwnerSuccess = {ok: true, value: unknown, replayed: boolean?}
 type OwnerFailure = {ok: false, value: unknown?, error: OwnerFault, replayed: boolean?}
 type OwnerReply = OwnerSuccess | OwnerFailure
-local function selected_policy(reference: string): (string?, string?)
-    if not mcp.is_tool_policy_reference(reference) then return reference, nil end
-    local entry, entry_error = registry.get(reference)
-    if entry_error or not entry then return nil, "built-in tool policy reference is unavailable" end
-    local data = bounds.object(entry.data)
-    local selected = data and bounds.id(data.resource_ref)
-    if not selected then return nil, "built-in tool policy is not linked by the host" end
-    return selected, nil
-end
 local function policies_for(names: {string}): ({security.Policy}?, string?)
     local policies: {security.Policy} = {}
     for index, name in ipairs(names) do
-        local selected, selected_error = selected_policy(name)
-        if not selected then return nil, selected_error or "tool policy is unavailable" end
-        local policy, err = security.policy(selected)
-        if err or not policy then return nil, "policy " .. selected .. " unavailable" end
+        local selected: string? = name
+        if mcp.is_tool_policy_reference(name) then
+            local target, link_error = subject_call.linked(name, "built-in tool policy")
+            if not target then return nil, link_error and link_error.error and link_error.error.message or "tool policy is unavailable" end
+            selected = target
+        end
+        local policy, err = security.policy(assert(selected))
+        if err or not policy then return nil, "policy " .. tostring(selected) .. " unavailable" end
         policies[index] = policy
     end
     return policies, nil
@@ -124,7 +118,7 @@ end
 -- The executor that runs a tool as the bound subject under the tool's
 -- host-named scope. The endpoint's own right to invoke these operations
 -- is a separate grant; membership is the thread owner's decision.
-local function subject_executor(binding: gateway.Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?, with_approvals: boolean?): (funcs.Executor?, Object?)
+local function subject_executor(binding: Binding, tool: mcp.Tool, values: Object?, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?, with_approvals: boolean?): (funcs.Executor?, Object?)
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return nil, refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
     if with_approvals then
@@ -155,12 +149,21 @@ local function reply_result(reply: unknown, call_error: unknown): Object
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded") end
     return mcp.tool_result(encoded, not decoded.ok, projected)
 end
-local function capabilities(binding: gateway.Binding): Object
-    local bound, surface_error = gateway.surface(binding)
-    if not bound then return reply_result(surface_error, nil) end
+local function describe_tools(available: {mcp.Tool}, app_descriptors: {[string]: mcp.AppTool}?): {Object}
+    local described: {Object} = {}
+    for _, item in ipairs(available) do
+        local description: Object = {name = item.name, description = item.description,
+            inputSchema = item.schema, outputSchema = mcp.OUTPUT_SCHEMAS[item.name], annotations = item.annotations}
+        if item.application and app_descriptors and app_descriptors[item.name] then
+            local projection = mcp.app_projection({tools = {app_descriptors[item.name]}, diagnostics = {}}, {})
+            if projection.listed[1] then description = projection.listed[1] end
+        end
+        described[#described + 1] = description
+    end
+    return described
+end
+local function capabilities(binding: Binding, bound: BoundSurface, available: {mcp.Tool}): Object
     local config = bound.configuration
-    local available, available_error = catalog.select(config.catalog, config.ceiling, config.base_tools, config.allowed_traits, bound.selection.active)
-    if not available then return refused("DENIED", available_error or "surface is unavailable", nil, false, "call session read for the current surface revision") end
     local tools: {Object} = {}
     for _, item in ipairs(available) do
         tools[#tools + 1] = {name = item.name, description = item.description, policies = item.policies, annotations = item.annotations}
@@ -192,8 +195,8 @@ local function member_thread(executor: funcs.Executor, request: Object, bound: s
     if not thread_id then return nil, refused("INVALID_ARGUMENT", "member_thread must be a thread identifier") end
     local reply, call_error = executor:call("bee.threads.binding:get", {thread_id = thread_id})
     if call_error then return nil, refused("UNAVAILABLE", tostring(call_error)) end
-    local answer = bounds.object(reply)
-    local value = answer and answer.ok == true and bounds.object(answer.value) or nil
+    local answer_body = bounds.object(reply)
+    local value = answer_body and answer_body.ok == true and bounds.object(answer_body.value) or nil
     local membership = value and bounds.object(value.membership)
     if not membership or membership.active ~= true then
         return nil, refused("NOT_FOUND", "member_thread " .. thread_id .. " is not a thread this caller belongs to")
@@ -205,7 +208,7 @@ end
 -- contracts. The owner binding opens as the bound subject; the request is the
 -- validated payload and identity travels only in the authenticated context. A
 -- reply that violates the published schema is an owner fault, not a result.
-local function session_projection(binding: gateway.Binding, tool: mcp.Tool, request: Object, values: Object, grants: {context.ResourceGrant}?): Object
+local function session_projection(binding: Binding, tool: mcp.Tool, request: Object, values: Object, grants: {surfaces.ResourceGrant}?): Object
     local policies, policy_error = policies_for(tool.policies)
     if not policies then return refused("UNAVAILABLE", policy_error or "tool policy is unavailable") end
     local contract_id = session_tools.target(tool.name)
@@ -232,22 +235,25 @@ local function session_projection(binding: gateway.Binding, tool: mcp.Tool, requ
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded", nil, true, remedy) end
     return mcp.tool_result(encoded, checked.ok ~= true, checked)
 end
-local function run(binding: gateway.Binding, bound: gateway.BoundSurface, tool: mcp.Tool, request: Object, values: Object, runtime: RuntimeGrant?, grants: {context.ResourceGrant}?): Object
+local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool}, tool: mcp.Tool, request: Object,
+    values: Object, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?): Object
     if session_tools.is_session_tool(tool.name) then return session_projection(binding, tool, request, values, grants) end
-    if tool.application then
-        local executor, failure = subject_executor(binding, tool, values, runtime, grants)
-        if not executor then return assert(failure) end
-        local descriptor, err = app_tools.find(binding.workspace_id or "", tool.name)
-        if not descriptor then return refused("TOOLS_CHANGED", err or "application tool is unavailable") end
-        local reply, failure = executor:call(tool.operation, {tool = tool.name, arguments = request})
-        local invalid = not failure and mcp.app_tool_reply(descriptor, reply) or nil
-        if invalid then return refused("INVALID_REPLY", invalid) end
-        return reply_result(reply, failure)
-    end
     local profile_approval = profile_proposals.needs_approvals(tool.name, request)
     local executor, failure = subject_executor(binding, tool, values, runtime, grants, profile_approval)
-    if not executor then return failure end
-    if tool.name == "capabilities" then return capabilities(binding) end
+    if not executor then return assert(failure) end
+    if tool.application then
+        local descriptor = bound.configuration.app_tools and bound.configuration.app_tools[tool.name] or nil
+        if not descriptor then
+            local found, err = app_tools.find(binding.workspace_id or "", tool.name)
+            if not found then return refused("TOOLS_CHANGED", err or "application tool is unavailable") end
+            descriptor = found
+        end
+        local reply, call_failure = executor:call(tool.operation, {tool = tool.name, arguments = request})
+        local invalid = not call_failure and mcp.app_tool_reply(descriptor, reply) or nil
+        if invalid then return refused("INVALID_REPLY", invalid) end
+        return reply_result(reply, call_failure)
+    end
+    if tool.name == "capabilities" then return capabilities(binding, bound, available) end
     if profile_approval then
         local reply, call_error = profile_proposals.run(binding, bound, executor, request)
         return reply_result(reply, call_error)
@@ -282,12 +288,12 @@ local function run(binding: gateway.Binding, bound: gateway.BoundSurface, tool: 
         end
         if operation == "read" then return reply_result(raw, nil) end
         request.operation = nil
-        local reply, failure = executor:call("bee.approvals.binding:withdraw", request)
-        return reply_result(reply, failure)
+        local reply, withdraw_error = executor:call("bee.approvals.binding:withdraw", request)
+        return reply_result(reply, withdraw_error)
     end
     if tool.name == "thread_read" then
         local selected, missing = member_thread(executor, request, binding.thread_id)
-        if not selected then return missing end
+        if not selected then return assert(missing) end
         request.thread_id = selected
     end
     if tool.name == "elevation" or tool.name == "process_run" or tool.name == "http_request"
@@ -310,62 +316,19 @@ end
 local function app_listing(projection: mcp.AppProjection, node: unknown?): Object
     return reply_result({ok = true, value = mcp.app_listing(projection, node)}, nil)
 end
-local function handle(): nil
-    local request, request_error = http.request({max_body = mcp.MAX_BODY_BYTES})
-    local response = http.response()
-    if not request or not response then return nil end
-    if request_error then answer(response, http.STATUS.BAD_REQUEST, mcp.failure(nil, mcp.INVALID_REQUEST, "unreadable request")); return nil end
-    local admitted = transport_admission.check(request, "tool")
-    if not admitted.ok then
-        answer(response, admitted.status, mcp.failure(nil, mcp.INVALID_REQUEST, admitted.message))
-        return nil
-    end
-    local binding = admitted.binding
-    local body, body_error = request:body_json()
-    if body_error then answer(response, http.STATUS.BAD_REQUEST, mcp.failure(nil, mcp.PARSE_ERROR, "body is not JSON")); return nil end
-    local call, decode_error = mcp.decode(body)
-    if not call then answer(response, http.STATUS.BAD_REQUEST, mcp.failure(nil, mcp.INVALID_REQUEST, decode_error or "invalid request")); return nil end
-    if call.notification then
-        response:set_status(http.STATUS.ACCEPTED)
-        return nil
-    end
-    if call.method == "initialize" then answer(response, http.STATUS.OK, mcp.result(call.id, mcp.initialize(mcp.INSTRUCTIONS))); return nil end
-    if call.method == "notifications/initialized" or call.method == "ping" then answer(response, http.STATUS.OK, mcp.result(call.id, {})); return nil end
-    local bound, surface_error = gateway.surface(binding)
-    if not bound then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(surface_error, nil))); return nil end
-    local config = bound.configuration
-    local available, available_error = catalog.select(config.catalog, config.ceiling, config.base_tools, config.allowed_traits, bound.selection.active)
-    if not available then answer(response, http.STATUS.OK, mcp.result(call.id, refused("DENIED", available_error or "surface is unavailable"))); return nil end
-    local values, values_error = context.compose(config.fixed_context, bound.selection.context, config.dynamic_keys)
-    if not values then answer(response, http.STATUS.OK, mcp.result(call.id, refused("DENIED", values_error or "context is unavailable"))); return nil end
-    local trait_ceiling: {string} = {}
-    for _, id in ipairs(config.allowed_traits) do trait_ceiling[#trait_ceiling + 1] = id end
+local function trait_ceiling_of(config: surfaces.SurfaceConfig): {string}
+    local ceiling: {string} = {}
+    for _, id in ipairs(config.allowed_traits) do ceiling[#ceiling + 1] = id end
     for _, id in ipairs(config.access and config.access.traits or {}) do
-        if not bounds.member(id, trait_ceiling) then trait_ceiling[#trait_ceiling + 1] = id end
+        if not bounds.member(id, ceiling) then ceiling[#ceiling + 1] = id end
     end
-    local described: {Object} = {}
-    -- Discovery reads the workspace's admitted applications; only an
-    -- application tool's description comes from it.
-    local application_tools: app_tools.Discovery? = nil
-    for _, item in ipairs(available) do
-        if item.application then application_tools = app_tools.discover(binding.workspace_id or ""); break end
-    end
-    for _, item in ipairs(available) do
-        local description: Object = {name = item.name, description = item.description,
-            inputSchema = item.schema, outputSchema = mcp.OUTPUT_SCHEMAS[item.name], annotations = item.annotations}
-        if item.application then
-            for _, tool in ipairs(application_tools and application_tools.tools or {}) do
-                if tool.alias == item.name then
-                    local projection = mcp.app_projection({tools = {tool}, diagnostics = {}}, {})
-                    description = projection.listed[1]
-                end
-            end
-        end
-        described[#described + 1] = description
-    end
+    return ceiling
+end
+local function handle_surface(response: http.Response, call: mcp.RequestCall, binding: Binding, loaded: calls.LoadedSurface): nil
+    local bound, available, values = loaded.surface, loaded.tools, loaded.context
+    local config = bound.configuration
     if call.method == "tools/list" then
-        local listed: {Object} = {}
-        for _, item in ipairs(described) do listed[#listed + 1] = item end
+        local listed = describe_tools(available, config.app_tools)
         listed[#listed + 1] = {name = "session", description = "Read or select traits/context. A tool or app you do not see is behind a trait: call operation request_access with traits [<trait id>], an idempotency_key and a reason, then poll operation access_status with its approval_id; only an approved request enables access for this agent. operation read lists the trait ids.",
             inputSchema = {type = "object", additionalProperties = false, required = {"operation"}, properties = {
                 operation = {type = "string", enum = {"read", "select", "request_access", "access_status"}}, expected_revision = {type = "integer", minimum = 1},
@@ -377,14 +340,17 @@ local function handle(): nil
             inputSchema = {type = "object", additionalProperties = false, required = {"name", "arguments"}, properties = {name = {type = "string"}, arguments = {type = "object"}}},
             outputSchema = mcp.OUTPUT_SCHEMAS.call_tool,
             annotations = {readOnlyHint = false, destructiveHint = false, idempotentHint = false, openWorldHint = false}}
-        answer(response, http.STATUS.OK, mcp.result(call.id, {tools = listed})); return nil
+        answer(response, http.STATUS.OK, mcp.result(call.id, {tools = listed}))
+        return nil
     end
     if call.method ~= "tools/call" then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.METHOD_NOT_FOUND, "method not found")); return nil end
     local name = call.params.name
     if type(name) ~= "string" then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "tool name required")); return nil end
     if name == "session" then
-        local recorded = gateway.record_external_call(binding, "session")
-        if not recorded.ok then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(recorded, nil))); return nil end
+        if loaded.is_external then
+            local recorded = calls.record_external_note(binding, "session")
+            if not recorded.ok then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(recorded, nil))); return nil end
+        end
         local request = bounds.object(call.params.arguments)
         if not request then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "session arguments required")); return nil end
         local allowed: {string} = {"operation"}
@@ -394,22 +360,22 @@ local function handle(): nil
         local extra = bounds.fields(request, allowed)
         if extra then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, extra)); return nil end
         if request.operation == "request_access" then
-            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(gateway.request_access(binding,
+            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(surfaces.request_access(binding,
                 {idempotency_key = request.idempotency_key, traits = request.traits, reason = request.reason}), nil))); return nil
         end
         if request.operation == "access_status" then
             local approval_id = bounds.id(request.approval_id)
             if not approval_id then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "approval_id required")); return nil end
-            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(gateway.access_status(binding, approval_id), nil))); return nil
+            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(surfaces.access_status(binding, approval_id), nil))); return nil
         end
         if request.operation == "read" then
             answer(response, http.STATUS.OK, mcp.result(call.id, reply_result({ok = true, value = {revision = bound.revision,
                 traits = config.catalog.traits, requestable_access = config.access, allowed_traits = config.allowed_traits, active_traits = bound.selection.active, context = values,
-                dynamic_keys = config.dynamic_keys, tools = described}}, nil))); return nil
+                dynamic_keys = config.dynamic_keys, tools = describe_tools(available, config.app_tools)}}, nil))); return nil
         end
         local revision = bounds.count(request.expected_revision)
         if request.operation ~= "select" or not revision or revision < 1 then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "select needs a positive expected_revision")); return nil end
-        local selected = gateway.select_surface(binding, revision, request.active_traits, request.context)
+        local selected = surfaces.select_surface(binding, revision, request.active_traits, request.context)
         -- Trait selection changes the admitted tool set: the server advertises
         -- listChanged and names the new revision here, so the client re-lists
         -- tools and reads session for the current schemas before calling one.
@@ -419,47 +385,74 @@ local function handle(): nil
             value.remedy = "call tools/list, then session read, before the next tools/call"
             selected = {ok = true, value = value}
         end
-        answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(selected, nil))); return nil
+        answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(selected, nil)))
+        return nil
     end
-    local parameters = call.params
     if name == "call_tool" then
         local forwarded = bounds.object(call.params.arguments)
         if not forwarded or bounds.fields(forwarded, {"name", "arguments"}) or type(forwarded.name) ~= "string" then
             answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, "call_tool needs name and arguments")); return nil
         end
         name = forwarded.name
-        parameters = {arguments = forwarded.arguments}
     end
-    local tool: mcp.Tool? = nil
-    for _, item in ipairs(available) do if item.name == name then tool = item end end
-    if not tool then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, mcp.unadmitted_message(name, config.catalog.traits, trait_ceiling))); return nil end
-    local admitted = gateway.admit_call(binding, bound, tool.name)
-    if not admitted.ok then answer(response,http.STATUS.OK,mcp.result(call.id,reply_result(admitted,nil))); return nil end
-    local admission = bounds.object(admitted.value)
-    binding.approving_grant_id = admission and bounds.id(admission.grant_id)
-    local recorded = gateway.record_external_call(binding, tool.name)
-    if not recorded.ok then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(recorded, nil))); return nil end
+    answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, mcp.unadmitted_message(name, config.catalog.traits, trait_ceiling_of(config))))
+    return nil
+end
+local function handle(): nil
+    local request, request_error = http.request({max_body = mcp.MAX_BODY_BYTES})
+    local response = http.response()
+    if not request or not response then return nil end
+    if request_error then answer(response, http.STATUS.BAD_REQUEST, mcp.failure(nil, mcp.INVALID_REQUEST, "unreadable request")); return nil end
+    local action_id, token, rejected = transport_admission.headers(request)
+    if not action_id or not token then
+        local fault = assert(rejected)
+        answer(response, fault.status, mcp.failure(nil, mcp.INVALID_REQUEST, fault.message))
+        return nil
+    end
+    local authorized, http_fault = calls.authorize_mcp(token, action_id, request:host() or "", function(): (mcp.Call?, number?, integer?, string?)
+        local body, body_error = request:body_json()
+        if body_error then return nil, http.STATUS.BAD_REQUEST, mcp.PARSE_ERROR, "body is not JSON" end
+        local call, decode_error = mcp.decode(body)
+        if not call then return nil, http.STATUS.BAD_REQUEST, mcp.INVALID_REQUEST, decode_error or "invalid request" end
+        return call, nil, nil, nil
+    end)
+    if not authorized then
+        local fault = assert(http_fault)
+        answer(response, fault.status, mcp.failure(nil, fault.rpc_code or mcp.INVALID_REQUEST, fault.message))
+        return nil
+    end
+    local call = authorized.call
+    if call.notification then response:set_status(http.STATUS.ACCEPTED); return nil end
+    if authorized.stage == "protocol" then
+        answer(response, http.STATUS.OK, mcp.result(call.id, call.method == "initialize" and mcp.initialize(mcp.INSTRUCTIONS) or {}))
+        return nil
+    end
+    if authorized.stage == "reply" then
+        answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(authorized.reply, nil)))
+        return nil
+    end
+    if authorized.stage == "surface" then
+        return handle_surface(response, call, authorized.binding, authorized.loaded)
+    end
+    local binding, loaded, tool, parameters = authorized.binding, authorized.loaded, authorized.tool, authorized.parameters
+    local bound, available, values = loaded.surface, loaded.tools, loaded.context
+    local config = bound.configuration
+    binding.approving_grant_id = authorized.grant_id
+    if loaded.is_external then
+        local recorded = calls.record_external_note(binding, tool.name)
+        if not recorded.ok then answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(recorded, nil))); return nil end
+    end
     local arguments: Object? = nil
     local argument_error: string? = nil
-    if tool.name == "thread_read" then arguments, argument_error = tool_arguments.read_arguments(parameters)
-    elseif tool.name == "thread_message" then arguments, argument_error = tool_arguments.message_arguments(parameters)
-    elseif session_tools.is_session_tool(tool.name) then arguments, argument_error = session_tools.decode(tool.name, parameters)
-    elseif tool.name == "capabilities" then arguments, argument_error = tool_arguments.capabilities_arguments(parameters)
-    elseif tool.name == "elevation" then arguments, argument_error = tool_arguments.elevation_arguments(parameters)
-    elseif tool.name == "process_run" then arguments, argument_error = tool_arguments.process_run_arguments(parameters)
-    elseif tool.name == "http_request" then arguments, argument_error = tool_arguments.http_request_arguments(parameters)
-    elseif tool.name == "overlay" then arguments, argument_error = tool_arguments.overlay_arguments(parameters)
-    elseif tool.name == "docs" then arguments, argument_error = tool_arguments.docs_arguments(parameters)
-    elseif tool.name == "components" then arguments, argument_error = tool_arguments.components_arguments(parameters)
-    elseif tool.name == "hub_install" then arguments, argument_error = tool_arguments.hub_install_arguments(parameters)
-    elseif tool.name == "hub_publish" then arguments, argument_error = tool_arguments.hub_publish_arguments(parameters)
-    elseif tool.name == "profile" or tool.name == "workspace" then arguments, argument_error = mcp.folded_arguments(tool, parameters)
-    elseif tool.name == "delivery" then arguments, argument_error = tool_arguments.delivery_arguments(parameters, binding.workspace_id)
-    elseif tool.name == "publish" then arguments, argument_error = tool_arguments.publish_arguments(parameters, binding.workspace_id)
-    elseif tool.name == "application_open" then arguments, argument_error = tool_arguments.open_arguments(parameters)
-    elseif tool.name == "tests" then arguments, argument_error = tool_arguments.tests_arguments(parameters)
-    elseif tool.name == "app_tools" then arguments, argument_error = tool_arguments.app_tools_arguments(parameters)
-    else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
+    if session_tools.is_session_tool(tool.name) then
+        arguments, argument_error = session_tools.decode(tool.name, parameters)
+    elseif tool.name == "profile" or tool.name == "workspace" then
+        arguments, argument_error = mcp.folded_arguments(tool, parameters)
+    else
+        local decoded, err, handled = tool_arguments.decode(tool.name, parameters, binding.workspace_id)
+        if handled then arguments, argument_error = decoded, err
+        else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
+    end
     if arguments and (session_tools.is_session_tool(tool.name) or tool.name == "workspace") then
         argument_error = session_tools.resolve_node(arguments, machines.read())
         if argument_error then arguments = nil end
@@ -469,7 +462,7 @@ local function handle(): nil
         if argument_error then arguments = nil end
     end
     if not arguments then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, argument_error or "invalid arguments")); return nil end
-    local grant_error = profile_scope.revalidate(bound.configuration.resource_grants, binding.attempt_id, function(target: string, value: unknown): (unknown, unknown) local raw, err = funcs.call(target, value); return raw, err end)
+    local grant_error = profile_scope.revalidate(config.resource_grants, binding.attempt_id, function(target: string, value: unknown): (unknown, unknown) local raw, err = funcs.call(target, value); return raw, err end)
     if grant_error then answer(response, http.STATUS.OK, mcp.result(call.id, refused("DENIED", grant_error))); return nil end
     local application: {definition: string, trait: string}? = nil
     if tool.application then
@@ -491,7 +484,7 @@ local function handle(): nil
         if value.outcome == "denied" then return false, "the person declined this agent's access to sessions on that bee; do not retry, tell the person and ask again in a later turn if they want it" end
         return false, "the request for this agent's access to sessions on that bee ended without an answer; a later turn asks again"
     end
-    local scope_error = profile_scope.check(bound.configuration.profile, tool.name, session_tools.operation(tool.name, arguments) or tool.operation, binding.workspace_id, arguments, application, peer_access)
+    local scope_error = profile_scope.check(config.profile, tool.name, session_tools.operation(tool.name, arguments) or tool.operation, binding.workspace_id, arguments, application, peer_access)
     if scope_error then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, scope_error)); return nil end
     if tool.name == "app_tools" then
         if arguments.node ~= nil or arguments.operation ~= "list" then
@@ -511,16 +504,15 @@ local function handle(): nil
     end
     local runtime: RuntimeGrant? = nil
     if tool.name == "application_open" then
-        local granted, grant_failure = gateway.application_runtime(binding, bound)
-        if not granted then
-            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(grant_failure, nil)))
+        if not authorized.runtime then
+            answer(response, http.STATUS.OK, mcp.result(call.id, reply_result(authorized.runtime_error, nil)))
             return nil
         end
-        runtime = granted
+        runtime = authorized.runtime
     end
-    binding.agent_traits = trait_ceiling
+    binding.agent_traits = trait_ceiling_of(config)
     binding.agent_profile_write = tool.name == "profile" and (arguments.operation == "put" or arguments.operation == "propose")
-    answer(response, http.STATUS.OK, mcp.result(call.id, run(binding, bound, tool, arguments, values, runtime, bound.configuration.resource_grants)))
+    answer(response, http.STATUS.OK, mcp.result(call.id, run(binding, bound, available, tool, arguments, values, runtime, config.resource_grants)))
     return nil
 end
 return {handle = handle}

@@ -130,17 +130,15 @@ entries:
   - json
   - funcs
   - security
-  - registry
   - system
   imports:
     app_tools: bee.node:app_tools
     profile_scope: bee.gateway.catalog:profile_scope
-    gateway: bee.gateway.binding:gateway
+    calls: bee.gateway.binding:calls
+    surfaces: bee.gateway.binding:surfaces
+    admission: bee.gateway.api:admission
     mcp: bee.gateway.api:mcp
     tool_arguments: bee.gateway.api:arguments
-    admission: bee.gateway.api:admission
-    catalog: bee.gateway.catalog:catalog
-    context: bee.gateway.catalog:context
     session_tools: bee.gateway.catalog:session_tools
     machines: bee.node:machines
     bounds: bee.drivers.values:bounds
@@ -186,16 +184,11 @@ entries:
   imports:
     session_tools: bee.gateway.catalog:session_tools
     bounds: bee.drivers.values:bounds
-    message: bee.drivers.records:message
-    arguments: bee.app:arguments
     workspace_protocol: bee.gov.types:workspace_protocol
     delivery_protocol: bee.gov.types:delivery_protocol
-    node_tests: bee.node:tests
     docs_protocol: bee.docs:protocol
     json_schema: bee.gateway.catalog:json_schema
     canonical: bee.drivers.values:canonical
-    app_requests: bee.node:app_tool_request
-    requirements: bee.hub.package:requirements
     part_arguments: bee.gateway.api:arguments
     tool_folds: bee.gateway.api:tool_folds
 - name: gateway_endpoint

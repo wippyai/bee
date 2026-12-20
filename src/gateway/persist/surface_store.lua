@@ -55,16 +55,16 @@ end
 -- pinned_trait reports whether the installed application trait is still the
 -- one the person saw when saving the profile: same application revision,
 -- declaration and tools.
-function M.pinned_trait(id: string, recorded: unknown): boolean
+function M.pinned_trait(id: string, recorded: unknown, loader: trait_access.Loader?): boolean
     local pin = bounds.object(recorded)
-    local live = pin and trait_access.load(id)
+    local live = pin and (loader or trait_access.load)(id)
     return live ~= nil and pin.application_ref == live.application_ref and pin.application_revision == live.application_revision
         and pin.digest == live.digest and canonical.encode(pin.tools) == canonical.encode(live.tools)
 end
 -- consented returns the traits a saved profile consent record covers that the
 -- declaration still offers active and selectable: a host trait, or an
 -- application trait whose installation is the one the person saw.
-local function consented(record: authority.Grant, declaration: {[string]: unknown}, hosts: {agent_trait.Declaration}): {string}
+local function consented(record: authority.Grant, declaration: {[string]: unknown}, hosts: {agent_trait.Declaration}, loader: trait_access.Loader?): {string}
     if record.domain ~= "profile_choices" or record.provenance.kind ~= "consent" then return {} end
     local parameters = bounds.object(record.scope.parameters)
     local configuration = parameters and bounds.object(parameters.configuration)
@@ -79,32 +79,32 @@ local function consented(record: authority.Grant, declaration: {[string]: unknow
     for _, trait in ipairs(hosts) do host[trait.id] = true end
     for _, id in ipairs(saved) do
         if bounds.member(id, active) and bounds.member(id, offered or {}) and bounds.member(id, selectable)
-            and (host[id] or M.pinned_trait(id, pinned[id])) then
+            and (host[id] or M.pinned_trait(id, pinned[id], loader)) then
             consent[#consent + 1] = id
         end
     end
     return consent
 end
-function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?): ({string}?, Fault?)
+function M.saved_consent(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
     if declaration.authority_grant_id == nil then return {}, nil end
     local record, err = M.profile_authority(tx, binding_id, workspace, declaration, now)
     if not record then return nil, err end
     local hosts, hosts_error = surface.hosts(declaration)
     if not hosts then return nil, fault("STORAGE", tostring(hosts_error)) end
-    return consented(record, declaration, hosts), nil
+    return consented(record, declaration, hosts, loader), nil
 end
-local function reviewed(grant: authority.Grant, id: string, name: string?): boolean
+local function reviewed(grant: authority.Grant, id: string, name: string?, loader: trait_access.Loader?): boolean
     local proposal = bounds.object(grant.scope.parameters)
     local payload = proposal and bounds.object(proposal.payload)
     for _, raw in ipairs(payload and bounds.array(payload.declarations, 16) or {}) do
         local declaration = agent_trait.declaration(raw)
         if declaration and declaration.id == id and declaration.application_ref then
-            return trait_access.review(declaration) ~= nil and (name == nil or bounds.member(name, declaration.tools) ~= nil)
+            return trait_access.review(declaration, loader) ~= nil and (name == nil or bounds.member(name, declaration.tools) ~= nil)
         end
     end
     return true
 end
-function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, name: string, now: integer, live_traits: {agent_trait.Declaration}?, live_access: unknown?): (string?, Fault?)
+function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: string?, declaration: {[string]: unknown}, name: string, now: integer, live_traits: {agent_trait.Declaration}?, live_access: unknown?, loader: trait_access.Loader?): (string?, Fault?)
     local id = bounds.id(declaration.authority_grant_id)
     local record: authority.Grant? = nil
     if declaration.authority_grant_id ~= nil then
@@ -128,7 +128,7 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
             local decoded = agent_trait.declaration(raw)
             if decoded and agent_trait.extension(decoded) then
                 extensions[trait_id] = true
-                local current = trait_access.load(trait_id)
+                local current = (loader or trait_access.load)(trait_id)
                 if current then traits[trait_id] = current.tools end
             end
         end
@@ -153,8 +153,8 @@ function M.call_authority(tx: sql.Transaction, binding_id: string, workspace: st
                     if not contains then return nil, fault("DENIED", "tool is outside the person's trait consent") end
                     return selected.grant_id, nil
                 end
-                if record and bounds.member(trait, consented(record, declaration, hosts)) then return id, nil end
-                local receipt, err = M.runtime_grant(tx,binding_id,trait,now,name)
+                if record and bounds.member(trait, consented(record, declaration, hosts, loader)) then return id, nil end
+                local receipt, err = M.runtime_grant(tx,binding_id,trait,now,name,loader)
                 if not receipt then return nil,err or fault("DENIED","access grant no longer admits calls") end
                 return receipt.approval_id .. ":grant",nil
             end
@@ -225,28 +225,41 @@ function M.replace(tx: sql.Transaction, binding_id: string, expected_revision: i
     if updated.rows_affected ~= 1 then return nil, fault("CONFLICT", "binding surface changed or is absent") end
     return M.read(tx, binding_id)
 end
--- The approval owner has consumed the exact effect before this transaction.
--- Recording the receipt and revision together makes a lost commit reply replayable.
-function M.grants(tx: sql.Transaction, binding_id: string, now: integer?): ({string}?, Fault?)
-    local rows, err = tx:query("SELECT a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ?", {binding_id,clock.stamp(now or clock.milliseconds())})
-    if not rows or err then return nil, fault("STORAGE", "read MCP access grants") end
+type ActiveReceipt = {row: {[string]: unknown}, grant: authority.Grant, traits: {string}}
+local function active_receipts(tx: sql.Transaction, binding_id: string, now: integer?,
+    read_message: string, invalid_message: string): ({ActiveReceipt}?, Fault?)
+    local timestamp = now or clock.milliseconds()
+    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? ORDER BY a.approval_id ASC",
+        {binding_id, clock.stamp(timestamp)})
+    if not rows or err then return nil, fault("STORAGE", read_message) end
     if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
-    local result: {string} = {}
-    local seen: {[string]: boolean} = {}
+    local active: {ActiveReceipt} = {}
     for _, raw in ipairs(rows) do
         local grant_id = bounds.id(raw.grant_id)
-        if not grant_id then return nil,fault("STORAGE","invalid grant receipt identity") end
-        local grant, grant_error = authority.read(tx,grant_id)
-        if grant_error then return nil,fault("STORAGE",grant_error) end
-        if grant and authority.state(grant,now or clock.milliseconds()) == "active" then
+        if not grant_id then return nil, fault("STORAGE", "invalid grant receipt identity") end
+        local grant, grant_error = authority.read(tx, grant_id)
+        if grant_error then return nil, fault("STORAGE", grant_error) end
+        if grant and authority.state(grant, timestamp) == "active" then
             local row = bounds.object(raw)
             local encoded = row and bounds.text(row.traits_json, 8192)
-            if not encoded then return nil, fault("STORAGE", "invalid grant receipt") end
-            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", "invalid grant traits")
+            if not row or not encoded then return nil, fault("STORAGE", invalid_message) end
+            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", invalid_message)
             if not traits then return nil, invalid end
-            for _, id in ipairs(traits) do
-                if not seen[id] and reviewed(grant, id) then seen[id] = true; result[#result + 1] = id end
-            end
+            active[#active + 1] = {row = row, grant = grant, traits = traits}
+        end
+    end
+    return active, nil
+end
+-- The approval owner has consumed the exact effect before this transaction.
+-- Recording the receipt and revision together makes a lost commit reply replayable.
+function M.grants(tx: sql.Transaction, binding_id: string, now: integer?, loader: trait_access.Loader?): ({string}?, Fault?)
+    local receipts, receipt_error = active_receipts(tx, binding_id, now, "read MCP access grants", "invalid grant traits")
+    if not receipts then return nil, receipt_error end
+    local result: {string} = {}
+    local seen: {[string]: boolean} = {}
+    for _, item in ipairs(receipts) do
+        for _, id in ipairs(item.traits) do
+            if not seen[id] and reviewed(item.grant, id, nil, loader) then seen[id] = true; result[#result + 1] = id end
         end
     end
     if #result > 64 then return nil, fault("STORAGE", "too many granted traits") end
@@ -300,29 +313,19 @@ end
 -- A receipt is durable evidence, not a new authorization mechanism.  When
 -- several approved effects carry one trait, the explicit approval-ID order
 -- makes the provenance selected for a retried runtime call stable.
-function M.runtime_grant(tx: sql.Transaction, binding_id: string, trait_id: string, now: integer?, name: string?): (Grant?, Fault?)
+function M.runtime_grant(tx: sql.Transaction, binding_id: string, trait_id: string, now: integer?, name: string?, loader: trait_access.Loader?): (Grant?, Fault?)
     if not bounds.id(binding_id) or not bounds.id(trait_id) then return nil, fault("INVALID", "invalid runtime receipt lookup") end
-    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? ORDER BY a.approval_id ASC", {binding_id,clock.stamp(now or clock.milliseconds())})
-    if not rows or err then return nil, fault("STORAGE", "read application runtime access receipt") end
-    if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
-    for _, raw in ipairs(rows) do
-        local grant_id = bounds.id(raw.grant_id)
-        if not grant_id then return nil,fault("STORAGE","invalid grant receipt identity") end
-        local grant, grant_error = authority.read(tx,grant_id)
-        if grant_error then return nil,fault("STORAGE",grant_error) end
-        if grant and authority.state(grant,now or clock.milliseconds()) == "active" then
-            local row = bounds.object(raw)
-            local approval_id = row and bounds.id(row.approval_id)
-            local proposal_digest = row and bounds.text(row.proposal_digest, 64)
-            local encoded = row and bounds.text(row.traits_json, 8192)
-            if not approval_id or not proposal_digest or #proposal_digest ~= 64
-                or not proposal_digest:match("^[0-9a-f]+$") or not encoded then
-                return nil, fault("STORAGE", "invalid application runtime access receipt")
-            end
-            local traits, invalid = decode_traits(binding_id, encoded, "STORAGE", "invalid application runtime access receipt")
-            if not traits then return nil, invalid end
-            for _, id in ipairs(traits) do
-                if id == trait_id and reviewed(grant, id, name) then return {approval_id = approval_id, proposal_digest = proposal_digest, traits = traits}, nil end
+    local receipts, receipt_error = active_receipts(tx, binding_id, now, "read application runtime access receipt", "invalid application runtime access receipt")
+    if not receipts then return nil, receipt_error end
+    for _, item in ipairs(receipts) do
+        local approval_id = bounds.id(item.row.approval_id)
+        local proposal_digest = bounds.text(item.row.proposal_digest, 64)
+        if not approval_id or not proposal_digest or #proposal_digest ~= 64 or not proposal_digest:match("^[0-9a-f]+$") then
+            return nil, fault("STORAGE", "invalid application runtime access receipt")
+        end
+        for _, id in ipairs(item.traits) do
+            if id == trait_id and reviewed(item.grant, id, name, loader) then
+                return {approval_id = approval_id, proposal_digest = proposal_digest, traits = item.traits}, nil
             end
         end
     end

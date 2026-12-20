@@ -27,11 +27,6 @@ local function stamp(ms: integer): string
     return time.unix(math.floor(ms / 1000), (ms % 1000) * 1000000):utc():format(FORMAT)
 end
 local actor = identity.actor
-
-local function text(value: unknown): string?
-    if type(value) ~= "string" then return nil end
-    return value
-end
 local function integer(value: unknown): integer?
     return bounds.integer(value)
 end

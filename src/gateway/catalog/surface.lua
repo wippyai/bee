@@ -13,8 +13,10 @@ local M = {}
 -- The approval workspace is the binding's; a declaration names only policy and traits.
 type Access = {policy: string, traits: {string}}
 type Grant = context.ResourceGrant
+type AppTool = mcp.AppTool
+type Tool = catalog.Tool
 type Surface = {authority_grant_id: string?, resource_grants: {Grant}?, profile: profile_access.Bee?, catalog: catalog.Catalog, ceiling: {string}, base_tools: {string},
-    allowed_traits: {string}, fixed_context: context.Values, dynamic_keys: {string}, access: Access?}
+    allowed_traits: {string}, fixed_context: context.Values, dynamic_keys: {string}, access: Access?, app_tools: {[string]: AppTool}?}
 type Selection = {active: {string}, context: context.Values}
 type Trait = catalog.Trait
 
@@ -227,7 +229,7 @@ end
 
 -- Built-in descriptions and component descriptions share one validated
 -- catalog. A component cannot shadow a built-in name.
-function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, workspace: string?): (Surface?, Selection?, string?)
+function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, workspace: string?, prefetched_app_catalog: app_traits.Catalog?): (Surface?, Selection?, string?)
     local value = bounds.object(raw)
     if not value then return nil, nil, "MCP surface must be an object" end
     local extra = bounds.fields(value, {"tools", "traits", "base_tools", "active_traits", "fixed_context", "dynamic_keys", "access", "profile", "resource_grants", "authority_grant_id", "selectable_traits", "host_traits"})
@@ -242,20 +244,33 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     if grant_error then return nil, nil, grant_error end
     local access, access_error = decode_access(value.access)
     if access_error then return nil, nil, access_error end
-    local configured, config_error = catalog.decode({tools = value.tools, traits = {}})
-    if not configured then return nil, nil, config_error end
-    for _, tool in ipairs(configured.tools) do
+    local configured_tools, config_error = catalog.decode_tools(value.tools)
+    if not configured_tools then return nil, nil, config_error end
+    for _, tool in ipairs(configured_tools) do
         if mcp.is_retired_tool(tool.name) then return nil, nil, tool.name .. " is retired and cannot be redeclared" end
         if tool.application then return nil, nil, tool.name .. ": application tools come from admitted applications" end
     end
+    local valid_builtins = builtins
+    if builtins ~= mcp.TOOLS and #builtins > 0 then
+        local checked, builtins_error = catalog.decode_tools(builtins)
+        if not checked then return nil, nil, builtins_error end
+        valid_builtins = checked
+    end
     local combined: {catalog.Tool} = {}
-    for _, tool in ipairs(builtins) do combined[#combined + 1] = tool end
-    for _, tool in ipairs(configured.tools) do combined[#combined + 1] = tool end
+    local names: {[string]: boolean} = {}
+    for _, group in ipairs({valid_builtins, configured_tools}) do
+        for _, tool in ipairs(group) do
+            if names[tool.name] then return nil, nil, "invalid or duplicate tool declaration" end
+            names[tool.name] = true
+            combined[#combined + 1] = tool
+        end
+    end
     local hosts, hosts_error = M.hosts(value)
     if not hosts then return nil, nil, hosts_error end
     local declared_traits = value.traits
     if type(declared_traits) ~= "table" then return nil, nil, "expected list" end
     local app_catalog: app_traits.Catalog? = nil
+    local app_descriptors: {[string]: AppTool}? = nil
     local marker = carrier(hosts, "app_tools")
     local home = workspace or app_traits.workspace()
     if not home then
@@ -265,7 +280,8 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         end
     end
     if home and bounds.member("app_tools", ceiling) then
-        local found, err = app_traits.catalog(home)
+        local found: app_traits.Catalog?, err: string? = prefetched_app_catalog, nil
+        if not found then found, err = app_traits.catalog(home) end
         if not found then return nil, nil, err end
         if #found.traits > 0 then app_catalog = found end
         local copied: {unknown} = {}
@@ -273,16 +289,21 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
         declared_traits = copied
         local expanded: {string} = {}
         for _, name in ipairs(ceiling) do expanded[#expanded + 1] = name end
-        local taken: {[string]: boolean} = {}
+        local taken: {[string]: boolean} = {session = true, call_tool = true}
         for _, tool in ipairs(combined) do taken[tool.name] = true end
+        local descriptors: {[string]: AppTool} = {}
         for _, tool in ipairs(found.tools) do
             if not taken[tool.alias] then
+                taken[tool.alias] = true
+                names[tool.alias] = true
+                descriptors[tool.alias] = tool
                 combined[#combined + 1] = {name = tool.alias, operation = "bee.node.binding:app_tool_call",
                     description = tool.description, policies = {"bee.security.gateway:gateway_tool_app_tools_policy"},
                     schema = tool.input_schema, annotations = tool.annotations, application = true}
                 expanded[#expanded + 1] = tool.alias
             end
         end
+        if next(descriptors) ~= nil then app_descriptors = descriptors end
         ceiling = expanded
         if access and app_catalog then
             local ids: {string} = {}
@@ -290,24 +311,27 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
                 if id ~= marker then ids[#ids + 1] = id end
             end
             for _, trait in ipairs(found.traits) do
-                local names: {string} = {}
-                for _, name in ipairs(trait.tools) do if not taken[name] then names[#names + 1] = name end end
-                trait.tools = names
+                local trait_names: {string} = {}
+                for _, name in ipairs(trait.tools) do if descriptors[name] then trait_names[#trait_names + 1] = name end end
+                local projected_trait: {[string]: unknown} = {id = trait.id, title = trait.title, prompt = trait.prompt,
+                    tools = trait_names, application_ref = trait.application_ref, application_revision = trait.application_revision,
+                    digest = trait.digest, listens = trait.listens, hooks = trait.hooks}
                 local existing = false
-                for index, raw in ipairs(copied) do
-                    local declared = bounds.object(raw)
-                    if declared and declared.id == trait.id then copied[index] = trait; existing = true end
+                for index, raw_trait in ipairs(copied) do
+                    local declared = bounds.object(raw_trait)
+                    if declared and declared.id == trait.id then copied[index] = projected_trait; existing = true end
                 end
-                if not existing then copied[#copied + 1] = trait end
+                if not existing then copied[#copied + 1] = projected_trait end
                 if not bounds.member(trait.id, ids) then ids[#ids + 1] = trait.id end
             end
             local expanded_access: Access = {policy = access.policy, traits = ids}
             access = expanded_access
         end
     end
+    if #combined > 128 then return nil, nil, "list exceeds bound" end
     -- A tool that needs the person belongs only to the host traits carrying it.
     local consent: {[string]: boolean} = {}
-    for _, tool in ipairs(builtins) do if tool.consent then consent[tool.name] = true end end
+    for _, tool in ipairs(valid_builtins) do if tool.consent then consent[tool.name] = true end end
     local traits: {unknown} = {}
     for _, raw in ipairs(declared_traits) do
         traits[#traits + 1] = raw
@@ -325,8 +349,9 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
             if #tools > 0 then traits[#traits + 1] = {id = trait.id, title = trait.title, prompt = trait.prompt, tools = tools} end
         end
     end
-    local complete, complete_error = catalog.decode({tools = combined, traits = traits})
-    if not complete then return nil, nil, complete_error end
+    local validated_traits, traits_error = catalog.validate_traits(traits, names)
+    if not validated_traits then return nil, nil, traits_error end
+    local complete: catalog.Catalog = {tools = combined, traits = validated_traits}
     local base, base_error = bounds.ids(value.base_tools, true)
     local active, active_error = bounds.ids(value.active_traits, true)
     local keys, keys_error = bounds.ids(value.dynamic_keys, true)
@@ -423,7 +448,13 @@ function M.prepare(raw: unknown, builtins: {catalog.Tool}, ceiling: {string}, wo
     local admitted, admitted_error = bounds.ids(ceiling, true)
     if not admitted then return nil, nil, admitted_error end
     return {authority_grant_id = bounds.id(value.authority_grant_id),resource_grants = grants, profile = profile, catalog = complete, ceiling = admitted, base_tools = base, allowed_traits = allowed,
-        fixed_context = fixed, dynamic_keys = keys, access = access}, {active = active, context = {}}, nil
+        fixed_context = fixed, dynamic_keys = keys, access = access, app_tools = app_descriptors}, {active = active, context = {}}, nil
+end
+
+local function copy_surface(source: Surface, allowed: {string}, access: Access?): Surface
+    return {authority_grant_id = source.authority_grant_id, resource_grants = source.resource_grants, profile = source.profile,
+        catalog = source.catalog, ceiling = source.ceiling, base_tools = source.base_tools, allowed_traits = allowed,
+        fixed_context = source.fixed_context, dynamic_keys = source.dynamic_keys, access = access, app_tools = source.app_tools}
 end
 
 -- A request can make only explicitly host-marked traits selectable. Return a
@@ -453,9 +484,7 @@ function M.grant(surface: Surface, trait_ids: unknown): (Surface?, string?)
     if select_error then return nil, select_error end
     local copied_access: Access = {policy = surface.access.policy, traits = {}}
     for _, id in ipairs(surface.access.traits) do copied_access.traits[#copied_access.traits + 1] = id end
-    return {authority_grant_id = surface.authority_grant_id,resource_grants = surface.resource_grants, profile = surface.profile, catalog = surface.catalog, ceiling = surface.ceiling, base_tools = surface.base_tools,
-        allowed_traits = allowed, fixed_context = surface.fixed_context, dynamic_keys = surface.dynamic_keys,
-        access = copied_access}, nil
+    return copy_surface(surface, allowed, copied_access), nil
 end
 
 -- unlisted returns the declarations of application traits the catalog
@@ -498,21 +527,18 @@ function M.admit(surface: Surface, trait_ids: unknown): (Surface?, string?)
         if unlisted_error then return nil, unlisted_error end
         for _, id in ipairs(missing) do widened_traits[#widened_traits + 1] = id end
     end
-    local widened: Surface = {authority_grant_id = surface.authority_grant_id, resource_grants = surface.resource_grants, profile = surface.profile,
-        catalog = surface.catalog, ceiling = surface.ceiling, base_tools = surface.base_tools, allowed_traits = surface.allowed_traits,
-        fixed_context = surface.fixed_context, dynamic_keys = surface.dynamic_keys, access = {policy = access.policy, traits = widened_traits}}
-    return M.grant(widened, requested)
+    return M.grant(copy_surface(surface, surface.allowed_traits, {policy = access.policy, traits = widened_traits}), requested)
 end
 
-function M.select(surface: Surface, active_value: unknown, dynamic: unknown): (Selection?, string?)
+function M.select(surface: Surface, active_value: unknown, dynamic: unknown): (Selection?, string?, {catalog.Tool}?, context.Values?)
     local active, active_error = bounds.ids(active_value, true)
-    if not active then return nil, active_error end
+    if not active then return nil, active_error, nil, nil end
     local tools, tools_error = catalog.select(surface.catalog, surface.ceiling, surface.base_tools, surface.allowed_traits, active)
-    if not tools then return nil, tools_error end
+    if not tools then return nil, tools_error, nil, nil end
     local values, value_error = context.decode(dynamic)
-    if not values then return nil, value_error end
+    if not values then return nil, value_error, nil, nil end
     local merged, merge_error = context.compose(surface.fixed_context, values, surface.dynamic_keys)
-    if not merged then return nil, merge_error end
-    return {active = active, context = values}, nil
+    if not merged then return nil, merge_error, nil, nil end
+    return {active = active, context = values}, nil, tools, merged
 end
 return M

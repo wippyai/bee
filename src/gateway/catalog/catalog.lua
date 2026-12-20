@@ -30,6 +30,46 @@ local function list(value: unknown, limit: integer): ({unknown}?, string?)
     end
     return result, nil
 end
+local function decode_traits(raw_traits: unknown, names: {[string]: boolean}): ({Trait}?, string?)
+    local traits, traits_error = list(raw_traits, 64)
+    if not traits then return nil, traits_error end
+    local result: {Trait} = {}
+    local ids: {[string]: boolean} = {}
+    for _, raw_trait in ipairs(traits) do
+        local trait, trait_error = agent_trait.declaration(raw_trait)
+        if not trait then return nil, trait_error end
+        if ids[trait.id] then return nil, "duplicate trait " .. trait.id end
+        for _, name in ipairs(trait.tools) do if not names[name] then return nil, "trait references unknown tool" end end
+        ids[trait.id] = true
+        result[#result + 1] = trait
+    end
+    return result, nil
+end
+-- decode_tools validates a tool list without round-tripping empty lists through JSON.
+function M.decode_tools(raw_tools: unknown): ({Tool}?, string?)
+    if type(raw_tools) == "table" and next(raw_tools) == nil then return {}, nil end
+    local decoded, err = M.decode({tools = raw_tools, traits = {}})
+    if not decoded then return nil, err end
+    return decoded.tools, nil
+end
+M.validate_traits = decode_traits
+local function valid_tool(name_raw: unknown, operation_raw: unknown, description_raw: unknown, policies_raw: unknown,
+    schema_raw: unknown, annotations_raw: unknown, names: {[string]: boolean}, invalid_msg: string, policy_msg: string?): (Tool?, string?)
+    local name, operation = bounds.line(name_raw, 64), reference(operation_raw)
+    local description = bounds.text(description_raw, 4096)
+    local schema, annotations = bounds.object(schema_raw), bounds.object(annotations_raw)
+    if not name or name == "session" or name == "call_tool" or not name:match("^[%w_.%-]+$") or names[name]
+        or not operation or not description or not schema or not annotations then
+        return nil, invalid_msg
+    end
+    if not agent_tool.valid_schema(schema) then return nil, "tool schema must be an object schema in the supported subset" end
+    if not agent_tool.valid_annotations(annotations) then return nil, "tool annotations must be booleans from the MCP annotation set" end
+    local policies = bounds.ids(policies_raw, true)
+    if not policies or #policies == 0 or #policies > 8 then return nil, policy_msg or invalid_msg end
+    for _, policy in ipairs(policies) do if not reference(policy) then return nil, "invalid policy reference" end end
+    names[name] = true
+    return {name = name, operation = operation, description = description, policies = policies, schema = schema, annotations = annotations}, nil
+end
 function M.decode(raw: unknown): (Catalog?, string?)
     local encoded, encode_error = json.encode(raw)
     if not encoded or encode_error or #encoded > 131072 then return nil, "catalog exceeds JSON bound" end
@@ -40,9 +80,7 @@ function M.decode(raw: unknown): (Catalog?, string?)
     local extra = bounds.fields(value, {"tools", "traits"})
     if extra then return nil, extra end
     local tools, tools_error = list(value.tools, 128)
-    local traits, traits_error = list(value.traits, 64)
     if not tools then return nil, tools_error end
-    if not traits then return nil, traits_error end
     local result: Catalog = {tools = {}, traits = {}}
     local names: {[string]: boolean} = {}
     for _, raw_tool in ipairs(tools) do
@@ -50,35 +88,17 @@ function M.decode(raw: unknown): (Catalog?, string?)
         if not tool then return nil, "tool must be an object" end
         local invalid = bounds.fields(tool, {"name", "title", "operation", "description", "policies", "schema", "annotations", "application", "consent"})
         if invalid then return nil, invalid end
-        local name, operation = bounds.line(tool.name, 64), reference(tool.operation)
-        local description = bounds.text(tool.description, 4096)
-        local policies = bounds.ids(tool.policies, true)
-        local schema, annotations = bounds.object(tool.schema), bounds.object(tool.annotations)
-        if not name or name == "session" or name == "call_tool" or not name:match("^[%w_.%-]+$") or names[name] or not operation or not description
-            or not policies or #policies == 0 or #policies > 8 or not schema or not annotations
-            or (tool.application ~= nil and tool.application ~= true) then
-            return nil, "invalid or duplicate tool declaration"
-        end
-        for _, policy in ipairs(policies) do if not reference(policy) then return nil, "invalid policy reference" end end
-        if not agent_tool.valid_schema(schema) then
-            return nil, "tool schema must be an object schema in the supported subset"
-        end
-        if not agent_tool.valid_annotations(annotations) then
-            return nil, "tool annotations must be booleans from the MCP annotation set"
-        end
-        names[name] = true
-        result.tools[#result.tools + 1] = {name = name, title = bounds.line(tool.title, 80), operation = operation, description = description,
-            policies = policies, schema = schema, annotations = annotations, application = tool.application == true or nil, consent = tool.consent == true or nil}
+        if tool.application ~= nil and tool.application ~= true then return nil, "invalid or duplicate tool declaration" end
+        local checked, check_error = valid_tool(tool.name, tool.operation, tool.description, tool.policies, tool.schema, tool.annotations, names, "invalid or duplicate tool declaration")
+        if not checked then return nil, check_error end
+        checked.title = bounds.line(tool.title, 80)
+        checked.application = tool.application == true or nil
+        checked.consent = tool.consent == true or nil
+        result.tools[#result.tools + 1] = checked
     end
-    local ids: {[string]: boolean} = {}
-    for _, raw_trait in ipairs(traits) do
-        local trait, trait_error = agent_trait.declaration(raw_trait)
-        if not trait then return nil, trait_error end
-        if ids[trait.id] then return nil, "duplicate trait " .. trait.id end
-        for _, name in ipairs(trait.tools) do if not names[name] then return nil, "trait references unknown tool" end end
-        ids[trait.id] = true
-        result.traits[#result.traits + 1] = trait
-    end
+    local decoded_traits, traits_error = decode_traits(value.traits, names)
+    if not decoded_traits then return nil, traits_error end
+    result.traits = decoded_traits
     return result, nil
 end
 -- The base tool set and selectable traits are host-admitted. Activating a
@@ -125,9 +145,7 @@ function M.from_framework(framework: unknown, policies: unknown): (Catalog?, str
     local extra = bounds.fields(value, {"tools", "traits"})
     if extra then return nil, extra end
     local declared_tools, tools_error = list(value.tools, 32)
-    local declared_traits, traits_error = list(value.traits, 64)
     if not declared_tools then return nil, tools_error end
-    if not declared_traits then return nil, traits_error end
     local host = bounds.object(policies)
     if not host then return nil, "host policies must be an object" end
     local result: Catalog = {tools = {}, traits = {}}
@@ -137,39 +155,15 @@ function M.from_framework(framework: unknown, policies: unknown): (Catalog?, str
         if not tool then return nil, "tool must be an object" end
         local invalid = bounds.fields(tool, {"alias", "operation", "description", "schema", "annotations"})
         if invalid then return nil, invalid end
-        local name, operation = bounds.line(tool.alias, 64), reference(tool.operation)
-        local description = bounds.text(tool.description, 4096)
-        local schema, annotations = bounds.object(tool.schema), bounds.object(tool.annotations)
-        if not name or name == "session" or name == "call_tool" or not name:match("^[%w_.%-]+$") or names[name] then
-            return nil, "invalid or duplicate framework tool"
-        end
-        if not operation or not description or not schema or not annotations then
-            return nil, "invalid or duplicate framework tool"
-        end
-        local tool_name: string = name or ""
-        local operation_id: string = operation or ""
-        if not agent_tool.valid_schema(schema) then
-            return nil, "tool schema must be an object schema in the supported subset"
-        end
-        if not agent_tool.valid_annotations(annotations) then
-            return nil, "tool annotations must be booleans from the MCP annotation set"
-        end
-        local admitted = bounds.ids(host[operation_id], true)
-        if not admitted or #admitted == 0 or #admitted > 8 then return nil, "no host policy admits tool " .. operation_id end
-        for _, policy in ipairs(admitted) do if not reference(policy) then return nil, "invalid policy reference" end end
-        names[tool_name] = true
-        result.tools[#result.tools + 1] = {name = tool_name, operation = operation_id, description = description,
-            policies = admitted, schema = schema, annotations = annotations}
+        local operation = reference(tool.operation)
+        local checked, check_error = valid_tool(tool.alias, tool.operation, tool.description, operation and host[operation], tool.schema, tool.annotations, names,
+            "invalid or duplicate framework tool", "no host policy admits tool " .. tostring(operation))
+        if not checked then return nil, check_error end
+        result.tools[#result.tools + 1] = checked
     end
-    local ids: {[string]: boolean} = {}
-    for _, raw_trait in ipairs(declared_traits) do
-        local trait, trait_error = agent_trait.declaration(raw_trait)
-        if not trait then return nil, trait_error end
-        if ids[trait.id] then return nil, "duplicate trait " .. trait.id end
-        for _, name in ipairs(trait.tools) do if not names[name] then return nil, "trait references unknown tool" end end
-        ids[trait.id] = true
-        result.traits[#result.traits + 1] = trait
-    end
+    local decoded_traits, traits_error = decode_traits(value.traits, names)
+    if not decoded_traits then return nil, traits_error end
+    result.traits = decoded_traits
     return result, nil
 end
 return M

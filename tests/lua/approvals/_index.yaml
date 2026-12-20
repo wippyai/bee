@@ -250,30 +250,6 @@ entries:
     store: bee.approvals.persist:store
     thread_harness: bee.tests.threads:harness
     fixture: bee.tests.approvals:service_fixture
-- name: lease_flow_test_policy
-  kind: security.policy
-  meta: {type: test_support}
-  policy:
-    actions: [db.get, registry.apply, funcs.call]
-    resources: '*'
-    effect: allow
-- name: lease_flow_test
-  kind: function.lua
-  source: file://lease_flow_test.lua
-  method: run
-  meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [funcs, security, registry, uuid]
-  security:
-    policies: [bee.tests.approvals:lease_flow_test_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_owner_policy]
-  imports:
-    principals: bee.tests.support.principals:bound
-    test: wippy.test:test
-    capability_model: bee.capability:model
-    bounds: bee.drivers.values:bounds
-    lease_grants: bee.gov.binding:lease_grants
-    lease_store: bee.gov.persist:lease_store
-    service: bee.approvals.binding:service
-    shared_authority: bee.tests.support:authority
 - name: runtime_lease_test
   kind: function.lua
   source: file://runtime_lease_test.lua

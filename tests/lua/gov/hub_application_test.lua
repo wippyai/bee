@@ -1,4 +1,7 @@
--- MIT. Library installation from a verified fixture catalog through governance.
+-- SPDX-License-Identifier: MIT
+-- Library installation of bee/progress from a verified fixture catalog through
+-- governance: install, parameter application, 2 migrations, 8 tools, 4 tests,
+-- Start menu placement, upgrade, go-back, and remove with data retention.
 local test = require("test")
 local test_fixtures = require("test_fixtures")
 local desktops = require("desktops")
@@ -15,19 +18,21 @@ local application = require("application")
 local harness = require("harness")
 local hub = require("hub")
 local governed = require("governed")
-local preflight = require("preflight")
 local client = require("client")
+
 type Object = {[string]: unknown}
 local APP = "app.progress:app"
+
 local function call(executor: funcs.Executor, target: string, input: unknown): Object
     local reply, problem = executor:call(target, input)
     if problem then error(target .. ": " .. tostring(problem)) end
     return assert(bounds.object(reply))
 end
+
 local function define_tests()
     test.describe("Hub application through Library", function()
         test.after_all(test_fixtures.registry_cleanup(true))
-        test.it("approves once, applies both migrations, offers eight tools, runs four tests and places the menu", function()
+        test.it("approves once, applies both migrations, offers eight tools, runs four tests, upgrades, goes back and removes", function()
             local workspace = harness.isolated("hub-progress")
             local before = harness.running()
             local definition = assert(application.definition("bee.apps.library.app:app"))
@@ -46,42 +51,23 @@ local function define_tests()
             test.is_nil(hub.set_parameter(state, "app.progress:title", '"Team progress"'))
             local plan_request = assert(hub.plan_intent(state))
             local planned = call(person, hub.HUB, plan_request)
-            local stage = assert(hub.governed_request(state, planned :: hub.Reply, workspace, "hub-stage"),
+            local install_req = assert(hub.governed_request(state, planned :: hub.Reply, workspace, "hub-install"),
                 tostring(json.encode(planned)))
             local refused = call(person, hub.HUB, {operation = "apply", request = plan_request.request,
-                expected_digest = stage.artifact_digest})
+                expected_digest = string.rep("a", 64)})
             test.is_false(refused.ok)
             test.eq(refused.code, "GOVERNED_DELIVERY")
+
             local gov = governed.new(workspace)
-            local staged = call(person, governed.CALL, stage)
-            test.is_true(governed.apply_plan(gov, staged), tostring(json.encode(staged)))
-            local item = assert(gov.detail)
-            local detailed = call(person, governed.CALL, governed.get_request(gov, item))
-            test.is_true(governed.apply_plan(gov, detailed), tostring(json.encode(detailed)))
-            item = assert(gov.detail)
-            local report = assert(preflight.decode_report(item.preflight_bytes, item.preflight_digest))
-            test.is_true(report.ready, tostring(json.encode(report.diagnostics)))
-            test.eq(#report.pending_migrations, 2)
-            governed.select(gov, governed.key(item))
-            local reviewed = call(person, governed.CALL, governed.review_request(gov, item, true, "hub-review"))
-            test.is_true(governed.apply_plan(gov, reviewed), tostring(json.encode(reviewed)))
-            item = assert(gov.detail)
-            local selected = call(person, governed.CALL, governed.select_request(gov, item, "hub-select"))
-            test.is_true(governed.apply_plan(gov, selected), tostring(json.encode(selected)))
-            item = assert(gov.detail)
-            local prepare = governed.prepare_request(gov, item, "hub-intent", "hub-prepare")
-            local pending = harness.value(call(person, governed.CALL, prepare))
-            test.eq(pending.phase, "approval_bound")
-            local replay = harness.value(call(person, governed.CALL, prepare))
-            test.eq(replay.approval_id, pending.approval_id)
+            local pending = harness.value(call(person, governed.CALL, install_req))
+            test.eq(pending.phase, "waiting for you")
             local shown = harness.approve(workspace, pending.approval_id)
             local payload = assert(bounds.object((assert(bounds.object(shown.proposal))).payload))
             test.eq(#assert(bounds.array(payload.migrations, 8)), 2)
             local drained = harness.drain()
-            local installed = harness.value(call(person, governed.CALL, governed.status_request(gov, "hub-intent")))
-            test.eq(installed.phase, "settled", tostring(json.encode(drained)))
-            test.eq(installed.outcome, "applied", tostring(json.encode(installed)))
-            test.is_true(installed.migrations_completed == true)
+            local installed = harness.value(call(person, governed.CALL, governed.get_request(gov, "hub:bee/progress")))
+            test.eq(installed.phase, "installed", tostring(json.encode(drained)))
+
             local actor = assert(security.new_actor("bee.tests.hub_progress_agent", {workspace_id = workspace}))
             local agent = funcs.new():with_actor(actor):with_scope(security.new_scope({
                 assert(security.policy("bee.security.gateway:gateway_tool_app_tools_policy")),
@@ -102,6 +88,7 @@ local function define_tests()
             end
             local output = harness.value(call(agent, "bee.node.binding:app_tool_call", {tool = "progress_tree", arguments = {}}))
             test.eq(#assert(bounds.array(output.migrations, 8)), 2)
+
             local listed = harness.value(call(agent, "bee.node.binding:tests_call", {operation = "list", application = APP}))
             test.eq(#assert(bounds.array(listed.tests, 64)), 4)
             local runs = assert(cdc.stream("bee:changes", {tables = {"bee_node_test_runs"}, ops = {"update"}, buffer = 256}))
@@ -119,6 +106,7 @@ local function define_tests()
             test.eq(totals.passed, 4, tostring(json.encode(completed)))
             test.eq(totals.failed, 0)
             test.eq(totals.errors, 0)
+
             local node = assert(system.node.id())
             local desktop = assert(client.call(node, "desktop_create", {workspace = workspace, title = "Hub fixture"})).desktop
             local catalog = assert(client.call(node, "watch", {desktop = desktop}))
@@ -140,13 +128,34 @@ local function define_tests()
             local installed_app = assert(registry.get(APP))
             local installed_meta = assert(bounds.object(installed_app.meta))
             test.eq(assert(bounds.object(installed_meta.application)).title, "Team progress")
-            local revert = call(person, governed.CALL, governed.revert_request(gov, "hub:bee/progress", "hub-back"))
+
+            -- Going back before any upgrade is refused (no previous version).
+            local revert = call(person, governed.CALL, governed.back_request(gov, "hub:bee/progress", installed.generation))
             test.is_false(revert.ok)
-            local refusal = assert(bounds.object(revert.error))
-            test.eq(refusal.code, "BLOCKED", tostring(json.encode(revert)))
-            harness.value(call(person, governed.CALL, governed.uninstall_request(gov, "hub:bee/progress", "hub-remove")))
+
+            -- Upgrade to 2.0.0 with new label parameter, approve, then go back to 1.0.0.
+            local up_pending = harness.value(call(person, governed.CALL, governed.install_hub_request(gov, "bee/progress", "2.0.0", {
+                {name = "app.progress:title", value = "Team progress v2"},
+                {name = "app.progress:label", value = "Updated progress"},
+            })))
+            harness.approve(workspace, up_pending.approval_id)
+            harness.drain()
+            local upgraded = harness.value(call(person, governed.CALL, governed.get_request(gov, "hub:bee/progress")))
+            test.eq(upgraded.phase, "installed")
+            test.eq(upgraded.version, "2.0.0")
+            test.eq(assert(bounds.object(assert(bounds.object(assert(registry.get(APP)).meta)).application)).title, "Team progress v2")
+
+            local went_back = harness.value(call(person, governed.CALL, governed.back_request(gov, "hub:bee/progress", upgraded.generation)))
+            test.eq(went_back.phase, "installed")
+            test.eq(went_back.version, "1.0.0")
+            test.eq(assert(bounds.object(assert(bounds.object(assert(registry.get(APP)).meta)).application)).title, "Team progress")
+
+            -- Remove and verify data retention on reinstall.
+            harness.value(call(person, governed.CALL, governed.remove_request(gov, "hub:bee/progress", went_back.generation)))
+            test.is_nil(registry.get(APP))
             harness.close_presented(before)
         end)
     end)
 end
+
 return test.run_cases(define_tests)

@@ -1,136 +1,89 @@
+-- SPDX-License-Identifier: MIT
+-- Going back (G4) and headless revert: goes back when older artifact covers
+-- applied migrations; refuses plainly when newer version ran migrations the
+-- older artifact does not know.
 local test = require("test")
-local bounds = require("bounds")
-local transaction = require("transaction")
-local headless_revert = require("headless_revert")
-local activation_store = require("activation_store")
+local uuid = require("uuid")
 local artifact = require("artifact")
+local admission = require("admission")
+local install = require("install")
+local store = require("store")
+local materialize = require("materialize")
+local migrate = require("migrate")
 
-local OWNER = "bee.super_edit:0123456789abcdef0123456789abcdef.vendor.alpha.00000000-0000-7000-8000-000000000000"
+local WS = string.rep("f", 32)
+
+local function app_with_migrations(slot: string, version: string, migs: {{id: string, ordinal: integer, sql: string}}): artifact.Artifact
+    local entries: {{[string]: unknown}} = {
+        {id = "app." .. slot .. ":app", kind = "process.lua", meta = {type = "bee.application", application = {
+            api_version = 1, lifetime = "view", title = "Back Demo", revision = version,
+            instance_policy = "singleton", menus = {"bee.tests.gov:unplaced_menu"},
+            capabilities = {{capability = "app.database", parameters = {name = "notes"}, reason = "Keep notes"}},
+        }}, data = {source = "return {main = function() end}", method = "main", modules = {"funcs", "sql"}}},
+    }
+    for _, m in ipairs(migs) do
+        entries[#entries + 1] = {
+            id = "app." .. slot .. ":" .. m.id, kind = "function.lua",
+            meta = {type = "migration", target_db = "notes", ordinal = m.ordinal, timestamp = "2026-12-16T00:00:0" .. tostring(m.ordinal) .. "Z"},
+            data = {
+                source = [[return require("migration").define(function()
+                    migration("m", function()
+                        database("sqlite", function()
+                            up(function(db) assert(db:execute(]] .. string.format("%q", m.sql) .. [[)) end)
+                        end)
+                    end)
+                end)]],
+                method = "run", imports = {migration = "wippy.migration:migration"},
+            },
+        }
+    end
+    return assert(artifact.create(entries, {node = "local", component = "app." .. slot, version = version, maker = "test"}))
+end
+
 local function define_tests()
-    test.describe("headless governance revert", function()
-        test.it("runs revert_activation under the fixed recovery actor", function()
-            local seen_actor = ""
-            local seen_request: {[string]: unknown}? = nil
-            local activations: headless_revert.Activations = {
-                applied = function(_: activation_store.Store, component: string): transaction.Result
-                    test.eq(component, "vendor/app")
-                    return transaction.success({migrations = {}}, false)
-                end,
-                revert_activation = function(_: activation_store.Store, actor: string, request: activation_store.Request): transaction.Result
-                    seen_actor, seen_request = actor, request
-                    return transaction.success({intent_id = "baseline"}, false)
-                end,
-            }
-            local store = assert(activation_store.open("bee:db", "node-headless", "headless-revert-success"))
-            local result = headless_revert.revert(activations, store, OWNER,
-                {overlay_owner = OWNER, component = "vendor/app", slot_revision = 7},
-                {overlay_owner = OWNER, component = "vendor/app"}, "revert-1")
-            assert(activation_store.close(store))
-            test.is_true(result.ok)
-            test.eq(seen_actor, "bee.gov.recovery")
-            local request = assert(bounds.object(seen_request))
-            test.eq(request.operation, "revert_activation")
-            test.eq(request.overlay_owner, OWNER)
-            test.eq(request.expected_revision, 7)
-            local compensation = assert(bounds.object(request.compensation))
-            test.is_true(#(compensation.bytes) > 0)
-            test.eq(#(compensation.digest), 64)
-        end)
+    test.describe("Back and headless revert migration guard", function()
+        test.it("goes back when older version covers every applied migration and refuses when newer added one", function()
+            local slot_name = "hrev" .. assert(uuid.v4()):gsub("-", ""):sub(1, 8)
+            local slot: admission.Slot = {workspace = WS, name = slot_name}
+            local profile = assert(admission.profile_for(WS, slot_name, "local", {local_node = "local"}))
+            local m1 = {id = "m1", ordinal = 1, sql = "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)"}
+            local m2 = {id = "m2", ordinal = 2, sql = "ALTER TABLE items ADD COLUMN tag TEXT"}
+            local v1 = app_with_migrations(slot_name, "1.0.0", {m1})
+            local v2 = app_with_migrations(slot_name, "2.0.0", {m1})
+            local v3 = app_with_migrations(slot_name, "3.0.0", {m1, m2})
+            assert(artifact.save(v1)); assert(artifact.save(v2)); assert(artifact.save(v3))
+            local r1 = assert(admission.admission(v1, profile))
+            local r2 = assert(admission.admission(v2, profile))
+            local r3 = assert(admission.admission(v3, profile))
 
-        test.it("records the revert under the person who asked for it", function()
-            local seen_actor = ""
-            local activations: headless_revert.Activations = {
-                applied = function(_: activation_store.Store, _: string): transaction.Result
-                    return transaction.success({migrations = {}}, false)
-                end,
-                revert_activation = function(_: activation_store.Store, actor: string, _: activation_store.Request): transaction.Result
-                    seen_actor = actor
-                    return transaction.success({intent_id = "baseline"}, false)
-                end,
-            }
-            local store = assert(activation_store.open("bee:db", "node-headless", "headless-revert-person"))
-            local current = {overlay_owner = OWNER, component = "vendor/app", slot_revision = 7}
-            local baseline = {overlay_owner = OWNER, component = "vendor/app"}
-            test.is_true(headless_revert.revert(activations, store, OWNER, current, baseline, "revert-person", "person-1").ok)
-            test.eq(seen_actor, "person-1")
-            test.eq(headless_revert.revert(activations, store, OWNER, current, baseline, "revert-person-2", "bad actor\n").code, "INVALID")
-            assert(activation_store.close(store))
-        end)
+            -- Apply v1 then v2 (same migration set): back succeeds.
+            assert(materialize.provide_databases(profile.owner, r1.databases))
+            assert(migrate.run(v1, r1))
+            assert(materialize.apply(v1, r1, 1, "appr-1"))
+            assert(store.cas_install(slot, 0, {
+                wanted_digest = v1.digest, review = r1, applied_digest = v1.digest, applied_review = r1,
+            }))
+            assert(materialize.apply(v2, r2, 2, "appr-2"))
+            assert(store.cas_install(slot, 1, {
+                wanted_digest = v2.digest, review = r2, applied_digest = v2.digest, applied_review = r2,
+                previous_digest = v1.digest, previous_review = r1,
+            }))
+            local back_ok, berr = install.choose({slot = slot, expected_generation = 2, operation = "back"})
+            test.not_nil(back_ok, tostring(berr and berr.message))
+            test.eq(assert(back_ok).install.applied_digest, v1.digest)
 
-        test.it("goes back to an earlier version that defines every applied migration, running none", function()
-            local exact = assert(artifact.create({{id = "app.notes:create_notes", kind = "function.lua",
-                meta = {type = "migration", target_db = "notes", ordinal = 1}, data = {source = "return true", method = "run"}}}))
-            local seen: {[string]: unknown}? = nil
-            local activations: headless_revert.Activations = {
-                applied = function(_: activation_store.Store, _: string): transaction.Result
-                    return transaction.success({migrations = {["notes\napp.notes:create_notes"] = {
-                        id = "app.notes:create_notes", target_db = "notes", ordinal = 1}}}, false)
-                end,
-                revert_activation = function(_: activation_store.Store, _: string, request: activation_store.Request): transaction.Result
-                    seen = request
-                    return transaction.success({intent_id = "baseline"}, false)
-                end,
-            }
-            local store = assert(activation_store.open("bee:db", "node-headless", "headless-revert-covered"))
-            local result = headless_revert.revert(activations, store, OWNER,
-                {overlay_owner = OWNER, component = "vendor/app", slot_revision = 7},
-                {overlay_owner = OWNER, component = "vendor/app", version = "1.0.0",
-                    artifact_bytes = exact.bytes, artifact_digest = exact.digest}, "revert-covered", "person-1")
-            assert(activation_store.close(store))
-            test.is_true(result.ok)
-            local request = assert(bounds.object(seen))
-            local compensation = assert(bounds.object(request.compensation))
-            test.is_true(tostring(compensation.bytes):find("rows", 1, true) ~= nil)
-        end)
-
-        test.it("refuses to go back past a later version's database change and tells the person why", function()
-            local exact = assert(artifact.create({{id = "app.notes:create_notes", kind = "function.lua",
-                meta = {type = "migration", target_db = "notes", ordinal = 1}, data = {source = "return true", method = "run"}}}))
-            local called = false
-            local activations: headless_revert.Activations = {
-                applied = function(_: activation_store.Store, _: string): transaction.Result
-                    return transaction.success({migrations = {
-                        ["notes\napp.notes:create_notes"] = {id = "app.notes:create_notes", target_db = "notes", ordinal = 1},
-                        ["notes\napp.notes:add_tag"] = {id = "app.notes:add_tag", target_db = "notes", ordinal = 2}}}, false)
-                end,
-                revert_activation = function(_: activation_store.Store, _: string, _: activation_store.Request): transaction.Result
-                    called = true
-                    return transaction.success({}, false)
-                end,
-            }
-            local store = assert(activation_store.open("bee:db", "node-headless", "headless-revert-later"))
-            local result = headless_revert.revert(activations, store, OWNER,
-                {overlay_owner = OWNER, component = "vendor/app", slot_revision = 7},
-                {overlay_owner = OWNER, component = "vendor/app", version = "1.0.0",
-                    artifact_bytes = exact.bytes, artifact_digest = exact.digest}, "revert-later", "person-1")
-            assert(activation_store.close(store))
-            test.eq(result.code, "BLOCKED")
-            test.eq(result.message, "Going back to 1.0.0 is not possible: a later version changed the saved data in notes"
-                .. " (app.notes:add_tag), and that change stays. Install a newer version instead.")
-            test.is_false(called)
-        end)
-
-        test.it("refuses, as the recovery actor, a migration the retained version does not define", function()
-            local exact = assert(artifact.create({{id = "vendor:app", kind = "registry.entry", data = {value = "v1"}}}))
-            local called = false
-            local activations: headless_revert.Activations = {
-                applied = function(_: activation_store.Store, _: string): transaction.Result
-                    return transaction.success({migrations = {migration = {id = "vendor:001", target_db = "vendor"}}}, false)
-                end,
-                revert_activation = function(_: activation_store.Store, _: string, _: activation_store.Request): transaction.Result
-                    called = true
-                    return transaction.success({}, false)
-                end,
-            }
-            local store = assert(activation_store.open("bee:db", "node-headless", "headless-revert-blocked"))
-            local result = headless_revert.revert(activations, store, OWNER,
-                {overlay_owner = OWNER, component = "vendor/app", slot_revision = 7},
-                {overlay_owner = OWNER, component = "vendor/app", version = "v1",
-                    artifact_bytes = exact.bytes, artifact_digest = exact.digest}, "revert-2")
-            assert(activation_store.close(store))
-            test.is_false(result.ok)
-            test.eq(result.code, "BLOCKED")
-            test.is_false(called)
+            -- Apply v3 (adds m2): going back to v1 must be refused plainly.
+            assert(migrate.run(v3, r3))
+            assert(materialize.apply(v3, r3, 4, "appr-3"))
+            assert(store.cas_install(slot, 3, {
+                wanted_digest = v3.digest, review = r3, applied_digest = v3.digest, applied_review = r3,
+                previous_digest = v1.digest, previous_review = r1,
+            }))
+            local refused, rerr = install.choose({slot = slot, expected_generation = 4, operation = "back"})
+            test.is_nil(refused)
+            test.eq(assert(rerr).code, "BLOCKED")
+            test.contains(assert(rerr).message, "m2")
+            assert(materialize.clear(profile.owner))
         end)
     end)
 end

@@ -1392,7 +1392,7 @@ entries:
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
-    capability_grants: bee.gov.types:capability_grants
+    capability_grants: bee.gov:capabilities
     capability_catalog: bee.capability:model
     sends: bee.threads.service:sends
     test_fixtures: bee.tests.support:fixtures
@@ -1662,7 +1662,7 @@ entries:
   imports:
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
-    capability: bee.gov.types:capability_request
+    capability: bee.gov:capabilities
     bounds: bee.drivers.values:bounds
 - name: elevation_home_policy
   kind: security.policy

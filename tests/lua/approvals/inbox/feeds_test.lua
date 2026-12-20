@@ -415,7 +415,7 @@ local function define_tests()
             local configured = assert(source_config.configure("node-a", {"ws"}, {{node_id = "node-b", workspace_id = "ws-b"}}))
             local sent: Object? = nil
             local client = feeds.new(configured, function(_source: Source, target: string, request: unknown): (unknown, string?)
-                test.eq(target, "bee.gov.binding:destination_call")
+                test.eq(target, "bee.gov:destination_call")
                 sent = assert(bounds.object(request))
                 return {ok = true, value = {leases = {}}}, nil
             end)

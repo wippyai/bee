@@ -158,8 +158,7 @@ local function define_tests()
             assert(desktops.close(desktop))
             call("leave", {})
             process.unlisten(events)
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = OVERLAY,
-                receipt_key = "appopen-remove"}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
         end)
 
         test.it("keeps process names out of an app's scope, so an app tool cannot address the running window by name", function()

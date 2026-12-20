@@ -29,14 +29,14 @@ local function base(): {Row}
         row("host.core:service", "library.lua", HOST)}
 end
 
-local function build(rows: {Row}): (protected_kernel.Manifest?, {string}?, string?)
-    return protected_kernel.build(rows)
+local function build(rows: {Row}): (protected_kernel.ProtectedManifest?, {string}?, string?)
+    return protected_kernel.protected_kernel_build(rows)
 end
 
-local function shipped(): protected_kernel.Manifest
+local function shipped(): protected_kernel.ProtectedManifest
     local snapshot = assert(registry.snapshot())
     local state = assert(snapshot:state())
-    local manifest, _, build_error = protected_kernel.build(state.entries)
+    local manifest, _, build_error = protected_kernel.protected_kernel_build(state.entries)
     if not manifest then error(tostring(build_error)) end
     return manifest
 end
@@ -49,11 +49,11 @@ local function define_tests()
             rows[#rows + 1] = row("host.core.persist:moved", "library.lua", HOST)
             local manifest, sources = build(rows)
             local built = assert(manifest)
-            test.is_true(protected_kernel.names(built, "host.core:service"))
-            test.is_true(protected_kernel.names(built, "host.core:added"))
-            test.is_true(protected_kernel.names(built, "host.core.persist:moved"))
-            test.is_true(protected_kernel.names(built, "host.core:kernel"))
-            test.is_true(protected_kernel.names(built, "bee.gov:protected_kernel"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "host.core:service"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "host.core:added"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "host.core.persist:moved"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "host.core:kernel"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "bee.gov:protected_kernel"))
             test.eq(table.concat(assert(sources), ","), "bee.gov:kernel,bee.gov:protected_kernel,host.core:kernel")
         end)
         test.it("leaves application, overlay-authored and other modules' entries governed", function()
@@ -63,10 +63,10 @@ local function define_tests()
             rows[#rows + 1] = row("host.core.vendor:tool", "library.lua", "vendor/tool")
             rows[#rows + 1] = row("host.other:app", "process.lua", HOST)
             local built = assert((build(rows)))
-            test.is_false(protected_kernel.names(built, "app.tally:main"))
-            test.is_false(protected_kernel.names(built, "host.core:shadow"))
-            test.is_false(protected_kernel.names(built, "host.core.vendor:tool"))
-            test.is_false(protected_kernel.names(built, "host.other:app"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "app.tally:main"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "host.core:shadow"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "host.core.vendor:tool"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "host.other:app"))
         end)
         test.it("covers only its own namespace when the declaration's scope is namespace", function()
             local rows = base()
@@ -74,16 +74,16 @@ local function define_tests()
             rows[#rows + 1] = row("host:wiring", "registry.entry", HOST)
             rows[#rows + 1] = row("host.driver.stub:binding", "library.lua", HOST)
             local built = assert((build(rows)))
-            test.is_true(protected_kernel.names(built, "host:wiring"))
-            test.is_false(protected_kernel.names(built, "host.driver.stub:binding"))
+            test.is_true(protected_kernel.protected_kernel_names(built, "host:wiring"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "host.driver.stub:binding"))
         end)
         test.it("gives an overlay-authored declaration no members", function()
             local rows = base()
             rows[#rows + 1] = declaration("app.tally", "tree", "")
             rows[#rows + 1] = row("app.tally:main", "process.lua", nil)
             local built = assert((build(rows)))
-            test.is_false(protected_kernel.names(built, "app.tally:main"))
-            test.is_false(protected_kernel.names(built, "app.tally:kernel"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "app.tally:main"))
+            test.is_false(protected_kernel.protected_kernel_names(built, "app.tally:kernel"))
         end)
         test.it("refuses a malformed or ambiguous declaration", function()
             local malformed: {Row} = {
@@ -120,8 +120,8 @@ local function define_tests()
             local rows = base()
             rows[1] = trust_map({"host.core:service"})
             local built = assert((build(rows)))
-            test.is_true(protected_kernel.opened(built, "host.core:service"))
-            test.is_false(protected_kernel.opened(built, "host.core:added"))
+            test.is_true(protected_kernel.protected_kernel_opened(built, "host.core:service"))
+            test.is_false(protected_kernel.protected_kernel_opened(built, "host.core:added"))
         end)
     end)
     test.describe("shipped protected kernel", function()
@@ -133,7 +133,7 @@ local function define_tests()
                 local entry = snapshot:get(id)
                 if entry then
                     present = present + 1
-                    test.is_true(protected_kernel.names(manifest, id), id)
+                    test.is_true(protected_kernel.protected_kernel_names(manifest, id), id)
                 end
             end
             test.is_true(present > 1300)
@@ -144,7 +144,7 @@ local function define_tests()
             for _, id in ipairs({"bee.node.persist:workspaces", "bee.threads.persist:session_store",
                 "bee.hive.persist:receipts", "bee.docs:manuals", "bee.ui:markdown", "bee.process:worker",
                 "bee.harness:classification", "bee.node.service.owner:instance"}) do
-                test.is_true(protected_kernel.names(manifest, id), id)
+                test.is_true(protected_kernel.protected_kernel_names(manifest, id), id)
             end
         end)
         test.it("leaves the shipped drivers' own namespaces governed", function()
@@ -153,22 +153,22 @@ local function define_tests()
             for _, namespace in ipairs({"bee.driver.claude.descriptor", "bee.driver.codex.profiles"}) do
                 local entries = assert(snapshot:namespace(namespace))
                 test.is_true(#entries > 0, namespace)
-                for _, entry in ipairs(entries) do test.is_false(protected_kernel.names(manifest, entry.id), entry.id) end
+                for _, entry in ipairs(entries) do test.is_false(protected_kernel.protected_kernel_names(manifest, entry.id), entry.id) end
             end
         end)
         test.it("opens super edit for a governed namespace and refuses a kernel one", function()
             local manifest = shipped()
-            test.is_true(protected_kernel.opened(manifest, "bee.apps.settings.app:app"))
+            test.is_true(protected_kernel.protected_kernel_opened(manifest, "bee.apps.settings.app:app"))
             local workspace = string.rep("a", 32)
-            test.is_false(protected_kernel.names(manifest, "bee.apps.settings.app:app"))
-            test.is_false(protected_kernel.names(manifest, "bee.shell:main"))
+            test.is_false(protected_kernel.protected_kernel_names(manifest, "bee.apps.settings.app:app"))
+            test.is_false(protected_kernel.protected_kernel_names(manifest, "bee.shell:main"))
             local opened = super_edit.enable({profiles = {}}, workspace, "node-local", {"app.tally", "bee.apps.settings.app", "bee.shell"},
                 "2050-01-01T00:00:00.000Z", manifest, nil, {"app.tally", "bee.apps.settings.app", "bee.shell"})
             test.not_nil(opened)
-            local refused, refusal = super_edit.enable({profiles = {}}, workspace, "node-local", {"bee.gov.binding"},
-                "2050-01-01T00:00:00.000Z", manifest, nil, {"bee.gov.binding"})
+            local refused, refusal = super_edit.enable({profiles = {}}, workspace, "node-local", {"bee.gov"},
+                "2050-01-01T00:00:00.000Z", manifest, nil, {"bee.gov"})
             test.is_nil(refused)
-            test.eq(refusal, "kernel namespace is protected: bee.gov.binding")
+            test.eq(refusal, "kernel namespace is protected: bee.gov")
         end)
     end)
 end

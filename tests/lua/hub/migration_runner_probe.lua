@@ -28,7 +28,7 @@ local function run(options: {[string]: unknown}): {[string]: unknown}
     elseif id == CUSTOM or id == GOVERNANCE then
         for _, policy in ipairs({"bee.hub.security:execution_policy", "bee.hub.security:publisher_policy",
             "bee.tests.hub:owner_service_policy", "bee.tests.hub:migration_runner_test_policy",
-            "bee.gov.security:destination_service_policy", "bee.gov.security:destination_execution_policy"}) do
+            "bee.gov:service_policy"}) do
             expect_policy(policy, false)
         end
         expect_policy("bee.tests.hub:governance_migration_grant_policy", true)

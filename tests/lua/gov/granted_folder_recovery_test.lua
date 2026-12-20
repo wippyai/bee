@@ -24,7 +24,7 @@ local APP = "app." .. OVERLAY .. ":app"
 local REASON = "folder cmd/ is missing; restore it or remove the grant"
 
 local function entries(): {Object}
-    local bytes = assert(json.encode(guide.example())):gsub("app.counter", "app." .. OVERLAY)
+    local bytes = assert(json.encode(guide.example())):gsub("app%.hello", "app." .. OVERLAY)
     local pack = assert(json.decode(bytes)) :: {Object}
     local application = assert(bounds.object((assert(bounds.object(pack[1].meta))).application))
     application.capabilities = {{capability = "workspace.files.read",
@@ -33,9 +33,9 @@ local function entries(): {Object}
 end
 
 local function rows(workspace: string)
-    local listed = harness.value(harness.library(workspace, {operation = "activations"}))
+    local listed = harness.value(harness.library(workspace, {operation = "list"}))
     local shown = library.new(workspace)
-    test.is_true(governed.apply_activations(shown.governed, assert(governed.reply({ok = true, replayed = false, value = listed}))))
+    test.is_true(governed.apply_list(shown.governed, assert(governed.reply({ok = true, value = listed}))))
     return library.rows(shown, "installed")
 end
 
@@ -81,9 +81,9 @@ local function define_tests()
             local author = harness.author(workspace, OVERLAY)
             local before = harness.running()
             local requested = harness.value(harness.deliver(author, OVERLAY, workspace, entries(), "1"))
-            test.eq(harness.settle(author, OVERLAY, workspace, requested, "1").outcome, "applied")
+            test.eq(harness.settle(author, OVERLAY, workspace, requested, "1").phase, "installed")
             harness.close_presented(before)
-            local owner = assert(workspace_applications.identity(workspace, OVERLAY)).overlay_owner
+            local owner = assert(workspace_applications.overlay_owner(workspace, OVERLAY))
             test.not_nil((registry.get("app." .. OVERLAY .. ":cmd")))
 
             assert(folders:remove(directory .. "/cmd"))
@@ -108,15 +108,13 @@ local function define_tests()
             screen.close()
             assert(presented, tostring(problem))
             assert(folders:mkdir(directory .. "/cmd"))
-            harness.value(harness.library(workspace, {operation = "recover", source_node = assert(system.node.id()),
-                source_workspace = OVERLAY, receipt_key = OVERLAY .. "-recover"}))
+            harness.value(harness.library(workspace, {operation = "recover", slot = OVERLAY}))
             test.not_nil((registry.get(APP)), "Recover restores the application once its folder is back")
             test.eq(rows(workspace)[1].status, library.STATUS_INSTALLED)
             test.eq(#harness.restart({owner}), 0, "a restart restores the application")
             test.not_nil((registry.get(APP)))
 
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = OVERLAY,
-                receipt_key = OVERLAY .. "-remove"}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = OVERLAY}))
             harness.close_presented(before)
             assert(folders:remove(directory .. "/cmd"))
             assert(folders:remove(directory))

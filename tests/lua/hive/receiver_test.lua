@@ -101,8 +101,11 @@ return {run = function(args)
     return {configuration = args.configuration}
 end}]]
     end
-    assert(materializer.reconcile_composed(OWNER, entries, nil,
-        {policies = proposal.policies, capabilities = proposal.capabilities, record = record}))
+    local complete: {Object} = {}
+    for _, e in ipairs(entries) do complete[#complete + 1] = e end
+    for _, p in ipairs(proposal.policies) do complete[#complete + 1] = p end
+    complete[#complete + 1] = record
+    assert(materializer.reconcile_entries(OWNER, complete))
     local changes = assert(registry.snapshot()):changes()
     changes:create({id = ADMISSION, kind = "registry.entry", meta = {type = "bee.node.application_admission"},
         data = {bindings = {{definition_id = APP, policies = (function(): {string}
@@ -309,16 +312,17 @@ local function define_tests()
                 parameters = {}, allow = {packages = {}, namespaces = {"receiver.sdk", "unrelated.runner"},
                     kinds = {"process.lua", "function.lua", "ns.requirement"}, modules = {"security", "ctx"},
                     databases = {}, grants = {policy}, auto_start = false}, applications = bindings}}
-            local measured = assert(admission.project({identity_generation = "current", workspace_id = WORKSPACE,
-                overlay_owner = OWNER, source_node = "sdk-author", source_workspace = "project", artifact_digest = string.rep("a", 64),
-                bindings = bindings, artifact_entries = {app}, registry_entries = {generated}, overlay_ids = {},
-                generated_policies = {generated}}))
+            local adm_entry = {id = admission.admission_id(OWNER), kind = "registry.entry",
+                meta = {type = admission.ADMISSION_SCHEMA},
+                data = {schema_revision = admission.ADMISSION_SCHEMA, identity_generation = 1,
+                    workspace_id = WORKSPACE, overlay_owner = OWNER, source_node = "sdk-author",
+                    source_workspace = "project", artifact_digest = string.rep("a", 64), bindings = bindings}}
             local changes = assert(registry.snapshot()):changes()
             changes:delete(ADMISSION)
             changes:update(configured)
             assert(changes:apply())
             changes = overlay:changes()
-            changes:create(assert(admission.entry(measured.bytes, measured.digest)))
+            changes:create(adm_entry)
             assert(changes:apply())
             local accepted = call({application = {source_node = "sdk-author", source_workspace = "project", component = "vendor/test-sdk"}})
             local wrong_component = call({application = {source_node = "sdk-author", source_workspace = "project", component = "vendor/other"}})

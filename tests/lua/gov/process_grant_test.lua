@@ -115,7 +115,7 @@ local function define_tests()
             local policy, executor, created = install("/bin/echo named", "lua", true)
             local scope = app_scope.boundary({assert(bounds.id(policy.id)), CALL_POLICY})
             local caller = funcs.new():with_actor(actor()):with_scope(scope)
-            local raw, err = caller:call("bee.gov.binding:granted_resources", {})
+            local raw, err = caller:call("bee.gov:granted_resources", {})
             local reply = assert(bounds.object(raw))
             local value = reply.ok == true and assert(bounds.object(reply.value)) or {}
             local executors = bounds.object(value.executors) or {}

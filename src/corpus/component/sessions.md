@@ -118,8 +118,8 @@ sending bee; request payloads cannot choose another bee. The receiving Threads
 transaction commits work together with a canonical inbox request, retaining
 source node, source thread and source action. Settlement commits a reply whose
 `in_reply_to` names that request record. Await uses the stored node-qualified
-WorkRef and can be resumed by a new process. The existing pump's outcome
-classification preserves uncertain transport outcomes. A lost mutation reply
+WorkRef and can be resumed by a new process. A transport error or malformed
+peer reply leaves the outcome uncertain. A lost mutation reply
 is `UNKNOWN_OUTCOME` with `retry = same_key`; resend identical input and key.
 `pending` is an observation timeout. Transport deadlines end waiting while the
 receiving bee may still commit the mutation. Hive bounds a remote dispatch to

@@ -6,6 +6,14 @@ local security = require("security")
 local bounds = require("bounds")
 local record = require("record")
 local WORKSPACE = string.rep("a", 32)
+-- The session inbox items the thread owner keeps, in inbox order.
+local function inbox(thread: unknown, session: unknown): {{[string]: unknown}}
+    local db = harness.open()
+    local rows = harness.query(db, "SELECT record_id, message_id, sender_action_id, sender_node_id, sender_thread_id, state FROM bee_thread_inbox_items " ..
+        "WHERE thread_id = ? AND action_id = ? ORDER BY inbox_sequence", {thread, session})
+    db:release()
+    return rows
+end
 local function define_tests()
     test.describe("Peer Sessions inbox correlation", function()
         for _, via_hook in ipairs({false, true}) do
@@ -27,10 +35,9 @@ local function define_tests()
                 end
                 local receipt = send()
                 test.eq(send().work, receipt.work)
-                local recipient = harness.principal(tostring(opened.session), {}, WORKSPACE)
-                local request = harness.value(recipient:call("inbox_list", {thread_id = described.thread_ref, action_id = opened.session, after_sequence = 0}))
-                test.eq(#request.items, 1)
-                local item = request.items[1]
+                local request = inbox(described.thread_ref, opened.session)
+                test.eq(#request, 1)
+                local item = request[1]
                 test.eq(item.message_id, receipt.work)
                 test.eq(item.sender_action_id, source)
                 test.eq(item.sender_node_id, "source-bee")
@@ -50,8 +57,7 @@ local function define_tests()
                     harness.value(owner:call("work_settle", {turn = turn.turn, claim = turn.claim, operation_key = harness.key(),
                         result = {state = "succeeded", schema = "bee:Text@1", value = {text = "reply"}}}))
                 end
-                local after = harness.value(recipient:call("inbox_list", {thread_id = described.thread_ref, action_id = opened.session, after_sequence = 0}))
-                test.eq(after.items[1].state, "replied")
+                test.eq(inbox(described.thread_ref, opened.session)[1].state, "replied")
                 local page = harness.value(owner:call("read_after", {thread_id = described.thread_ref, cursor = 0}))
                 local reply: {[string]: unknown}? = nil
                 for _, raw in ipairs(page.records) do
@@ -65,8 +71,7 @@ local function define_tests()
                 key = harness.key()
                 local cancelled = send()
                 harness.value(owner:call("work_cancel", {work = cancelled.work, operation_key = harness.key()}))
-                local cancelled_inbox = harness.value(recipient:call("inbox_list", {thread_id = described.thread_ref, action_id = opened.session, after_sequence = 0}))
-                test.eq(cancelled_inbox.items[2].state, "replied")
+                test.eq(inbox(described.thread_ref, opened.session)[2].state, "replied")
             end)
         end
     end)

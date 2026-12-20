@@ -41,11 +41,7 @@ local function binding_of(row: Row): (Binding?, string?)
     local created_at = bounds.text(row.created_at, 64)
     local idempotency_key, idempotency_valid = optional_text(row.idempotency_key, 160)
     local created, created_error = time.parse(FORMAT, created_at or "")
-    if not binding_id then return nil, "binding identity is corrupt" end
-    if not subject then return nil, "binding identity is corrupt" end
-    if not action_id then return nil, "binding identity is corrupt" end
-    if not attempt_id then return nil, "binding identity is corrupt" end
-    if not thread_id then return nil, "binding identity is corrupt" end
+    if not binding_id or not subject or not action_id or not attempt_id or not thread_id then return nil, "binding identity is corrupt" end
     if owner_incarnation == nil or owner_incarnation == 0 then return nil, "binding incarnation is corrupt" end
     if carrier_epoch == nil or carrier_epoch == 0 then return nil, "binding carrier epoch is corrupt" end
     if epoch == nil then return nil, "binding listener epoch is corrupt" end
@@ -66,8 +62,7 @@ local function binding_of(row: Row): (Binding?, string?)
     end
     local expires_at = bounds.text(row.expires_at, 64)
     local expires, expires_error = time.parse(FORMAT, expires_at or "")
-    if not expires_at then return nil, "binding expiry is corrupt" end
-    if expires_error or not expires then return nil, "binding expiry is corrupt" end
+    if not expires_at or expires_error or not expires then return nil, "binding expiry is corrupt" end
     local revoked_at, revoked_valid = optional_timestamp(row.revoked_at)
     local sealed_at, sealed_valid = optional_timestamp(row.sealed_at)
     local policy_ref, policy_valid = optional_text(row.policy_ref, 160)

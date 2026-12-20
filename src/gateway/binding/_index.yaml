@@ -3,8 +3,8 @@ namespace: bee.gateway.binding
 entries:
 - name: open
   kind: function.lua
-  source: file://open_method.lua
-  method: handle
+  source: file://methods.lua
+  method: open
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -17,8 +17,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: admit
   kind: function.lua
-  source: file://admit_method.lua
-  method: handle
+  source: file://methods.lua
+  method: admit
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -34,8 +34,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: revoke
   kind: function.lua
-  source: file://revoke_method.lua
-  method: handle
+  source: file://methods.lua
+  method: revoke
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -50,8 +50,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: materialize
   kind: function.lua
-  source: file://materialize_method.lua
-  method: handle
+  source: file://methods.lua
+  method: materialize
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -64,8 +64,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: authorize_materialization
   kind: function.lua
-  source: file://authorize_materialization_method.lua
-  method: handle
+  source: file://methods.lua
+  method: authorize_materialization
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -78,8 +78,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: reissue
   kind: function.lua
-  source: file://reissue_method.lua
-  method: handle
+  source: file://methods.lua
+  method: reissue
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -92,8 +92,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: renew_attempt
   kind: function.lua
-  source: file://renew_attempt_method.lua
-  method: handle
+  source: file://methods.lua
+  method: renew_attempt
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -106,8 +106,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: revoke_attempt
   kind: function.lua
-  source: file://revoke_attempt_method.lua
-  method: handle
+  source: file://methods.lua
+  method: revoke_attempt
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -124,8 +124,8 @@ entries:
   kind: function.lua
   meta:
     type: bee.sessions.forget
-  source: file://forget_session_method.lua
-  method: handle
+  source: file://methods.lua
+  method: forget_session
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -140,8 +140,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: check
   kind: function.lua
-  source: file://check_method.lua
-  method: handle
+  source: file://methods.lua
+  method: check
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -154,11 +154,10 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: elevation
   kind: function.lua
-  source: file://elevation_method.lua
-  method: handle
+  source: file://methods.lua
+  method: elevation
   imports:
     gateway: bee.gateway.binding:gateway
-    bounds: bee.drivers.values:bounds
   security:
     policies:
     - bee.gateway.security:store_policy
@@ -171,8 +170,8 @@ entries:
     - bee.resources.security:resource_grant_thread_policy
 - name: process_run
   kind: function.lua
-  source: file://process_run_method.lua
-  method: handle
+  source: file://methods.lua
+  method: process_run
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -188,8 +187,8 @@ entries:
     - bee.resources.security:resource_environment_policy
 - name: http_request
   kind: function.lua
-  source: file://http_request_method.lua
-  method: handle
+  source: file://methods.lua
+  method: http_request
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -204,11 +203,10 @@ entries:
     - bee.gateway.security:http_use_policy
 - name: hub_install
   kind: function.lua
-  source: file://hub_install_method.lua
-  method: handle
+  source: file://methods.lua
+  method: hub_install
   imports:
     gateway: bee.gateway.binding:gateway
-    bounds: bee.drivers.values:bounds
   security:
     policies:
     - bee.gateway.security:store_policy
@@ -244,8 +242,8 @@ entries:
     - bee.gateway.security:access_policy_read_policy
 - name: effect_binding
   kind: function.lua
-  source: file://effect_binding_method.lua
-  method: handle
+  source: file://methods.lua
+  method: effect_binding
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -256,8 +254,8 @@ entries:
     - bee.gateway.security:installation_worker_policy
 - name: drain
   kind: function.lua
-  source: file://drain_method.lua
-  method: handle
+  source: file://methods.lua
+  method: drain
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -270,8 +268,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: ready
   kind: function.lua
-  source: file://ready_method.lua
-  method: handle
+  source: file://methods.lua
+  method: ready
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -285,8 +283,8 @@ entries:
     - bee.gateway.security:readiness_policy
 - name: seal
   kind: function.lua
-  source: file://seal_method.lua
-  method: handle
+  source: file://methods.lua
+  method: seal
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -301,8 +299,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: hook_claim
   kind: function.lua
-  source: file://hook_claim_method.lua
-  method: handle
+  source: file://methods.lua
+  method: hook_claim
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -315,8 +313,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: hook_ack
   kind: function.lua
-  source: file://hook_ack_method.lua
-  method: handle
+  source: file://methods.lua
+  method: hook_ack
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -329,8 +327,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: hook_reject
   kind: function.lua
-  source: file://hook_reject_method.lua
-  method: handle
+  source: file://methods.lua
+  method: hook_reject
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -358,8 +356,8 @@ entries:
     - bee.gateway.security:supervisor_policy
 - name: describe
   kind: function.lua
-  source: file://describe_method.lua
-  method: handle
+  source: file://methods.lua
+  method: describe
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -373,8 +371,8 @@ entries:
     - bee.gateway.security:directory_projection_policy
 - name: search
   kind: function.lua
-  source: file://search_method.lua
-  method: handle
+  source: file://methods.lua
+  method: search
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -458,7 +456,6 @@ entries:
   source: file://model.lua
   imports:
     configuration: bee.gateway.env:configuration
-    hooks: bee.gateway.hooks:hooks
     surface: bee.gateway.catalog:surface
 - name: values
   kind: library.lua
@@ -528,7 +525,6 @@ entries:
     surface_store: bee.gateway.persist:surface_store
     binding_store: bee.gateway.persist:binding_store
     hook_store: bee.gateway.persist:hook_store
-    access: bee.gateway.security:access
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
     part_records: bee.gateway.binding:records
@@ -538,13 +534,14 @@ entries:
   kind: library.lua
   source: file://credentials.lua
   modules:
+  - sql
   - time
   - uuid
   - security
   imports:
     bounds: bee.drivers.values:bounds
+    configuration: bee.gateway.env:configuration
     capability_model: bee.capability:model
-    hooks: bee.gateway.hooks:hooks
     binding_store: bee.gateway.persist:binding_store
     credential_store: bee.gateway.persist:credential_store
     subject_call: bee.gateway.security:subject_call
@@ -560,21 +557,22 @@ entries:
   kind: library.lua
   source: file://surfaces.lua
   modules:
+  - sql
   - hash
   - json
   - security
   imports:
     bounds: bee.drivers.values:bounds
-    configuration: bee.gateway.env:configuration
-    hooks: bee.gateway.hooks:hooks
     mcp: bee.gateway.api:mcp
     surface: bee.gateway.catalog:surface
     catalog: bee.gateway.catalog:catalog
+    app_traits: bee.node:app_traits
     trait_access: bee.gateway.security:traits
     agent_trait: bee.drivers.values:agent_trait
     session_traits: bee.threads.delivery:traits
     surface_store: bee.gateway.persist:surface_store
     binding_store: bee.gateway.persist:binding_store
+    external_store: bee.gateway.persist:external_store
     access: bee.gateway.security:access
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
@@ -585,9 +583,6 @@ entries:
   - time
   imports:
     bounds: bee.drivers.values:bounds
-    configuration: bee.gateway.env:configuration
-    surface: bee.gateway.catalog:surface
-    access: bee.gateway.security:access
     elevation: bee.gateway.security:elevation
     capability_use: bee.gateway.security:capability_use
     installation: bee.gateway.security:installation
@@ -626,8 +621,10 @@ entries:
     binding_store: bee.gateway.persist:binding_store
     external_store: bee.gateway.persist:external_store
     subject_call: bee.gateway.security:subject_call
+    trait_access: bee.gateway.security:traits
     part_model: bee.gateway.binding:model
     part_values: bee.gateway.binding:values
+    part_credentials: bee.gateway.binding:credentials
     part_surfaces: bee.gateway.binding:surfaces
 - name: gateway
   kind: library.lua

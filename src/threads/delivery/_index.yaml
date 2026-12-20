@@ -51,9 +51,6 @@ entries:
     claims: bee.threads.delivery:claims
     record_bounds: bee.drivers.records:bounds
     commits: bee.threads.delivery:commits
-- name: session
-  kind: library.lua
-  source: file://session.lua
 - name: traits
   kind: library.lua
   source: file://traits.lua

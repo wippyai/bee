@@ -3354,14 +3354,6 @@
     0.091,
     0.078
   ],
-  "bee.tests.threads:capabilities_test": [
-    0.999,
-    0.079,
-    0.087,
-    0.1,
-    0.084,
-    0.081
-  ],
   "bee.tests.threads:carrier_test": [
     1.142,
     0.293,
@@ -3460,13 +3452,6 @@
     6.383,
     6.264
   ],
-  "bee.tests.threads:inbox_test": [
-    1.039,
-    0.431,
-    0.175,
-    0.208,
-    0.252
-  ],
   "bee.tests.threads:ledger_test": [
     1.014,
     0.262,
@@ -3506,30 +3491,6 @@
     0.796,
     0.872,
     0.876
-  ],
-  "bee.tests.threads:pump_deadline_test": [
-    1.021,
-    0.128,
-    0.114,
-    0.094,
-    0.104,
-    0.16
-  ],
-  "bee.tests.threads:pump_fixture_test": [
-    0.878,
-    0.12,
-    0.085,
-    0.077,
-    0.097,
-    0.084
-  ],
-  "bee.tests.threads:pump_test": [
-    0.972,
-    0.11,
-    0.122,
-    0.085,
-    0.087,
-    0.112
   ],
   "bee.tests.threads:recap_test": [
     1.164,
@@ -3586,14 +3547,6 @@
     0.097,
     0.109,
     0.087
-  ],
-  "bee.tests.threads:session_test": [
-    0.976,
-    0.18,
-    0.089,
-    0.077,
-    0.104,
-    0.073
   ],
   "bee.tests.threads:status_test": [
     1.148,

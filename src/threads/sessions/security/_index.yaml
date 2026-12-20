@@ -29,7 +29,6 @@ entries:
     - bee.threads.binding:work_describe
     - bee.threads.binding:work_await
     - bee.threads.binding:work_history
-    - bee.threads.binding:work_scan
     - bee.threads.binding:turn_reserve
     - bee.threads.binding:turn_recover
     - bee.threads.binding:turn_pull
@@ -40,7 +39,6 @@ entries:
     - bee.threads.binding:work_cancel
     - bee.threads.binding:operation_lookup
     - bee.threads.binding:operation_describe
-    - bee.threads.binding:feed_read
     - bee.placement.native.binding:stop
     - bee.placement.native.binding:reconcile
     - bee.placement.native.binding:activity
@@ -186,11 +184,9 @@ entries:
     actions:
     - funcs.call
     - bee.harness.launch
-    - bee.sessions.send
-    - bee.sessions.discover
     resources: '*'
     effect: allow
-    expression: action in ["funcs.call", "bee.harness.launch", "bee.sessions.send", "bee.sessions.discover"]
+    expression: action in ["funcs.call", "bee.harness.launch"]
 - name: person_allowance_policy
   kind: security.policy.expr
   policy:

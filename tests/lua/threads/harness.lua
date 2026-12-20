@@ -4,6 +4,7 @@ local funcs = require("funcs")
 local fixtures = require("fixtures")
 local security = require("security")
 local sql = require("sql")
+local json = require("json")
 local uuid = require("uuid")
 local database = require("database")
 local bounds = require("bounds")
@@ -165,6 +166,22 @@ end
 function M.execute(db: sql.DB, statement: string, params: {unknown}?)
     local _, err = db:execute(statement, params or {})
     if err then error("execute: " .. tostring(err)) end
+end
+-- The Sessions journal events of one session, in commit order: the payloads
+-- of the extension observations the owner records on the session's thread.
+function M.session_events(session_ref: unknown): {{[string]: any}}
+    local db = M.open()
+    local rows = M.query(db, "SELECT json_extract(r.record_json, '$.body.data.payload_json') AS payload FROM bee_thread_records r " ..
+        "JOIN bee_sessions s ON s.thread_id = r.thread_id WHERE s.session_ref = ?1 AND r.event_scope = 'sessions' " ..
+        "AND json_extract(json_extract(r.record_json, '$.body.data.payload_json'), '$.session_ref') = ?1 ORDER BY r.sequence", {session_ref})
+    db:release()
+    local events: {{[string]: any}} = {}
+    for index, row in ipairs(rows) do
+        local payload, err = json.decode(tostring(row.payload))
+        if err or type(payload) ~= "table" then error("session event payload: " .. tostring(err)) end
+        events[index] = payload
+    end
+    return events
 end
 function M.head_sequence(thread_id: string): integer
     local db = M.open()

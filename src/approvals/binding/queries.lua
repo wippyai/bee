@@ -311,14 +311,6 @@ local function op_list(tx: sql.Transaction, actor: string, object: Object, now: 
     end
     return success({requests = views}, false)
 end
-local function op_attention_count(tx: sql.Transaction, actor: string, object: Object, now: integer, _: Object?): Result
-    local workspace = bounds.id(object.workspace_id)
-    if not workspace or bounds.fields(object, {"workspace_id"}) then return failure("INVALID_ARGUMENT", "attention count needs one workspace") end
-    if not security.can("bee.approvals.attention", workspace) then return failure("DENIED", "caller may not count this workspace's attention") end
-    local count, count_error = store.attention_count(tx, workspace, now)
-    if count_error or count == nil then return storage(count_error or "count attention") end
-    return success({count = count}, false)
-end
 local function op_node_summary(tx: sql.Transaction, _: string, object: Object, now: integer, _prepared: Object?): Result
     if next(object) ~= nil then return failure("INVALID_ARGUMENT", "node summary accepts an empty object") end
     if not security.can("bee.approvals.summary", "node") then return failure("DENIED", "caller may not summarize node approvals") end
@@ -328,7 +320,6 @@ local function op_node_summary(tx: sql.Transaction, _: string, object: Object, n
     if count == nil then return storage(count_error or "count node pending approvals") end
     return success({pending_approvals = count}, false)
 end
-M.op_attention_count = op_attention_count
 M.op_effect_queue = op_effect_queue
 function M.op_consumed_decision(tx: sql.Transaction, actor: string, object: Object, _now: integer, _prepared: Object?): Result
     local extra = bounds.fields(object, {"approval_id", "workspace_id", "effect_key"})

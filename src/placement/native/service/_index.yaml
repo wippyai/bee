@@ -93,7 +93,6 @@ entries:
     capability: bee.placement.native.service:capability
     homes: bee.placement.native.service:homes
     protocol: bee.placement.native:protocol
-    materialization: bee.placement.native.service:materialization
     service_reply: bee.drivers.values:reply
     workdir_preparers: bee.placement.native.service:workdir_preparers
     supervision: bee.placement.native.persist:supervision

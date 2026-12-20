@@ -25,8 +25,7 @@ local function define_tests()
             end
             harness.value(owner:call("work_settle", {turn = reserved.turn, claim = reserved.claim, operation_key = harness.key(),
                 result = {state = "succeeded", schema = "bee:Text@1", value = {text = "Done"}, usage = reported}}))
-            local feed = harness.value(owner:call("feed_read", {session = session, after_sequence = 0, limit = 64}))
-            for _, row in ipairs(harness.objects(feed.events, 128)) do
+            for _, row in ipairs(harness.session_events(session)) do
                 if row.kind == "work.settled" then return assert(bounds.object(assert(bounds.object(row.data)).usage)) end
             end
             error("missing completion")
@@ -67,9 +66,8 @@ local function define_tests()
             end
             local a = begin(); native(a.turn, 100, "call-a"); finish(a)
             local b = begin(); native(a.turn, 100, "call-a"); native(b.turn, 7, "call-b"); finish(b)
-            local feed = harness.value(owner:call("feed_read", {session = session, after_sequence = 0, limit = 64}))
             local totals: {{[string]: unknown}} = {}
-            for _, event in ipairs(harness.objects(feed.events, 128)) do
+            for _, event in ipairs(harness.session_events(session)) do
                 if event.kind == "work.settled" then totals[#totals + 1] = assert(bounds.object(assert(bounds.object(event.data)).usage)) end
             end
             test.eq(#totals, 2)

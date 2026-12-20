@@ -24,7 +24,6 @@ entries:
     protocol: bee.hive:protocol
     schemas: bee.gateway.catalog:json_schema
     operations: bee.hive:operations
-    canonical: bee.drivers.values:canonical
   security:
     policies:
     - bee.hive.security:outbound
@@ -37,5 +36,4 @@ entries:
   modules:
   - security
   - registry
-  - time
   - funcs

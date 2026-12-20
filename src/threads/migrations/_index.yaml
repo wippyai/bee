@@ -169,3 +169,10 @@ entries:
     migration: wippy.migration:migration
     canonical: bee.drivers.values:canonical
     folds: bee.gateway.api:tool_folds
+- name: retired
+  kind: function.lua
+  source: file://retired.lua
+  method: run
+  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-12-16T01:00:00Z'}
+  imports:
+    migration: wippy.migration:migration

@@ -32,7 +32,7 @@ function M.resolve(raw: unknown, workspace_id: string): (Resolved?, string?)
         if ref then return {application = ref}, nil end
     end
     local value = bounds.object(raw)
-    local asked = identity(raw)
+    local asked = identity(value)
     local alias: string? = nil
     if value and not bounds.fields(value, {"alias"}) then alias = bounds.line(value.alias, 64) end
     if not asked and not alias then return nil, "application address requires a source identity or approved alias" end

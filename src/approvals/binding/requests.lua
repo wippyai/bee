@@ -10,7 +10,6 @@ local resources = require("resources")
 local store = require("store")
 local runtime_lease = require("runtime_lease")
 local windows = require("windows")
-local grants = require("grants")
 local lifecycle = require("lifecycle")
 local part_authority = require("part_authority")
 local part_model = require("part_model")
@@ -227,7 +226,7 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
         local grants, grant_error = store.matching_windows(tx, owner, workspace_id, actor, policy_name, scope_digest)
         if grant_error or not grants then return storage(grant_error or "read matching approval windows") end
         for _, raw_grant in ipairs(grants) do
-            local grant, decode_error = windows.decode(raw_grant)
+            local grant, decode_error = windows.from_grant(raw_grant)
             if not grant then return storage(decode_error or "decode approval window") end
             local authorized = false
             for _, approver in ipairs(policy.approvers) do

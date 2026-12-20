@@ -27,6 +27,16 @@ function M.decode(value: unknown): (Grant?, string?)
         scope_digest = digest, granted_by = person, granted_definition = definition, granted_ms = from, granted_at = at,
         until_ms = until_ms, until_at = until_at, revoked_at = revoked}, nil
 end
+function M.from_grant(record: {[string]: unknown}): (Grant?, string?)
+    if record.domain ~= "approval_window" then return nil, "grant is not an approval window" end
+    local metadata = bounds.object(record.metadata)
+    if not metadata then return nil, "window grant metadata is corrupt" end
+    return M.decode({grant_id = record.grant_id, owner_node = record.owner_node, workspace_id = record.workspace_id,
+        requester_id = record.requester_id, policy = metadata.policy, scope_digest = metadata.scope_digest,
+        granted_by = record.granted_by, granted_definition = record.granted_definition,
+        granted_ms = metadata.granted_ms, granted_at = record.created_at, until_ms = record.until_ms,
+        until_at = metadata.until_at, revoked_at = record.revoked_at})
+end
 function M.scope_digest(proposal: {[string]: unknown}): (string?, string?)
     local scope: {[string]: unknown} = {}
     for key, value in pairs(proposal) do scope[key] = value end

@@ -4,6 +4,7 @@ local bounds = require("bounds")
 local principals = require("principals")
 local time = require("time")
 local registry = require("registry")
+local request_codec = require("request")
 local service = require("service")
 local configuration = require("configuration")
 local configuration_protocol = require("configuration_protocol")
@@ -119,6 +120,28 @@ local function configuration_tests()
                     test.is_nil((tostring(item.detail):find("/home", 1, true)))
                 end
             end
+        end)
+        test.it("prepares a pre-decoded request without re-decoding and enforces placement context checks", function()
+            local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
+            raw.policy_ref = native_fixture.POLICY
+            raw.binding_ref = "bee.drivers.codex.binding:binding"
+            raw.configuration_digest = native_fixture.provider_configuration_digest()
+            local decoded, decode_error = request_codec.decode(raw)
+            if not decoded then error(tostring(decode_error)) end
+            local wrong_binding = request_codec.decode(raw)
+            assert(wrong_binding).placement_binding_ref = "bee.placement.docker.binding:binding"
+            local refused_binding = service.prepare_decoded(assert(wrong_binding), nil)
+            test.eq(refused_binding.error and refused_binding.error.code, "DENIED")
+            local prepared = native_fixture.attempt_of(service.prepare_decoded(decoded, nil))
+            test.eq(prepared.execution_state, "intended")
+            local db, open_error = store.open()
+            if not db then error(open_error or "store") end
+            local row, row_error = store.row(db, prepared.attempt_id)
+            local frozen = row and store.request(row) or nil
+            db:release()
+            if not frozen then error(tostring(row_error or "frozen request missing")) end
+            test.eq(frozen.attempt_id, prepared.attempt_id)
+            test.eq(#(frozen.delivery and frozen.delivery.files or {}), 1)
         end)
         test.it("rejects malformed persisted delivery before creating a home or starting a child", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")

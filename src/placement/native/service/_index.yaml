@@ -404,6 +404,7 @@ entries:
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
     request: bee.placement:request
+    attempt_spec: bee.placement:spec
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     capability: bee.placement.native.service:capability

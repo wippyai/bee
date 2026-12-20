@@ -3,15 +3,13 @@
 -- evidence and bumps the attempt, so a projection never runs ahead of its
 -- proof.
 local sql = require("sql")
-local json = require("json")
 local time = require("time")
 local node_database = require("node_database")
 local trust_lifetime = require("trust_lifetime")
 local types = require("types")
 local placement_decode = require("placement_decode")
 local transitions = require("transitions")
-local request_protocol = require("request_protocol")
-local configuration = require("configuration")
+local attempt_spec = require("attempt_spec")
 local bounds = require("bounds")
 local seam = require("seam")
 local M = {}
@@ -208,27 +206,11 @@ end
 function M.request(row: Row): (types.LaunchRequest?, string?)
     local encoded = text(row.request_json)
     if not encoded then return nil, "attempt request is missing" end
-    local decoded, err = json.decode(encoded)
-    if err or type(decoded) ~= "table" then return nil, "attempt request is unreadable" end
-    -- Persisted JSON is another typed boundary. Decode the original admitted
-    -- request separately from the private delivery callers cannot supply.
-    local stored = decoded
-    local admitted: {[string]: unknown} = {}
-    for key, value in pairs(stored) do
-        if key ~= "delivery" then admitted[key] = value end
-    end
-    local request, request_error = request_protocol.decode(admitted)
-    if not request then return nil, "attempt request: " .. tostring(request_error) end
-    -- request_digest measures caller input for retry identity. The stored
-    -- request contains owner-resolved resource grants, so it is not that input.
-    if request.attempt_id ~= row.attempt_id or request.owner_id ~= row.owner_id or request.action_id ~= row.action_id then
-        return nil, "attempt request identity differs from its row"
-    end
-    local delivery, delivery_error = configuration.decode_stored_delivery(stored.delivery)
-    if not delivery then return nil, "attempt delivery: " .. tostring(delivery_error) end
-    local retained: types.LaunchRequest = request
-    retained.delivery = delivery
-    return retained, nil
+    return attempt_spec.decode_stored(encoded, {
+        attempt_id = row.attempt_id,
+        owner_id = row.owner_id,
+        action_id = row.action_id,
+    })
 end
 -- Derive the retained session's HOME choice from the original admitted
 -- request. Callers receive only the choice, never either physical path.

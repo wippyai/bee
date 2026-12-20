@@ -21,6 +21,8 @@ entries:
   imports:
     test: wippy.test:test
     spec: bee.placement.docker.binding:spec
+    profiles: bee.placement.profiles:profiles
+    types: bee.placement:types
     profile_home: bee.placement.docker.service:profile_home
     preparation: bee.placement.native.service:preparation
 - name: profile

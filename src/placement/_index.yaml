@@ -24,6 +24,16 @@ entries:
     hook_catalog: bee.gateway.hooks:hooks
     preferences: bee.drivers.descriptor:effective
     login_evidence_types: bee.drivers:login_types
+- name: spec
+  kind: library.lua
+  source: file://spec.lua
+  modules:
+  - json
+  imports:
+    bounds: bee.drivers.values:bounds
+    types: bee.placement:types
+    request_protocol: bee.placement:request
+    configuration: bee.drivers.binding:configuration
 - name: transitions
   kind: library.lua
   source: file://transitions.lua

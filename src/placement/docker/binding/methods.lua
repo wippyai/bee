@@ -53,7 +53,7 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if type(row.placement_spec_json) ~= "string" then return nil, "attempt has no frozen Docker specification" end
     local raw, parse_error = json.decode(row.placement_spec_json)
     if parse_error then return nil, "stored Docker specification is unreadable" end
-    local spec, decode_error = spec_codec.decode(raw, request, attempt.request_digest)
+    local spec, decode_error = spec_codec.decode(raw, request)
     if not spec then return nil, decode_error end
     return {row = row, request = request, spec = spec, attempt = attempt}, nil
 end
@@ -190,7 +190,7 @@ function M.prepare(value: unknown): Reply
     end
     local image, route, image_error = image_service.resolve(profile, progress_recipient)
     if image_error then return fail("UNAVAILABLE", image_error) end
-    local spec, spec_error = spec_codec.resolve(profile, request, nil, image, route)
+    local spec, spec_error = spec_codec.build(profile, request, image, route)
     if not spec then return fail("DENIED", spec_error or "Docker specification refused") end
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "Profile home store unavailable") end
@@ -206,9 +206,10 @@ function M.prepare(value: unknown): Reply
     end
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
-    return local_attempts.prepare_local(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
+    return local_attempts.prepare_decoded(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
-        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true,
+        pinned = pinned, placement_profile = profile})
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)

@@ -138,11 +138,14 @@ entries:
   meta:
     type: test
     suite: bee
+  modules:
+  - json
   imports:
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     request: bee.placement:request
+    attempt_spec: bee.placement:spec
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
     resource_resolution: bee.placement.native.service:resource_resolution
@@ -643,6 +646,7 @@ entries:
     configuration_protocol: bee.drivers.binding:configuration
     preferences: bee.drivers.descriptor:effective
     test: wippy.test:test
+    request: bee.placement:request
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes

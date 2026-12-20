@@ -5,6 +5,7 @@ local json = require("json")
 local bounds = require("bounds")
 local types = require("types")
 local request_codec = require("request")
+local attempt_spec = require("attempt_spec")
 local store = require("store")
 local resources = require("resources")
 local capability = require("capability")
@@ -29,7 +30,7 @@ local M = {}
 -- A local placement renders its delivery with its own home directory and, when
 -- the host selects a hook command, with that command as it exists inside the
 -- placement.
-type LocalPreparation = {binding: string, kind: string, spec_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
+type LocalPreparation = {binding: string, kind: string, spec_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean, pinned: registry.Snapshot?, placement_profile: placement_profiles.Resolved?}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
 type DecodedReply = service_reply.Reply
@@ -262,8 +263,14 @@ local function configuration_input(pinned: registry.Snapshot, request: types.Lau
     if request.placement_profile_ref then
         local admitted = bounds.ids(data.placement_profiles or {"bee.placement.profiles:native"}, true)
         if not admitted or not bounds.member(request.placement_profile_ref, admitted) then return nil, nil, "launch policy does not admit this placement profile" end
-        local selected, profile_error = placement_profiles.resolve(pinned, request.placement_profile_ref)
-        if not selected then return nil, nil, profile_error end
+        local selected: placement_profiles.Resolved? = context and context.placement_profile or nil
+        if selected then
+            if selected.ref ~= request.placement_profile_ref then return nil, nil, "placement profile changed since admission" end
+        else
+            local profile_error: string?
+            selected, profile_error = placement_profiles.resolve(pinned, request.placement_profile_ref)
+            if not selected then return nil, nil, profile_error end
+        end
         if selected.digest ~= request.placement_profile_digest then return nil, nil, "placement profile changed since admission" end
         expected_binding = selected.profile.placement_binding
     end
@@ -340,9 +347,7 @@ function M.place_hook_command(configuration: configuration_types.Request, contex
     gateway.hook_command = context.hook_command
     return nil
 end
-function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
-    local request, decode_error = request_codec.decode(value)
-    if not request then return fail("INVALID", decode_error or "invalid launch request") end
+function M.prepare_decoded(request: types.LaunchRequest, context: LocalPreparation?): Reply
     -- This implementation is one contract binding. A carrier may select a
     -- different placement, but it must never route that request into native
     -- materialization or create a native intent under the wrong identity.
@@ -380,8 +385,12 @@ function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
         end
     end
     local login_notice = launch_checks.prepare_login_notice(request, home_directory, projected_login_path)
-    local prepare_pinned, prepare_pin_error = resolver.pin()
-    if not prepare_pinned then return fail("UNAVAILABLE", prepare_pin_error or "pin registry") end
+    local prepare_pinned: registry.Snapshot? = context and context.pinned or nil
+    if not prepare_pinned then
+        local prepare_pin_error: string?
+        prepare_pinned, prepare_pin_error = resolver.pin()
+        if not prepare_pinned then return fail("UNAVAILABLE", prepare_pin_error or "pin registry") end
+    end
     local selected_placement, placement_error = placement_resolver.resolve(prepare_pinned, request.placement_binding_ref)
     if not selected_placement then return fail("DENIED", placement_error or "native placement binding is unavailable") end
     if request.placement_binding_digest and request.placement_binding_digest ~= selected_placement.binding_digest then
@@ -484,23 +493,26 @@ function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
     delivery.git_writable_roots = git_writable_roots
     -- Keep the admitted request unchanged: its digest excludes this private
     -- delivery, while the durable payload includes the validated driver output.
-    local stored: {[string]: unknown} = {}
-    for key, value in pairs(request) do stored[key] = value end
-    stored.delivery = delivery
-    local encoded, encode_error = json.encode(stored)
+    local placement: attempt_spec.PlacementSpec? = nil
+    if context then placement = {kind = context.kind, spec_json = context.spec_json} end
+    local frozen_spec = attempt_spec.build(request, digest, delivery, {capability = measured.capability, exit_observation = measured.exit_observation}, placement)
+    local encoded, encode_error = attempt_spec.encode_stored(frozen_spec)
     if not encoded then
         db:release()
-        return fail("INVALID", "request is not encodable")
+        return fail("INVALID", encode_error or "request is not encodable")
     end
     local grants_json: string? = nil
     if #resolved_grants > 0 then grants_json = json.encode(resolved_grants) end
-    local placement: store.Placement? = nil
-    if context then placement = {kind = context.kind, spec_json = context.spec_json} end
-    local result = store.intend(db, request, digest, encoded, {capability = measured.capability, exit_observation = measured.exit_observation}, grants_json, placement)
+    local result = store.intend(db, frozen_spec.request, frozen_spec.request_digest, encoded, {capability = frozen_spec.capability, exit_observation = frozen_spec.exit_observation}, grants_json, frozen_spec.placement)
     db:release()
     if not result.ok then return fail(result.code or "STORAGE", result.message or "record intent") end
     if result.attempt then result.attempt.notice = login_notice end
     return succeed(result.attempt)
+end
+function M.prepare_local(value: unknown, context: LocalPreparation?): Reply
+    local request, decode_error = request_codec.decode(value)
+    if not request then return fail("INVALID", decode_error or "invalid launch request") end
+    return M.prepare_decoded(request, context)
 end
 function M.prepare(value: unknown): Reply
     return M.prepare_local(value, nil)

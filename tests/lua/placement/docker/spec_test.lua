@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: MIT
 local test = require("test")
 local spec = require("spec")
+local profiles = require("profiles")
+local types = require("types")
 local profile_home = require("profile_home")
 local preparation = require("preparation")
 local HOME = "/placement/attempts/owned/home"
@@ -104,6 +106,50 @@ local function run()
             test.eq(observed.exit_code, 137)
             raw.State = {Status = "exited", ExitCode = "zero"}
             test.is_nil(spec.inspect(raw, value, HOME, IMAGE_ID))
+        end)
+        test.it("builds, resolves and decodes Docker specs without unused digest forwarding", function()
+            local profile: profiles.Resolved = {
+                ref = "bee.test:docker",
+                digest = string.rep("a", 64),
+                profile = {
+                    schema_revision = "bee.placement-profile@1",
+                    placement_binding = spec.BINDING,
+                    image_ref = "node@sha256:" .. string.rep("b", 64),
+                    user = "1000:1000",
+                    network = "bee-agents",
+                    limits = {memory = 2147483648, cpu = 200000, pids = 256},
+                    mounts = {},
+                },
+            }
+            local request: types.LaunchRequest = {
+                idempotency_key = "key-1", owner_id = "bee.owner", owner_incarnation = 1,
+                action_id = "action-1", attempt_id = "attempt-1",
+                binding_ref = "bee.drivers.claude.binding:binding", policy_ref = "bee.host:launch_policy",
+                profile_id = "session", binding_digest = string.rep("c", 64), profile_digest = string.rep("c", 64),
+                placement_profile_ref = profile.ref, placement_profile_digest = profile.digest,
+                launch = {executable = "claude", argv = {}, environment = {}, readiness = "protocol:system.init", provider_home = {provider = "claude", private = true, files = {}}},
+                resources = {}, environment = {}, environment_refs = {}, projections = {},
+                required_cleanup = "contained_tree", required_exit_observation = "independent",
+                timeouts = {stop_grace_ms = 5000, drain_ms = 5000, retain_ms = 30000},
+            }
+            local resolved, resolve_error = spec.resolve(profile, request, nil, nil)
+            if not resolved then error(tostring(resolve_error)) end
+            local built, build_error = spec.build(profile, request, nil, nil)
+            if not built then error(tostring(build_error)) end
+            test.eq(built.image, resolved.image)
+            test.eq(built.user, "1000:1000")
+            test.eq(built.attempt_id, "attempt-1")
+            local decoded, decode_error = spec.decode(resolved, request)
+            if not decoded then error(tostring(decode_error)) end
+            test.eq(decoded.profile_ref, profile.ref)
+            test.eq(decoded.profile_digest, profile.digest)
+            local tampered: {[string]: unknown} = {}
+            for key, item in pairs(resolved) do tampered[key] = item end
+            tampered.attempt_id = "other"
+            test.is_nil(spec.decode(tampered, request))
+            tampered.attempt_id = "attempt-1"
+            tampered.extra = true
+            test.is_nil(spec.decode(tampered, request))
         end)
     end)
 end

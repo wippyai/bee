@@ -127,20 +127,26 @@ function M.exposed(selected: Object, caller: string, peer: string): ({{alias: st
     local app = bounds.id(selected.application_ref)
     local refs = bounds.ids(selected.operations, true)
     if not app or not bounds.id(selected.authorizer) or not refs then return nil, "invalid host exposure" end
-    local asked = inspected(app, "", "", "")
-    local held = subject(selected, asked, nil, caller, peer, true)
-    if not held then return {}, nil end
-    local found: {{alias: string, invocation: Invocation}} = {}
+    local candidates: {{alias: string, operation: operations.Operation}} = {}
     for _, ref in ipairs(refs) do
         local raw = registry.get(ref)
         local meta = raw and bounds.object(raw.meta)
         local alias = meta and bounds.line(meta.hive_alias, 64)
-        local decoded = operations.decode(raw, true)
+        local decoded = alias and operations.decode(raw, true) or nil
         if decoded and alias and decoded.application_ref == app then
-            local operation = inspected(app, held.workspace, decoded.service, decoded.name)
-            local invocation = invocation_of(selected, held, decoded, operation, caller)
-            if invocation then found[#found + 1] = {alias = alias, invocation = invocation} end
+            candidates[#candidates + 1] = {alias = alias, operation = decoded}
         end
+    end
+    if #candidates == 0 then return {}, nil end
+    local asked = inspected(app, "", "", "")
+    local held = subject(selected, asked, nil, caller, peer, true)
+    if not held then return {}, nil end
+    local found: {{alias: string, invocation: Invocation}} = {}
+    for _, item in ipairs(candidates) do
+        local decoded = item.operation
+        local operation = inspected(app, held.workspace, decoded.service, decoded.name)
+        local invocation = invocation_of(selected, held, decoded, operation, caller)
+        if invocation then found[#found + 1] = {alias = item.alias, invocation = invocation} end
     end
     return found, nil
 end

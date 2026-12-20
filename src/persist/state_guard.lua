@@ -5,7 +5,7 @@ local json = require("json")
 local bounds = require("bounds")
 local writer_version = require("writer_version")
 local ledger = require("ledger")
-local activations = require("activations")
+local gov_store = require("gov_store")
 local system = require("system")
 local M = {}
 M.WRITER = "bee.persist:state_writer"
@@ -43,7 +43,21 @@ function M.check(db: sql.DB, folder: string, version: string, known: {[string]: 
     end
     for _, row in ipairs(rows) do
         local id = tostring(row.id)
-        if id ~= M.WRITER and not known[id] then return refusal(folder, version, label, id) end
+        if id ~= M.WRITER and not known[id] then
+            if id:sub(1, #"bee.gov.migrations:") == "bee.gov.migrations:" then
+                return 'Bee refuses to start: state in "' .. folder .. '" uses an older Bee install schema (' .. id
+                    .. '). Start fresh with a new state folder or remove the old state database.'
+            end
+            return refusal(folder, version, label, id)
+        end
+    end
+    local kind = db:type()
+    if kind == sql.type.SQLITE then
+        local old_tables = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('bee_governance_activations', 'bee_governance_plans')")
+        if old_tables and #old_tables > 0 then
+            return 'Bee refuses to start: state in "' .. folder .. '" contains pre-refactor governance tables ('
+                .. tostring(old_tables[1].name) .. '). Start fresh with a new state folder or remove the old state database.'
+        end
     end
     return nil
 end
@@ -114,26 +128,20 @@ end
 local function application_schemas(targets: {Target}): string?
     local selected: {[string]: Target} = {}
     for _, target in ipairs(targets) do selected[target.id] = target end
-    local db, open_error = sql.get("bee:db")
-    if not db then return tostring(open_error) end
-    local tables, table_error = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bee_governance_applied_migrations'")
-    db:release()
-    if not tables then return tostring(table_error) end
-    if #tables > 0 then
-        local listed = activations.applied_databases("bee:db", assert(system.node.id()))
-        local value = listed.ok and bounds.object(listed.value) or nil
-        local rows = value and bounds.dense_list(value.databases, 1024, "applied migration databases") or nil
-        if not rows then return listed.message or "applied migration databases are malformed" end
-        for _, raw in ipairs(rows) do
-            local row = assert(bounds.object(raw))
-            local id = assert(bounds.id(row.database_id))
-            local item = selected[id]
-            if item and id ~= "bee:db" then
-                local ids = assert(bounds.dense_list(row.migrations, 10000, "application migrations"))
-                for _, migration in ipairs(ids) do
-                    local migration_id = assert(bounds.id(migration))
-                    if not item.known[migration_id] then item.migrations[#item.migrations + 1] = migration_id end
-                    item.known[migration_id] = true
+    for _, row in ipairs(gov_store.all_databases()) do
+        local item = selected[row.id]
+        if item and row.id ~= "bee:db" then
+            local app_db = sql.get(row.id)
+            if app_db then
+                local has_tbl = app_db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
+                local rows = (has_tbl and #has_tbl > 0) and app_db:query("SELECT id FROM _migrations WHERE id != ?", {M.WRITER}) or {}
+                app_db:release()
+                for _, m in ipairs(rows or {}) do
+                    local migration_id = type(m.id) == "string" and (m.id :: string) or nil
+                    if migration_id then
+                        if not item.known[migration_id] then item.migrations[#item.migrations + 1] = migration_id end
+                        item.known[migration_id] = true
+                    end
                 end
             end
         end

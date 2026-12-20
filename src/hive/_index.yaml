@@ -8,9 +8,8 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     application: bee.node:application
-    profiles: bee.gov.types:activation_profile_decoder
-    grants: bee.gov.types:capability_grants
-    access: bee.gov.binding:capability_access
+    admission: bee.gov:admission
+    capabilities: bee.gov:capabilities
     model: bee.capability:model
 - name: receiver
   kind: library.lua
@@ -21,7 +20,7 @@ entries:
     operations: bee.hive:operations
     address: bee.hive:address
     application: bee.node:application
-    access: bee.gov.binding:capability_access
+    capabilities: bee.gov:capabilities
     schemas: bee.gateway.catalog:json_schema
     canonical: bee.drivers.values:canonical
     receipts: bee.hive.persist:receipts
@@ -47,7 +46,7 @@ entries:
   imports:
     protocol: bee.hive:protocol
     bounds: bee.drivers.values:bounds
-    gateway: bee.gov.types:capability_gateway
+    capabilities: bee.gov:capabilities
     canonical: bee.drivers.values:canonical
     schemas: bee.gateway.catalog:json_schema
     declarations: bee.drivers.values:agent_tool
@@ -72,7 +71,7 @@ entries:
     tests: bee.node:tests
     test_runs: bee.node.persist:test_runs
     backend: bee.node.binding:tests_backend_library
-    grants: bee.gov.types:capability_grants
+    capabilities: bee.gov:capabilities
     seam: bee.process:seam
 - name: kernel
   kind: registry.entry

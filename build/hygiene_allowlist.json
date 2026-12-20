@@ -25,31 +25,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/gov/binding/workspace_method.lua",
-    "text": "-- before entering the fixed private storage scope; actor context is inherited.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gov/binding/workspace_method.lua",
-    "text": "-- The guide is this destination's fixed authoring contract. It names no",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gov/types/capability_files.lua",
-    "text": "-- fixed in the entry so the application cannot choose either.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gov/types/capability_files.lua",
-    "text": "-- arguments, in the executor's fixed folder with no caller environment.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
-    "path": "src/gov/types/capability_request.lua",
-    "text": "-- paths share the capability model; fixed host resolvers create package",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/harness/binding/setup_method.lua",
     "text": "-- fixed host setup scope; metadata never grants workspace management.",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

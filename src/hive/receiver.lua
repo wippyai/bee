@@ -6,7 +6,7 @@ local bounds = require("bounds")
 local operations = require("operations")
 local address = require("address")
 local application = require("application")
-local access = require("access")
+local capabilities = require("capabilities")
 local schemas = require("schemas")
 local protocol = require("protocol")
 local canonical = require("canonical")
@@ -162,7 +162,7 @@ function M.authorize(raw: unknown, caller: string, peer: string, inspection: boo
     if asked.workspace_id == "" then return nil, "application call requires workspace_id" end
     local binding, admission, admission_error = application.admission(asked.application, asked.workspace_id)
     if not binding then return nil, admission_error or "application admission is absent or revoked" end
-    local record, refusal = access.record(asked.workspace_id, asked.application)
+    local record, refusal = capabilities.access_record(asked.workspace_id, asked.application)
     if not record then
         return nil, refusal and refusal.error and refusal.error.message or "application has no live exposure grant"
     end

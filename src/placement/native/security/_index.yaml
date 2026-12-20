@@ -7,7 +7,7 @@ entries:
     comment: The receipts store, the linked references, the placement root and the
       executor, for the runner and the service
   policy:
-    expression: (action == "funcs.call" && resource == "bee.gov.binding:driver_bindings")
+    expression: (action == "funcs.call" && resource == "bee.gov:driver_bindings")
       || action != "funcs.call"
     actions:
     - funcs.call
@@ -20,7 +20,7 @@ entries:
     - security.scope.create
     - funcs.security
     resources:
-    - bee.gov.binding:driver_bindings
+    - bee.gov:driver_bindings
     - bee:db
     - bee:changes
     - bee.placement.native.env:root_ref

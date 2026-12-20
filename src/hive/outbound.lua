@@ -2,7 +2,7 @@
 local time = require("time")
 local protocol = require("protocol")
 local bounds = require("bounds")
-local gateway = require("gateway")
+local capabilities = require("capabilities")
 local canonical = require("canonical")
 local schemas = require("schemas")
 local declarations = require("declarations")
@@ -29,8 +29,8 @@ local function application_key(raw: unknown): string?
     return node .. "/" .. workspace .. "/" .. component
 end
 function M.authorize(raw: unknown, record: unknown, caller: unknown, live: boolean): (Request?, string?)
-    local capabilities, err = gateway.own(record, caller, live)
-    if not capabilities then return nil, err end
+    local caps, err = capabilities.own(record, caller, live)
+    if not caps then return nil, err end
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {"node", "workspace_id", "application", "service", "operation", "arguments", "timeout", "idempotency_key"}) then
         return nil, "Hive call request is malformed"
@@ -47,7 +47,7 @@ function M.authorize(raw: unknown, record: unknown, caller: unknown, live: boole
     if asked.idempotency_key ~= nil and not key then return nil, "idempotency key is malformed" end
     if not canonical.encode(asked, M.MAX_BYTES) then return nil, "Hive call exceeds its byte bound" end
     local selected: Request? = nil
-    for _, raw_grant in ipairs(capabilities) do
+    for _, raw_grant in ipairs(caps) do
         local grant = bounds.object(raw_grant)
         local scope = grant and bounds.object(grant.scope) or nil
         if grant and scope and grant.capability == "hive.call" and grant.operation == "hive.call"

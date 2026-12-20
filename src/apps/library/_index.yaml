@@ -9,7 +9,7 @@ entries:
     actions:
     - funcs.call
     resources:
-    - bee.gov.binding:destination_call
+    - bee.gov:destination_call
     effect: allow
 - name: delivery_operations
   kind: security.policy
@@ -28,9 +28,9 @@ entries:
   meta:
     comment: The person shares the installed version of an application made on this bee with the hive through the delivery facade, which publishes only a version the person installed
   policy:
-    expression: (action == "funcs.call" && resource == "bee.gov.binding:delivery_call") || (action == "bee.gov.delivery.publish" && resource != "")
+    expression: (action == "funcs.call" && resource == "bee.gov:delivery_call") || (action == "bee.gov.delivery.publish" && resource != "")
     actions: [funcs.call, bee.gov.delivery.publish]
-    resources: [bee.gov.binding:delivery_call, '*']
+    resources: [bee.gov:delivery_call, '*']
     effect: allow
 - name: hub_client
   kind: security.policy

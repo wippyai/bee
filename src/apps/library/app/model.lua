@@ -4,7 +4,6 @@
 -- tab. The model composes local presentation state.
 local governed = require("governed")
 local hub = require("hub")
-local drivers = require("drivers")
 local glyphs = require("glyphs")
 
 local M = {}
@@ -109,55 +108,14 @@ function M.source(state: State, node: string, author: string?, source_workspace:
     return "from " .. M.bee(state, node)
 end
 
-type App = {name: string, owner: string, installed: governed.Intent?, flight: governed.Intent?, left_out: governed.Intent?}
-
--- The applications this workspace holds, newest activity first: an application
--- is installed when its slot observed an applied activation, on its way while
--- its newest activation has not settled, and left out when the current host
--- rules block its newest one or a folder its grant opens is missing.
-local function apps(state: State): {App}
-    local order: {string} = {}
-    local found: {[string]: App} = {}
-    for _, item in ipairs(state.governed.activations) do
-        local entry = found[item.overlay_owner]
-        if not entry then
-            entry = {name = item.source_workspace, owner = item.overlay_owner, installed = nil, flight = nil}
-            found[item.overlay_owner] = entry
-            order[#order + 1] = item.overlay_owner
-            if item.left_out then entry.left_out = item
-            elseif item.phase ~= "settled" or item.outcome == "uncertain" then entry.flight = item end
-            if item.phase == "settled" and item.outcome == "blocked" and item.intent_id == item.desired_intent_id then
-                entry.left_out = item
-            end
-        end
-        if entry.installed == nil and item.observed_outcome == "applied" and item.intent_id == item.observed_intent_id then
-            entry.installed = item
-        end
-    end
-    local result: {App} = {}
-    for _, owner in ipairs(order) do
-        local entry = found[owner]
-        if entry.installed or entry.flight or entry.left_out then result[#result + 1] = entry end
-    end
-    return result
+local function driver_slot(slot_name: string): boolean
+    return slot_name:sub(1, 7) == "driver."
 end
 
--- What the person reads about a version whose install did not happen.
-local ENDED: {[string]: string} = {
-    expired = "Approval expired — install again",
-    withdrawn = "Withdrawn — install again",
-    denied = "Denied",
-}
-local function ended_note(item: governed.Intent): string
-    if item.outcome == "blocked" then return "left out: " .. tostring(item.diagnostics or "this Bee does not run it") end
-    return ENDED[tostring(item.outcome)] or (item.diagnostics and ("could not be installed: " .. item.diagnostics) or "could not be installed")
+local function titled(item: governed.InstallItem?, name: string): string
+    return item and item.title ~= "" and item.title or M.title(name)
 end
 
-local function waiting(item: governed.Intent): boolean
-    return item.phase == "prepared" or item.phase == "approval_bound"
-end
-
--- The newest available version of one application name, from any source.
 local function newest(state: State, name: string): governed.Available?
     local best: governed.Available? = nil
     for _, item in ipairs(state.governed.available) do
@@ -173,17 +131,6 @@ local function make(spec: Spec): Row
         operation = spec.operation, app = spec.app, application = spec.application, baseline = spec.baseline,
         removable = spec.removable == true, made_here = spec.made_here, source_node = spec.source_node,
         follow_state = spec.follow_state, follow_outcome = spec.follow_outcome, follow_message = spec.follow_message}
-end
-
--- Whether a Bee application is a driver, by the overlay that owns it.
-local function driver_owner(owner: string): boolean
-    return owner:sub(1, #drivers.OWNER_PREFIX) == drivers.OWNER_PREFIX
-end
-
--- What a version is called to the person: the title its application declares,
--- else its name spoken.
-local function titled(item: governed.Intent?, name: string): string
-    return item and item.title or M.title(name)
 end
 
 local function built_in(module: hub.Module): boolean
@@ -229,40 +176,34 @@ end
 
 local function installed_rows(state: State): {Row}
     local rows: {Row} = {}
-    for _, app in ipairs(apps(state)) do
-        local flight, current, left_out = app.flight, app.installed, app.left_out
-        local shown = flight or left_out or current
-        if shown then
-            local origin_node = (current or shown).source_node
-            local row = make({key = "g:app:" .. app.name, origin = "governed",
-                kind = driver_owner(app.owner) and "driver" or "app", name = titled(current or shown, app.name),
-                version = shown.version, status = M.STATUS_INSTALLED,
-                source = M.source(state, origin_node, M.author(state, origin_node, app.name, (current or shown).version), app.name),
-                intent_id = shown.intent_id, app = app.name, application = current and current.application or nil,
-                made_here = origin_node == state.governed.owner_node and app.name:sub(1, 4) ~= "hub:",
-                source_node = origin_node, component = (current or shown).component,
-                follow_state = (current or shown).follow_state or "off", follow_outcome = (current or shown).follow_outcome,
-                follow_message = (current or shown).follow_message})
-            if current and current.baseline_intent_id then
-                for _, earlier in ipairs(state.governed.activations) do
-                    if earlier.intent_id == current.baseline_intent_id then row.baseline = earlier.version end
-                end
+    for _, item in ipairs(state.governed.installs) do
+        if item.phase ~= "removed" then
+            local status: Status = M.STATUS_INSTALLED
+            local note = ""
+            if item.phase == "waiting for you" then status = M.STATUS_WAITING
+            elseif item.phase == "left out" then
+                status = M.STATUS_LEFT_OUT
+                note = item.problem and item.problem.message or "left out"
             end
-            if flight then
-                row.status = waiting(flight) and M.STATUS_WAITING or M.STATUS_INSTALLING
-            elseif left_out then
-                row.status, row.note = M.STATUS_LEFT_OUT, tostring(left_out.left_out or left_out.diagnostics or "")
-                row.held_back = left_out.left_out ~= nil
-                row.application, row.baseline = nil, nil
-                local latest = newest(state, app.name)
-                if latest and M.compare(latest.version, left_out.version) > 0 then
-                    row.update, row.available_key = latest.version, governed.available_key(latest)
-                end
-            elseif current then
-                local latest = newest(state, app.name)
-                if latest and M.compare(latest.version, current.version) > 0 then
-                    row.status, row.update, row.available_key = M.STATUS_UPDATE, latest.version, governed.available_key(latest)
-                end
+            local row = make({
+                key = "g:app:" .. item.slot, origin = "governed",
+                kind = driver_slot(item.slot) and "driver" or "app",
+                name = titled(item, item.slot), version = item.version, status = status,
+                source = M.source(state, item.source_node, item.maker ~= "" and item.maker or M.author(state, item.source_node, item.slot, item.version), item.slot),
+                note = note, intent_id = tostring(item.generation), app = item.slot,
+                application = item.phase == "installed" and item.application or nil,
+                baseline = item.previous_version,
+                made_here = item.source_node == state.governed.owner_node and item.slot:sub(1, 4) ~= "hub:",
+                source_node = item.source_node, component = item.component,
+                follow_state = item.follow and "following" or "off",
+            })
+            if item.phase == "left out" and item.problem and item.problem.code == "MISSING_FOLDER" then
+                row.held_back = true
+            end
+            local latest = newest(state, item.slot)
+            if latest and item.version ~= "" and M.compare(latest.version, item.version) > 0 then
+                if status == M.STATUS_INSTALLED then row.status = M.STATUS_UPDATE end
+                row.update, row.available_key = latest.version, governed.available_key(latest)
             end
             rows[#rows + 1] = row
         end
@@ -311,7 +252,9 @@ end
 local function shared_rows(state: State): {Row}
     local rows: {Row} = {}
     local held: {[string]: boolean} = {}
-    for _, app in ipairs(apps(state)) do held[app.name] = true end
+    for _, item in ipairs(state.governed.installs) do
+        if item.phase ~= "removed" then held[item.slot] = true end
+    end
     local best: {[string]: governed.Available} = {}
     local order: {string} = {}
     for _, item in ipairs(state.governed.available) do
@@ -322,20 +265,13 @@ local function shared_rows(state: State): {Row}
             if current == nil or M.compare(item.version, current.version) > 0 then best[group] = item end
         end
     end
-    -- The newest activation of a name it is not holding, when its install did not happen.
-    local last: {[string]: governed.Intent} = {}
-    for _, item in ipairs(state.governed.activations) do
-        if not last[item.source_workspace] then last[item.source_workspace] = item end
-    end
     for _, group in ipairs(order) do
         local item = assert(best[group])
-        local attempt = last[item.source_workspace]
         local spec: Spec = {key = "g:ver:" .. governed.available_key(item), origin = "governed", kind = "app",
             name = item.title or M.title(item.source_workspace), version = item.version, status = M.STATUS_SHARED,
             source = M.source(state, item.owner_id, item.author, item.source_workspace), available_key = governed.available_key(item),
             app = item.source_workspace, source_node = item.owner_id, component = item.component,
-            follow_state = "off", made_here = item.owner_id == state.governed.owner_node,
-            note = attempt and attempt.phase == "settled" and attempt.outcome ~= "applied" and ended_note(attempt) or nil}
+            follow_state = "off", made_here = item.owner_id == state.governed.owner_node}
         rows[#rows + 1] = make(spec)
     end
     local catalog: {hub.Item} = {}
@@ -354,30 +290,18 @@ end
 
 local function history_rows(state: State): {Row}
     local rows: {Row} = {}
-    for _, item in ipairs(state.governed.activations) do
-        if item.phase == "settled" and item.outcome ~= "uncertain" then
-            local status: Status = M.STATUS_SHARED
-            local note = ended_note(item)
-            local replaced_by: string? = nil
-            if item.outcome == "applied" then
-                note = ""
-                if item.intent_id == item.observed_intent_id and item.observed_outcome == "applied" then
-                    status = M.STATUS_INSTALLED
-                else
-                    status = M.STATUS_REMOVED
-                    for _, later in ipairs(state.governed.activations) do
-                        if later.intent_id == item.observed_intent_id and later.version ~= item.version then
-                            status, replaced_by = M.STATUS_REPLACED, later.version
-                        end
-                    end
-                end
-            end
-            rows[#rows + 1] = make({key = "g:act:" .. item.intent_id, origin = "governed",
-                kind = driver_owner(item.overlay_owner) and "driver" or "app", name = titled(item, item.source_workspace),
-                version = item.version, status = status, replaced_by = replaced_by,
-                source = M.source(state, item.source_node, M.author(state, item.source_node, item.source_workspace, item.version), item.source_workspace),
-                note = note, intent_id = item.intent_id, app = item.source_workspace})
-        end
+    for _, item in ipairs(state.governed.installs) do
+        local status: Status = item.phase == "installed" and M.STATUS_INSTALLED
+            or (item.phase == "removed" and M.STATUS_REMOVED
+            or (item.phase == "left out" and M.STATUS_LEFT_OUT or M.STATUS_WAITING))
+        local note = item.problem and item.problem.message or ""
+        rows[#rows + 1] = make({
+            key = "g:act:" .. item.slot .. ":" .. tostring(item.generation), origin = "governed",
+            kind = driver_slot(item.slot) and "driver" or "app", name = titled(item, item.slot),
+            version = item.version, status = status,
+            source = M.source(state, item.source_node, item.maker ~= "" and item.maker or nil, item.slot),
+            note = note, intent_id = tostring(item.generation), app = item.slot,
+        })
     end
     for _, operation in ipairs(state.hub.operations) do
         local status: Status = M.STATUS_SHARED
@@ -567,33 +491,10 @@ function M.version_lines(state: State, row: Row): {Line}
             lines[#lines + 1] = {label = "Made by", value = item.author}
         end
     end
-    local plan = governed.selected(state.governed)
-    if row.available_key then
-        for _, item in ipairs(state.governed.available) do
-            if governed.available_key(item) == row.available_key then plan = governed.staged_plan(state.governed, item) end
-        end
-    end
-    local verdict = governed.verdict(state.governed, plan)
-    if plan then
-        local checks = "Not checked yet"
-        if verdict == "ready" then checks = "Passed"
-        elseif verdict == "blocked" then
-            local report = state.governed.report
-            local count = report and #report.diagnostics or 0
-            checks = "Fails " .. tostring(count) .. (count == 1 and " check" or " checks")
-        elseif verdict == "unreadable" then checks = "Can't be trusted; try Refresh" end
-        lines[#lines + 1] = {label = "Checks", value = checks}
-        if verdict == "blocked" and state.governed.report then
-            for _, diagnostic in ipairs(state.governed.report.diagnostics) do
-                lines[#lines + 1] = {label = "Refused", value = diagnostic.message}
-                lines[#lines + 1] = {label = "Next", value = diagnostic.remedy}
-            end
-        end
-        local changes = state.governed.changes
-        if changes and state.governed.review_key == governed.key(plan) then
-            lines[#lines + 1] = {label = "Changes", value = tostring(#changes.added) .. " added · "
-                .. tostring(#changes.changed) .. " changed · " .. tostring(#changes.removed) .. " removed"}
-        end
+    local installed_item = row.app and governed.find_install(state.governed, row.app) or nil
+    if installed_item and installed_item.problem then
+        lines[#lines + 1] = {label = "Refused", value = installed_item.problem.message}
+        lines[#lines + 1] = {label = "Next", value = installed_item.problem.remedy}
     end
     if row.status == M.STATUS_WAITING then
         lines[#lines + 1] = {label = "Next", value = "Approve it in Needs you"}

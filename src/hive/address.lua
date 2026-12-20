@@ -3,9 +3,8 @@ local bounds = require("bounds")
 local application = require("application")
 local registry = require("registry")
 local system = require("system")
-local profiles = require("profiles")
-local grants = require("grants")
-local access = require("access")
+local admission = require("admission")
+local capabilities = require("capabilities")
 local model = require("model")
 
 local M = {}
@@ -64,23 +63,18 @@ function M.resolve(raw: unknown, workspace_id: string): (Resolved?, string?)
         end
     end
     if not selected and asked then
-        local configured = registry.get("bee.gov:activation_profiles")
-        local configuration = configured and profiles.decode(configured.data) or nil
-        local vocabulary = model.decode(registry.get("bee.capability:catalog"))
         local definitions, definitions_error = application.definitions(workspace_id)
-        if not configuration or not vocabulary or not definitions then
+        if not definitions then
             return nil, definitions_error or "application address admission is unavailable"
         end
         for _, ref in ipairs(definitions) do
-            local binding, admission = application.admission(ref, workspace_id)
-            if binding and admission and admission.source_node == asked.source_node
-                and admission.source_workspace == asked.source_workspace then
-                local installed = access.record(workspace_id, ref)
-                if installed and installed.overlay_owner == admission.overlay_owner then
-                    local stored = registry.get(assert(grants.record_id(installed.overlay_owner)))
-                    local profile = profiles.select_decoded(configuration, workspace_id, admission.source_node,
-                        admission.source_workspace, assert(system.node.id()), stored, vocabulary)
-                    if profile and profile.overlay_owner == installed.overlay_owner and profile.component == asked.component then
+            local binding, adm = application.admission(ref, workspace_id)
+            if binding and adm and adm.source_node == asked.source_node
+                and adm.source_workspace == asked.source_workspace then
+                local installed = capabilities.access_record(workspace_id, ref)
+                if installed and installed.overlay_owner == adm.overlay_owner then
+                    local profile = admission.profile_for(workspace_id, adm.source_workspace, adm.source_node, {local_node = assert(system.node.id())})
+                    if profile and profile.owner == installed.overlay_owner and profile.component == asked.component then
                         if selected then return nil, "application address is ambiguous" end
                         selected = {application = ref, overlay_owner = installed.overlay_owner, identity = asked}
                     end

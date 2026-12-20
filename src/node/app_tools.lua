@@ -8,7 +8,7 @@ local registry = require("registry")
 local bounds = require("bounds")
 local agent_tool = require("agent_tool")
 local application = require("application")
-local capability_access = require("capability_access")
+local capabilities = require("capabilities")
 
 local M = {}
 M.MAX_TOOLS = 64
@@ -26,7 +26,7 @@ function M.discover(workspace_id: string): (Discovery?, string?)
     local offered: {Tool} = {}
     local diagnostics: {Diagnostic} = {}
     for _, definition_id in ipairs(definitions) do
-        local record, refusal = capability_access.record(workspace_id, definition_id)
+        local record, refusal = capabilities.access_record(workspace_id, definition_id)
         if refusal then
             local fault = refusal.error
             diagnostics[#diagnostics + 1] = {code = "GRANT_UNREADABLE", tool = definition_id,

@@ -10,9 +10,7 @@ local bounds = require("bounds")
 local quote = require("quote")
 local probe_capture = require("probe_capture")
 local resources = require("resources")
-local files = require("capability_files")
-local capability_http = require("capability_http")
-local capability = require("capability")
+local capabilities = require("capabilities")
 local subject_call = require("subject_call")
 local M = {}
 M.EXECUTOR = "bee.gateway.env:process_executor"
@@ -54,7 +52,7 @@ local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
     end
     if workspace_subpath ~= "" then under(workspace_subpath) end
     if subpath ~= "." then
-        local verified, subpath_error = files.verify_subpath(subpath)
+        local verified, subpath_error = capabilities.verify_subpath(subpath)
         if not verified then return nil, fail("DENIED", tostring(subpath_error)) end
         under(verified)
     end
@@ -63,7 +61,7 @@ end
 
 -- process: {approval_id, arguments?, timeout_ms?}. The reply carries the
 -- exit code and the combined output.
-function M.process(binding: Binding, request: capability.Request, raw: unknown): Reply
+function M.process(binding: Binding, request: capabilities.ElevationRequest, raw: unknown): Reply
     local object = bounds.object(raw)
     if not object or bounds.fields(object, {"binding_id", "approval_id", "arguments", "timeout_ms"}) then
         return fail("INVALID", "process run request is malformed")
@@ -133,14 +131,14 @@ function M.process(binding: Binding, request: capability.Request, raw: unknown):
 end
 
 -- http: {approval_id, method, url, headers?, body?, timeout?}.
-function M.http(request: capability.Request, raw: unknown): Reply
+function M.http(request: capabilities.ElevationRequest, raw: unknown): Reply
     local object = bounds.object(raw)
     if not object then return fail("INVALID", "HTTP request is malformed") end
     local outgoing: Object = {}
     for key, value in pairs(object) do
         if key ~= "binding_id" and key ~= "approval_id" then outgoing[key] = value end
     end
-    return capability_http.perform(outgoing, function(): ({unknown}?, Reply?)
+    return capabilities.http_perform(outgoing, function(): ({unknown}?, Reply?)
         return request.operations, nil
     end)
 end

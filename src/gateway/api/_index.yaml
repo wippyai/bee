@@ -186,8 +186,7 @@ entries:
     bounds: bee.drivers.values:bounds
     message: bee.drivers.records:message
     arguments: bee.app:arguments
-    workspace_protocol: bee.gov.types:workspace_protocol
-    delivery_protocol: bee.gov.types:delivery_protocol
+    author: bee.gov:author
     node_tests: bee.node:tests
     docs_protocol: bee.docs:protocol
     json_schema: bee.gateway.catalog:json_schema
@@ -241,8 +240,7 @@ entries:
     bounds: bee.drivers.values:bounds
     message: bee.drivers.records:message
     arguments: bee.app:arguments
-    workspace_protocol: bee.gov.types:workspace_protocol
-    delivery_protocol: bee.gov.types:delivery_protocol
+    author: bee.gov:author
     node_tests: bee.node:tests
     docs_protocol: bee.docs:protocol
     record_bounds: bee.drivers.records:bounds

@@ -105,7 +105,7 @@ function M.source(): graph.Source
         if version == "2.0.0" then
             entries[#entries + 1] = {id = NS .. ":label", kind = "ns.requirement", meta = {schema = {type = "string"}}, data = {targets = {{entry = NS .. ":app", path = ".meta.description"}}}}
         end
-        local measured = assert(artifact.create(entries, {node = "hub", component = component, version = version, maker = "hub"}))
+        local measured = assert((artifact.create(entries, {node = "hub", component = component, version = version, maker = "hub"})))
         return {component = component, version = version, digest = measured.digest, entries = entries,
             requirements = assert(requirements.read(entries, {})), next_offset = nil, eof = true,
             metadata = {type = "application"}}, nil

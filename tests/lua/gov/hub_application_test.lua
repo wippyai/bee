@@ -152,7 +152,7 @@ local function define_tests()
 
             -- Remove and verify data retention on reinstall.
             harness.value(call(person, governed.CALL, governed.remove_request(gov, "hub:bee/progress", went_back.generation)))
-            test.is_nil(registry.get(APP))
+            test.is_nil((registry.get(APP)))
             harness.close_presented(before)
         end)
     end)

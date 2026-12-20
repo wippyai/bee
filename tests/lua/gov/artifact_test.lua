@@ -33,11 +33,25 @@ local function msg(err: unknown): string
     return tostring(err)
 end
 
+local function create_ok(items: unknown): artifact.Artifact
+    local art, err = artifact.create(items, ORIGIN)
+    assert(art, msg(err))
+    return art
+end
+
+local function decode_entries(bytes: string, dig: string): {artifact.Entry}
+    local art, err = artifact.decode(bytes, dig, ORIGIN)
+    assert(art, msg(err))
+    local list, lerr = artifact.entries(art)
+    assert(list, msg(lerr))
+    return list
+end
+
 local function define_tests()
     test.describe("Governance resolved registry artifact", function()
         test.it("keeps authored Hive names and explicit application associations across namespaces", function()
-            local made = assert(artifact.create(sdk(), ORIGIN))
-            local decoded = assert(artifact.entries(assert(artifact.decode(made.bytes, made.digest, ORIGIN))))
+            local made = create_ok(sdk())
+            local decoded = decode_entries(made.bytes, made.digest)
             local operation = decoded[2].meta
             test.eq(operation.hive_service, "test-sdk")
             test.eq((operation.hive_operation :: {[string]: unknown}).name, "run")
@@ -47,9 +61,9 @@ local function define_tests()
             for _, declared in ipairs({"bee.node.application_admission", "bee.hive.application_address", "bee.hive.route"}) do
                 local input = sdk()
                 input[#input + 1] = {id = "private.sdk:planted", kind = "registry.entry", meta = {type = declared}, data = {}}
-                local made = assert(artifact.create(input, ORIGIN))
+                local made = create_ok(input)
                 local planted: artifact.Entry? = nil
-                for _, entry in ipairs(assert(artifact.entries(assert(artifact.decode(made.bytes, made.digest, ORIGIN))))) do
+                for _, entry in ipairs(decode_entries(made.bytes, made.digest)) do
                     if entry.id == "private.sdk:planted" then planted = entry end
                 end
                 local meta = assert(planted).meta
@@ -72,23 +86,26 @@ local function define_tests()
                 {name = "run\n", revision = "1", input = {}, output = {}},
                 {revision = "1", input = {}, output = {}}}
             for _, value in ipairs(invalid) do
-                local input = sdk();
-                (input[2].meta :: {[string]: unknown}).hive_operation = value
+                local input = sdk()
+                local meta = input[2].meta :: {[string]: unknown}
+                meta.hive_operation = value
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
                 test.contains(msg(err), "Hive")
             end
             for _, field in ipairs({"hive", "hive_service", "hive_operation"}) do
-                local input = sdk();
-                (input[2].meta :: {[string]: unknown})[field] = nil
-                test.is_nil(artifact.create(input, ORIGIN))
+                local input = sdk()
+                local meta = input[2].meta :: {[string]: unknown}
+                meta[field] = nil
+                test.is_nil((artifact.create(input, ORIGIN)))
             end
-            local input = sdk();
-            (input[2].meta :: {[string]: unknown}).hive = "public"
-            test.is_nil(artifact.create(input, ORIGIN))
+            local input = sdk()
+            local meta2 = input[2].meta :: {[string]: unknown}
+            meta2.hive = "public"
+            test.is_nil((artifact.create(input, ORIGIN)))
             input = sdk()
             input[2].kind = "library.lua"
-            test.is_nil(artifact.create(input, ORIGIN))
+            test.is_nil((artifact.create(input, ORIGIN)))
         end)
         test.it("refuses duplicate authored operations within one application's service", function()
             local input = sdk()
@@ -101,8 +118,10 @@ local function define_tests()
         end)
         test.it("refuses malformed schema definitions before measuring a Hive operation", function()
             for _, schema in ipairs({{type = "unsupported"}, {properties = {configuration = {type = 7}}}}) do
-                local input = sdk();
-                ((input[2].meta :: {[string]: unknown}).hive_operation :: {[string]: unknown}).input = schema
+                local input = sdk()
+                local meta = input[2].meta :: {[string]: unknown}
+                local op = meta.hive_operation :: {[string]: unknown}
+                op.input = schema
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
                 test.contains(msg(err), "valid input/output schemas")
@@ -110,24 +129,30 @@ local function define_tests()
         end)
         test.it("requires the explicit Hive application association to name an app in the measured artifact", function()
             for _, target in ipairs({"absent:app", "unrelated.tools:execute", ""}) do
-                local input = sdk();
-                (input[2].meta :: {[string]: unknown}).application_ref = target
+                local input = sdk()
+                local meta = input[2].meta :: {[string]: unknown}
+                meta.application_ref = target
                 local made, err = artifact.create(input, ORIGIN)
                 test.is_nil(made)
                 test.contains(msg(err), "Hive application")
             end
-            local input = sdk();
-            (input[2].meta :: {[string]: unknown}).application_ref = nil
-            test.is_nil(artifact.create(input, ORIGIN))
+            local input = sdk()
+            local meta = input[2].meta :: {[string]: unknown}
+            meta.application_ref = nil
+            test.is_nil((artifact.create(input, ORIGIN)))
         end)
         test.it("reads the title its application declares", function()
             test.eq(artifact.title_of(sdk() :: any), "Project SDK")
             test.is_nil(artifact.title_of(entries() :: any))
-            local untitled = sdk();
-            ((untitled[1].meta :: {[string]: unknown}).application :: {[string]: unknown}).title = nil
+            local untitled = sdk()
+            local m1 = untitled[1].meta :: {[string]: unknown}
+            local a1 = m1.application :: {[string]: unknown}
+            a1.title = nil
             test.is_nil(artifact.title_of(untitled :: any))
-            local long = sdk();
-            ((long[1].meta :: {[string]: unknown}).application :: {[string]: unknown}).title = string.rep("x", 81)
+            local long = sdk()
+            local m2 = long[1].meta :: {[string]: unknown}
+            local a2 = m2.application :: {[string]: unknown}
+            a2.title = string.rep("x", 81)
             test.is_nil(artifact.title_of(long :: any))
         end)
         test.it("names the meta.application field the desktop cannot open an application with", function()
@@ -157,63 +182,64 @@ local function define_tests()
             local flat, flat_error = artifact.create({{id = "demo:run", kind = "function.lua", source = "return true"}}, ORIGIN)
             test.is_nil(flat)
             test.contains(msg(flat_error), "configuration belongs in data")
-            test.is_nil(artifact.create({{id = "demo:run", kind = "function.lua"}}, ORIGIN))
-            test.is_nil(artifact.create({{id = "demo:run", kind = "function.lua", data = "not an object"}}, ORIGIN))
-            test.not_nil(artifact.create({{id = "demo:run", kind = "function.lua", data = {source = "return true"}}}, ORIGIN))
+            test.is_nil((artifact.create({{id = "demo:run", kind = "function.lua"}}, ORIGIN)))
+            test.is_nil((artifact.create({{id = "demo:run", kind = "function.lua", data = "not an object"}}, ORIGIN)))
+            test.not_nil((artifact.create({{id = "demo:run", kind = "function.lua", data = {source = "return true"}}}, ORIGIN)))
         end)
         test.it("sorts IDs and preserves complete definitions in measured bytes", function()
             local input = entries()
             local reversed = {input[2], input[1]}
-            local first = assert(artifact.create(input, ORIGIN))
-            local second = assert(artifact.create(reversed, ORIGIN))
+            local first = create_ok(input)
+            local second = create_ok(reversed)
             test.eq(first.digest, second.digest)
-            local first_entries = assert(artifact.entries(first))
+            local first_entries = assert((artifact.entries(first)))
             test.eq(first_entries[1].id, "demo:database")
             test.eq((first_entries[2].data.lifecycle :: {[string]: unknown}).auto_start, true)
             test.eq((first_entries[1].data.security :: {[string]: unknown}).scope, "demo")
-            test.is_true(assert(artifact.verify(first)))
-            local decoded = assert(artifact.entries(assert(artifact.decode(first.bytes, first.digest, ORIGIN))))
+            test.is_true((artifact.verify(first)))
+            local decoded = decode_entries(first.bytes, first.digest)
             test.eq(decoded[1].id, "demo:database")
-            test.eq((decoded[2].data.dependencies :: {string})[1], "demo:database");
-            (input[1].data :: {[string]: unknown}).lifecycle = {auto_start = false}
-            test.is_true(assert(artifact.verify(first)))
+            test.eq((decoded[2].data.dependencies :: {string})[1], "demo:database")
+            local d1 = input[1].data :: {[string]: unknown}
+            d1.lifecycle = {auto_start = false}
+            test.is_true((artifact.verify(first)))
         end)
         test.it("rejects duplicate IDs, malformed IDs or kinds, and unsupported values", function()
             local duplicate = entries()
             duplicate[2].id = duplicate[1].id
-            test.is_nil(artifact.create(duplicate, ORIGIN))
+            test.is_nil((artifact.create(duplicate, ORIGIN)))
             local malformed = entries()
             malformed[1].id = "demo service"
-            test.is_nil(artifact.create(malformed, ORIGIN))
+            test.is_nil((artifact.create(malformed, ORIGIN)))
             malformed = entries()
             malformed[1].kind = ""
-            test.is_nil(artifact.create(malformed, ORIGIN))
+            test.is_nil((artifact.create(malformed, ORIGIN)))
             malformed = entries()
             malformed[1].data = {callback = function() end}
-            test.is_nil(artifact.create(malformed, ORIGIN))
+            test.is_nil((artifact.create(malformed, ORIGIN)))
         end)
         test.it("verifies exact bytes and digest, including tampering and limits", function()
-            local made = assert(artifact.create(entries(), ORIGIN))
+            local made = create_ok(entries())
             local padded = made.bytes .. " "
-            test.is_nil(artifact.decode(padded, assert(artifact.digest(padded)), ORIGIN))
-            test.is_nil(artifact.decode(made.bytes, string.rep("b", 64), ORIGIN))
+            test.is_nil((artifact.decode(padded, assert(artifact.digest(padded)), ORIGIN)))
+            test.is_nil((artifact.decode(made.bytes, string.rep("b", 64), ORIGIN)))
             local extra = '{"entries":[],"extra":true,"schema_revision":"' .. artifact.SCHEMA .. '"}'
-            test.is_nil(artifact.decode(extra, assert(artifact.digest(extra)), ORIGIN))
+            test.is_nil((artifact.decode(extra, assert(artifact.digest(extra)), ORIGIN)))
             local tampered: artifact.Artifact = {digest = made.digest, bytes = made.bytes .. " ", title = made.title, origin = made.origin}
-            test.is_false(artifact.verify(tampered))
-            test.is_nil(artifact.create({}, ORIGIN))
+            test.is_false((artifact.verify(tampered)))
+            test.is_nil((artifact.create({}, ORIGIN)))
             local too_many: {{[string]: unknown}} = {}
             for index = 1, artifact.MAX_ENTRIES + 1 do
                 too_many[index] = {id = "demo:item" .. tostring(index), kind = "library.lua", data = {}}
             end
-            test.is_nil(artifact.create(too_many, ORIGIN))
+            test.is_nil((artifact.create(too_many, ORIGIN)))
         end)
         test.it("measures a definition near the 256 KiB artifact limit", function()
-            local made = assert(artifact.create({{id = "demo:large", kind = "function.lua",
-                data = {source = string.rep("x", artifact.MAX_BYTES - 1024)}}}, ORIGIN))
+            local made = create_ok({{id = "demo:large", kind = "function.lua",
+                data = {source = string.rep("x", artifact.MAX_BYTES - 1024)}}})
             test.is_true(#made.bytes > 128 * 1024)
             test.is_true(#made.bytes <= artifact.MAX_BYTES)
-            test.is_true(assert(artifact.verify(made)))
+            test.is_true((artifact.verify(made)))
         end)
     end)
 end

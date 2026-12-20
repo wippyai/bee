@@ -412,10 +412,11 @@ function M.recover_all(): (boolean, string?, {string}?)
     for _, row in ipairs(installs) do
         if (row.wanted_digest and not row.approval_id) or needs_clear(row) then
             local out, rerr = M.reconcile(row.slot)
+            local label = admission.overlay_owner(row.slot.workspace, row.slot.name) or row.slot.name
             if not out then
-                refused[#refused + 1] = row.slot.name .. ": " .. (rerr and rerr.message or "reconcile error")
+                refused[#refused + 1] = label .. ": " .. (rerr and rerr.message or "reconcile error")
             elseif out.phase == "left out" then
-                refused[#refused + 1] = row.slot.name .. ": " .. (out.install.problem and out.install.problem.message or "refused")
+                refused[#refused + 1] = label .. ": " .. (out.install.problem and out.install.problem.message or "refused")
             end
         end
     end
@@ -468,7 +469,7 @@ function M.drain(): boolean
 end
 
 function M.backlog(): boolean
-    if seam.call("bee.gov.service.backlog") == false then return false end
+    if seam.call("bee.gov.service.backlog.disabled") == true then return false end
     local installs = store.list_all_installs() or {}
     for _, row in ipairs(installs) do
         if (row.wanted_digest and (row.wanted_digest ~= row.applied_digest or row.approval_id ~= nil or row.follow)) or needs_clear(row) then

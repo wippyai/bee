@@ -6,12 +6,12 @@ local share = require("share")
 local artifact = require("artifact")
 
 local function sample(version: string, maker: string?): artifact.Artifact
-    return assert(artifact.create({
+    return assert((artifact.create({
         {id = "app.sharedemo:app", kind = "process.lua", meta = {type = "bee.application", application = {
             api_version = 1, lifetime = "view", title = "Share Demo", revision = "1",
             instance_policy = "singleton", menus = {"bee.shell:apps_menu"},
         }}, data = {source = "return {main = function() end}", method = "main"}},
-    }, {node = "node-share-source", component = "app.sharedemo", version = version, maker = maker or ""}))
+    }, {node = "node-share-source", component = "app.sharedemo", version = version, maker = maker or ""})))
 end
 
 local function define_tests()
@@ -38,7 +38,7 @@ local function define_tests()
 
         test.it("refuses tampered descriptor digests when reading a shared version", function()
             local art = sample("1.0.1")
-            assert(share.send("node-share-source", art))
+            assert((share.send("node-share-source", art)))
             local listed = share.available("any-workspace")
             local found: share.Available? = nil
             for _, item in ipairs(listed) do

@@ -3,16 +3,12 @@
 -- worker service stays stopped.
 local reconcile = require("reconcile")
 
-local function drain(): {reconcile.Outcome}
-    local outcomes, pass_error = reconcile.drain()
-    if not outcomes then error(tostring(pass_error)) end
-    return outcomes
+local function drain(): boolean
+    return reconcile.drain()
 end
 
-local function pending(): integer
-    local n, err = reconcile.backlog()
-    if not n then error(tostring(err)) end
-    return n
+local function pending(): boolean
+    return reconcile.backlog()
 end
 
 return {drain = drain, pending = pending}

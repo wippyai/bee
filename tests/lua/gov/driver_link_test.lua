@@ -22,13 +22,13 @@ local function define_tests()
             local binding_id = "bee.driver." .. tag .. ".binding:binding"
             local login_id = "bee.driver." .. tag .. ".credentials:credential_format"
             local builtin = assert(registry.get("bee.drivers.claude.binding:binding"))
-            local art = assert(artifact.create({
+            local art = assert((artifact.create({
                 {id = binding_id, kind = "contract.binding", meta = {type = "harness.driver"}, data = builtin.data},
                 {id = login_id, kind = "registry.entry", meta = {type = "bee.credential_format", provider = tag},
                     data = {schema_revision = "bee.credential-format@2", environments = {},
                         file = {path = "." .. tag .. "/auth.json", content_format = "json", initialize = {}, write_back = false}}},
-            }, {node = node, component = "bee." .. slot_name, version = "1.0.0", maker = "test"}))
-            local profile = assert(admission.profile_for(WS, slot_name, node, {local_node = node}))
+            }, {node = node, component = "bee." .. slot_name, version = "1.0.0", maker = "test"})))
+            local profile = assert((admission.profile_for(WS, slot_name, node, {local_node = node})))
             local review, aerr = admission.admission(art, profile)
             test.not_nil(review, tostring(aerr and aerr.message))
             local slot: admission.Slot = {workspace = WS, name = slot_name}
@@ -45,23 +45,23 @@ local function define_tests()
             end
 
             -- Materialized without an applied gov_install row: NOT admitted.
-            assert(materialize.apply(art, assert(review), 1, "appr-drv-1"))
+            assert((materialize.apply(art, assert(review), 1, "appr-drv-1")))
             test.is_false(has_binding())
             test.is_false(has_login())
 
             -- Recorded as applied in gov_install: BOTH binding and login admitted.
-            assert(artifact.save(art))
-            assert(store.cas_install(slot, 0, {
+            assert((artifact.save(art)))
+            assert((store.cas_install(slot, 0, {
                 wanted_digest = art.digest, review = review, applied_digest = art.digest, applied_review = review,
-            }))
+            })))
             test.is_true(has_binding())
             test.is_true(has_login())
 
             -- Removed from gov_install and cleared: neither admitted.
-            assert(store.cas_install(slot, 1, {
+            assert((store.cas_install(slot, 1, {
                 wanted_digest = nil, review = nil, applied_digest = nil, applied_review = nil,
-            }))
-            assert(materialize.clear(profile.owner))
+            })))
+            assert((materialize.clear(profile.owner)))
             test.is_false(has_binding())
             test.is_false(has_login())
         end)

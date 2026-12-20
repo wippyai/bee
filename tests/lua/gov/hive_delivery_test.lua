@@ -31,12 +31,12 @@ local function define_tests()
             local node = "node-b-" .. suffix
             local workspace = string.rep("e", 32)
             local slot_name = "hnotes" .. suffix:sub(1, 6)
-            local exact = assert(artifact.create({
+            local exact = assert((artifact.create({
                 {id = "app." .. slot_name .. ":app", kind = "process.lua", meta = {type = "bee.application", application = {
                     api_version = 1, lifetime = "view", title = "Notes", revision = "1",
                     instance_policy = "singleton", menus = {"bee.tests.gov:unplaced_menu"},
                 }}, data = {source = "return {main = function() end}", method = "main"}},
-            }, {node = source_node, component = "app." .. slot_name, version = "1.0.0", maker = "Claude Code"}))
+            }, {node = source_node, component = "app." .. slot_name, version = "1.0.0", maker = "Claude Code"})))
 
             -- Bee A shares the version it made onto the Sync feed.
             local sent, serr = share.send(source_node, exact)
@@ -68,10 +68,10 @@ local function define_tests()
             test.eq(library.rows(state, "shared")[1].source, "from laptop")
 
             -- Install on bee B: read replicated artifact, run admission, propose approval.
-            local fetched = assert(share.read(source_node, mine[1].version_key, mine[1].descriptor_digest))
-            assert(artifact.save(fetched))
-            local profile = assert(admission.profile_for(workspace, slot_name, source_node, {local_node = node}))
-            local review = assert(admission.admission(fetched, profile))
+            local fetched = assert((share.read(source_node, mine[1].version_key, mine[1].descriptor_digest)))
+            assert((artifact.save(fetched)))
+            local profile = assert((admission.profile_for(workspace, slot_name, source_node, {local_node = node})))
+            local review = assert((admission.admission(fetched, profile)))
             local requested = false
             local fake_approvals: any = {
                 call = function(_self: any, method: string, request: unknown): (unknown?, unknown?)

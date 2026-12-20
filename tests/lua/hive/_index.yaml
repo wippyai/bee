@@ -27,6 +27,7 @@ entries:
     grants: bee.gov:capabilities
     materializer: bee.gov:materialize
     application: bee.node:application
+    admission: bee.gov:materialize
     protocol: bee.hive:protocol
 - name: exposure_scope_test
   kind: function.lua

@@ -8,8 +8,8 @@ local WS = string.rep("a", 32)
 local SLOT = "reqdemo"
 
 local function make(entries: {{[string]: unknown}}): (admission.Review?, admission.Refusal?)
-    local art = assert(artifact.create(entries, {node = "local", component = "app." .. SLOT, version = "1.0.0", maker = "test"}))
-    local profile = assert(admission.profile_for(WS, SLOT, "local", {local_node = "local"}))
+    local art = assert((artifact.create(entries, {node = "local", component = "app." .. SLOT, version = "1.0.0", maker = "test"})))
+    local profile = assert((admission.profile_for(WS, SLOT, "local", {local_node = "local"})))
     return admission.admission(art, profile)
 end
 

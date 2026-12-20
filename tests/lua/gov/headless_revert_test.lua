@@ -37,7 +37,7 @@ local function app_with_migrations(slot: string, version: string, migs: {{id: st
             },
         }
     end
-    return assert(artifact.create(entries, {node = "local", component = "app." .. slot, version = version, maker = "test"}))
+    return assert((artifact.create(entries, {node = "local", component = "app." .. slot, version = version, maker = "test"})))
 end
 
 local function define_tests()
@@ -45,45 +45,45 @@ local function define_tests()
         test.it("goes back when older version covers every applied migration and refuses when newer added one", function()
             local slot_name = "hrev" .. assert(uuid.v4()):gsub("-", ""):sub(1, 8)
             local slot: admission.Slot = {workspace = WS, name = slot_name}
-            local profile = assert(admission.profile_for(WS, slot_name, "local", {local_node = "local"}))
+            local profile = assert((admission.profile_for(WS, slot_name, "local", {local_node = "local"})))
             local m1 = {id = "m1", ordinal = 1, sql = "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)"}
             local m2 = {id = "m2", ordinal = 2, sql = "ALTER TABLE items ADD COLUMN tag TEXT"}
             local v1 = app_with_migrations(slot_name, "1.0.0", {m1})
             local v2 = app_with_migrations(slot_name, "2.0.0", {m1})
             local v3 = app_with_migrations(slot_name, "3.0.0", {m1, m2})
-            assert(artifact.save(v1)); assert(artifact.save(v2)); assert(artifact.save(v3))
-            local r1 = assert(admission.admission(v1, profile))
-            local r2 = assert(admission.admission(v2, profile))
-            local r3 = assert(admission.admission(v3, profile))
+            assert((artifact.save(v1))); assert((artifact.save(v2))); assert((artifact.save(v3)))
+            local r1 = assert((admission.admission(v1, profile)))
+            local r2 = assert((admission.admission(v2, profile)))
+            local r3 = assert((admission.admission(v3, profile)))
 
             -- Apply v1 then v2 (same migration set): back succeeds.
-            assert(materialize.provide_databases(profile.owner, r1.databases))
-            assert(migrate.run(v1, r1))
-            assert(materialize.apply(v1, r1, 1, "appr-1"))
-            assert(store.cas_install(slot, 0, {
+            assert((materialize.provide_databases(profile.owner, r1.databases)))
+            assert((migrate.run(v1, r1)))
+            assert((materialize.apply(v1, r1, 1, "appr-1")))
+            assert((store.cas_install(slot, 0, {
                 wanted_digest = v1.digest, review = r1, applied_digest = v1.digest, applied_review = r1,
-            }))
-            assert(materialize.apply(v2, r2, 2, "appr-2"))
-            assert(store.cas_install(slot, 1, {
+            })))
+            assert((materialize.apply(v2, r2, 2, "appr-2")))
+            assert((store.cas_install(slot, 1, {
                 wanted_digest = v2.digest, review = r2, applied_digest = v2.digest, applied_review = r2,
                 previous_digest = v1.digest, previous_review = r1,
-            }))
+            })))
             local back_ok, berr = install.choose({slot = slot, expected_generation = 2, operation = "back"})
             test.not_nil(back_ok, tostring(berr and berr.message))
             test.eq(assert(back_ok).install.applied_digest, v1.digest)
 
             -- Apply v3 (adds m2): going back to v1 must be refused plainly.
-            assert(migrate.run(v3, r3))
-            assert(materialize.apply(v3, r3, 4, "appr-3"))
-            assert(store.cas_install(slot, 3, {
+            assert((migrate.run(v3, r3)))
+            assert((materialize.apply(v3, r3, 4, "appr-3")))
+            assert((store.cas_install(slot, 3, {
                 wanted_digest = v3.digest, review = r3, applied_digest = v3.digest, applied_review = r3,
                 previous_digest = v1.digest, previous_review = r1,
-            }))
+            })))
             local refused, rerr = install.choose({slot = slot, expected_generation = 4, operation = "back"})
             test.is_nil(refused)
             test.eq(assert(rerr).code, "BLOCKED")
             test.contains(assert(rerr).message, "m2")
-            assert(materialize.clear(profile.owner))
+            assert((materialize.clear(profile.owner)))
         end)
     end)
 end

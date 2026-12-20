@@ -15,14 +15,14 @@ local WS = string.rep("b", 32)
 local SLOT = "apprdemo"
 
 local function sample_review(migrations: {admission.Migration}?): (artifact.Artifact, admission.Review)
-    local art = assert(artifact.create({
+    local art = assert((artifact.create({
         {id = "app.apprdemo:app", kind = "process.lua", meta = {type = "bee.application", application = {
             api_version = 1, lifetime = "view", title = "Approval Demo", revision = "1",
             instance_policy = "singleton", menus = {"bee.tests.gov:unplaced_menu"},
         }}, data = {source = "return {main = function() end}", method = "main"}},
-    }, {node = "local", component = "app.apprdemo", version = "1.0.0", maker = "test"}))
-    local profile = assert(admission.profile_for(WS, SLOT, "local", {local_node = "local"}))
-    local review = assert(admission.admission(art, profile))
+    }, {node = "local", component = "app.apprdemo", version = "1.0.0", maker = "test"})))
+    local profile = assert((admission.profile_for(WS, SLOT, "local", {local_node = "local"})))
+    local review = assert((admission.admission(art, profile)))
     if migrations then review.migrations = migrations end
     return art, review
 end
@@ -30,7 +30,8 @@ end
 local function define_tests()
     test.describe("Governance approval.exchange bridge", function()
         test.it("raises an approval naming the title, version, and migrations, and fences generation on exchange", function()
-            local art, review = sample_review({{id = "app.apprdemo:create_notes", database = "notes", ordinal = 1, source = "return true", dependencies = {}}})
+            local migs: {admission.Migration} = {{id = "app.apprdemo:create_notes", database = "notes", ordinal = 1, checksum = string.rep("a", 64), source = "return true", dependencies = {}}}
+            local art, review = sample_review(migs)
             local seen_prompt = ""
             local fake: any = {
                 call = function(_self: any, method: string, request: unknown): (unknown?, unknown?)

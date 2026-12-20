@@ -8,8 +8,8 @@ local artifact = require("artifact")
 local WS = string.rep("a", 32)
 
 local function make_art(slot: string, entries: {{[string]: unknown}}): (artifact.Artifact, admission.Profile)
-    local art = assert(artifact.create(entries, {node = "local", component = "app." .. slot, version = "1.0.0", maker = "test"}))
-    local profile = assert(admission.profile_for(WS, slot, "local", {local_node = "local"}))
+    local art = assert((artifact.create(entries, {node = "local", component = "app." .. slot, version = "1.0.0", maker = "test"})))
+    local profile = assert((admission.profile_for(WS, slot, "local", {local_node = "local"})))
     return art, profile
 end
 

@@ -44,7 +44,7 @@ local function define_tests()
             local node = assert(system.node.id())
             local workspace = harness.isolated("lifecycle")
             local person = harness.person(workspace)
-            local exact = assert(artifact.create({
+            local exact = assert((artifact.create({
                 {id = application, kind = "process.lua",
                     meta = {type = "bee.application", application = {api_version = 1, title = "Lifecycle", lifetime = "view",
                         revision = "1", instance_policy = "singleton", menus = {"bee.tests.gov:unplaced_menu"}}},
@@ -54,8 +54,8 @@ local function define_tests()
                 {id = namespace .. ":hook", kind = "function.lua",
                     meta = {type = "bee.session.hook", application_ref = application, application_revision = "1"},
                     data = {source = "return {hook = function(point: string, turn: {input: {text: string}}) return {kind = 'change', input = {text = turn.input.text .. ':overlay'}} end}", method = "hook"}},
-            }, {node = node, component = namespace, version = "1.0.0", maker = "test"}))
-            assert(share.send(node, exact))
+            }, {node = node, component = namespace, version = "1.0.0", maker = "test"})))
+            assert((share.send(node, exact)))
 
             local available = ok(call({operation = "available", workspace_id = workspace}))
             local picked: Object? = nil
@@ -79,7 +79,7 @@ local function define_tests()
             harness.drain()
             local settled = ok(call({operation = "get", workspace_id = workspace, slot = name}))
             test.eq(settled.phase, "installed")
-            test.not_nil(registry.get(application))
+            test.not_nil((registry.get(application)))
 
             local admission_entry = assert(registry.get("bee.tests.memory:admission"))
             local original = admission_entry.data
@@ -112,7 +112,7 @@ local function define_tests()
             test.eq(assert(bounds.object(stale.error)).code, "CONFLICT")
             local removed = ok(call({operation = "remove", workspace_id = workspace, slot = name, expected_generation = settled.generation}))
             test.eq(removed.phase, "removed")
-            test.is_nil(registry.get(application))
+            test.is_nil((registry.get(application)))
 
             local after_list = ok(call({operation = "list", workspace_id = workspace}))
             local shown = library.new(workspace)

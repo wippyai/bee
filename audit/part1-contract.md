@@ -131,3 +131,15 @@ An author bypassing the DSL can affect only their own app database; test the enf
 Follow is a boolean and immutable origin; each new version requests approval, without standing authority.
 The two-commit approval exception remains generation-fenced until Part 2.
 The previous contract's stop is resolved; continue implementation and choose simple details preserving G1-G6.
+
+## Deleted tests of removed machinery
+`tests/lua/approvals/lease_flow_test.lua`; under `tests/lua/gov/`: `lease_{grants,model,store}_test.lua`,
+`plan_{protocol,store}_test.lua`, `follow_store_test.lua`, `activation_store_test.lua`,
+`activation_owner_{test,fixture}.lua`, `activation_{authority,admission,recovery,migration,follow}_cases.lua`,
+`activation_{measure,uninstall,drain,worker}_test.lua`, `activation_{fixture,follow_fixture}.lua`,
+`uninstall_pin_test.lua`, `admission_generation_migration_test.lua`, `grant_migration_test.lua`,
+`candidate_test.lua`, `migration_work_test.lua`, `publication_{profiles,service}_test.lua`,
+`publisher_test.lua`, `destination{,_public,_service}_test.lua`, `hub_snapshot_probe.lua`,
+`shadow_materializer_probe.lua`, `overlay_resolver_{test,fixture}.lua`, `overlay_{driver,artifact}_cases.lua`,
+`hub_resolver_test.lua`, `stored_{capabilities,rules}_recovery_test.lua`, `author_test.lua`,
+`binding/_index.yaml`, `binding/application_admissions_dependencies_test.lua`.

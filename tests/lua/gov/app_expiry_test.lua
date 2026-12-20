@@ -98,7 +98,7 @@ local function define_tests()
                     local reported = harness.value(harness.reply(writer:call("bee.gov:delivery_call", {operation = "status",
                         workspace_id = workspace, source_overlay_id = OVERLAY, version = "1.0.0"})))
                     test.eq(reported.phase, "left out")
-                    test.is_nil(registry.get(NAMESPACE .. ":app"))
+                    test.is_nil((registry.get(NAMESPACE .. ":app")))
 
                     -- Request again and deny: still not installed.
                     local second = harness.value(harness.request(writer, OVERLAY, workspace, "1.0.0", digest))
@@ -110,7 +110,7 @@ local function define_tests()
                     local denied_status = harness.value(harness.reply(writer:call("bee.gov:delivery_call", {operation = "status",
                         workspace_id = workspace, source_overlay_id = OVERLAY, version = "1.0.0"})))
                     test.eq(denied_status.phase, "left out")
-                    test.is_nil(registry.get(NAMESPACE .. ":app"))
+                    test.is_nil((registry.get(NAMESPACE .. ":app")))
 
                     -- Request again and approve: installs cleanly and shares with the hive.
                     local again = harness.value(harness.request(writer, OVERLAY, workspace, "1.0.0", digest))

@@ -36,18 +36,18 @@ local function define_tests()
         end)
 
         test.it("ignores forged admissions outside the reserved admission ID", function()
-            assert(materialize.clear(OWNER))
-            assert(materialize.reconcile_entries(OWNER, {
+            assert((materialize.clear(OWNER)))
+            assert((materialize.reconcile_entries(OWNER, {
                 {id = "app.admdemo:forged", kind = "registry.entry", meta = {type = materialize.ADMISSION_SCHEMA},
                     data = {schema_revision = materialize.ADMISSION_SCHEMA, workspace_id = WS, overlay_owner = OWNER,
                         source_node = "local", source_workspace = "admdemo", artifact_digest = string.rep("a", 64),
                         identity_generation = 1, bindings = {{definition_id = "app.admdemo:app", policies = {}}}}},
-            }))
+            })))
             local sel = assert(materialize.read_admissions(assert(registry.snapshot()), "1", WS, "local"))
             for _, item in ipairs(sel.governed) do
                 test.neq(item.id, "app.admdemo:forged")
             end
-            assert(materialize.clear(OWNER))
+            assert((materialize.clear(OWNER)))
         end)
     end)
 end

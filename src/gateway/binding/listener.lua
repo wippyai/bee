@@ -135,6 +135,43 @@ function M.valid(binding: Binding, generation: Generation): (boolean, string)
     if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return false, "binding has expired" end
     return true, ""
 end
+-- check_authority validates a binding authority row and the live listener
+-- epoch and drain deadline inside the caller's transaction with no new DB
+-- opens or external calls. Epoch 0 stays unfenced by listener epoch changes
+-- and drain grace stays admitted until the deadline.
+function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknown, binding: Binding,
+    now: integer, denied_message: string): Reply?
+    if read_error then return fail("STORAGE", "read binding authority") end
+    local row = rows and #rows == 1 and bounds.object(rows[1]) or nil
+    local epoch = row and bounds.count(row.epoch)
+    local generation = row and bounds.count(row.credential_generation)
+    if not row or epoch == nil or generation == nil or row.revoked_at ~= nil or row.sealed_at ~= nil
+        or generation ~= binding.credential_generation or type(row.expires_at) ~= "string" or row.expires_at <= stamp(now) then
+        return fail("DENIED", denied_message)
+    end
+    local listener_rows, listener_error = listener_store.state(tx)
+    if listener_error or not listener_rows then return fail("STORAGE", "read listener") end
+    if #listener_rows == 0 then return fail("UNAVAILABLE", "the gateway listener has not been opened") end
+    if #listener_rows ~= 1 then return fail("STORAGE", "listener row is duplicated") end
+    local listener = bounds.object(listener_rows[1])
+    local live_epoch = listener and bounds.count(listener.epoch)
+    local deadline_at, deadline_valid = optional_timestamp(listener and listener.drain_deadline_at)
+    if not listener or live_epoch == nil or live_epoch == 0 or not deadline_valid then
+        return fail("STORAGE", "listener state is corrupt")
+    end
+    if epoch ~= 0 and epoch ~= live_epoch then
+        return fail("DENIED", "binding belongs to an earlier listener epoch")
+    end
+    local drain, drain_error = M.drain_state(listener)
+    if not drain then return drain_error end
+    if not drain.draining and deadline_at then
+        return fail("STORAGE", "listener has an unexpected drain deadline")
+    end
+    if drain.past_deadline then
+        return fail("DRAINING", "the gateway is shutting down")
+    end
+    return nil
+end
 -- open: the managed host brings the listener up, advances the epoch and
 -- mints the secret that authenticates the listener's readiness answer;
 -- every earlier readiness and binding is fenced.

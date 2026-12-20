@@ -32,4 +32,8 @@ function M.epoch(tx: sql.Transaction)
     return tx:query("SELECT epoch FROM bee_gateway_listener WHERE singleton = 1")
 end
 
+function M.state(tx: sql.Transaction)
+    return tx:query("SELECT epoch, drained, drain_deadline_at FROM bee_gateway_listener WHERE singleton = 1")
+end
+
 return M

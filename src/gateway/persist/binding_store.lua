@@ -118,7 +118,7 @@ function M.credential_presentation(db: sql.DB, binding_id: string, generation: i
 end
 
 function M.surface_authority(tx: sql.Transaction, binding_id: string)
-    return tx:query("SELECT credential_generation, revoked_at, sealed_at, expires_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id})
+    return tx:query("SELECT epoch, credential_generation, revoked_at, sealed_at, expires_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id})
 end
 
 function M.access_authority(tx: sql.Transaction, binding_id: string)

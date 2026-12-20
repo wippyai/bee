@@ -1,0 +1,224 @@
+-- SPDX-License-Identifier: MIT
+-- Deterministic boundary regressions for listener epoch and drain enforcement
+-- after transport authentication, covering call admission, grant consumption,
+-- dispatch, and session management side effects.
+local test = require("test")
+local registry = require("registry")
+local funcs = require("funcs")
+local security = require("security")
+local json = require("json")
+local uuid = require("uuid")
+local bounds = require("bounds")
+local approval_effect = require("approval_effect")
+local external = require("external")
+local external_profile = require("external_profile")
+local gateway = require("gateway")
+local node_database = require("node_database")
+local grant_store = require("grant_store")
+local WORKSPACE = "mcp-listener-guard-tests"
+local BASE_TIME = "2026-10-01T12:00:00.000Z"
+local GRACE_TIME = "2026-10-01T12:00:04.999Z"
+local DEADLINE_TIME = "2026-10-01T12:00:05.000Z"
+type Object = {[string]: unknown}
+local function value(reply: unknown): Object
+    local object = assert(bounds.object(reply))
+    if object.ok ~= true then error(json.encode(object) or "invalid reply") end
+    return assert(bounds.object(object.value))
+end
+local function error_code(reply: unknown): string
+    local object = assert(bounds.object(reply))
+    test.is_false(object.ok == true)
+    return assert(bounds.text(assert(bounds.object(object.error)).code, 64))
+end
+local function pin(at: string?)
+    local instant = assert(registry.get("bee.tests.gateway:fixture_instant"))
+    instant.data = at and {at = at} or {}
+    local changes = assert(registry.snapshot()):changes()
+    changes:update(instant)
+    assert(changes:apply())
+end
+local function with_clean_listener(fn: () -> ())
+    local endpoint = assert(gateway.endpoint())
+    local ok, err = pcall(fn)
+    pin(nil)
+    value(gateway.open({address = endpoint}))
+    if not ok then error(err) end
+end
+local function decide(approval_id: unknown)
+    local executor = funcs.new():with_actor(security.new_actor("bee.application:" .. WORKSPACE .. ":needs-you",
+        {workspace_id = WORKSPACE, definition_id = "bee.approvals.inbox.app:app"}))
+    approval_effect.decide(executor, approval_id, "approved")
+end
+local function grant_used(grant_id: string): integer
+    local db, open_error = node_database.open()
+    if not db then error(tostring(open_error)) end
+    local grant, read_error = grant_store.read(db, grant_id)
+    db:release()
+    if not grant or read_error then error(tostring(read_error or "missing grant " .. grant_id)) end
+    return grant.used
+end
+local function tool_call(id: integer, name: string): () -> (Object?, number?, integer?, string?)
+    return function(): (Object?, number?, integer?, string?)
+        return {id = id, method = "tools/call", params = {name = name, arguments = {content = "probe"}}, notification = false}, nil, nil, nil
+    end
+end
+local function open_fenced(): (gateway.Binding, string, string, string, string)
+    local endpoint = assert(gateway.endpoint())
+    value(gateway.open({address = endpoint}))
+    local profile, profile_error = external_profile.current()
+    if not profile then error(tostring(profile_error)) end
+    local tag = assert(uuid.v7())
+    local identity = "guard." .. tag
+    local subject = "bs:guard-" .. tag
+    local executor = funcs.new():with_actor(security.new_actor(subject, {workspace_id = WORKSPACE}))
+    value(executor:call("bee.threads.binding:create", {thread_id = identity, idempotency_key = identity, title = "Listener guard"}))
+    value(executor:call("bee.threads.binding:admit_action", {thread_id = identity, action_id = identity, idempotency_key = identity .. ".admit",
+        admitted = {request_id = identity, principal_id = subject, binding_ref = "bee.gateway.binding:external", binding_digest = profile.digest,
+            grant_refs = {}, budget_ref = profile.id, input = {text = "Listener guard"}}}))
+    value(executor:call("bee.threads.binding:prepare_attempt", {thread_id = identity, action_id = identity, attempt_id = identity,
+        idempotency_key = identity .. ".prepare", prepared = {binding_ref = "bee.gateway.binding:external", binding_digest = profile.digest,
+            profile_id = profile.id, profile_digest = profile.digest, placement_binding = "bee.gateway.service:external",
+            placement_attempt_id = identity, plan_digest = profile.digest}}))
+    local admitted = value(gateway.admit({
+        subject = subject,
+        action_id = identity,
+        attempt_id = identity,
+        thread_id = identity,
+        owner_incarnation = 1,
+        carrier_epoch = 1,
+        tools = profile.tools,
+        surface = profile.surface,
+        workspace_id = WORKSPACE,
+        workspace_name = identity,
+    }))
+    local binding_id = assert(bounds.id(assert(bounds.object(admitted.binding)).binding_id))
+    local authorized = value(gateway.authorize_materialization({attempt_id = identity, carrier_epoch = 1, binding_id = binding_id}))
+    local minted = value(gateway.materialize({attempt_id = identity, carrier_epoch = 1, binding_id = binding_id,
+        materialization_key = assert(bounds.id(authorized.materialization_key))}))
+    local token = assert(bounds.text(minted.token, 128))
+    local binding = assert((gateway.authenticate(token, identity, "tool")))
+    local asked = value(gateway.request_access(binding, {idempotency_key = "notes-" .. tag, traits = {"bee.mcp:notes"}, reason = "Listener guard regression"}))
+    local approval_id = assert(bounds.id(asked.approval_id))
+    decide(approval_id)
+    local current = assert((gateway.surface(binding)))
+    value(gateway.select_surface(binding, current.revision, {"bee.mcp:notes"}, {}))
+    return binding, token, identity, endpoint, approval_id .. ":grant"
+end
+local function open_external(): (gateway.Binding, string, string, string, string, string)
+    local endpoint = assert(gateway.endpoint())
+    value(gateway.open({address = endpoint}))
+    local paired = value(external.request({name = "Guard Terminal", workspace_id = WORKSPACE, caller = "guard-cli"}))
+    local client_id = assert(bounds.id(paired.client_id))
+    decide(paired.approval_id)
+    local issued = value(external.complete(client_id, "guard-cli"))
+    local action_id = assert(bounds.id(issued.action_id))
+    local token = assert(bounds.text(issued.token, 128))
+    local binding = assert((gateway.authenticate(token, action_id, "tool")))
+    local asked = value(gateway.request_access(binding, {idempotency_key = "ext-notes-" .. client_id, traits = {"bee.mcp:notes"}, reason = "External drain guard"}))
+    local approval_id = assert(bounds.id(asked.approval_id))
+    decide(approval_id)
+    local current = assert((gateway.surface(binding)))
+    value(gateway.select_surface(binding, current.revision, {"bee.mcp:notes"}, {}))
+    return binding, token, action_id, endpoint, approval_id .. ":grant", client_id
+end
+local function define_tests()
+    test.describe("Listener epoch and drain guards after transport authentication", function()
+        test.it("refuses a fenced binding when the listener epoch changes after transport auth", function()
+            with_clean_listener(function()
+                local binding, token, action_id, host, grant_id = open_fenced()
+                local before = assert((gateway.surface(binding)))
+                local used_before = grant_used(grant_id)
+                local read_called = false
+                local authorized, fault = gateway.authorize_mcp(token, action_id, host, function()
+                    read_called = true
+                    value(gateway.open({address = host}))
+                    return tool_call(1, "thread_message")()
+                end)
+                test.is_true(read_called)
+                test.is_nil(fault)
+                assert(authorized)
+                test.eq(authorized.stage, "reply")
+                if authorized.stage == "reply" then
+                    test.eq(error_code(authorized.reply), "DENIED")
+                    test.is_true(tostring(assert(bounds.object(authorized.reply.error)).message):find("earlier listener epoch", 1, true) ~= nil)
+                end
+                test.eq(grant_used(grant_id), used_before)
+                test.eq(error_code(gateway.select_surface(binding, before.revision, {}, {})), "DENIED")
+                test.eq(assert((gateway.surface(binding))).revision, before.revision)
+                test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-epoch", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DENIED")
+            end)
+        end)
+        test.it("admits within drain grace and refuses at the deadline after transport auth", function()
+            with_clean_listener(function()
+                pin(BASE_TIME)
+                local binding, token, action_id, host, grant_id = open_fenced()
+                local before = assert((gateway.surface(binding)))
+                local used_before = grant_used(grant_id)
+                value(gateway.drain({deadline_ms = 5000}))
+                pin(GRACE_TIME)
+                local grace, grace_fault = gateway.authorize_mcp(token, action_id, host, tool_call(1, "thread_message"))
+                test.is_nil(grace_fault)
+                assert(grace)
+                test.eq(grace.stage, "tool")
+                test.eq(grant_used(grant_id), used_before + 1)
+                local used_after_grace = grant_used(grant_id)
+                local read_called = false
+                local drained, drained_fault = gateway.authorize_mcp(token, action_id, host, function()
+                    read_called = true
+                    pin(DEADLINE_TIME)
+                    return tool_call(2, "thread_message")()
+                end)
+                test.is_true(read_called)
+                test.is_nil(drained_fault)
+                assert(drained)
+                test.eq(drained.stage, "reply")
+                if drained.stage == "reply" then
+                    test.eq(error_code(drained.reply), "DRAINING")
+                end
+                test.eq(grant_used(grant_id), used_after_grace)
+                test.eq(error_code(gateway.select_surface(binding, before.revision, {}, {})), "DRAINING")
+                test.eq(assert((gateway.surface(binding))).revision, before.revision)
+                test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-drain", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DRAINING")
+            end)
+        end)
+        test.it("keeps epoch 0 valid across listener epoch changes but refuses past drain deadline", function()
+            with_clean_listener(function()
+                local binding, token, action_id, host, grant_id, client_id = open_external()
+                local used_before = grant_used(grant_id)
+                local read_called = false
+                local across_epoch, epoch_fault = gateway.authorize_mcp(token, action_id, host, function()
+                    read_called = true
+                    value(gateway.open({address = host}))
+                    return tool_call(1, "thread_message")()
+                end)
+                test.is_true(read_called)
+                test.is_nil(epoch_fault)
+                assert(across_epoch)
+                test.eq(across_epoch.stage, "tool")
+                test.eq(grant_used(grant_id), used_before + 1)
+                local used_after_epoch = grant_used(grant_id)
+                local before = assert((gateway.surface(binding)))
+                pin(BASE_TIME)
+                value(gateway.drain({deadline_ms = 5000}))
+                local drain_read_called = false
+                local drained, drain_fault = gateway.authorize_mcp(token, action_id, host, function()
+                    drain_read_called = true
+                    pin(DEADLINE_TIME)
+                    return tool_call(2, "thread_message")()
+                end)
+                test.is_true(drain_read_called)
+                test.is_nil(drain_fault)
+                assert(drained)
+                test.eq(drained.stage, "reply")
+                if drained.stage == "reply" then
+                    test.eq(error_code(drained.reply), "DRAINING")
+                end
+                test.eq(grant_used(grant_id), used_after_epoch)
+                test.eq(error_code(gateway.select_surface(binding, before.revision, {}, {})), "DRAINING")
+                test.eq(assert((gateway.surface(binding))).revision, before.revision)
+                value(external.revoke(client_id, WORKSPACE))
+            end)
+        end)
+    end)
+end
+return test.run_cases(define_tests)

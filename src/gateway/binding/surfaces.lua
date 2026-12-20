@@ -16,6 +16,7 @@ local binding_store = require("binding_store")
 local external_store = require("external_store")
 local access = require("access")
 local part_model = require("part_model")
+local part_listener = require("part_listener")
 local part_values = require("part_values")
 local M = {}
 type Reply = part_model.Reply
@@ -192,14 +193,14 @@ function M.select_surface(binding: Binding, expected_revision: integer, active: 
     if not active_json or active_error or not context_json or context_error then return fail("INVALID", "selection is not JSON") end
     local db, open_failure = open()
     if not db then return open_failure or fail("STORAGE", "open surface") end
-    local tx, tx_error = db:begin()
+    local tx, tx_error = db:begin({isolation = sql.isolation.SERIALIZABLE})
     if not tx or tx_error then db:release(); return fail("STORAGE", "open surface mutation") end
     local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
-    local rows, read_error = binding_store.access_authority(tx, binding.binding_id)
-    if not rows or read_error or #rows ~= 1 then return abort("STORAGE", "read binding") end
-    local row = bounds.object(rows[1])
-    if not row or row.revoked_at ~= nil or integer(row.credential_generation) ~= binding.credential_generation then
-        return abort("DENIED", "binding was revoked or credential replaced")
+    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
+    local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now_ms(), "binding was revoked or credential replaced")
+    if authority_failure then
+        local fault = authority_failure.error or {code = "DENIED", message = "binding was revoked or credential replaced"}
+        return abort(fault.code, fault.message)
     end
     local trait_error = session_traits.select(tx, trait_access.session(binding), binding.thread_id, binding.workspace_id or "", current.configuration.catalog.traits, selected.active)
     if trait_error then return abort("DENIED", trait_error) end
@@ -214,6 +215,15 @@ end
 function M.request_access(binding: Binding, request: unknown): Reply
     local current, failure = M.surface(binding)
     if not current then return failure or fail("STORAGE", "read surface") end
+    local db, open_failure = open()
+    if not db then return open_failure or fail("STORAGE", "open binding authority") end
+    local tx, tx_error = db:begin()
+    if not tx or tx_error then db:release(); return fail("STORAGE", "begin binding authority check") end
+    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
+    local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now_ms(), "binding no longer admits calls")
+    tx:rollback()
+    db:release()
+    if authority_failure then return authority_failure end
     return access.request(binding, current.configuration, current.digest, request)
 end
 function M.access_status(binding: Binding, approval_id: string): Reply

@@ -277,8 +277,16 @@ function M.database(owner_raw: unknown, name_raw: unknown): (Object?, string?)
     }, nil
 end
 
-local function plain_policy(id: string, actions: {string}, resources: unknown, comment: string): Object
-    return {id = id, kind = "security.policy", meta = {comment = comment},
+local SIMPLE_GRANTS: {[string]: {op: string, res: string, actions: {string}, resources: unknown, app: string?}} = {
+    ["hive.view"] = {op = "hive.view", res = "cluster", actions = {"system.read"}, resources = {"cluster"}},
+    ["desktop.application_stop"] = {op = "desktop.application_stop", res = "applications", actions = {"system.read"}, resources = {"hosts", "memory", "goroutines", "supervisor"}},
+    ["hub.manage"] = {op = "hub.manage", res = "components", actions = {"bee.hub.read", "bee.hub.manage"}, resources = "*"},
+    ["hub.self_update"] = {op = "hub.self_update", res = "bee/bee", actions = {"bee.hub.self_update"}, resources = {"bee/bee"}, app = "bee.apps.library.app:app"},
+    ["gov.delivery.manage"] = {op = "gov.delivery.manage", res = "overlays", actions = {"bee.gov.delivery.manage"}, resources = "*"},
+    ["gov.delivery.activate"] = {op = "gov.delivery.activate", res = "overlays", actions = {"bee.gov.delivery.activate"}, resources = "*"},
+}
+local function plain_policy(id: string, actions: {string}, resources: unknown, comment: string?): Object
+    return {id = id, kind = "security.policy", meta = {comment = comment or "Host capability grant"},
         data = {policy = {actions = actions, resources = resources, effect = "allow"}}}
 end
 
@@ -286,21 +294,21 @@ function M.file_policy(app_raw: unknown, folder_raw: unknown, subpath_raw: unkno
     local vol, err = M.volume(app_raw, folder_raw, subpath_raw, writable_raw)
     local id = bounds.id(pid)
     if not vol or not id then return nil, err or "file grant policy identity is invalid" end
-    return plain_policy(id, {"fs.get"}, {tostring(vol.id)}, "Host-generated workspace file grant"), nil
+    return plain_policy(id, {"fs.get"}, {tostring(vol.id)}), nil
 end
 
 function M.watch_policy(app_raw: unknown, folder_raw: unknown, subpath_raw: unknown, pid: unknown): (Object?, string?)
     local vol, err = M.volume(app_raw, folder_raw, subpath_raw, false)
     local id = bounds.id(pid)
     if not vol or not id then return nil, err or "watch grant policy identity is invalid" end
-    return plain_policy(id, {"fs.get", "ioevents.watch"}, {tostring(vol.id)}, "Host-generated workspace watch grant"), nil
+    return plain_policy(id, {"fs.get", "ioevents.watch"}, {tostring(vol.id)}), nil
 end
 
 function M.database_policy(owner_raw: unknown, name_raw: unknown, pid: unknown): (Object?, string?)
     local db, err = M.database(owner_raw, name_raw)
     local id = bounds.id(pid)
     if not db or not id then return nil, err or "database grant policy identity is invalid" end
-    return plain_policy(id, {"db.get", "funcs.call"}, {tostring(db.id), M.GRANTED_RESOURCES}, "Host-generated isolated application database grant"), nil
+    return plain_policy(id, {"db.get", "funcs.call"}, {tostring(db.id), M.GRANTED_RESOURCES}), nil
 end
 
 function M.process_policy(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown, pid: unknown): (Object?, string?)
@@ -324,7 +332,7 @@ local function realize_grant(owner: string, grant: capability_model.Grant, id: s
     local scope = grant.scope
     local cap, op, res = grant.capability, grant.operation, grant.resource
     if cap == "threads.read" and op == "threads.read" and res == "threads" and scope.scope == "owned" then
-        return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:get", "bee.threads.binding:list", "bee.threads.binding:read_after"}, "Host-generated owned thread read grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:get", "bee.threads.binding:list", "bee.threads.binding:read_after"})}, nil
     elseif (cap == "workspace.files.read" or cap == "workspace.files.write") and (op == "files.read" or op == "files.write") and res == "workspace" and type(scope.subpath) == "string" then
         local w = cap == "workspace.files.write"
         local vol, verr = M.volume(app, folder, scope.subpath, w)
@@ -348,7 +356,7 @@ local function realize_grant(owner: string, grant: capability_model.Grant, id: s
         if not ex or not pol then return nil, eerr or perr or "process grant is not installable" end
         return {policy = pol, executor = ex}, nil
     elseif cap == "threads.message" and op == "threads.message" and res == "threads" and scope.scope == "children" then
-        return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:send", "bee.threads.binding:notify"}, "Host-generated child thread message grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:send", "bee.threads.binding:notify"})}, nil
     elseif cap == "agents.launch" and op == "agents.launch" and res == "managed_agents" then
         local defs = capability_model.strings(scope.definitions)
         if not defs then return nil, "resolved agent definition list is malformed" end
@@ -364,31 +372,22 @@ local function realize_grant(owner: string, grant: capability_model.Grant, id: s
     elseif cap == "agent.tools" and op == "agent.tools" then
         local tools = capability_model.strings(scope.tools)
         if not tools then return nil, "resolved agent tool list is malformed" end
-        return {policy = plain_policy(id, {"funcs.call"}, tools, "Host-generated agent tool grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, tools)}, nil
     elseif cap == "contract.call" and op == "contract.call" then
-        return {policy = plain_policy(id, {"funcs.call"}, {M.CONTRACT_CALL}, "Host-generated contract gateway grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, {M.CONTRACT_CALL})}, nil
     elseif cap == "http.api" and op == "http.request" then
-        return {policy = plain_policy(id, {"funcs.call"}, {M.HTTP_REQUEST}, "Host-generated HTTP gateway grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, {M.HTTP_REQUEST})}, nil
     elseif cap == "hive.call" and op == "hive.call" then
-        return {policy = plain_policy(id, {"funcs.call"}, {"bee.hive.binding:call"}, "Host-generated Hive call grant")}, nil
+        return {policy = plain_policy(id, {"funcs.call"}, {"bee.hive.binding:call"})}, nil
     elseif cap == "hive.expose" and op == "hive.expose" then
         local ops = capability_model.strings(scope.operations)
         if not ops then return nil, "resolved Hive operation list is malformed" end
-        return {policy = {id = id, kind = "security.policy", meta = {comment = "Host-generated Hive operation exposure grant"},
+        return {policy = {id = id, kind = "security.policy", meta = {comment = "Host Hive exposure grant"},
             data = {groups = {"bee.security.hive:hive_exposure_scope"}, policy = {actions = {"hive.expose." .. res}, resources = ops, effect = "allow"}}}}, nil
     elseif next(scope) == nil then
-        if cap == "hive.view" and op == "hive.view" and res == "cluster" then
-            return {policy = plain_policy(id, {"system.read"}, {"cluster"}, "Host-generated Hive membership view grant")}, nil
-        elseif cap == "desktop.application_stop" and op == "desktop.application_stop" and res == "applications" then
-            return {policy = plain_policy(id, {"system.read"}, {"hosts", "memory", "goroutines", "supervisor"}, "Host-generated host process inspection grant")}, nil
-        elseif cap == "hub.manage" and op == "hub.manage" and res == "components" then
-            return {policy = plain_policy(id, {"bee.hub.read", "bee.hub.manage"}, "*", "Host-generated Hub management grant")}, nil
-        elseif app == "bee.apps.library.app:app" and cap == "hub.self_update" and op == "hub.self_update" and res == "bee/bee" then
-            return {policy = plain_policy(id, {"bee.hub.self_update"}, {"bee/bee"}, "Host-generated Bee deployment self-update grant")}, nil
-        elseif cap == "gov.delivery.manage" and op == "gov.delivery.manage" and res == "overlays" then
-            return {policy = plain_policy(id, {"bee.gov.delivery.manage"}, "*", "Host-generated delivery management grant")}, nil
-        elseif cap == "gov.delivery.activate" and op == "gov.delivery.activate" and res == "overlays" then
-            return {policy = plain_policy(id, {"bee.gov.delivery.activate"}, "*", "Host-generated delivery activation grant")}, nil
+        local s = SIMPLE_GRANTS[cap]
+        if s and op == s.op and res == s.res and (not s.app or app == s.app) then
+            return {policy = plain_policy(id, s.actions, s.resources)}, nil
         end
     end
     return nil, "capability has no application-installable enforcement"
@@ -950,7 +949,8 @@ local function grant_mapping(template: capability_model.Template, params: capabi
     if type(res_list) ~= "table" or #res_list ~= 1 then return nil, nil, "capability names no workspace resource grant" end
     local res = bounds.object(res_list[1])
     local pname = res and type(res.source) == "string" and (res.source :: string):match("^%$([a-z_]+)$") or nil
-    local val = pname and params[pname] or nil
+    if not pname then return nil, nil, "capability resource is fixed by its host resolver" end
+    local val = params[pname]
     local name = type(val) == "string" and bounds.id(val) or nil
     if not name then return nil, nil, "capability resource cannot be elevated as a workspace association" end
     local access = res.mode == "readonly" and "read" or ((res.mode == "readwrite" or res.mode == "write" or res.mode == "dedicated") and "write" or nil)
@@ -972,7 +972,7 @@ function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (Elevati
     local ttl = M.DEFAULT_TTL_MS
     if obj.ttl_ms ~= nil then
         local d = bounds.integer(obj.ttl_ms)
-        if not d or d < 1 or d > M.MAX_TTL_MS then return nil, "ttl_ms is out of range" end
+        if not d or d < 1 or d > M.MAX_TTL_MS then return nil, "ttl_ms must be between 1 and " .. tostring(M.MAX_TTL_MS) end
         ttl = d
     end
     local key = obj.idempotency_key ~= nil and bounds.id(obj.idempotency_key) or nil

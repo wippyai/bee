@@ -225,25 +225,33 @@ function M.source_path(folder_raw: unknown, path_raw: unknown): (string?, string
     return root, path, nil
 end
 
-function M.source_read(folder: unknown, req: Request): transaction.Result
+function M.source_read_with(reader: (string, string, integer, integer) -> (string?, string?), folder: unknown, req: Request): transaction.Result
     local root, path, invalid = M.source_path(folder, req.path)
     if not root or not path then return transaction.failure("DENIED", invalid or "source path denied") end
     local offset, limit = req.offset or 0, req.limit or M.MAX_READ_LIMIT
-    local vol, verr = fs.get(root)
-    if not vol then return transaction.failure("UNAVAILABLE", tostring(verr or "source volume unavailable")) end
-    local file, oerr = vol:open(path, "r")
-    if not file then return transaction.failure("UNAVAILABLE", tostring(oerr or "source file unavailable")) end
-    local pos, serr = file:seek("set", offset)
-    if not pos then file:close(); return transaction.failure("UNAVAILABLE", tostring(serr)) end
-    local bytes, rerr = file:read(limit + 1)
-    file:close()
-    if rerr and rerr:kind() ~= errors.NOT_FOUND then return transaction.failure("UNAVAILABLE", tostring(rerr)) end
+    local bytes, rerr = reader(root, path, offset, limit + 1)
+    if rerr then return transaction.failure("UNAVAILABLE", tostring(rerr)) end
     local raw_bytes = bytes or ""
     local content = raw_bytes:sub(1, limit)
     return transaction.success({
         path = path, offset = offset, content_base64 = assert(base64.encode(content)),
         window_digest = assert(hash.sha256(content)), next_offset = offset + #content, eof = #raw_bytes <= limit,
     }, false)
+end
+
+function M.source_read(folder: unknown, req: Request): transaction.Result
+    return M.source_read_with(function(root: string, path: string, offset: integer, count: integer): (string?, string?)
+        local vol, verr = fs.get(root)
+        if not vol then return nil, tostring(verr or "source volume unavailable") end
+        local file, oerr = vol:open(path, "r")
+        if not file then return nil, tostring(oerr or "source file unavailable") end
+        local pos, serr = file:seek("set", offset)
+        if not pos then file:close(); return nil, tostring(serr) end
+        local bytes, rerr = file:read(count)
+        file:close()
+        if rerr and rerr:kind() ~= errors.NOT_FOUND then return nil, tostring(rerr) end
+        return bytes or "", nil
+    end, folder, req)
 end
 
 -- Build Artifact from staged overlay files (entries.json + optional Lua files).

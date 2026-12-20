@@ -321,6 +321,8 @@ function M.destination_call(raw: unknown): transaction.Result
         end
         return transaction.success(install_summary(out.install), false)
     elseif op == "remove" or op == "back" then
+        local extra = bounds.fields(req, {"operation", "workspace_id", "slot", "source_workspace", "expected_generation"})
+        if extra then return transaction.failure("INVALID", extra) end
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name then return transaction.failure("INVALID", "slot is required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
@@ -330,6 +332,12 @@ function M.destination_call(raw: unknown): transaction.Result
         if not expected then return transaction.failure("INVALID", "expected_generation must be an integer") end
         local chosen_op: "remove" | "back" = op == "back" and "back" or "remove"
         local out, err = M.choose({slot = slot, expected_generation = expected, operation = chosen_op})
+        if not out then return fail_reply(assert(err)) end
+        return transaction.success(install_summary(out.install), false)
+    elseif op == "recover" then
+        local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
+        if not slot_name then return transaction.failure("INVALID", "slot is required") end
+        local out, err = reconcile.reconcile({workspace = workspace, name = slot_name})
         if not out then return fail_reply(assert(err)) end
         return transaction.success(install_summary(out.install), false)
     elseif op == "follow" then

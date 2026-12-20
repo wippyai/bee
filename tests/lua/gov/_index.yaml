@@ -27,6 +27,31 @@ entries:
     migrate: bee.gov:migrate
     state_guard: bee.persist:state_guard
     harness: bee.tests.gov:delivery_harness
+- name: install_behavior_gaps_test
+  kind: function.lua
+  source: file://install_behavior_gaps_test.lua
+  method: run
+  modules: [funcs, registry, security, sql, system, uuid]
+  meta: {type: test, suite: bee, timeout: 120s}
+  security:
+    policies:
+    - bee.tests.gov:app_database_test_policy
+    - bee.tests.gov:app_expiry_test_policy
+    - bee.gov:service_policy
+    - bee.security.approvals:approval_request_policy
+    - bee.security.approvals:approval_activation_effects_policy
+  imports:
+    test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
+    bounds: bee.drivers.values:bounds
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    install: bee.gov:install
+    reconcile: bee.gov:reconcile
+    approval: bee.gov:approval
+    share: bee.gov:share
+    harness: bee.tests.gov:delivery_harness
+    replica_fixture: bee.tests.gov:replica_fixture
 - name: admission_security_test
   kind: function.lua
   source: file://admission_security_test.lua

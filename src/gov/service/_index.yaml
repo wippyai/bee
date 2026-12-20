@@ -16,6 +16,7 @@ entries:
     store: bee.gov:store
     approval: bee.gov:approval
     share: bee.gov:share
+    semver: bee.hub.package:semver
     state_guard: bee.persist:state_guard
     seam: bee.process:seam
   meta:

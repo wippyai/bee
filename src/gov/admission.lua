@@ -414,7 +414,11 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
             for _, d in ipairs(meta.depends_on :: {unknown}) do if type(d) == "string" then deps[#deps + 1] = d end end
         end
         table.sort(deps)
-        migrations[1] = {id = entry.id, database = tdb, ordinal = 1, checksum = csum, source = src, dependencies = deps}
+        local ord = meta.ordinal ~= nil and bounds.integer(meta.ordinal) or nil
+        if meta.ordinal ~= nil and (not ord or ord < 1) then
+            return nil, M.refusal("INVALID", entry.id, "migration ordinal must be a positive integer")
+        end
+        migrations[1] = {id = entry.id, database = tdb, ordinal = ord or 0, checksum = csum, source = src, dependencies = deps}
     end
 
     local cfg_obj, cfg_lst, cfg_emp, cfg_err = artifact.config_shapes(data)
@@ -1012,7 +1016,12 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     end
 
     -- Check migrations: strictly scoped to the app's own dedicated SQLite database(s).
-    table.sort(all_migrations, function(a: Migration, b: Migration): boolean return a.id < b.id end)
+    table.sort(all_migrations, function(a: Migration, b: Migration): boolean
+        local ao = a.ordinal > 0 and a.ordinal or math.huge
+        local bo = b.ordinal > 0 and b.ordinal or math.huge
+        if ao ~= bo then return ao < bo end
+        return a.id < b.id
+    end)
     for idx, mig in ipairs(all_migrations) do
         mig.ordinal = idx
         local db_rec = db_by_name[mig.database]

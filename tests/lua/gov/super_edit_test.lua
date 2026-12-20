@@ -43,7 +43,7 @@ local function define_tests()
             local raw, err = executor:call("bee.gov:super_edit_call", {
                 operation = "enable", workspace_id = WORKSPACE, input = "bee.settings.app --for 5m"})
             local policy = assert(security.policy("bee.security.gateway:gateway_tool_delivery_policy"))
-            local author = assert(funcs.new():with_actor(assert(security.new_actor("fixture.author")))
+            local author = assert(funcs.new():with_actor(assert(security.new_actor("fixture.author", {workspace_id = WORKSPACE})))
                 :with_scope(assert(security.new_scope({policy}))))
             local delivered, delivery_error = author:call("bee.gov:delivery_call", {
                 operation = "request", workspace_id = WORKSPACE, source_overlay_id = "bee.settings.app",

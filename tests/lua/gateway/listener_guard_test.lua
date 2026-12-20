@@ -13,6 +13,7 @@ local approval_effect = require("approval_effect")
 local external = require("external")
 local external_profile = require("external_profile")
 local gateway = require("gateway")
+local mcp = require("mcp")
 local node_database = require("node_database")
 local grant_store = require("grant_store")
 local WORKSPACE = "mcp-listener-guard-tests"
@@ -57,8 +58,8 @@ local function grant_used(grant_id: string): integer
     if not grant or read_error then error(tostring(read_error or "missing grant " .. grant_id)) end
     return grant.used
 end
-local function tool_call(id: integer, name: string): () -> (Object?, number?, integer?, string?)
-    return function(): (Object?, number?, integer?, string?)
+local function tool_call(id: integer, name: string): () -> (mcp.Call?, number?, integer?, string?)
+    return function(): (mcp.Call?, number?, integer?, string?)
         return {id = id, method = "tools/call", params = {name = name, arguments = {content = "probe"}}, notification = false}, nil, nil, nil
     end
 end

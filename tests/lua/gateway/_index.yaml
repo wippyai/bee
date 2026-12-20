@@ -573,6 +573,7 @@ entries:
     external: bee.gateway.binding:external
     external_profile: bee.gateway.catalog:external
     gateway: bee.gateway.binding:gateway
+    mcp: bee.gateway.api:mcp
     node_database: bee.persist:database
     grant_store: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds

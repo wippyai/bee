@@ -193,8 +193,8 @@ local function define_tests()
         end)
 
         test.it("drops the unused launch RPC and keeps only least-privilege atomic-spawn authority on the owner", function()
-            test.is_nil(registry.get("bee.node.service:launch"))
-            test.is_nil(registry.get("bee.node.security:owner_launch"))
+            test.is_nil((registry.get("bee.node.service:launch")))
+            test.is_nil((registry.get("bee.node.security:owner_launch")))
             local service = assert(registry.get("bee.node.service:owner_service"))
             local lifecycle = (service.data :: {[string]: unknown}).lifecycle :: {[string]: unknown}
             local sec = lifecycle.security :: {[string]: unknown}

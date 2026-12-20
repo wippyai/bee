@@ -22,10 +22,14 @@ type Store = {db: sql.DB, owner: string, event_capacity: integer, receipt_capaci
     snapshot_in: (Store, sql.Transaction, unknown, unknown, unknown?, unknown?) -> Result,
     migrate: (Store, string, string, (unknown) -> (unknown?, string?)) -> Result,
     close: (Store) -> (boolean, string?)}
-type Input = {feed: string, event_id: string, idempotency_key: string, event_type: string, payload: unknown,
-    projection_key: string, projection_value: unknown, tombstone: boolean, expected_revision: integer?, request_json: string}
+type Input = {feed: string, event_id: string, idempotency_key: string, event_type: string,
+    projection_key: string, tombstone: boolean, expected_revision: integer?,
+    payload_json: string, value_json: string?, request_json: string}
 type Feed = {head: integer, earliest: integer, event_capacity: integer, receipt_capacity: integer}
 type Projection = {key: string, revision: integer, value: unknown, tombstone: boolean, sequence: integer, updated_at: string}
+
+local SELECT_FEED = "SELECT head_sequence, earliest_sequence, event_capacity, receipt_capacity FROM bee_sync_feeds WHERE owner_id = ? AND feed = ?"
+local SELECT_PROJECTION = "SELECT projection_key, revision, value_json, tombstone, last_sequence, updated_at FROM bee_sync_projections WHERE owner_id = ? AND feed = ? AND projection_key = ?"
 
 local function stamp(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
@@ -37,25 +41,13 @@ local function storage(err: unknown, action: string): Result
     if shared.busy(err) then return shared.storage_failure("sync database is busy") end
     return failure("INTERNAL", action)
 end
-local function integer(value: unknown): integer?
-    if type(value) ~= "number" or value ~= math.floor(value) then return nil end
-    return math.floor(value)
-end
-local function object(value: unknown): {[string]: unknown}?
-    if type(value) ~= "table" then return nil end
-    for key in pairs(value) do if type(key) ~= "string" then return nil end end
-    return value
-end
-local function fields(value: {[string]: unknown}, allowed: {string}): string?
-    local known: {[string]: boolean} = {}
-    for _, key in ipairs(allowed) do known[key] = true end
-    for key in pairs(value) do if not known[key] then return "unknown field " .. key end end
-    return nil
+local function encode_value(value: unknown, max_depth: integer?): (string?, string?)
+    return canonical.encode(value, limits.MAX_JSON_BYTES, max_depth)
 end
 local function decode_input(raw: unknown): (Input?, Result?)
-    local value = object(raw)
+    local value = bounds.object(raw)
     if not value then return nil, failure("INVALID_ARGUMENT", "append request must be an object") end
-    local unexpected = fields(value, {"feed", "event_id", "idempotency_key", "event_type", "payload", "projection_key", "projection_value", "tombstone", "expected_revision"})
+    local unexpected = bounds.fields(value, {"feed", "event_id", "idempotency_key", "event_type", "payload", "projection_key", "projection_value", "tombstone", "expected_revision"})
     if unexpected then return nil, failure("INVALID_ARGUMENT", unexpected) end
     local feed, event_id = bounds.id(value.feed), bounds.id(value.event_id)
     local key, event_type = bounds.id(value.idempotency_key), bounds.id(value.event_type)
@@ -72,16 +64,42 @@ local function decode_input(raw: unknown): (Input?, Result?)
     if tombstone and value.projection_value ~= nil then return nil, failure("INVALID_ARGUMENT", "tombstone has no projection_value") end
     local expected: integer? = nil
     if value.expected_revision ~= nil then
-        expected = bounds.count(value.expected_revision, 9007199254740991)
+        expected = bounds.count(value.expected_revision, bounds.MAX_SAFE_INTEGER)
         if expected == nil then return nil, failure("INVALID_ARGUMENT", "expected_revision is not a nonnegative integer") end
     end
-    local request_json, request_error = canonical.encode({feed = feed, event_id = event_id, idempotency_key = key,
-        event_type = event_type, payload = value.payload, projection_key = projection_key,
-        projection_value = value.projection_value, tombstone = tombstone, expected_revision = expected}, limits.MAX_JSON_BYTES)
-    if not request_json then return nil, failure("INVALID_ARGUMENT", "append request is not encodable: " .. tostring(request_error)) end
-    return {feed = feed, event_id = event_id, idempotency_key = key, event_type = event_type, payload = value.payload,
-        projection_key = projection_key, projection_value = value.projection_value, tombstone = tombstone,
-        expected_revision = expected, request_json = request_json}, nil
+    local child_depth = canonical.MAX_DEPTH - 1
+    local payload_json, payload_error = encode_value(value.payload, child_depth)
+    if not payload_json then return nil, failure("INVALID_ARGUMENT", "append request is not encodable: " .. tostring(payload_error)) end
+    local value_json: string? = nil
+    if not tombstone then
+        local value_error: string?
+        value_json, value_error = encode_value(value.projection_value, child_depth)
+        if not value_json then return nil, failure("INVALID_ARGUMENT", "append request is not encodable: " .. tostring(value_error)) end
+    end
+    local enc_event_id, enc_event_type = encode_value(event_id), encode_value(event_type)
+    local enc_feed, enc_key, enc_proj_key = encode_value(feed), encode_value(key), encode_value(projection_key)
+    if not enc_event_id or not enc_event_type or not enc_feed or not enc_key or not enc_proj_key then
+        return nil, failure("INVALID_ARGUMENT", "append request is not encodable")
+    end
+    -- Keys are assembled in canonical sorted order so payload and projection_value are encoded once.
+    local parts: {string} = {
+        '{"event_id":', enc_event_id,
+        ',"event_type":', enc_event_type,
+    }
+    if expected ~= nil then parts[#parts + 1] = ',"expected_revision":' .. string.format("%d", expected) end
+    parts[#parts + 1] = ',"feed":' .. enc_feed
+    parts[#parts + 1] = ',"idempotency_key":' .. enc_key
+    parts[#parts + 1] = ',"payload":' .. payload_json
+    parts[#parts + 1] = ',"projection_key":' .. enc_proj_key
+    if value_json ~= nil then parts[#parts + 1] = ',"projection_value":' .. value_json end
+    parts[#parts + 1] = ',"tombstone":' .. (tombstone and "true" or "false") .. '}'
+    local request_json = table.concat(parts)
+    if #request_json > limits.MAX_JSON_BYTES then
+        return nil, failure("INVALID_ARGUMENT", "append request is not encodable: value exceeds the encoded byte bound")
+    end
+    return {feed = feed, event_id = event_id, idempotency_key = key, event_type = event_type,
+        projection_key = projection_key, tombstone = tombstone, expected_revision = expected,
+        payload_json = payload_json, value_json = value_json, request_json = request_json}, nil
 end
 local function query_one(tx: sql.Transaction, statement: string, params: {unknown}, label: string): ({[string]: unknown}?, Result?)
     local rows, query_error = tx:query(statement, params)
@@ -91,7 +109,8 @@ local function query_one(tx: sql.Transaction, statement: string, params: {unknow
 end
 local function feed_row(row: {[string]: unknown}?): (Feed?, Result?)
     if not row then return nil, nil end
-    local head, earliest, events, receipts = integer(row.head_sequence), integer(row.earliest_sequence), integer(row.event_capacity), integer(row.receipt_capacity)
+    local head, earliest = bounds.integer(row.head_sequence), bounds.integer(row.earliest_sequence)
+    local events, receipts = bounds.integer(row.event_capacity), bounds.integer(row.receipt_capacity)
     if not head or not earliest or not events or not receipts or head < 0 or earliest < 1 or events < 1 or receipts < 1 then
         return nil, failure("INTERNAL", "sync feed is corrupt")
     end
@@ -99,8 +118,8 @@ local function feed_row(row: {[string]: unknown}?): (Feed?, Result?)
 end
 local function projection_row(row: {[string]: unknown}?): (Projection?, Result?)
     if not row then return nil, nil end
-    local key, revision, sequence, changed = row.projection_key, integer(row.revision), integer(row.last_sequence), row.updated_at
-    local marker = integer(row.tombstone)
+    local key, revision, sequence, changed = row.projection_key, bounds.integer(row.revision), bounds.integer(row.last_sequence), row.updated_at
+    local marker = bounds.integer(row.tombstone)
     if type(key) ~= "string" or not revision or not sequence or type(changed) ~= "string" or (marker ~= 0 and marker ~= 1) then
         return nil, failure("INTERNAL", "sync projection is corrupt")
     end
@@ -113,11 +132,16 @@ local function projection_row(row: {[string]: unknown}?): (Projection?, Result?)
     if decode_error or value == nil then return nil, failure("INTERNAL", "decode sync projection") end
     return {key = key, revision = revision, value = value, tombstone = false, sequence = sequence, updated_at = changed}, nil
 end
+local function format_projection(owner: string, feed: string, item: Projection): {[string]: unknown}
+    return {schema = "bee.sync-projection@1", owner_id = owner, feed = feed, key = item.key,
+        revision = item.revision, value = item.value, tombstone = item.tombstone, sequence = item.sequence,
+        updated_at = item.updated_at}
+end
 local function ensure_feed(store: Store, tx: sql.Transaction, feed: string): (Feed?, Result?)
     local _, insert_error = tx:execute("INSERT INTO bee_sync_feeds (owner_id, feed, head_sequence, earliest_sequence, event_capacity, receipt_capacity) VALUES (?, ?, 0, 1, ?, ?) ON CONFLICT(owner_id, feed) DO NOTHING",
         {store.owner, feed, store.event_capacity, store.receipt_capacity})
     if insert_error then return nil, storage(insert_error, "create sync feed") end
-    local row, row_error = query_one(tx, "SELECT head_sequence, earliest_sequence, event_capacity, receipt_capacity FROM bee_sync_feeds WHERE owner_id = ? AND feed = ?", {store.owner, feed}, "sync feed")
+    local row, row_error = query_one(tx, SELECT_FEED, {store.owner, feed}, "sync feed")
     if row_error then return nil, row_error end
     local current, current_error = feed_row(row)
     if not current then return nil, current_error or failure("INTERNAL", "created sync feed is missing") end
@@ -130,7 +154,7 @@ local function receipt(store: Store, tx: sql.Transaction, input: Input): ({[stri
     if row.event_id ~= input.event_id or row.request_json ~= input.request_json then
         return nil, failure("CONFLICT", "idempotency_key was used by a different append")
     end
-    local sequence, revision = integer(row.sequence), integer(row.projection_revision)
+    local sequence, revision = bounds.integer(row.sequence), bounds.integer(row.projection_revision)
     if not sequence or not revision or type(row.projection_key) ~= "string" then return nil, failure("INTERNAL", "sync receipt is corrupt") end
     return {sequence = sequence, revision = revision, event_id = input.event_id, projection_key = row.projection_key}, nil
 end
@@ -142,11 +166,6 @@ local function event_receipt(store: Store, tx: sql.Transaction, input: Input): (
         return nil, failure("CONFLICT", "event_id was used by a different append")
     end
     return true, nil
-end
-local function encode_value(value: unknown): (string?, Result?)
-    local encoded, encode_error = canonical.encode(value, limits.MAX_JSON_BYTES)
-    if not encoded then return nil, failure("INVALID_ARGUMENT", "value is not encodable: " .. tostring(encode_error)) end
-    return encoded, nil
 end
 -- Appends inside the caller's transaction. The caller must use the same
 -- opened Store; this lets an owner atomically update its own table and this
@@ -165,10 +184,10 @@ function M.append_in(store: Store, tx: sql.Transaction, raw: unknown): Result
     if same_event then return failure("INTERNAL", "sync event receipt has no idempotency receipt") end
     local count_row, count_error = query_one(tx, "SELECT COUNT(*) AS count FROM bee_sync_receipts WHERE owner_id = ? AND feed = ?", {store.owner, input.feed}, "sync receipt count")
     if count_error or not count_row then return count_error or failure("INTERNAL", "read sync receipt count") end
-    local count = integer(count_row.count)
+    local count = bounds.integer(count_row.count)
     if not count then return failure("INTERNAL", "sync receipt count is corrupt") end
     if count >= current_feed.receipt_capacity then return failure("CAPACITY_EXHAUSTED", "sync receipt capacity is exhausted") end
-    local projection_raw, projection_read_error = query_one(tx, "SELECT projection_key, revision, value_json, tombstone, last_sequence, updated_at FROM bee_sync_projections WHERE owner_id = ? AND feed = ? AND projection_key = ?",
+    local projection_raw, projection_read_error = query_one(tx, SELECT_PROJECTION,
         {store.owner, input.feed, input.projection_key}, "sync projection")
     if projection_read_error then return projection_read_error end
     local prior, prior_error = projection_row(projection_raw)
@@ -177,20 +196,13 @@ function M.append_in(store: Store, tx: sql.Transaction, raw: unknown): Result
     if input.expected_revision ~= nil and input.expected_revision ~= current_revision then
         return failure("CONFLICT", "expected_revision does not match the projection")
     end
-    local payload_json, payload_error = encode_value(input.payload)
-    if not payload_json then return payload_error or failure("INVALID_ARGUMENT", "encode payload") end
-    local value_json: string? = nil
-    if not input.tombstone then
-        value_json, payload_error = encode_value(input.projection_value)
-        if not value_json then return payload_error or failure("INVALID_ARGUMENT", "encode projection value") end
-    end
     local sequence, revision = current_feed.head + 1, current_revision + 1
     local changed_at = stamp()
     local _, projection_error = tx:execute("INSERT INTO bee_sync_projections (owner_id, feed, projection_key, revision, value_json, tombstone, last_sequence, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(owner_id, feed, projection_key) DO UPDATE SET revision = excluded.revision, value_json = excluded.value_json, tombstone = excluded.tombstone, last_sequence = excluded.last_sequence, updated_at = excluded.updated_at",
-        {store.owner, input.feed, input.projection_key, revision, value_json, input.tombstone and 1 or 0, sequence, changed_at})
+        {store.owner, input.feed, input.projection_key, revision, input.value_json, input.tombstone and 1 or 0, sequence, changed_at})
     if projection_error then return storage(projection_error, "write sync projection") end
     local _, event_error = tx:execute("INSERT INTO bee_sync_events (owner_id, feed, sequence, event_id, event_type, payload_json, projection_key, projection_revision, tombstone, committed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        {store.owner, input.feed, sequence, input.event_id, input.event_type, payload_json, input.projection_key, revision, input.tombstone and 1 or 0, changed_at})
+        {store.owner, input.feed, sequence, input.event_id, input.event_type, input.payload_json, input.projection_key, revision, input.tombstone and 1 or 0, changed_at})
     if event_error then return storage(event_error, "append sync event") end
     local _, receipt_error = tx:execute("INSERT INTO bee_sync_receipts (owner_id, feed, idempotency_key, event_id, request_json, sequence, projection_key, projection_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         {store.owner, input.feed, input.idempotency_key, input.event_id, input.request_json, sequence, input.projection_key, revision})
@@ -211,22 +223,19 @@ function M.projection_in(store: Store, tx: sql.Transaction, feed_raw: unknown, k
     if store.closed then return failure("CLOSED", "sync store is closed") end
     local feed, key = bounds.id(feed_raw), bounds.id(key_raw)
     if not feed or not key then return failure("INVALID_ARGUMENT", "feed and projection_key must be identifiers") end
-    local row, row_error = query_one(tx, "SELECT projection_key, revision, value_json, tombstone, last_sequence, updated_at FROM bee_sync_projections WHERE owner_id = ? AND feed = ? AND projection_key = ?",
-        {store.owner, feed, key}, "sync projection")
+    local row, row_error = query_one(tx, SELECT_PROJECTION, {store.owner, feed, key}, "sync projection")
     if row_error then return row_error end
     local projection, projection_error = projection_row(row)
     if projection_error then return projection_error end
     if not projection then return shared.success(nil, false) end
-    return shared.success({schema = "bee.sync-projection@1", owner_id = store.owner, feed = feed, key = projection.key,
-        revision = projection.revision, value = projection.value, tombstone = projection.tombstone, sequence = projection.sequence,
-        updated_at = projection.updated_at}, false)
+    return shared.success(format_projection(store.owner, feed, projection), false)
 end
 function M.projection(store: Store, feed: unknown, key: unknown): Result
     if store.closed then return failure("CLOSED", "sync store is closed") end
     return shared.read(store.db, "sync", function(tx: sql.Transaction): Result return M.projection_in(store, tx, feed, key) end)
 end
 local function feed_for_read(store: Store, tx: sql.Transaction, feed: string): (Feed?, Result?)
-    local row, row_error = query_one(tx, "SELECT head_sequence, earliest_sequence, event_capacity, receipt_capacity FROM bee_sync_feeds WHERE owner_id = ? AND feed = ?", {store.owner, feed}, "sync feed")
+    local row, row_error = query_one(tx, SELECT_FEED, {store.owner, feed}, "sync feed")
     if row_error then return nil, row_error end
     local result, result_error = feed_row(row)
     if result_error then return nil, result_error end
@@ -234,7 +243,7 @@ local function feed_for_read(store: Store, tx: sql.Transaction, feed: string): (
     return result, nil
 end
 local function event_value(store: Store, feed: string, row: {[string]: unknown}): ({[string]: unknown}?, Result?)
-    local sequence, revision, tombstone = integer(row.sequence), integer(row.projection_revision), integer(row.tombstone)
+    local sequence, revision, tombstone = bounds.integer(row.sequence), bounds.integer(row.projection_revision), bounds.integer(row.tombstone)
     if not sequence or not revision or (tombstone ~= 0 and tombstone ~= 1) or type(row.event_id) ~= "string" or type(row.event_type) ~= "string" or type(row.projection_key) ~= "string" or type(row.payload_json) ~= "string" or type(row.committed_at) ~= "string" then
         return nil, failure("INTERNAL", "sync event is corrupt")
     end
@@ -247,7 +256,7 @@ end
 function M.read_after_in(store: Store, tx: sql.Transaction, feed_raw: unknown, cursor_raw: unknown, limit_raw: unknown): Result
     if store.closed then return failure("CLOSED", "sync store is closed") end
     local feed = bounds.id(feed_raw)
-    local cursor = bounds.count(cursor_raw, 9007199254740991)
+    local cursor = bounds.count(cursor_raw, bounds.MAX_SAFE_INTEGER)
     local parsed_limit = bounds.count(limit_raw, limits.MAX_PAGE)
     if not feed or cursor == nil or parsed_limit == nil or parsed_limit < 1 then return failure("INVALID_ARGUMENT", "feed, cursor and limit are invalid") end
     local limit = parsed_limit
@@ -288,7 +297,7 @@ function M.snapshot_in(store: Store, tx: sql.Transaction, feed_raw: unknown, lim
     local head, head_error = feed_for_read(store, tx, feed)
     if not head then return head_error or failure("INTERNAL", "read sync feed") end
     if expected_cursor_raw ~= nil then
-        local expected_cursor = bounds.count(expected_cursor_raw, 9007199254740991)
+        local expected_cursor = bounds.count(expected_cursor_raw, bounds.MAX_SAFE_INTEGER)
         if expected_cursor == nil then return failure("INVALID_ARGUMENT", "snapshot cursor is invalid") end
         if expected_cursor ~= head.head then
             return failure("RESET_REQUIRED", "snapshot cursor changed", {schema = "bee.sync-snapshot@1", owner_id = store.owner,
@@ -305,8 +314,7 @@ function M.snapshot_in(store: Store, tx: sql.Transaction, feed_raw: unknown, lim
         if index > limit then break end
         local item, item_error = projection_row(row)
         if not item then return item_error or failure("INTERNAL", "decode sync snapshot") end
-        items[#items + 1] = {schema = "bee.sync-projection@1", owner_id = store.owner, feed = feed, key = item.key,
-            revision = item.revision, value = item.value, tombstone = item.tombstone, sequence = item.sequence, updated_at = item.updated_at}
+        items[#items + 1] = format_projection(store.owner, feed, item)
         next_key = item.key
     end
     return shared.success({schema = "bee.sync-snapshot@1", owner_id = store.owner, feed = feed, items = items,
@@ -363,9 +371,9 @@ function M.close(store: Store): (boolean, string?)
     return true, nil
 end
 function M.open(raw: unknown): (Store?, string?)
-    local config = object(raw)
+    local config = bounds.object(raw)
     if not config then return nil, "sync open configuration is invalid" end
-    local unexpected = fields(config, {"owner", "event_capacity", "receipt_capacity"})
+    local unexpected = bounds.fields(config, {"owner", "event_capacity", "receipt_capacity"})
     if unexpected then return nil, "sync open " .. unexpected end
     local owner = bounds.id(config.owner)
     if not owner then return nil, "sync owner is not an identifier" end

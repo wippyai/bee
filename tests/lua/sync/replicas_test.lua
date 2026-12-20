@@ -271,6 +271,28 @@ local function define_tests()
             test.eq(substituted_blob.code, "CONFLICT")
             test.is_true(replicas.close(store))
         end)
+        test.it("rejects corrupt transfer descriptor rows and corrupt stored source cursors", function()
+            local store = opened()
+            local content = "verified halves"
+            local item = descriptor(required_uuid(), content)
+            local replacement = descriptor(required_uuid(), "other")
+            test.is_true(transfer(store, item, content).ok)
+            execute(store, "UPDATE bee_sync_replica_transfers SET descriptor_json = ? WHERE source_owner = ? AND feed = ? AND version_key = ?",
+                {encoded_descriptor(replacement), item.owner_id, item.feed, item.key})
+            local mismatched = replicas.read(store, {source_owner = item.owner_id, feed = item.feed,
+                version_key = item.key, descriptor_digest = item.digest})
+            test.eq(mismatched.code, "CONFLICT")
+            execute(store, "UPDATE bee_sync_replica_transfers SET descriptor_json = ? WHERE source_owner = ? AND feed = ? AND version_key = ?",
+                {"{not-json", item.owner_id, item.feed, item.key})
+            local corrupt_transfer = replicas.read(store, {source_owner = item.owner_id, feed = item.feed,
+                version_key = item.key, descriptor_digest = item.digest})
+            test.eq(corrupt_transfer.code, "INTERNAL")
+            execute(store, "UPDATE bee_sync_replica_sources SET cursor = ? WHERE source_owner = ? AND feed = ?",
+                {-1, item.owner_id, item.feed})
+            local corrupt_cursor = replicas.cursor(store, {source_owner = item.owner_id, feed = item.feed})
+            test.eq(corrupt_cursor.code, "INTERNAL")
+            test.is_true(replicas.close(store))
+        end)
         test.it("finishes and reads an empty immutable version without a chunk", function()
             local store, key = opened(), required_uuid()
             local item = descriptor(key, "")

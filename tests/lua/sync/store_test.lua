@@ -112,6 +112,30 @@ local function define_tests()
             test.eq(unknown.code, "INVALID_ARGUMENT")
             test.is_true(store:close())
         end)
+        test.it("preserves canonical replay receipts and combined size bounds", function()
+            local store = opened()
+            local feed = 'quoted"feed\\id-' .. identifier()
+            local first = store:append({feed = feed, event_id = 'evt"1', idempotency_key = 'key\\1',
+                event_type = "node.changed", projection_key = 'proj"1',
+                projection_value = {b = 2, a = 1}, payload = {z = 1, a = "ok"}})
+            test.is_true(first.ok)
+            test.is_false(first.replayed)
+            local replay = store:append({feed = feed, event_id = 'evt"1', idempotency_key = 'key\\1',
+                event_type = "node.changed", projection_key = 'proj"1',
+                projection_value = {a = 1, b = 2}, payload = {a = "ok", z = 1}})
+            test.is_true(replay.ok)
+            test.is_true(replay.replayed)
+            local mismatch = store:append({feed = feed, event_id = 'evt"1', idempotency_key = 'key\\1',
+                event_type = "node.changed", projection_key = 'proj"1', expected_revision = 0,
+                projection_value = {a = 1, b = 2}, payload = {a = "ok", z = 1}})
+            test.eq(mismatch.code, "CONFLICT")
+            local chunk = string.rep("x", 9000)
+            local oversized = store:append({feed = feed, event_id = "evt-big", idempotency_key = "key-big",
+                event_type = "node.changed", projection_key = "proj-big",
+                projection_value = {text = chunk}, payload = {text = chunk}})
+            test.eq(oversized.code, "INVALID_ARGUMENT")
+            test.is_true(store:close())
+        end)
     end)
 end
 local cases = test.run_cases(define_tests)

@@ -12,8 +12,6 @@ M.APPROVAL = "bee.threads.approval"
 M.APP_ALIAS = "bee.threads.app_alias"
 M.WORKSPACE = "bee.threads.workspace"
 M.SESSIONS_OWNER = "bee.threads.sessions_owner"
-M.INBOX_SEND = "bee.sessions.send"
-M.INBOX_DISCOVER = "bee.sessions.discover"
 -- The authenticated actor; a payload never selects it.
 function M.actor(): string?
     local actor = security.actor()
@@ -34,8 +32,6 @@ end
 function M.may_list_workspace(workspace_id: string): boolean
     return security.can(M.WORKSPACE, workspace_id)
 end
-function M.may_send(address: string): boolean return security.can(M.INBOX_SEND, address) end
-function M.may_discover(address: string): boolean return security.can(M.INBOX_DISCOVER, address) end
 -- Forwarded principals act under an id only the hive admission derives:
 -- actor creation is policed, so no local identity may mint it, and every
 -- forwarded path keeps its database-anchored checks. This mirrors the
@@ -59,9 +55,6 @@ function M.may_carry(thread_id: string): boolean
 end
 function M.may_manage_sessions(): boolean
     return security.can(M.SESSIONS_OWNER, "*")
-end
-function M.may_summarize_sessions(): boolean
-    return security.can("bee.threads.sessions.summary", "node")
 end
 function M.may_project_approvals(thread_id: string): boolean
     return security.can(M.APPROVAL, thread_id)

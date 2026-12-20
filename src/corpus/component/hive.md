@@ -86,8 +86,7 @@ recovers pending effects and unacknowledged events at boot. Consumer wakes start
 The approval authority, Hive receiver and delivery processes remain separate.
 
 Within the services audit, excluding the concurrent approvals consolidation,
-an idle node runs four resident owners: Hive, Node, Threads and Sync. Threads
-runs outbound pump rounds as its own scoped task. Gateway, activation, test
+an idle node runs four resident owners: Hive, Node, Threads and Sync. Gateway, activation, test
 execution, configuration admission, Docker and native supervision run only while work exists. Discovery
 uses service metadata; backlog probes run under each declared domain actor
 and scope. Supervision events, durable work and retry or pairing deadlines

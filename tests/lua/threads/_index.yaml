@@ -77,21 +77,10 @@ entries:
     - bee.threads.binding:status_read
     - bee.threads.binding:status_update
     - bee.threads.binding:status_rebuild
-    - bee.threads.binding:capabilities
     - bee.threads.binding:claim
     - bee.threads.binding:commit
     - bee.threads.binding:checkpoint
     - bee.threads.binding:append
-    - bee.threads.binding:inbox_accept
-    - bee.threads.binding:inbox_send
-    - bee.threads.binding:inbox_list
-    - bee.threads.binding:inbox_ack
-    - bee.threads.binding:inbox_reply
-    - bee.threads.binding:inbox_describe
-    - bee.threads.binding:inbox_offer
-    - bee.threads.binding:inbox_transport
-    - bee.threads.binding:inbox_outbox_claim
-    - bee.threads.binding:inbox_outbox_settle
     - bee.threads.binding:register_app_alias
     - bee.threads.binding:retire_app_alias
     - bee.threads.binding:fence_app
@@ -103,7 +92,6 @@ entries:
     - bee.threads.binding:session_rename
     - bee.threads.binding:work_send
     - bee.threads.binding:work_describe
-    - bee.threads.binding:work_scan
     - bee.threads.binding:turn_reserve
     - bee.threads.binding:turn_pull
     - bee.threads.binding:turn_accept
@@ -112,8 +100,6 @@ entries:
     - bee.threads.binding:work_cancel
     - bee.threads.binding:operation_lookup
     - bee.threads.binding:operation_describe
-    - bee.threads.binding:feed_read
-    - bee.threads.binding:node_summary
     effect: allow
 - name: harness
   kind: library.lua
@@ -124,6 +110,7 @@ entries:
   - funcs
   - security
   - sql
+  - json
   - uuid
   - events
   - channel
@@ -243,23 +230,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     recap: bee.threads.projection:recap
-- name: capabilities_test
-  kind: function.lua
-  source: file://capabilities_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  modules:
-  - funcs
-  - registry
-  - security
-  imports:
-    test: wippy.test:test
-    capabilities: bee.threads.binding:capabilities_report
-    bounds: bee.drivers.values:bounds
-    commits: bee.threads.delivery:commits
-    record_bounds: bee.drivers.records:bounds
 - name: carrier_test
   kind: function.lua
   source: file://carrier_test.lua
@@ -293,17 +263,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     sends: bee.threads.service:sends
-- name: session_test
-  kind: function.lua
-  source: file://session_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    session: bee.threads.delivery:session
 - name: addressing_test
   kind: function.lua
   source: file://addressing_test.lua
@@ -343,13 +302,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     reader: bee.threads.persist:reader
-- name: pump_probe
-  kind: function.lua
-  source: file://pump_probe.lua
-  method: run
-  meta: {type: test_support}
-  imports:
-    pump_config: bee.threads.service:pump_config
 - name: service_test
   kind: function.lua
   source: file://service_test.lua
@@ -358,18 +310,11 @@ entries:
     type: test
     suite: bee
     timeout: 120s
-  modules:
-  - system
-  - funcs
   imports:
     test: wippy.test:test
-    bounds: bee.drivers.values:bounds
     harness: bee.tests.threads:harness
-    sends: bee.threads.service:sends
     owner: bee.threads.persist:owner
     transaction: bee.threads.persist:transaction
-    protocol: bee.hive:protocol
-    peer_route: bee.threads.service:peer
 - name: schema_test
   kind: function.lua
   source: file://schema_test.lua
@@ -405,31 +350,6 @@ entries:
   imports:
     test: wippy.test:test
     app_identity: bee.drivers.records:app_identity
-- name: inbox_test
-  kind: function.lua
-  source: file://inbox_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  modules:
-  - system
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    harness: bee.tests.threads:harness
-    sends: bee.threads.service:sends
-- name: pump_test
-  kind: function.lua
-  source: file://pump_test.lua
-  method: run
-  meta:
-    type: test
-    suite: bee
-  imports:
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    pump: bee.threads.service:pump
 - name: work_store_test
   kind: function.lua
   source: file://work_store_test.lua
@@ -449,25 +369,6 @@ entries:
     harness: bee.tests.threads:harness
     owner: bee.threads.persist:owner
     bounds: bee.drivers.values:bounds
-- name: summary_policy
-  kind: security.policy
-  meta:
-    type: test_support
-  policy:
-    actions:
-    - bee.threads.sessions.summary
-    resources:
-    - node
-    effect: allow
-- name: inbox_send_policy
-  kind: security.policy
-  meta:
-    type: test_support
-  policy:
-    actions:
-    - bee.sessions.send
-    resources: '*'
-    effect: allow
 - name: sessions_other_workspace_policy
   kind: security.policy
   meta:
@@ -501,28 +402,6 @@ entries:
     harness: bee.tests.threads:harness
     schema: bee.tests.support:schema
     owner: bee.threads.persist:owner
-- name: pump_deadline_db
-  kind: db.sql.sqlite
-  meta: {type: test_support}
-  file: .wippy/pump-deadline-test.db
-  lifecycle: {auto_start: true}
-- name: pump_deadline_test
-  kind: function.lua
-  source: file://pump_deadline_test.lua
-  method: run
-  modules: [sql]
-  meta: {type: test, suite: bee}
-  imports:
-    test: wippy.test:test
-    outbox: bee.threads.persist:outbox
-- name: pump_fixture_test
-  kind: function.lua
-  source: file://pump_fixture_test.lua
-  method: run
-  meta: {type: test, suite: bee}
-  imports:
-    test: wippy.test:test
-    seams: bee.tests.threads:seams
 - name: listen_test
   kind: function.lua
   source: file://listen_test.lua
@@ -864,6 +743,6 @@ entries:
   kind: library.lua
   source: file://seams.lua
   meta: {type: test_support}
-  modules: [ctx, registry]
+  modules: [registry]
   imports:
     controllers: bee.tests.support:controllers

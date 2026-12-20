@@ -1,9 +1,7 @@
--- MIT. Work observations, history and feed queries.
+-- MIT. Work observations and history queries.
 local sql = require("sql")
-local json = require("json")
 local journal = require("journal")
 local transaction = require("transaction")
-local record = require("record")
 local bounds = require("bounds")
 local commits = require("commits")
 local part_session_store = require("part_session_store")
@@ -197,124 +195,6 @@ function M.work_history(db: sql.DB, actor: string, request: unknown): Result
     end)
 end
 
-function M.work_scan(db: sql.DB, actor: string, request: unknown): Result
-    local caller, workspace, denied = authenticated(actor, true)
-    if denied then return denied end
-    assert(caller)
-    local input = object(request)
-    local limit = input and has_only(input, {limit = true, include_hooks = true}) and (input.limit == nil and MAX_FEED_PAGE or integer(input.limit)) or nil
-    if not limit or not input or (input.include_hooks ~= nil and type(input.include_hooks) ~= "boolean") or limit < 1 or limit > MAX_FEED_PAGE then return failure("INVALID_ARGUMENT", "work scan limit is outside its bound") end
-    local include_hooks = input.include_hooks == true
-    return transaction.read(db, function(tx: sql.Transaction): Result
-        local rows, query_error = journal.scan_work(tx, include_hooks, workspace, limit)
-        if query_error or not rows then return transaction.storage_failure("scan session work") end
-        local items: {Row} = {}
-        for _, row_value in ipairs(rows) do
-            local row = row_value
-            local work, work_error = journal.decode_work(row)
-            if not work then return failure("INTERNAL", work_error or "decode scanned work") end
-            local route_value, route_error = decode_json(tostring(row.route_json or ""))
-            if route_error or type(route_value) ~= "table" then return failure("INTERNAL", "session route is corrupt") end
-            local item: Row = {work = work.work_ref, session = work.session_ref, state = work.phase,
-                sender = {kind = work.sender_kind, id = work.sender_id}, input_digest = work.input_digest,
-                output_schema = work.output_schema, route = route_value}
-            item.cancel_requested = row.cancellation_work_ref ~= nil
-            if type(row.cancellation_reason) == "string" then item.cancel_reason = row.cancellation_reason end
-            if work.uncertainty_json then
-                local uncertainty, uncertainty_error = decode_json(work.uncertainty_json)
-                if uncertainty_error then return failure("INTERNAL", uncertainty_error) end
-                item.uncertainty = uncertainty
-            end
-            if work.phase ~= "queued" then
-                local turn_ref, claim_token, owner_epoch = text(row.turn_ref, MAX_REF_BYTES), text(row.claim_token, 128), integer(row.owner_epoch)
-                local checkpoint: unknown = nil
-                if row.checkpoint_json ~= nil then
-                    if type(row.checkpoint_json) ~= "string" then return failure("INTERNAL", "turn checkpoint is corrupt") end
-                    checkpoint, route_error = decode_json(row.checkpoint_json)
-                    if route_error then return failure("INTERNAL", route_error) end
-                end
-                if not turn_ref or not claim_token or not owner_epoch then return failure("INTERNAL", "active turn identity is corrupt") end
-                item.turn = turn_ref
-                item.claim = claim_token
-                item.owner_epoch = owner_epoch
-                item.checkpoint = checkpoint
-            end
-            items[#items + 1] = item
-        end
-        if include_hooks then
-            local windows, window_error = journal.interactive_obligations(tx, workspace)
-            if window_error or not windows then return transaction.storage_failure("scan interactive session obligations") end
-            return transaction.success({items = items, interactive_active = #windows > 0}, false)
-        end
-        return transaction.success({items = items}, false)
-    end)
-end
-
-local function extension_payload(encoded: string): (Row?, string?, string?)
-    local stored, decode_error = record.decode_json(encoded)
-    if not stored or stored.kind ~= "observation" then return nil, nil, decode_error or "journal record is not an observation" end
-    local body = stored.body
-    if body.type ~= "extension" or body.data.type ~= "extension" then return nil, nil, "journal event schema is invalid" end
-    local extension = body.data
-    if extension.event_name ~= "bee.sessions.event" or extension.event_revision ~= "1" then return nil, nil, "journal event revision is unsupported" end
-    local payload, payload_error = json.decode(extension.payload_json)
-    if payload_error or type(payload) ~= "table" then return nil, nil, "journal event payload is corrupt" end
-    return payload, body.observed_at, nil
-end
-
-function M.feed_read(db: sql.DB, actor: string, request: unknown): Result
-    local caller, workspace, denied = authenticated(actor)
-    if denied then return denied end
-    assert(caller)
-    local workspace = assert(workspace)
-    local input = object(request)
-    if not input or not has_only(input, {session = true, after_sequence = true, limit = true}) then return missing_request() end
-    local session_ref = ref(input.session)
-    local cursor = input.after_sequence == nil and 0 or integer(input.after_sequence)
-    local limit: integer? = MAX_FEED_PAGE
-    if input.limit ~= nil then limit = integer(input.limit) end
-    if not session_ref or cursor == nil or not limit or limit < 1 or limit > MAX_FEED_PAGE then
-        return failure("INVALID_ARGUMENT", "session, after_sequence or feed limit is invalid")
-    end
-    local page_limit = limit
-    return transaction.read(db, function(tx: sql.Transaction): Result
-        local session, query_error = journal.session(tx, session_ref, target_workspace(session_ref, workspace))
-        if query_error then return transaction.storage_failure(query_error) end
-        if not session then return failure("NOT_FOUND", "session does not exist") end
-        local rows, records_error = journal.feed(tx, session.thread_id, session_ref, cursor, page_limit + 1)
-        if records_error or not rows then return transaction.storage_failure("read session feed") end
-        local events: {Row} = {}
-        local next_cursor = cursor
-        local has_more = #rows > page_limit
-        local event_count: integer = #rows
-        if event_count > page_limit then event_count = page_limit end
-        for index = 1, event_count do
-            local row = rows[index]
-            local event_id, sequence = text(row.record_id, 160), integer(row.sequence)
-            local encoded, committed_at = type(row.record_json) == "string" and row.record_json or nil, text(row.committed_at, 64)
-            if not event_id or not sequence or not encoded or not committed_at then return failure("INTERNAL", "session feed row is corrupt") end
-            local payload, observed_at, payload_error = extension_payload(encoded)
-            if not payload then return failure("INTERNAL", payload_error or "decode session event") end
-            if payload.kind == "work.queued" then
-                local work, work_error = journal.work(tx, tostring(payload.subject), session.workspace_id)
-                if not work then return transaction.storage_failure(work_error or "session event work is missing") end
-                local input_value, input_error = decode_json(work.input_json)
-                if input_error then return failure("INTERNAL", input_error) end
-                local detail = object(payload.data)
-                if not detail then return failure("INTERNAL", "session event data is corrupt") end
-                detail.input = input_value
-            end
-            events[#events + 1] = {owner = "threads", id = event_id, schema = "bee.sessions.event@1", sequence = sequence,
-                recorded_at = committed_at, observed_at = observed_at,
-                session_ref = payload.session_ref, kind = payload.kind, subject = payload.subject, revision = payload.revision,
-                operation = payload.operation, data = payload.data}
-            next_cursor = sequence
-        end
-        return transaction.success({session = session_ref, events = events, cursor = next_cursor, has_more = has_more}, false)
-    end)
-end
-
-
 M.failure = failure
 M.object = object
 M.has_only = has_only
@@ -330,5 +210,4 @@ M.MAX_FEED_PAGE = MAX_FEED_PAGE
 M.work_value = work_value
 M.describe_work = describe_work
 M.has_outcome = has_outcome
-M.extension_payload = extension_payload
 return M

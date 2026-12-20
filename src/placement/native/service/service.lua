@@ -19,7 +19,6 @@ local resources = require("resources")
 local capability = require("capability")
 local homes = require("homes")
 local protocol = require("protocol")
-local materialization = require("materialization")
 local service_reply = require("service_reply")
 local workdir_preparers = require("workdir_preparers")
 local supervision = require("supervision")
@@ -29,31 +28,26 @@ local security = require("security")
 local part_preparation = require("part_preparation")
 local M = {}
 local attempt_access = require("attempt_access")
-local owned = attempt_access.owned
 local load = attempt_access.load
 local named = attempt_access.named
 local recorded_row = attempt_access.recorded_row
 local runner_authority = attempt_access.runner_authority
-type LocalPreparation = part_preparation.LocalPreparation
-type Fault = part_preparation.Fault
 type Reply = part_preparation.Reply
-type DecodedReply = part_preparation.DecodedReply
-type Access = part_preparation.Access
 local fail = part_preparation.fail
 local succeed = part_preparation.succeed
 local decode_reply = part_preparation.decode_reply
-local actor = part_preparation.actor
 local transition = part_preparation.transition
-type Resolved = part_preparation.Resolved
+M.actor = part_preparation.actor
+M.transition = transition
+M.configured_home = part_preparation.configured_home
 M.check_grants = part_preparation.check_grants
 M.authorize_materialization = part_preparation.authorize_materialization
-M.prepare_local = part_preparation.prepare_local
+M.prepare_decoded = part_preparation.prepare_decoded
 M.policy_hook_command = part_preparation.policy_hook_command
 M.prepare = part_preparation.prepare
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
 M.SWEEPER_NAME = "bee.placement.sweeper"
-type Purpose = "project" | "output" | "cache" | "session"
 -- The machine's current boot, as the host names it; absent where the
 -- platform names none.
 M.HOST_BOOT = "bee.placement.native.env:host_boot_id"
@@ -160,8 +154,9 @@ function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, 
     end
     return nil, next_renewal
 end
+type PreloadedStart = {attempt: types.Attempt, row: store.Row, request: types.LaunchRequest}
 -- Start admission ends when a durable attempt is monitored, before execution.
-function M.start_local(value: unknown, runner_ref: string?): Reply
+function M.start_local(value: unknown, runner_ref: string?, preloaded: PreloadedStart?): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "start request must be an object") end
     local unknown_field = bounds.fields(object, {"attempt_id", "gateway_binding"})
@@ -171,15 +166,20 @@ function M.start_local(value: unknown, runner_ref: string?): Reply
         gateway_binding = bounds.id(object.gateway_binding)
         if not gateway_binding then return fail("INVALID", "gateway_binding is not an identifier") end
     end
-    local attempt, denied = load(object.attempt_id)
-    if not attempt then return assert(denied) end
+    local attempt: types.Attempt? = preloaded and preloaded.attempt or nil
+    local row: store.Row? = preloaded and preloaded.row or nil
+    if not attempt then
+        local denied: Reply? = nil
+        attempt, denied, row = load(object.attempt_id)
+        if not attempt then return assert(denied) end
+    end
     if attempt.execution_state ~= "intended" then return succeed(attempt) end
     local host, host_error = resources.runner_host()
     if not host then return fail("STORAGE", host_error or "runner host") end
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
-    local row = store.row(db, attempt.attempt_id)
-    local request = row and store.request(row) or nil
+    if not row then row = store.row(db, attempt.attempt_id) end
+    local request: types.LaunchRequest? = preloaded and preloaded.request or (row and store.request(row) or nil)
     local issued_authority, authority_error = uuid.v4()
     if authority_error or not issued_authority then db:release(); return fail("INTERNAL", "runner authority") end
     local control_token, control_error = store.runner_authority(db, attempt.attempt_id, issued_authority)

@@ -297,21 +297,6 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
     end)
 end
 
-function M.node_summary(db: sql.DB, _: string, request: unknown): Result
-    local input = object(request)
-    if not input or next(input) ~= nil then return failure("INVALID_ARGUMENT", "node summary accepts an empty object") end
-    if not access.may_summarize_sessions() then return failure("DENIED", "caller may not summarize node sessions") end
-    return transaction.read(db, function(tx: sql.Transaction): Result
-        local epoch, epoch_error = current_epoch(tx)
-        if not epoch then return failure("UNAVAILABLE", epoch_error or "thread owner epoch is unavailable") end
-        local rows, count_error = journal.executing_sessions(tx, epoch)
-        if count_error or not rows or #rows ~= 1 then return transaction.storage_failure("count node sessions") end
-        local count = integer(rows[1].count)
-        if not count or count < 0 then return failure("INTERNAL", "node session count is corrupt") end
-        return transaction.success({running_sessions = count}, false)
-    end)
-end
-
 function M.session_scan(db: sql.DB, actor: string, request: unknown): Result
     local _, workspace, denied = authenticated(actor)
     if denied then return denied end

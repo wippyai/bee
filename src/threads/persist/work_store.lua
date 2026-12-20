@@ -30,8 +30,6 @@ M.MAX_AWAITED_WORKS = part_work_queries.MAX_AWAITED_WORKS
 M.work_describe = part_work_queries.work_describe
 M.work_await = part_work_queries.work_await
 M.work_history = part_work_queries.work_history
-M.work_scan = part_work_queries.work_scan
-M.feed_read = part_work_queries.feed_read
 local part_session_store = require("part_session_store")
 type Session = part_session_store.Session
 local key = part_session_store.key
@@ -50,7 +48,6 @@ M.session_create = part_session_store.session_create
 M.session_attach = part_session_store.session_attach
 local consumption = part_session_store.consumption
 M.session_describe = part_session_store.session_describe
-M.node_summary = part_session_store.node_summary
 M.session_scan = part_session_store.session_scan
 M.session_transition = part_session_store.session_transition
 M.session_remove = part_session_store.session_remove
@@ -525,8 +522,6 @@ function M.turn_accept(db: sql.DB, actor: string, request: unknown): Result
         if update_turn_error then return failure("CONFLICT", update_turn_error) end
         local start_error = journal.start_budget(tx, now_ms(), session.session_ref)
         if start_error then return failure("INTERNAL", start_error) end
-        local inbox_error = inbox.session_accepted(tx, session.thread_id, work.work_ref)
-        if inbox_error then return inbox_error end
         local update_work_error = journal.accept_work(tx, work.work_ref)
         if update_work_error then return failure("CONFLICT", update_work_error) end
         local receipt = {session = session.session_ref, work = work.work_ref, turn = turn.turn_ref, state = "accepted",

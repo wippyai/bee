@@ -50,9 +50,7 @@ function M.user(declared: string): (string?, string?)
     return M.container_user(declared, uid, gid)
 end
 
-function M.resolve(profile: profiles.Resolved, request: types.LaunchRequest, admitted_digest: string?, resolved_image: string?, resolved_route: string?): (Spec?, string?)
-    local reason = M.admit(profile, request)
-    if reason then return nil, reason end
+function M.build(profile: profiles.Resolved, request: types.LaunchRequest, resolved_image: string?, resolved_route: string?): (Spec?, string?)
     local value = profile.profile
     if not value.image_ref and not resolved_image then return nil, "runtime image is not prepared" end
     local user, user_error = M.user(assert(value.user))
@@ -60,7 +58,12 @@ function M.resolve(profile: profiles.Resolved, request: types.LaunchRequest, adm
     return {profile_ref = profile.ref, profile_digest = profile.digest, image = value.image_ref or assert(resolved_image), user = user, network = assert(value.network),
         limits = assert(value.limits), mounts = value.mounts, attempt_id = request.attempt_id, interactive_route_ref = value.interactive_route_ref or resolved_route}, nil
 end
-function M.decode(value: unknown, request: types.LaunchRequest, admitted_digest: string?): (Spec?, string?)
+function M.resolve(profile: profiles.Resolved, request: types.LaunchRequest, resolved_image: string?, resolved_route: string?): (Spec?, string?)
+    local reason = M.admit(profile, request)
+    if reason then return nil, reason end
+    return M.build(profile, request, resolved_image, resolved_route)
+end
+function M.decode(value: unknown, request: types.LaunchRequest): (Spec?, string?)
     local raw = bounds.object(value)
     if not raw or bounds.fields(raw, {"profile_ref", "profile_digest", "image", "user", "network", "limits", "mounts", "interactive_route_ref", "attempt_id", "home_volume", "hook_source"}) then return nil, "stored Docker specification is malformed" end
     local profile, profile_error = profiles.decode({schema_revision = profiles.SCHEMA, placement_binding = M.BINDING,
@@ -68,7 +71,7 @@ function M.decode(value: unknown, request: types.LaunchRequest, admitted_digest:
     if not profile then return nil, profile_error end
     local ref, digest = bounds.id(raw.profile_ref), bounds.line(raw.profile_digest, 64)
     if not ref or not digest or ref ~= request.placement_profile_ref then return nil, "stored Docker profile has another identity" end
-    local decoded, decode_error = M.resolve({ref = ref, digest = digest, profile = profile}, request, admitted_digest)
+    local decoded, decode_error = M.resolve({ref = ref, digest = digest, profile = profile}, request)
     if not decoded then return nil, decode_error end
     if raw.attempt_id ~= request.attempt_id then return nil, "stored Docker attempt has another identity" end
     if raw.home_volume ~= nil then

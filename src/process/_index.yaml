@@ -63,8 +63,6 @@ entries:
     path: .imports.seam
   - entry: bee.gateway.security:subject_call
     path: .imports.seam
-  - entry: bee.threads.service:pump_config
-    path: .imports.seam
   - entry: bee.gov.service:recovery
     path: .imports.seam
   - entry: bee.threads.hooks:supervisor

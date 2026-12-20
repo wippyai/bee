@@ -209,15 +209,6 @@ function M.attempt_turn_ended(tx: sql.Transaction, session_ref: string, attempt_
     return #rows > 0, nil
 end
 
-function M.executing_sessions(tx: sql.Transaction, epoch: integer): ({Row}?, string?)
-    return tx:query("SELECT COUNT(DISTINCT s.session_ref) AS count FROM bee_sessions s " ..
-        "JOIN bee_session_work w ON w.session_ref = s.session_ref " ..
-        "JOIN bee_session_turns t ON t.work_ref = w.work_ref AND t.session_ref = s.session_ref " ..
-        "WHERE s.state <> 'closed' AND w.phase = 'accepted' AND t.phase = 'accepted' AND t.owner_epoch = ? " ..
-        "AND NOT EXISTS (SELECT 1 FROM bee_session_turns old WHERE old.session_ref = s.session_ref " ..
-        "AND old.phase IN ('reserved','accepted') AND old.owner_epoch <> ?)", {epoch, epoch})
-end
-
 function M.workspaces(tx: sql.Transaction): ({Row}?, string?)
     return tx:query("SELECT DISTINCT workspace_id FROM bee_sessions", {})
 end
@@ -263,25 +254,6 @@ function M.work_history(tx: sql.Transaction, session_ref: string, cursor: intege
     return tx:query("SELECT work_ref, sequence, input_json, created_at FROM bee_session_work WHERE session_ref = ? AND sequence > ? ORDER BY sequence LIMIT ?", {session_ref, cursor, limit})
 end
 
-function M.scan_work(tx: sql.Transaction, include_hooks: boolean, workspace: string?, limit: integer): ({Row}?, string?)
-    return tx:query("SELECT w.work_ref, w.session_ref, w.workspace_id, w.sequence, w.revision, w.phase, w.input_json, w.input_digest, " ..
-        "w.output_schema, w.sender_kind, w.sender_id, w.result_json, w.uncertainty_json, w.operation_ref, w.created_at, w.budget_json, " ..
-        "t.turn_ref, t.claim_token, t.owner_epoch, t.checkpoint_json, s.route_json, s.context_json, " ..
-        "c.work_ref AS cancellation_work_ref, c.reason AS cancellation_reason " ..
-        "FROM bee_session_work w JOIN bee_sessions s ON s.session_ref = w.session_ref " ..
-        "LEFT JOIN bee_session_turns t ON t.work_ref = w.work_ref AND t.phase IN ('reserved','accepted') " ..
-        "LEFT JOIN bee_session_work_cancellations c ON c.work_ref = w.work_ref " ..
-        "WHERE w.phase IN ('queued','reserved','accepted') AND (? = 1 OR COALESCE(json_extract(s.route_json, '$.delivery'), 'pull') = 'pull') AND (? IS NULL OR s.workspace_id = ?) AND s.state IN ('active','closing') AND " ..
-        "(c.work_ref IS NOT NULL OR w.phase IN ('reserved','accepted') OR (w.phase = 'queued' AND w.sequence = " ..
-        "(SELECT MIN(q.sequence) FROM bee_session_work q WHERE q.session_ref = w.session_ref AND q.phase = 'queued'))) " ..
-        "ORDER BY w.sequence LIMIT ?", {include_hooks and 1 or 0, workspace or sql.NULL, workspace or sql.NULL, limit})
-end
-
-function M.interactive_obligations(tx: sql.Transaction, workspace: string?): ({Row}?, string?)
-    return tx:query("SELECT session_ref FROM bee_sessions WHERE state <> 'closed' " ..
-        "AND json_extract(route_json, '$.delivery') = 'hook' AND (? IS NULL OR workspace_id = ?) LIMIT 1", {workspace or sql.NULL, workspace or sql.NULL})
-end
-
 function M.cancel_queued_work(tx: sql.Transaction, result_json: string, work_ref: string): string?
     return execute(tx, "UPDATE bee_session_work SET phase = 'settled', revision = revision + 1, result_json = ? " ..
         "WHERE work_ref = ? AND phase = 'queued'", {result_json, work_ref}, "settle queued cancellation")
@@ -308,11 +280,6 @@ function M.operation_by_ref(tx: sql.Transaction, workspace: string, caller: stri
     operation_ref: string): (Row?, string?)
     return query_one(tx, "SELECT operation_key, operation_ref, operation, request_digest, target_ref, receipt_json, committed_at " ..
         "FROM bee_session_operations WHERE workspace_id = ? AND owner_actor = ? AND operation_ref = ?", {workspace, caller, operation_ref}, "operation")
-end
-
-function M.feed(tx: sql.Transaction, thread_id: string, session_ref: string, cursor: integer, limit: integer): ({Row}?, string?)
-    return tx:query("SELECT record_id, sequence, record_json, committed_at FROM bee_thread_records " ..
-        "WHERE thread_id = ? AND event_scope = 'sessions' AND json_extract(json_extract(record_json, '$.body.data.payload_json'), '$.session_ref') = ? AND sequence > ? ORDER BY sequence LIMIT ?", {thread_id, session_ref, cursor, limit})
 end
 
 local TURN_COLUMNS = "turn_ref, session_ref, work_ref, claim_token, owner_epoch, input_digest, phase, checkpoint_json, " ..
@@ -420,8 +387,7 @@ function M.thread_shared(tx: sql.Transaction, thread_id: string, session_ref: st
         "OR EXISTS(SELECT 1 FROM bee_thread_members m JOIN bee_thread_heads h ON h.thread_id = m.thread_id " ..
         "WHERE m.thread_id = ?1 AND m.actor <> ?2 AND m.actor <> h.owner_actor) " ..
         "OR EXISTS(SELECT 1 FROM bee_thread_notices WHERE target_thread_id = ?1 AND watcher_thread_id <> ?1) " ..
-        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_items WHERE thread_id <> ?1 AND (sender_thread_id = ?1 OR in_reply_to_thread_id = ?1 OR reply_thread_id = ?1)) " ..
-        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_outbox WHERE dest_thread_id = ?1 AND sender_thread_id <> ?1) AS shared",
+        "OR EXISTS(SELECT 1 FROM bee_thread_inbox_items WHERE thread_id <> ?1 AND (sender_thread_id = ?1 OR in_reply_to_thread_id = ?1 OR reply_thread_id = ?1)) AS shared",
         {thread_id, session_ref}, "thread sharing")
     if err or not row then return nil, err or "read thread sharing" end
     return integer(row.shared) == 1, nil
@@ -443,9 +409,7 @@ function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
         "DELETE FROM bee_thread_cancel_intents WHERE thread_id = ?1",
         "DELETE FROM bee_thread_notices WHERE watcher_thread_id = ?1 OR target_thread_id = ?1",
         "DELETE FROM bee_thread_inbox_items WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_inbox_rules WHERE thread_id = ?1",
         "DELETE FROM bee_thread_inbox_epochs WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_inbox_outbox WHERE sender_thread_id = ?1 OR dest_thread_id = ?1",
         "DELETE FROM bee_thread_settlements WHERE thread_id = ?1",
         "DELETE FROM bee_thread_turns WHERE thread_id = ?1",
         "DELETE FROM bee_thread_attempts WHERE thread_id = ?1",

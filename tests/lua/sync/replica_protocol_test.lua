@@ -35,6 +35,12 @@ local function define_tests()
             local item = descriptor()
             local crossed = protocol.decode({action = "begin", descriptor = item, source_cursor = 1, offset = 0})
             test.is_nil(crossed)
+            local extra_status = protocol.decode({action = "status", source_owner = item.owner_id, feed = item.feed,
+                version_key = item.key, descriptor_digest = item.digest, offset = 0})
+            test.is_nil(extra_status)
+            local bad_digest = protocol.decode({action = "finish", source_owner = item.owner_id, feed = item.feed,
+                version_key = item.key, descriptor_digest = "bad"})
+            test.is_nil(bad_digest)
             local oversized = protocol.decode({action = "put", source_owner = item.owner_id, feed = item.feed,
                 version_key = item.key, descriptor_digest = item.digest, offset = 0,
                 content_base64 = string.rep("a", protocol.MAX_ENCODED_CHUNK_BYTES + 1)})

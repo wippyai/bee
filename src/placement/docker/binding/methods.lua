@@ -31,11 +31,8 @@ type Reply = {ok: boolean, value: unknown, error: Fault?}
 type Loaded = {row: store.Row, request: types.LaunchRequest, spec: spec_codec.Spec, attempt: types.Attempt}
 local function fail(code: string, message: string): Reply return {ok = false, value = nil, error = {code = code, message = message}} end
 local function succeed(value: unknown): Reply return {ok = true, value = value} end
-local function actor(): string?
-    local current = security.actor()
-    if not current then return nil end
-    return bounds.id(current:id())
-end
+local actor = local_attempts.actor
+M.change = local_attempts.transition
 function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     local object = bounds.object(value)
     local id = object and bounds.id(object.attempt_id) or nil
@@ -53,17 +50,14 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if type(row.placement_spec_json) ~= "string" then return nil, "attempt has no frozen Docker specification" end
     local raw, parse_error = json.decode(row.placement_spec_json)
     if parse_error then return nil, "stored Docker specification is unreadable" end
-    local spec, decode_error = spec_codec.decode(raw, request, attempt.request_digest)
-    if not spec then return nil, decode_error end
-    return {row = row, request = request, spec = spec, attempt = attempt}, nil
+    local decoded, decode_error = spec_codec.decode(raw, request)
+    if not decoded then return nil, decode_error end
+    return {row = row, request = request, spec = decoded, attempt = attempt}, nil
 end
-function M.change(id: string, update: store.Update): Reply
-    local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "receipt store unavailable") end
-    local result = store.transition(db, id, update)
-    db:release()
-    if not result.ok then return fail(result.code or "STORAGE", result.message or "receipt transition failed") end
-    return succeed(result.attempt)
+local function with_loaded(value: unknown, fn: (Loaded) -> Reply): Reply
+    local loaded, load_error = M.load(value)
+    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
+    return fn(loaded)
 end
 function M.ensure_image(spec: spec_codec.Spec): (boolean, string?)
     local inspected, inspect_error = daemon.inspect("image", spec.image)
@@ -81,15 +75,7 @@ function M.ensure_image(spec: spec_codec.Spec): (boolean, string?)
 end
 local function provider_home(loaded: Loaded): (string?, string?)
     if loaded.spec.home_volume then return loaded.spec.home_volume, nil end
-    local request = loaded.request
-    local key, key_error = homes.attempt_key(request.owner_id, request.attempt_id)
-    local parent = homes.ATTEMPTS
-    if request.session_ref and request.launch.home_ref then
-        key, key_error = homes.session_key(request.owner_id, request.session_ref)
-        parent = homes.SESSIONS
-    end
-    if not key then return nil, key_error end
-    local path, path_error = homes.os_path("/" .. parent .. "/" .. key .. "/home")
+    local path, path_error = local_attempts.configured_home(loaded.request)
     if not path then return nil, path_error end
     local executor, executor_error = resources.executor()
     if not executor then return nil, executor_error end
@@ -119,8 +105,7 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     local image, image_error = daemon.inspect("image", loaded.spec.image)
     local image_object = bounds.object(image)
     local image_id = image_object and bounds.line(image_object.Id, 71) or nil
-    if not image_id then return nil, image_error or "Docker image digest inspection returned no immutable ID" end
-    if image_error or not image_id:match("^sha256:[0-9a-f]+$") or #image_id ~= 71 then
+    if image_error or not image_id or not image_id:match("^sha256:[0-9a-f]+$") or #image_id ~= 71 then
         return nil, image_error or "Docker image digest inspection returned no immutable ID"
     end
     local raw, list_error = daemon.containers(image_id)
@@ -190,7 +175,7 @@ function M.prepare(value: unknown): Reply
     end
     local image, route, image_error = image_service.resolve(profile, progress_recipient)
     if image_error then return fail("UNAVAILABLE", image_error) end
-    local spec, spec_error = spec_codec.resolve(profile, request, nil, image, route)
+    local spec, spec_error = spec_codec.build(profile, request, image, route)
     if not spec then return fail("DENIED", spec_error or "Docker specification refused") end
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "Profile home store unavailable") end
@@ -206,9 +191,10 @@ function M.prepare(value: unknown): Reply
     end
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
-    return local_attempts.prepare_local(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
+    return local_attempts.prepare_decoded(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
-        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true,
+        pinned = pinned, placement_profile = profile})
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)
@@ -237,21 +223,15 @@ function M.prepare_environment(value: unknown): Reply
     return succeed({address = address})
 end
 function M.start(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return local_attempts.start_local(value, "bee.placement.docker.service:runner")
+    return with_loaded(value, function(loaded: Loaded): Reply return local_attempts.start_local(value, "bee.placement.docker.service:runner", loaded) end)
 end
 function M.reconcile(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    local reconciled = M.reconcile_loaded(loaded)
-    return reconciled
+    return with_loaded(value, function(loaded: Loaded): Reply return (M.reconcile_loaded(loaded)) end)
 end
 -- The reconciled attempt, the instant its leases next need renewing, and
 -- whether a renewal failed and must be tried again.
 function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
-    if loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "intended" then return succeed(loaded.attempt) end
-    if loaded.attempt.execution_state == "starting" then return succeed(loaded.attempt) end
+    if loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "intended" or loaded.attempt.execution_state == "starting" then return succeed(loaded.attempt) end
     local found, find_error, absent = M.find(loaded)
     if find_error then
         if loaded.attempt.execution_state == "exited" then return fail("UNAVAILABLE", find_error) end
@@ -288,25 +268,23 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
     return M.change(loaded.attempt.attempt_id, {fields = fields, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}}), next_renewal, false
 end
 function M.status(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    local found, find_error, absent = M.find(loaded)
-    return succeed({attempt = loaded.attempt, private_home = loaded.request.session_ref and true or nil,
-        liveness = {observed = find_error == nil, alive = found and found.state == "running" or false,
-            at = store.now(), detail = find_error or (absent and "exact container absent" or "exact container observed")}})
+    return with_loaded(value, function(loaded: Loaded): Reply
+        local found, find_error, absent = M.find(loaded)
+        return succeed({attempt = loaded.attempt, private_home = loaded.request.session_ref and true or nil,
+            liveness = {observed = find_error == nil, alive = found and found.state == "running" or false,
+                at = store.now(), detail = find_error or (absent and "exact container absent" or "exact container observed")}})
+    end)
 end
 -- activity reports the container's liveness; the processes inside it are not
 -- counted, so a Docker agent is never proven idle.
 function M.activity(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    local found = M.find(loaded)
-    return succeed({attempt_id = loaded.attempt.attempt_id, alive = found ~= nil and found.state == "running"})
+    return with_loaded(value, function(loaded: Loaded): Reply
+        local found = M.find(loaded)
+        return succeed({attempt_id = loaded.attempt.attempt_id, alive = found ~= nil and found.state == "running"})
+    end)
 end
 function M.stop(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return M.stop_loaded(loaded, value)
+    return with_loaded(value, function(loaded: Loaded): Reply return M.stop_loaded(loaded, value) end)
 end
 function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     if loaded.attempt.execution_state == "intended" then
@@ -341,9 +319,7 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
         evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}})
 end
 function M.cleanup_preparers(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return M.cleanup_preparers_loaded(loaded)
+    return with_loaded(value, M.cleanup_preparers_loaded)
 end
 function M.cleanup_preparers_loaded(loaded: Loaded): Reply
     if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then return fail("CONFLICT", "cleanup requires proven exit") end
@@ -517,19 +493,13 @@ function M.sweep(): Reply
     return failure or succeed({reconciled = count, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
 end
 function M.attach(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return operations.attach(value)
+    return with_loaded(value, function(_loaded: Loaded): Reply return operations.attach(value) end)
 end
 function M.evidence(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return operations.evidence(value)
+    return with_loaded(value, function(_loaded: Loaded): Reply return operations.evidence(value) end)
 end
 function M.close_stdin(value: unknown): Reply
-    local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
-    return operations.close_stdin(value)
+    return with_loaded(value, function(_loaded: Loaded): Reply return operations.close_stdin(value) end)
 end
 function M.measure_executable(_value: unknown): Reply
     return fail("UNSUPPORTED_CAPABILITY", "Docker measures the runtime image; host executable bytes are not mounted")

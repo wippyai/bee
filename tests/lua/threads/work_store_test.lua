@@ -28,68 +28,17 @@ local function define_tests()
             test.eq(harness.code(sessions:call("session_create", {operation_key = harness.key(), route = {delivery = "hook"}})), "INVALID_ARGUMENT")
             test.not_nil(harness.value(sessions:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}})).session)
         end)
-        test.it("retains maximum first input through queue history, feed and executor delivery", function()
+        test.it("retains maximum first input through queue history and executor delivery", function()
             local sessions = harness.session_owner(WORKSPACE)
             local opened = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
             local input = string.rep("x", 16384)
             local sent = harness.value(sessions:call("work_send", {session = opened.session, input = input, operation_key = harness.key()}))
             local history = harness.value(sessions:call("work_history", {session = opened.session}))
             test.eq(harness.objects(history.items, 64)[1].input, input)
-            local page = harness.value(sessions:call("feed_read", {session = opened.session, after_sequence = 0, limit = 10}))
-            local queued = harness.objects(page.events, 64)[2]
-            test.eq(queued.kind, "work.queued")
-            test.eq(assert(bounds.object(queued.data)).input, input)
             local turn = harness.value(sessions:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
             local pulled = harness.value(sessions:call("turn_pull", {turn = turn.turn, claim = turn.claim}))
             test.eq(pulled.work, sent.work)
             test.eq(pulled.input, input)
-        end)
-        test.it("paginates each session feed independently on a shared thread", function()
-            local sessions = harness.session_owner(WORKSPACE)
-            local owner = harness.principal("sessions-owner", harness.ALL, WORKSPACE)
-            local thread = harness.thread(owner, "shared feed")
-            local a = harness.value(sessions:call("session_create", {thread_id = thread, operation_key = harness.key()})).session
-            local b = harness.value(sessions:call("session_create", {thread_id = thread, operation_key = harness.key()})).session
-            for _, session in ipairs({a, b, a, b}) do
-                harness.value(sessions:call("work_send", {session = session, input = tostring(session), operation_key = harness.key()}))
-            end
-            for _, session in ipairs({a, b}) do
-                local cursor, count = 0, 0
-                repeat
-                    local page = harness.value(sessions:call("feed_read", {session = session, after_sequence = cursor, limit = 1}))
-                    for _, event in ipairs(harness.objects(page.events, 128)) do
-                        test.eq(event.session_ref, session)
-                        if event.kind == "work.queued" then count = count + 1 end
-                    end
-                    local next_cursor = assert(bounds.count(page.cursor))
-                    if page.has_more then test.is_true(next_cursor > cursor) end
-                    cursor = next_cursor
-                until not page.has_more
-                test.eq(count, 2)
-            end
-        end)
-        test.it("reports executing sessions across workspaces only to an admitted summary reader", function()
-            local reader = harness.principal("summary-reader", {"bee.tests.threads:summary_policy"})
-            local sessions = harness.session_owner(WORKSPACE)
-            test.eq(harness.code(sessions:call("node_summary", {})), "DENIED")
-            test.eq(harness.code(reader:call("node_summary", {workspace_id = WORKSPACE})), "INVALID_ARGUMENT")
-            local before = harness.value(reader:call("node_summary", {}))
-            local baseline = before.running_sessions
-            if type(baseline) ~= "number" then error("invalid running session count") end
-            local opened = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
-            harness.value(sessions:call("work_send", {session = opened.session, input = "private fixture input", operation_key = harness.key()}))
-            local reserved = harness.value(sessions:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
-            test.eq(harness.value(reader:call("node_summary", {})).running_sessions, before.running_sessions)
-            local pulled = harness.value(sessions:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
-            harness.value(sessions:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
-                input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
-            local running = harness.value(reader:call("node_summary", {}))
-            test.eq(running.running_sessions, baseline + 1)
-            test.eq(running.items, nil)
-            test.eq(running.input, nil)
-            harness.value(sessions:call("work_settle", {turn = reserved.turn, claim = reserved.claim,
-                result = result("succeeded"), operation_key = harness.key()}))
-            test.eq(harness.value(reader:call("node_summary", {})).running_sessions, before.running_sessions)
         end)
         test.it("attaches an admitted participant to its workspace thread while refusing outsiders", function()
             local owner = harness.principal("thread-owner", harness.ALL, WORKSPACE)
@@ -113,7 +62,7 @@ local function define_tests()
             local described = harness.value(sessions:call("session_describe", {session = opened.session}))
             test.eq(described.title, "Claude Code · Fix the API")
         end)
-        test.it("attaches windows to one durable session and excludes hook work from the pull executor", function()
+        test.it("attaches windows to one durable session", function()
             local workspace = own_workspace()
             local sessions = harness.session_owner(workspace)
             local thread_owner = harness.principal("sessions-owner", harness.ALL, workspace)
@@ -132,17 +81,7 @@ local function define_tests()
             test.eq(snapshot.route.native_attempt_id, "window-two")
             local stranger = harness.principal("stranger", {"bee.threads.security:sessions_owner"}, workspace)
             test.eq(harness.code(stranger:call("session_attach", {session = opened.session, attempt_id = "forged", operation_key = harness.key()})), "DENIED")
-            test.is_true(harness.value(sessions:call("work_scan", {include_hooks = true})).interactive_active)
-            test.eq(harness.code(sessions:call("work_scan", {include_hooks = "invalid"})), "INVALID_ARGUMENT")
             local sent = harness.value(sessions:call("work_send", {session = opened.session, input = "peer message", operation_key = harness.key()}))
-            local headless = harness.value(sessions:call("session_create", {operation_key = harness.key()}))
-            local eligible = harness.value(sessions:call("work_send", {session = headless.session, input = "headless work", operation_key = harness.key()}))
-            local found_headless = false
-            for _, row in ipairs(harness.value(sessions:call("work_scan", {})).items) do
-                test.ok(row.work ~= sent.work, "hook work must not enter the pull executor")
-                if row.work == eligible.work then found_headless = true end
-            end
-            test.is_true(found_headless)
             local turn = harness.value(sessions:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
             test.eq(turn.work, sent.work)
             local pulled = harness.value(sessions:call("turn_pull", {turn = turn.turn, claim = turn.claim}))
@@ -275,12 +214,10 @@ local function define_tests()
             test.eq(described.operation_key, key)
             test.eq(described.receipt.work, receipt.work)
 
-            local page = harness.value(sessions:call("feed_read", {session = session_ref, after_sequence = 0, limit = 16}))
-            test.eq(#page.events, 2)
-            test.eq(page.events[1].kind, "session.created")
-            test.eq(page.events[2].kind, "work.queued")
-            test.eq(page.events[2].schema, "bee.sessions.event@1")
-            test.eq(page.events[2].owner, "threads")
+            local events = harness.session_events(session_ref)
+            test.eq(#events, 2)
+            test.eq(events[1].kind, "session.created")
+            test.eq(events[2].kind, "work.queued")
             local db = harness.open()
             local thread = harness.query(db, "SELECT thread_id FROM bee_sessions WHERE session_ref = ?", {session_ref})
             local count = harness.query(db, "SELECT COUNT(*) AS count FROM bee_thread_records WHERE thread_id = ?", {thread[1].thread_id})
@@ -377,18 +314,13 @@ local function define_tests()
             test.is_true(replay.replayed)
             test.eq(replay.value.turn, claim.turn)
 
-            local reader = harness.principal("summary-restart-reader", {"bee.tests.threads:summary_policy"})
             local pulled = harness.value(sessions:call("turn_pull", {turn = claim.turn, claim = claim.claim}))
             harness.value(sessions:call("turn_accept", {turn = claim.turn, claim = claim.claim,
                 input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
-            local active = harness.value(reader:call("node_summary", {})).running_sessions
-            if type(active) ~= "number" then error("invalid running count") end
-            test.is_true(active >= 1)
             local before = harness.open()
             local _, restart_error = owner_store.establish(before)
             before:release()
             test.is_nil(restart_error)
-            test.eq(harness.value(reader:call("node_summary", {})).running_sessions, 0)
             local stale = sessions:call("turn_pull", {turn = claim.turn, claim = claim.claim})
             test.eq(harness.code(stale), "STALE")
             test.eq(harness.code(sessions:call("turn_accept", {turn = claim.turn, claim = claim.claim,
@@ -471,7 +403,7 @@ local function define_tests()
                 operation_key = harness.key()}))
             harness.value(sessions:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
                 input_digest = reserved.input_digest, checkpoint = {}, operation_key = harness.key()}))
-            local before = harness.value(sessions:call("feed_read", {session = opened.session, after_sequence = 0}))
+            local before = harness.session_events(opened.session)
             local db = harness.open()
             harness.execute(db, "CREATE TRIGGER journal_reject_settlement BEFORE UPDATE OF phase ON bee_session_work " ..
                 "WHEN NEW.phase = 'settled' BEGIN SELECT RAISE(ABORT, 'fixture settlement failure'); END", {})
@@ -487,8 +419,7 @@ local function define_tests()
             test.eq(harness.value(sessions:call("work_describe", {work = sent.work})).phase, "accepted")
             test.eq(harness.value(sessions:call("turn_pull", {turn = reserved.turn, claim = reserved.claim})).phase, "accepted")
             test.is_false(harness.value(sessions:call("operation_lookup", {operation_key = operation_key})).found)
-            local after = harness.value(sessions:call("feed_read", {session = opened.session, after_sequence = 0}))
-            test.eq(#after.events, #before.events)
+            test.eq(#harness.session_events(opened.session), #before)
             local committed = sessions:call("work_settle", request)
             test.is_true(committed.ok)
             test.is_false(committed.replayed)
@@ -523,9 +454,8 @@ local function define_tests()
             test.is_true(sessions:call("turn_observation", request).replayed)
             local saved = harness.value(sessions:call("turn_pull", {turn = reservation.turn, claim = reservation.claim}))
             test.eq(saved.checkpoint.permission_checkpoint.phase, "requested")
-            local page = harness.value(sessions:call("feed_read", {session = opened.session, after_sequence = 0, limit = 64}))
             local found = false
-            for _, row in ipairs(page.events) do
+            for _, row in ipairs(harness.session_events(opened.session)) do
                 if row.kind == "turn.observation" and row.data.observation.event_key == event.event_key then
                     found = true
                     test.eq(row.data.observation.event_key, event.event_key)
@@ -624,26 +554,12 @@ local function define_tests()
             test.is_true(cancelling.cancelling)
             test.eq(cancelling.turn, reservation.turn)
             test.eq(cancelling.claim, reservation.claim)
-            local due = harness.value(sessions:call("work_scan", {limit = 16}))
-            local found = false
-            for _, row in ipairs(due.items) do if row.work == active.work then found = row.cancel_requested == true end end
-            test.is_true(found)
             test.eq(harness.value(sessions:call("operation_describe", {operation = active_cancel.operation})).receipt.subject, active.work)
             harness.value(sessions:call("work_settle", {turn = reservation.turn, claim = reservation.claim,
                 result = result("cancelled"), operation_key = harness.key()}))
             local redirected = harness.value(sessions:call("work_send", {session = opened.session,
                 operation_key = harness.key(), input = "redirect after cancellation"}))
-            local next_due = harness.value(sessions:call("work_scan", {limit = 16}))
-            local next_found = false
-            for _, row in ipairs(next_due.items) do
-                test.is_true(row.work ~= active.work, "settled cancellation is absent from pull scans")
-                if row.work == redirected.work then
-                    next_found = true
-                    test.eq(row.state, "queued")
-                end
-            end
-            test.is_true(next_found)
-
+            test.eq(harness.value(sessions:call("work_describe", {work = redirected.work})).phase, "queued")
         end)
 
         test.it("allows launch journal mutations only through the sessions owner scope", function()

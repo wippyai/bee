@@ -19,7 +19,6 @@ local DEMAND = {
     ["bee.placement.native.service:sweeper"] = true,
     ["bee.gateway.service:worker"] = true,
     ["bee.gateway.service:publication_worker"] = true,
-    ["bee.threads.service:pump_worker"] = true,
 }
 local function define_tests()
     test.describe("Idle node service residency", function()

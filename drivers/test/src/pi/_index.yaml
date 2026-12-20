@@ -20,3 +20,4 @@ entries:
     observation: bee.drivers.records:observation
     types: bee.drivers:types
     configuration: bee.drivers.binding:configuration
+    configuration_types: bee.drivers:configuration_types

@@ -61,6 +61,11 @@ function M.discover(raw: unknown, caller: string, peer: string): protocol.Reply
     local tools: {Object} = {}
     local seen: {[string]: boolean} = {}
     local collisions: {[string]: boolean} = {}
+    local function add(alias: string, item: Object)
+        if seen[alias] then collisions[alias] = true end
+        seen[alias] = true
+        tools[#tools + 1] = item
+    end
     local chosen, chosen_error = selections()
     if not chosen then return protocol.fail(tostring(chosen_error)) end
     for _, selected in ipairs(chosen) do
@@ -71,12 +76,10 @@ function M.discover(raw: unknown, caller: string, peer: string): protocol.Reply
                 local invocation = M.inspect(tool.ref, selected, caller, peer)
                 if invocation then
                     local operation = invocation.operation
-                    if seen[tool.alias] then collisions[tool.alias] = true end
-                    seen[tool.alias] = true
-                    tools[#tools + 1] = {alias = tool.alias, ref = tool.ref, definition_id = tool.definition_id,
+                    add(tool.alias, {alias = tool.alias, ref = tool.ref, definition_id = tool.definition_id,
                         description = tool.description, input_schema = tool.input_schema, output_schema = tool.output_schema,
                         annotations = tool.annotations, workspace_id = selected.workspace, service = operation.service,
-                        operation = operation.name, revision = operation.revision, effect = operation.effect}
+                        operation = operation.name, revision = operation.revision, effect = operation.effect})
                 end
             end
         end
@@ -86,13 +89,10 @@ function M.discover(raw: unknown, caller: string, peer: string): protocol.Reply
         local app = data and bounds.id(data.application_ref)
         local exposed = data and app and receiver.exposed(data, caller, peer)
         for _, item in ipairs(exposed or {}) do
-            local invocation, alias = item.invocation, item.alias
-            local op = invocation.operation
-            if seen[alias] then collisions[alias] = true end
-            seen[alias] = true
-            tools[#tools + 1] = {alias = alias, ref = op.ref, definition_id = app, description = "Destination-approved " .. op.service .. "." .. op.name,
+            local invocation, op = item.invocation, item.invocation.operation
+            add(item.alias, {alias = item.alias, ref = op.ref, definition_id = app, description = "Destination-approved " .. op.service .. "." .. op.name,
                 input_schema = op.input, output_schema = op.output, annotations = {readOnlyHint = op.effect == "read"},
-                workspace_id = invocation.request.workspace_id, service = op.service, operation = op.name, revision = op.revision, effect = op.effect}
+                workspace_id = invocation.request.workspace_id, service = op.service, operation = op.name, revision = op.revision, effect = op.effect})
         end
     end
     local kept: {Object} = {}
@@ -104,7 +104,8 @@ function M.discover(raw: unknown, caller: string, peer: string): protocol.Reply
     return reply
 end
 
-local function planned(selected: Selection, caller: string, peer: string, filter: string?): ({test_runs.Planned}?, string?)
+type ApprovedTest = {planned: test_runs.Planned, invocation: receiver.Invocation}
+local function planned(selected: Selection, caller: string, peer: string, filter: string?): ({ApprovedTest}?, string?)
     local overlay, overlay_error = open_overlay(selected.owner)
     if not overlay then return nil, "overlay " .. selected.owner .. " cannot be opened: " .. tostring(overlay_error) end
     local rows, rows_error = overlay:entries()
@@ -113,19 +114,20 @@ local function planned(selected: Selection, caller: string, peer: string, filter
     for _, entry in ipairs(rows) do associated[entry.id] = true end
     local found, select_error = application_tests.select(rows, selected.application, associated)
     if not found then return nil, "application tests cannot be selected: " .. tostring(select_error) end
-    local plan: {test_runs.Planned} = {}
+    local plan: {ApprovedTest} = {}
     for _, entry in ipairs(found) do
         if not filter or entry.id:find(filter, 1, true) then
             local invocation = M.inspect(entry.id, selected, caller, peer)
             if invocation then
                 local meta = bounds.object(entry.meta) or {}
-                plan[#plan + 1] = {id = entry.id, suite = bounds.line(meta.suite, 160) or "other",
+                plan[#plan + 1] = {planned = {id = entry.id, suite = bounds.line(meta.suite, 160) or "other",
                     timeout = bounds.line(meta.timeout, 32) or tests.DEFAULT_TIMEOUT,
-                    hive = {caller = caller, peer = peer, service = invocation.operation.service, operation = invocation.operation.name}}
+                    hive = {caller = caller, peer = peer, service = invocation.operation.service, operation = invocation.operation.name}},
+                    invocation = invocation}
             end
         end
     end
-    table.sort(plan, function(a: test_runs.Planned, b: test_runs.Planned): boolean return a.id < b.id end)
+    table.sort(plan, function(a: ApprovedTest, b: ApprovedTest): boolean return a.planned.id < b.planned.id end)
     return plan, nil
 end
 
@@ -148,7 +150,7 @@ local function handle_tests(raw: unknown, caller: string, peer: string, node: st
         return protocol.ok(value)
     end
     local selected: Selection? = nil
-    local plan: {test_runs.Planned} = {}
+    local entries: {ApprovedTest} = {}
     local candidates, candidates_error = selections()
     if not candidates then return protocol.fail(tostring(candidates_error)) end
     for _, candidate in ipairs(candidates) do
@@ -157,27 +159,28 @@ local function handle_tests(raw: unknown, caller: string, peer: string, node: st
             if not allowed then return protocol.fail(tostring(allowed_error)) end
             if #allowed > 0 then
                 if selected then return protocol.fail("remote application is ambiguous across workspaces") end
-                selected, plan = candidate, allowed
+                selected, entries = candidate, allowed
             end
         end
     end
     if not selected then return protocol.fail("no exposed associated tests for this authenticated peer") end
-    if #plan > tests.MAX_TESTS then return protocol.fail("remote test plan exceeds its bound") end
+    if #entries > tests.MAX_TESTS then return protocol.fail("remote test plan exceeds its bound") end
     if request.operation == "list" then
         local listed: {Object} = {}
-        for _, item in ipairs(plan) do listed[#listed + 1] = {id = item.id, suite = item.suite, timeout = item.timeout} end
+        for _, item in ipairs(entries) do listed[#listed + 1] = {id = item.planned.id, suite = item.planned.suite, timeout = item.planned.timeout} end
         return protocol.ok({node = node, application = selected.application, tests = listed})
     end
     if not request.idempotency_key then return protocol.fail("remote test run requires an idempotency key") end
-    local invocation = assert(M.inspect(plan[1].id, selected, caller, peer))
+    local invocation = entries[1].invocation
     invocation.operation.effect = "mutation"
     invocation.request.service = "application.tests"
     invocation.request.operation = "run"
+    local plan: {test_runs.Planned} = {}
     local fingerprint: {Object} = {}
-    for _, item in ipairs(plan) do
-        local approved = assert(M.inspect(item.id, selected, caller, peer))
-        fingerprint[#fingerprint + 1] = {id = item.id, revision = approved.operation.revision,
-            input = approved.operation.input, output = approved.operation.output}
+    for _, item in ipairs(entries) do
+        local op = item.invocation.operation
+        plan[#plan + 1] = item.planned
+        fingerprint[#fingerprint + 1] = {id = item.planned.id, revision = op.revision, input = op.input, output = op.output}
     end
     invocation.request.arguments = {plan = fingerprint}
     invocation.request.idempotency_key = request.idempotency_key

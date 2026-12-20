@@ -4,6 +4,7 @@ local bounds = require("bounds")
 local principals = require("principals")
 local time = require("time")
 local registry = require("registry")
+local request_codec = require("request")
 local service = require("service")
 local configuration = require("configuration")
 local configuration_protocol = require("configuration_protocol")
@@ -119,6 +120,44 @@ local function configuration_tests()
                     test.is_nil((tostring(item.detail):find("/home", 1, true)))
                 end
             end
+        end)
+        test.it("prepares a pre-decoded request without re-decoding and enforces placement context checks", function()
+            local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
+            raw.policy_ref = native_fixture.POLICY
+            raw.binding_ref = "bee.drivers.codex.binding:binding"
+            raw.configuration_digest = native_fixture.provider_configuration_digest()
+            local decoded, decode_error = request_codec.decode(raw)
+            if not decoded then error(tostring(decode_error)) end
+            local function call_prepare_decoded(actor: string, request: unknown): service.Reply
+                local reply, call_error = native_fixture.caller(actor, principals.workspace(request)):call("bee.tests.placement.native:fixture_prepare_decoded", request)
+                if call_error then error("fixture_prepare_decoded: " .. tostring(call_error)) end
+                return principals.reply(reply)
+            end
+            local wrong_binding = request_codec.decode(raw)
+            assert(wrong_binding).placement_binding_ref = "bee.placement.docker.binding:binding"
+            local refused_binding = call_prepare_decoded(native_fixture.OWNER, assert(wrong_binding))
+            test.is_false(refused_binding.ok)
+            test.eq(refused_binding.error and refused_binding.error.code, "DENIED")
+            local unauthorized = call_prepare_decoded("bee.test.intruder", decoded)
+            test.is_false(unauthorized.ok)
+            test.eq(unauthorized.error and unauthorized.error.code, "FORBIDDEN")
+            test.is_true(tostring(unauthorized.error and unauthorized.error.message):find("owner_id is not the caller", 1, true) ~= nil)
+            local unauth_db, unauth_open_error = store.open()
+            if not unauth_db then error(unauth_open_error or "store") end
+            local absent, absent_error = store.attempt(unauth_db, decoded.attempt_id)
+            unauth_db:release()
+            if absent_error then error(absent_error) end
+            test.is_nil(absent)
+            local prepared = native_fixture.attempt_of(call_prepare_decoded(native_fixture.OWNER, decoded))
+            test.eq(prepared.execution_state, "intended")
+            local db, open_error = store.open()
+            if not db then error(open_error or "store") end
+            local row, row_error = store.row(db, prepared.attempt_id)
+            local frozen = row and store.request(row) or nil
+            db:release()
+            if not frozen then error(tostring(row_error or "frozen request missing")) end
+            test.eq(frozen.attempt_id, prepared.attempt_id)
+            test.eq(#(frozen.delivery and frozen.delivery.files or {}), 1)
         end)
         test.it("rejects malformed persisted delivery before creating a home or starting a child", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")

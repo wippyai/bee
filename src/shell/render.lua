@@ -43,10 +43,11 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
     -- A mark's cells show plain text, so a styled slice cannot reset its highlight.
     local MARKS = {selection = selected_style, label = selected_style .. "\27[1m", cursor = "\27[7m", token = "\27[4m"}
     chrome.background(canvas, width, height, prefs)
-    if #model.visible(scene) == 0 then
+    local visible = model.visible(scene)
+    if #visible == 0 then
         chrome.welcome(canvas, width, height, prefs, false)
     end
-    for _, win in ipairs(model.visible(scene)) do
+    for _, win in ipairs(visible) do
         local rect = layout.rectangle(scene, win, capture, preview)
         local body = layout.interior(win, rect)
         for y = rect.y, rect.y + rect.height - 1 do
@@ -81,9 +82,11 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
             local review = overlays.reviews and overlays.reviews[win.id]
             if review and body.height > 0 then
                 local suffix = " · F4 review"
-                local title = tty.text.truncate(review.title, math.floor(math.max(1, body.width - tty.text.width("Needs you: " .. suffix))), "…")
+                local raw = review.title:find("\27", 1, true) and text.plain(review.title) or review.title
+                local safe = (string.gsub(raw, "%c", " "))
+                local title = tty.text.truncate(safe, math.floor(math.max(1, body.width - tty.text.width("Needs you: " .. suffix))), "…")
                 local label = "Needs you: " .. title .. suffix
-                canvas:put(body.x, body.y, appearance.style(theme.warn, theme.surface) .. tty.text.truncate(label, body.width, "…"), body.width)
+                canvas:put(body.x, body.y, styled(appearance.style(theme.warn, theme.surface), tty.text.truncate(label, body.width, "…")), body.width)
                 if cursor.y == body.y then cursor.visible = false end
             end
             if body.x ~= rect.x then window_chrome.draw(canvas, win, rect, win.id == scene.focus, theme) end

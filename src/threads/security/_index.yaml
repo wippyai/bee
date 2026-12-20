@@ -3,7 +3,6 @@ namespace: bee.threads.security
 entries:
 - name: store
   kind: security.policy
-  groups: [pump_scope]
   meta:
     comment: Threads keeps threads, records, deliveries and notices in the node database
   policy:
@@ -45,27 +44,12 @@ entries:
 - name: names
   kind: security.policy
   meta:
-    comment: The Threads service holds its node-local name and checks requests come from the Hive supervisor
+    comment: The Threads service holds its node-local name
   policy:
     actions:
     - process.registry.register
-    - process.registry.lookup
     resources:
     - bee.threads
-    - bee.hive.supervisor
-    effect: allow
-- name: admission
-  kind: security.policy
-  meta:
-    comment: The Threads service runs a forwarded operation as the calling node under the peer policy
-  policy:
-    actions:
-    - funcs.call
-    - funcs.security
-    - security.actor.create
-    - security.scope.create
-    - security.policy.get
-    resources: '*'
     effect: allow
 - name: node
   kind: security.policy
@@ -79,16 +63,6 @@ entries:
     - node
     - cluster
     - bee:role
-    effect: allow
-- name: peer
-  kind: security.policy
-  meta:
-    comment: A peer node reaches only the inbox send its outbox pump forwards; the thread's own grants decide the rest
-  policy:
-    actions:
-    - funcs.call
-    resources:
-    - bee.threads.binding:inbox_send
     effect: allow
 - name: create
   kind: security.policy
@@ -348,43 +322,6 @@ entries:
     resources:
     - node
     effect: allow
-- name: pump_transport
-  kind: security.policy
-  groups: [pump_scope]
-  policy:
-    actions: [process.registry.lookup, process.send, system.read]
-    resources: '*'
-    effect: allow
-- name: pump_execution
-  kind: security.policy
-  policy:
-    actions: [registry.find, security.policy_group.get, funcs.call]
-    resources: ['*', bee.threads.security:pump_scope, bee.threads.service:pump_worker]
-    effect: allow
-- name: pump_discovery
-  kind: security.policy
-  policy:
-    actions: [registry.get]
-    resources: [bee.threads.service:service]
-    effect: allow
-- name: pump_delivery
-  kind: security.policy.expr
-  groups: [pump_scope]
-  meta:
-    comment: The outbox pump hands each delivery to the dispatch function as an inbox send on the destination node
-  policy:
-    actions: [funcs.call, bee.hive.call.threads.inbox_send]
-    resources: '*'
-    expression: (action == "funcs.call" && resource == "bee.hive.binding:dispatch") || action == "bee.hive.call.threads.inbox_send"
-    effect: allow
-- name: pump_round
-  kind: security.policy
-  groups: [pump_scope]
-  policy:
-    actions: [funcs.call]
-    resources: [bee.threads.service:pump_worker]
-    effect: allow
-
 - name: listen_registry
   kind: security.policy
   policy:

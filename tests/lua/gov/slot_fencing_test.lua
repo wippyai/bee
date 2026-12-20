@@ -55,6 +55,43 @@ local function make_artifact(ns: string, version: string, title: string, node: s
     return assert(art)
 end
 
+local function read_approval(approval_id: string): Object
+    local raw = funcs.call("bee.approvals.binding:read", {approval_id = approval_id})
+    local rep = assert(bounds.object(raw))
+    test.is_true(rep.ok == true, tostring(rep.error))
+    return assert(bounds.object(rep.value))
+end
+
+local function assert_no_activation_leak(approval_ids: {[string]: boolean})
+    local q_raw = funcs.call("bee.approvals.binding:effect_queue", {destination = "gov.activation", limit = 64})
+    local q_rep = assert(bounds.object(q_raw))
+    test.is_true(q_rep.ok == true, tostring(q_rep.error))
+    local q_val = assert(bounds.object(q_rep.value))
+    for _, item in ipairs(assert(bounds.array(q_val.effects, 64))) do
+        local view = assert(bounds.object(item))
+        local aid = tostring(view.approval_id)
+        test.is_false(approval_ids[aid] == true, "leaked uncompleted effect for " .. aid)
+    end
+    local cursor = 0
+    while true do
+        local ev_raw = funcs.call("bee.approvals.binding:events", {destination = "gov.activation", cursor = cursor, limit = 64})
+        local ev_rep = assert(bounds.object(ev_raw))
+        test.is_true(ev_rep.ok == true, tostring(ev_rep.error))
+        local ev_val = assert(bounds.object(ev_rep.value))
+        local evs = assert(bounds.array(ev_val.events, 64))
+        for _, item in ipairs(evs) do
+            local ev = assert(bounds.object(item))
+            local body = assert(bounds.object(ev.body))
+            local aid = tostring(body.approval_id)
+            if approval_ids[aid] then
+                test.not_nil(ev.acknowledged_at, "leaked unacknowledged activation event for " .. aid .. " (" .. tostring(ev.kind) .. ")")
+            end
+        end
+        if #evs < 64 then break end
+        cursor = assert(bounds.count(ev_val.cursor))
+    end
+end
+
 local function approve_outcome(workspace: string, outcome: install.Outcome, opts: Object?): install.Outcome
     test.eq(outcome.phase, "waiting for you")
     local approval_id = assert(outcome.install.approval_id, "missing approval_id")
@@ -206,7 +243,12 @@ end)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v2")
             local cur = assert(install.get(slot))
             test.eq(cur.applied_digest, art2.digest)
-            approval.complete(assert(out1.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
+            local aid1 = assert(out1.install.approval_id)
+            local v1_view = read_approval(aid1)
+            test.eq(assert(bounds.object(v1_view.effect)).state, "canceled")
+            test.not_nil(v1_view.effect_completed_at)
+            test.is_true(reconcile.drain())
+            assert_no_activation_leak({[aid1] = true})
         end)
 
         test.it("never clears a newer overlay on CAS conflict or stale fail_slot", function()
@@ -246,7 +288,9 @@ end)
             test.eq(assert(stale_err).code, "CONFLICT")
             test.not_nil(registry.get(ns .. ":app"))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Newer v2")
-            approval.complete(assert(out1.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
+            local aid1 = assert(out1.install.approval_id)
+            test.eq(assert(bounds.object(read_approval(aid1).effect)).state, "canceled")
+            test.not_nil(read_approval(aid1).effect_completed_at)
 
             -- Case 2: pause right before fail_slot clear when v3 fails apply after v4 replaces it.
             local art3 = make_artifact(ns, "3.0.0", "Failing v3", node, {code = "return {main = function() return 3 end}"})
@@ -279,7 +323,11 @@ end)
             test.eq(assert(fail_err).code, "CONFLICT")
             test.not_nil(registry.get(ns .. ":app"))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v4")
-            approval.complete(assert(out3.install.approval_id), {ok = false, applied = false, reason = "superseded"}, nil, nil, "canceled")
+            local aid3 = assert(out3.install.approval_id)
+            test.eq(assert(bounds.object(read_approval(aid3).effect)).state, "canceled")
+            test.not_nil(read_approval(aid3).effect_completed_at)
+            test.is_true(reconcile.drain())
+            assert_no_activation_leak({[aid1] = true, [aid3] = true})
         end)
 
         test.it("fails closed on clear errors in remove, fail_slot, and migration staging", function()
@@ -553,6 +601,121 @@ end)
             local after_drain = assert(install.get(fresh_slot))
             test.eq(after_drain.generation, fresh_gen)
             test.is_nil(after_drain.wanted_digest)
+        end)
+
+        test.it("blocks time-based takeover while an external effect is active without holding a DB write transaction", function()
+            local id = suffix()
+            local workspace = harness.isolated("active-eff-" .. id)
+            local node = assert(system.node.id())
+            local name = "activeeff" .. id
+            local ns = "app." .. name
+            local slot: admission.Slot = {workspace = workspace, name = name}
+            local other_slot: admission.Slot = {workspace = workspace, name = "other" .. id}
+            local profile = assert(admission.profile_for(workspace, name, node))
+            local clock, advance = make_clock(400000)
+
+            local art1 = make_artifact(ns, "1.0.0", "Slow v1", node)
+            assert(artifact.save(art1))
+            local rev1 = assert(admission.admission(art1, profile))
+            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock, ttl_ms = 1000}))
+            local aid1 = assert(out1.install.approval_id)
+            harness.approve(workspace, aid1)
+
+            local art2 = make_artifact(ns, "2.0.0", "Competing v2", node, {code = "return {main = function() return 2 end}"})
+            assert(artifact.save(art2))
+            local rev2 = assert(admission.admission(art2, profile))
+
+            local checked_during_effect = false
+            local installed1, rerr = reconcile.reconcile(slot, {
+                now_ms = clock, ttl_ms = 1000,
+                apply_overlay = function(a: artifact.Artifact, r: admission.Review, g: integer, appr: string, wf: Object?): (boolean, admission.Refusal?)
+                    checked_during_effect = true
+                    -- Advance well past TTL while slow external apply is actively running.
+                    advance(10000)
+                    local steal_l, steal_err = store.acquire_slot(slot, "stealer", {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(steal_l)
+                    test.eq(assert(steal_err).code, "BUSY")
+                    local p_out, p_err = install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2}, {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(p_out); test.eq(assert(p_err).code, "BUSY")
+                    local rm_out, rm_err = install.choose({slot = slot, expected_generation = out1.install.generation, operation = "remove"}, {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(rm_out); test.eq(assert(rm_err).code, "BUSY")
+                    local bk_out, bk_err = install.choose({slot = slot, expected_generation = out1.install.generation, operation = "back"}, {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(bk_out); test.eq(assert(bk_err).code, "BUSY")
+                    local fl_out, fl_err = install.set_follow(slot, true, out1.install.generation, {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(fl_out); test.eq(assert(fl_err).code, "BUSY")
+                    local rc_out, rc_err = reconcile.reconcile(slot, {now_ms = clock, ttl_ms = 1000})
+                    test.is_nil(rc_out); test.eq(assert(rc_err).code, "BUSY")
+                    -- Main DB write transaction is NOT held during external work: another slot can write freely.
+                    local other_row, other_err = store.cas_install(other_slot, 0, {follow = true, set_follow = true})
+                    test.not_nil(other_row, other_err and other_err.message or "")
+                    return materialize.apply(a, r, g, appr, wf)
+                end,
+            })
+            test.is_true(checked_during_effect)
+            test.is_nil(rerr, rerr and rerr.message or "")
+            test.eq(assert(installed1).phase, "installed")
+            test.eq(assert(installed1).install.applied_digest, art1.digest)
+            test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Slow v1")
+            assert_no_activation_leak({[aid1] = true})
+
+            -- Crash mid-effect: expired lease with effect_active=1 resists time-based takeover
+            -- until exclusive startup recovery (recover_all) clears it and bumps the fence.
+            local crashed = assert(store.acquire_slot(slot, "crashed_effect", {now_ms = clock, ttl_ms = 1000}))
+            local ok_pin, pin_err = store.prove_slot_fence(crashed, nil, {now_ms = clock, ttl_ms = 1000, effect_active = true})
+            test.is_true(ok_pin, pin_err and pin_err.message or "")
+            advance(60000)
+            local blocked, b_err = store.acquire_slot(slot, "would_steal", {now_ms = clock, ttl_ms = 1000})
+            test.is_nil(blocked)
+            test.eq(assert(b_err).code, "BUSY")
+            local ok_boot, boot_err = reconcile.recover_all()
+            test.is_true(ok_boot, tostring(boot_err))
+            local ok_stale, stale_err = store.prove_slot_fence(crashed, nil, {now_ms = clock, ttl_ms = 1000})
+            test.is_false(ok_stale)
+            test.eq(assert(stale_err).code, "CONFLICT")
+            local recovered = assert(store.acquire_slot(slot, "after_boot", {now_ms = clock, ttl_ms = 1000}))
+            test.is_true(recovered.fence > crashed.fence)
+            assert(store.release_slot(recovered, {now_ms = clock}))
+        end)
+
+        test.it("settles approved-then-canceled effect and replays drain safely with zero leaks", function()
+            local id = suffix()
+            local workspace = harness.isolated("canc-eff-" .. id)
+            local node = assert(system.node.id())
+            local name = "canceff" .. id
+            local ns = "app." .. name
+            local slot: admission.Slot = {workspace = workspace, name = name}
+            local profile = assert(admission.profile_for(workspace, name, node))
+
+            local art = make_artifact(ns, "1.0.0", "Canceled Effect", node)
+            assert(artifact.save(art))
+            local rev = assert(admission.admission(art, profile))
+            local out = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            local aid = assert(out.install.approval_id)
+            harness.approve(workspace, aid)
+
+            -- Revoke the decision grant so effect transitions to canceled while approval stays decided/approved.
+            local g_raw = funcs.call("bee.approvals.binding:grant", {operation = "read", grant_id = aid .. ":grant"})
+            local g_val = assert(bounds.object(assert(bounds.object(g_raw)).value))
+            local g_row = assert(bounds.object(g_val.grant))
+            local r_raw = funcs.call("bee.approvals.binding:grant", {
+                operation = "revoke", grant_id = aid .. ":grant",
+                expected_revision = g_row.revision, workspace_id = workspace,
+            })
+            test.is_true(assert(bounds.object(r_raw)).ok == true)
+
+            local settled = assert(reconcile.reconcile(slot))
+            test.eq(settled.phase, "left out")
+            test.is_nil(settled.install.approval_id)
+            test.eq(assert(settled.install.problem).code, "DENIED")
+            test.is_nil(registry.get(ns .. ":app"))
+
+            local view = read_approval(aid)
+            test.eq(assert(bounds.object(view.effect)).state, "canceled")
+            test.not_nil(view.effect_completed_at)
+
+            test.is_true(reconcile.drain())
+            test.is_true(reconcile.drain())
+            assert_no_activation_leak({[aid] = true})
         end)
     end)
 end

@@ -98,9 +98,9 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             end
             local empty_expect: store.FenceExpectation = {generation = cur_gen, check_wanted = true, wanted_digest = nil}
             if cfg.before_effect then cfg.before_effect("clear", lease) end
-            local ok_f, ferr = store.prove_slot_fence(lease, empty_expect, fence_opts)
-            if not ok_f then return nil, ferr end
-            local ok_clear, clear_err = clear_fn(owner)
+            local ok_clear, clear_err = store.run_slot_effect(lease, empty_expect, fence_opts, function(): (boolean, Refusal?)
+                return clear_fn(owner)
+            end)
             if not ok_clear then
                 local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay")
                 if row then
@@ -136,13 +136,17 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
                 review_digest = rev_digest,
             }
             if cfg.before_effect then cfg.before_effect("fail_clear", lease) end
-            local ok_f, ferr = store.prove_slot_fence(lease, fail_expect, fence_opts)
-            if not ok_f then return nil, ferr end
-            if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
-            local ok_clear, clear_err = clear_fn(owner)
+            if not owner then
+                local ok_f, ferr = store.prove_slot_fence(lease, fail_expect, fence_opts)
+                if not ok_f then return nil, ferr end
+                return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid")
+            end
+            local ok_clear, clear_err = store.run_slot_effect(lease, fail_expect, fence_opts, function(): (boolean, Refusal?)
+                return clear_fn(owner)
+            end)
             if not ok_clear then
                 local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay")
-                store.cas_install(slot, gen, {
+                local _, ferr = store.cas_install(slot, gen, {
                     problem = refusal, set_problem = true, bump_generation = false,
                 }, {
                     lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
@@ -150,6 +154,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
                     check_approval = true, expected_approval = pending_approval,
                     expected_review_digest = rev_digest,
                 })
+                if ferr and ferr.code == "CONFLICT" then return nil, ferr end
                 return nil, refusal
             end
             local updated, cas_err = store.cas_install(slot, gen, {
@@ -168,6 +173,8 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             if claimed_approval and claimed_key then
                 approval.complete(claimed_approval, {ok = false, applied = false, code = prob.code, message = prob.message},
                     cfg.executor, claimed_key, "failed")
+            elseif pending_approval then
+                approval.cancel(pending_approval, prob.code, cfg.executor)
             end
             return {install = updated, phase = "left out"}, nil
         end
@@ -251,36 +258,39 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             review_digest = expected_review_digest,
         }
 
-        -- Persist dedicated SQLite database identities after proving fence.
+        -- Persist dedicated SQLite database identities while fenced.
         if #live_review.databases > 0 then
             if cfg.before_effect then cfg.before_effect("save_databases", lease) end
-            local ok_f, ferr = store.prove_slot_fence(lease, effect_expect, fence_opts)
-            if not ok_f then return nil, ferr end
-            local ok_dbs, dberr = store.save_databases(slot, live_review.databases)
+            local ok_dbs, dberr = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
+                return store.save_databases(slot, live_review.databases)
+            end)
             if not ok_dbs then
+                if dberr and dberr.code == "CONFLICT" then return nil, dberr end
                 return fail_slot(owner, dberr or admission.refusal("UNAVAILABLE", slot.name, "save database identity"),
                     pending_approval, claimed_key, expected_review_digest)
             end
         end
 
-        -- Run app-local migrations after proving fence.
+        -- Run app-local migrations while fenced and non-stealable.
         if #live_review.migrations > 0 then
             if cfg.before_effect then cfg.before_effect("migrate", lease) end
-            local ok_f, ferr = store.prove_slot_fence(lease, effect_expect, fence_opts)
-            if not ok_f then return nil, ferr end
-            local ok_mig, merr = mig_fn(art, live_review)
+            local ok_mig, merr = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
+                return mig_fn(art, live_review)
+            end)
             if not ok_mig then
+                if merr and merr.code == "CONFLICT" then return nil, merr end
                 return fail_slot(owner, merr or admission.refusal("MIGRATION_FAILED", slot.name, "migration failed"),
                     pending_approval, claimed_key, expected_review_digest)
             end
         end
 
-        -- Materialize overlay into registry after proving fence.
+        -- Materialize overlay into registry while fenced and non-stealable.
         if cfg.before_effect then cfg.before_effect("apply", lease) end
-        local ok_f, ferr = store.prove_slot_fence(lease, effect_expect, fence_opts)
-        if not ok_f then return nil, ferr end
-        local ok_mat, mat_err = apply_fn(art, live_review, gen, pending_approval or "reconcile", ws_folder)
+        local ok_mat, mat_err = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
+            return apply_fn(art, live_review, gen, pending_approval or "reconcile", ws_folder)
+        end)
         if not ok_mat then
+            if mat_err and mat_err.code == "CONFLICT" then return nil, mat_err end
             return fail_slot(owner, mat_err or admission.refusal("APPLY_FAILED", slot.name, "overlay apply failed"),
                 pending_approval, claimed_key, expected_review_digest)
         end
@@ -351,9 +361,10 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
         local dbs, dberr = store.get_databases(slot)
         if dberr then return nil, dberr end
         if #dbs > 0 then
-            local ok_f, ferr = store.prove_slot_fence(lease, {generation = expected_generation}, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms})
-            if not ok_f then return nil, ferr end
-            local ok_prov, prov_err = materialize.provide_databases(owner, dbs)
+            local ok_prov, prov_err = store.run_slot_effect(lease, {generation = expected_generation},
+                {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}, function(): (boolean, Refusal?)
+                    return materialize.provide_databases(owner, dbs)
+                end)
             if not ok_prov then return nil, prov_err end
             local missing, merr = migrate.missing_for_back(prev_rev, dbs)
             if not missing then return nil, merr end
@@ -363,6 +374,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
                     "remove the application or install a newer version that includes those migrations")
             end
         end
+        local prev_approval = current.approval_id
         local updated, cas_err = store.cas_install(slot, expected_generation, {
             wanted_digest = current.previous_digest, set_wanted = true,
             review = prev_rev, set_review = true,
@@ -370,6 +382,9 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
             problem = nil, set_problem = true,
         }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms})
         if not updated then return nil, cas_err end
+        if prev_approval then
+            approval.cancel(prev_approval, "superseded", cfg.executor)
+        end
         return M.reconcile(slot, {
             workspace_folder = cfg.workspace_folder, check_folder = cfg.check_folder,
             lease = lease, expected_generation = updated.generation,
@@ -464,6 +479,11 @@ function M.drain(): boolean
             if out and out.phase == "installed" then log:info("Installed", {slot = row.slot.name, digest = row.wanted_digest}) end
         end
     end
+    local ok_appr, appr_err = approval.drain_activation()
+    if not ok_appr then
+        retry = true
+        log:warn("Activation approval queue drain incomplete", {cause = appr_err and appr_err.message or "unknown"})
+    end
     check_follows()
     return not retry
 end
@@ -476,7 +496,7 @@ function M.backlog(): boolean
             return true
         end
     end
-    return false
+    return approval.has_activation_backlog()
 end
 
 function M.recovery_main()

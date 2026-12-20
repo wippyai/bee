@@ -162,6 +162,7 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
             end
             local owner = resolve_owner(slot, current)
             if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
+            local prev_approval = current.approval_id
             -- G5: record removal intent first, clear overlay while fenced, retain tombstone/previous/databases.
             local intent, cas_err = store.cas_install(slot, exp_gen, {
                 wanted_digest = nil, set_wanted = true,
@@ -170,12 +171,15 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
                 problem = nil, set_problem = true,
             }, fence_opts)
             if not intent then return nil, cas_err end
+            if prev_approval then
+                approval.cancel(prev_approval, "removed", cfg.executor)
+            end
             if cfg.before_effect then cfg.before_effect("clear", lease) end
-            local ok_f, ferr = store.prove_slot_fence(lease, {
+            local ok_clear, clear_err = store.run_slot_effect(lease, {
                 generation = intent.generation, check_wanted = true, wanted_digest = nil,
-            }, fence_opts)
-            if not ok_f then return nil, ferr end
-            local ok_clear, clear_err = clear_fn(owner)
+            }, fence_opts, function(): (boolean, Refusal?)
+                return clear_fn(owner)
+            end)
             if not ok_clear then
                 local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay on remove")
                 store.cas_install(slot, intent.generation, {
@@ -469,8 +473,9 @@ function M.kernel_area(raw: unknown): transaction.Result
     if not ns then return transaction.failure("INVALID", "namespace is required") end
     local snap = registry.snapshot()
     local state = snap and snap:state() or nil
-    local manifest, _, err = state and admission.protected_kernel_build(state.entries) or nil, nil, "registry unavailable"
-    if not manifest then return transaction.failure("UNAVAILABLE", tostring(err)) end
+    if not state then return transaction.failure("UNAVAILABLE", "registry unavailable") end
+    local manifest, _, err = admission.protected_kernel_build(state.entries)
+    if not manifest then return transaction.failure("UNAVAILABLE", tostring(err or "protected kernel manifest unavailable")) end
     return transaction.success({area = admission.protected_kernel_area(manifest, ns) or "open",
         opened = admission.protected_kernel_opened_areas(manifest)}, false)
 end

@@ -253,18 +253,41 @@ local function install_summary(row: Install): Object
     }
 end
 
+local function authorize_workspace(req_ws: unknown, action: string, required: boolean): (string?, transaction.Result?)
+    local actor = security.actor()
+    if not actor then return nil, transaction.failure("DENIED", "delivery operation is not authorized") end
+    local meta = bounds.object(actor:meta())
+    local actor_ws: string? = nil
+    if meta and meta.workspace_id ~= nil then
+        actor_ws = bounds.id(meta.workspace_id)
+        if not actor_ws then return nil, transaction.failure("DENIED", "delivery operation is not authorized") end
+    end
+    local workspace: string? = nil
+    if req_ws ~= nil then
+        workspace = bounds.id(req_ws)
+        if not workspace then return nil, transaction.failure("INVALID", "workspace_id is invalid") end
+        if actor_ws and workspace ~= actor_ws then
+            return nil, transaction.failure("DENIED", "delivery operation is not authorized")
+        end
+    else
+        if required then return nil, transaction.failure("INVALID", "operation and workspace_id are required") end
+        workspace = actor_ws
+    end
+    if not workspace or not security.can(action, workspace) then
+        return nil, transaction.failure("DENIED", "delivery operation is not authorized")
+    end
+    return workspace, nil
+end
+
 -- Destination facade (Library app & Gateway Hub installation).
 function M.destination_call(raw: unknown): transaction.Result
     local req = bounds.object(raw)
     local op = req and bounds.id(req.operation) or nil
-    local workspace = req and bounds.id(req.workspace_id) or nil
-    if not req or not op or not workspace then return transaction.failure("INVALID", "operation and workspace_id are required") end
-    local actor = security.actor()
+    if not req or not op then return transaction.failure("INVALID", "operation and workspace_id are required") end
     local read_ops: {[string]: boolean} = {list = true, get = true, available = true, status = true, preflight = true}
     local action = read_ops[op] and "bee.gov.delivery.read" or (op == "follow" and "bee.gov.delivery.follow" or "bee.gov.delivery.activate")
-    if not actor or not security.can(action, workspace) then
-        return transaction.failure("DENIED", "delivery operation is not authorized")
-    end
+    local workspace, auth_err = authorize_workspace(req.workspace_id, action, true)
+    if not workspace then return assert(auth_err) end
     local node_id = bounds.id(system.node.id())
     if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
 
@@ -283,6 +306,9 @@ function M.destination_call(raw: unknown): transaction.Result
         if not row then return fail_reply(assert(err)) end
         return transaction.success(install_summary(row), false)
     elseif op == "install" or op == "install_hub" then
+        if req.follow == true and not security.can("bee.gov.delivery.follow", workspace) then
+            return transaction.failure("DENIED", "delivery operation is not authorized")
+        end
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         local art: artifact.Artifact? = nil
         local aerr: Refusal? = nil
@@ -373,12 +399,10 @@ function M.delivery_call(raw: unknown): transaction.Result
     local op = bounds.id(req.operation)
     local action = op and DELIVERY_ACTIONS[op] or nil
     if not op or not action then return transaction.failure("INVALID", "operation must be preflight, request, status or publish") end
+    local workspace, auth_err = authorize_workspace(req.workspace_id, action, false)
+    if not workspace then return assert(auth_err) end
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta()) or nil
-    local workspace = bounds.id(req.workspace_id) or (meta and bounds.id(meta.workspace_id)) or nil
-    if not actor or not workspace or not security.can(action, workspace) then
-        return transaction.failure("DENIED", "delivery operation is not authorized")
-    end
     local slot_name = bounds.id(req.source_overlay_id) or bounds.id(req.slot)
     local version = bounds.id(req.version)
     if not slot_name or not version then return transaction.failure("INVALID", "source_overlay_id and version are required") end

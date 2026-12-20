@@ -28,7 +28,7 @@ entries:
   meta:
     comment: The person shares the installed version of an application made on this bee with the hive through the delivery facade, which publishes only a version the person installed
   policy:
-    expression: (action == "funcs.call" && resource == "bee.gov:delivery_call") || (action == "bee.gov.delivery.publish" && resource != "")
+    expression: (action == "funcs.call" && resource == "bee.gov:delivery_call") || (action == "bee.gov.delivery.publish" && resource != "" && resource == actor.meta.workspace_id)
     actions: [funcs.call, bee.gov.delivery.publish]
     resources: [bee.gov:delivery_call, '*']
     effect: allow

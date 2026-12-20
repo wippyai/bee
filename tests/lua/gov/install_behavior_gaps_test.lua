@@ -69,8 +69,8 @@ local function migration_entry(id: string, target_db: string, up_body: string, o
     }
     if cfg.ordinal then meta.ordinal = cfg.ordinal end
     local data: Object = {
-        source = 'local migration = require("migration")\n'
-            .. 'return migration.define(function()\n'
+        source = 'local mig = require("migration")\n'
+            .. 'return mig.define(function()\n'
             .. '    migration("step", function()\n'
             .. '        database("sqlite", function()\n'
             .. '            up(function(db)\n' .. up_body .. '\n            end)\n'
@@ -239,7 +239,7 @@ local function define_tests()
             }
             local art_a = make_artifact(ns_a, "1.0.0", "App A", node, {caps = db_cap, extra = {mig_a, helper_a}})
             local installed_a, rev_a = install_approved(workspace, slot_a, art_a, 0)
-            test.eq(installed_a.phase, "installed")
+            test.eq(installed_a.phase, "installed", installed_a.install.problem and (installed_a.install.problem.code .. ": " .. installed_a.install.problem.message) or "")
             local db_a_id = rev_a.databases[1].id
 
             -- Admission refuses App B targeting App A's database ID directly.
@@ -351,7 +351,7 @@ local function define_tests()
             -- Install v1, then upgrade to v2 (uses json helper, same migration m1).
             local v1 = make_artifact(ns, "1.0.0", "RB v1", node, {caps = db_cap, extra = {m1}})
             local out1 = install_approved(workspace, slot, v1, 0)
-            test.eq(out1.phase, "installed")
+            test.eq(out1.phase, "installed", out1.install.problem and (out1.install.problem.code .. ": " .. out1.install.problem.message) or "")
 
             local json_helper: artifact.Entry = {
                 id = ns .. ":helper", kind = "library.lua", meta = {},
@@ -383,8 +383,10 @@ local function define_tests()
             test.is_nil(back_v1.install.approval_id)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "RB v1")
 
-            -- Approving the superseded v3 approval cannot overwrite v1.
-            harness.approve(workspace, appr3)
+            -- Approving the superseded v3 approval is refused and cannot overwrite v1.
+            local ok_appr3, appr3_err = pcall(harness.approve, workspace, appr3)
+            test.is_false(ok_appr3, "superseded approval must not be approvable")
+            test.is_true(tostring(appr3_err):find("superseded", 1, true) ~= nil, tostring(appr3_err))
             local ex3, ex3_err = approval.exchange({slot = slot, expected_generation = gen3, artifact = v3.digest, review = rev3}, appr3)
             test.is_nil(ex3)
             test.eq(assert(ex3_err).code, "CONFLICT")
@@ -451,7 +453,7 @@ local function define_tests()
 
             local v1 = make_artifact(ns, "1.0.0", "Keep v1", node)
             local out1 = install_approved(workspace, slot, v1, 0)
-            test.eq(out1.phase, "installed")
+            test.eq(out1.phase, "installed", out1.install.problem and (out1.install.problem.code .. ": " .. out1.install.problem.message) or "")
 
             local v2 = make_artifact(ns, "2.0.0", "Denied v2", node, {code = "return {main = function() return 2 end}"})
             assert((artifact.save(v2)))

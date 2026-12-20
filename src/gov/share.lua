@@ -3,7 +3,6 @@
 local base64 = require("base64")
 local bounds = require("bounds")
 local artifact = require("artifact")
-local sync_store = require("sync_store")
 local replicas = require("replicas")
 local sync_version = require("sync_version")
 
@@ -23,12 +22,10 @@ local function refuse(code: string, message: string, target: string?): Refusal
     return {code = code, target = target, message = message, remedy = "verify sync replication and artifact bytes"}
 end
 
--- Publish an artifact to this node's Sync feed so peers in the hive receive it.
+-- Publish an artifact to this node's Sync replica feed so peers in the hive receive it.
 function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     local ok, err = artifact.verify(art)
     if not ok then return nil, err end
-    local handle, oerr = sync_store.open(node)
-    if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open sync store"), node) end
     local manifest: Object = {
         schema_revision = M.CONTENT_KIND,
         source_workspace = art.origin.component:gsub("^app%.", ""),
@@ -37,18 +34,47 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
         author = art.origin.maker,
         title = art.title,
     }
-    local published = sync_store.publish(handle, {
-        feed = M.FEED,
-        object_id = art.origin.component,
-        version_id = art.origin.version,
-        content_kind = M.CONTENT_KIND,
-        manifest = manifest,
-        content_base64 = assert(base64.encode(art.bytes)),
-    })
-    sync_store.close(handle)
-    if not published or published.ok ~= true then
-        return nil, refuse(published and tostring(published.code or "FAILED") or "FAILED",
-            published and tostring(published.message or "publish failed") or "publish failed", art.digest)
+    local version_key = art.digest
+    local desc, derr = sync_version.create(node, M.FEED, version_key, art.origin.component,
+        art.origin.version, art.digest, M.CONTENT_KIND, #art.bytes, manifest)
+    if not desc then return nil, refuse("INVALID", derr or "create version descriptor", art.digest) end
+    local handle, oerr = replicas.open()
+    if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open replicas"), node) end
+    local began = replicas.begin(handle, desc, 0)
+    if not began or began.ok ~= true then
+        replicas.close(handle)
+        return nil, refuse(began and tostring(began.code or "FAILED") or "FAILED",
+            began and tostring(began.message or "begin replica transfer failed") or "begin replica transfer failed", art.digest)
+    end
+    local began_val = bounds.object(began.value)
+    if began_val and began_val.state == "available" then
+        replicas.close(handle)
+        return art.digest, nil
+    end
+    local key = {source_owner = node, feed = M.FEED, version_key = version_key, descriptor_digest = desc.digest}
+    local offset = 0
+    local total = #art.bytes
+    while offset < total or (offset == 0 and total == 0) do
+        local chunk = art.bytes:sub(offset + 1, offset + replicas.MAX_CHUNK_BYTES)
+        local encoded, eerr = base64.encode(chunk)
+        if not encoded or eerr then
+            replicas.close(handle)
+            return nil, refuse("INVALID", tostring(eerr or "encode artifact chunk"), art.digest)
+        end
+        local put_res = replicas.put(handle, key, offset, encoded)
+        if not put_res or put_res.ok ~= true then
+            replicas.close(handle)
+            return nil, refuse(put_res and tostring(put_res.code or "FAILED") or "FAILED",
+                put_res and tostring(put_res.message or "store artifact chunk failed") or "store artifact chunk failed", art.digest)
+        end
+        offset = offset + #chunk
+        if total == 0 then break end
+    end
+    local done = replicas.finish(handle, key)
+    replicas.close(handle)
+    if not done or done.ok ~= true then
+        return nil, refuse(done and tostring(done.code or "FAILED") or "FAILED",
+            done and tostring(done.message or "finish replica transfer failed") or "finish replica transfer failed", art.digest)
     end
     return art.digest, nil
 end

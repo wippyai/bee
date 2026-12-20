@@ -99,7 +99,7 @@ entries:
     comment: A bound MCP subject may request delivery of its frozen artifact (publication prepare, destination stage and preflight, and once ready the activation that asks the person) and read delivery
       status; the facade and the owner services enforce workspace, profile and destination authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:delivery_call")) || ((action == "bee.gov.delivery.manage" || action == "bee.gov.delivery.read" || action == "bee.gov.delivery.activate") && resource != "")
+    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:delivery_call")) || ((action == "bee.gov.delivery.manage" || action == "bee.gov.delivery.read" || action == "bee.gov.delivery.activate") && resource != "" && resource == actor.meta.workspace_id)
     actions:
     - funcs.call
     - bee.gov.delivery.manage
@@ -180,7 +180,7 @@ entries:
   meta:
     comment: A bound MCP subject may publish only the exact locally reviewed and applied version; publication refuses anything else, and this grants no review, selection, approval or overlay authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:publish_call")) || (action == "bee.gov.delivery.publish" && resource != "")
+    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:publish_call")) || (action == "bee.gov.delivery.publish" && resource != "" && resource == actor.meta.workspace_id)
     actions:
     - funcs.call
     - bee.gov.delivery.publish

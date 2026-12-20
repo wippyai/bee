@@ -19,6 +19,7 @@ local migrate = require("migrate")
 local store = require("store")
 local approval = require("approval")
 local share = require("share")
+local semver = require("semver")
 local state_guard = require("state_guard")
 local seam = require("seam")
 
@@ -66,6 +67,15 @@ local function resolve_owner(slot: admission.Slot, row: store.InstallRow?): stri
     local app_rev = row and row.applied_review or nil
     if app_rev and bounds.id((app_rev :: Object).owner) then return bounds.id((app_rev :: Object).owner) end
     return nil
+end
+
+local function preserve_previous(patch: store.Patch, row: store.InstallRow, wanted: string)
+    if row.applied_digest and row.applied_digest ~= wanted and row.applied_review and not row.applied_review_malformed then
+        patch.previous_digest = row.applied_digest
+        patch.set_previous = true
+        patch.previous_review = row.applied_review
+        patch.set_previous_review = true
+    end
 end
 
 local function needs_clear(row: store.InstallRow): boolean
@@ -157,13 +167,15 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
                 if ferr and ferr.code == "CONFLICT" then return nil, ferr end
                 return nil, refusal
             end
-            local updated, cas_err = store.cas_install(slot, gen, {
+            local fail_patch: store.Patch = {
                 applied_digest = nil, set_applied = true,
                 applied_review = nil, set_applied_review = true,
                 approval_id = nil, set_approval = true,
                 problem = prob, set_problem = true,
                 bump_generation = false,
-            }, {
+            }
+            preserve_previous(fail_patch, row, wanted)
+            local updated, cas_err = store.cas_install(slot, gen, fail_patch, {
                 lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
                 check_wanted = true, expected_wanted = wanted,
                 check_approval = true, expected_approval = pending_approval,
@@ -304,12 +316,7 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
             problem = nil, set_problem = true,
             bump_generation = false,
         }
-        if row.applied_digest and row.applied_digest ~= wanted and row.applied_review and not row.applied_review_malformed then
-            patch.previous_digest = row.applied_digest
-            patch.set_previous = true
-            patch.previous_review = row.applied_review
-            patch.set_previous_review = true
-        end
+        preserve_previous(patch, row, wanted)
         local updated, cas_err = store.cas_install(slot, gen, patch, {
             lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
             check_wanted = true, expected_wanted = wanted,
@@ -438,30 +445,43 @@ function M.recover_all(): (boolean, string?, {string}?)
     return true, nil, refused
 end
 
--- Check followed slots for newer versions from same origin and file normal approval requests (G3).
+-- Check followed slots for strictly newer versions from same origin and file normal approval requests (G3).
 local function check_follows()
     local node_id = bounds.id(system.node.id())
     if not node_id then return end
     local installs = store.list_all_installs() or {}
     for _, row in ipairs(installs) do
-        if row.follow and row.applied_review and not row.applied_review_malformed and not row.approval_id then
+        if row.follow and row.applied_review and not row.applied_review_malformed and not row.approval_id
+            and not (row.problem and row.problem.code == "DENIED") then
             local rev = admission.decode_review(row.applied_review)
             if rev then
                 local avail = share.available(row.slot.workspace)
+                local best: share.Available? = nil
                 for _, item in ipairs(avail) do
                     if item.origin.node == rev.origin.node and item.origin.component == rev.origin.component
-                        and item.origin.version ~= rev.origin.version and item.digest ~= row.applied_digest
-                        and item.digest ~= row.wanted_digest then
-                        local art = share.read(item.origin.node, item.version_key, item.descriptor_digest)
-                        if art and artifact.save(art) then
-                            local profile = admission.profile_for(row.slot.workspace, row.slot.name, art.origin.node, {local_node = node_id})
-                            local next_rev = profile and admission.admission(art, profile) or nil
-                            if profile and next_rev then
-                                approval.exchange({slot = row.slot, expected_generation = row.generation, artifact = art.digest, review = next_rev}, nil,
-                                    {policy = profile.approval_policy, prev_review = rev})
+                        and item.digest ~= row.applied_digest and item.digest ~= row.wanted_digest then
+                        local cmp = semver.compare_application(item.origin.version, rev.origin.version)
+                        if cmp ~= nil and cmp > 0 then
+                            local better = best == nil
+                            if best ~= nil then
+                                local bcmp = semver.compare_application(item.origin.version, best.origin.version)
+                                better = bcmp ~= nil and bcmp > 0
                             end
+                            if better then best = item end
                         end
-                        break
+                    end
+                end
+                if best then
+                    local art = share.read(best.origin.node, best.version_key, best.descriptor_digest)
+                    if art and artifact.save(art) then
+                        local ws_folder = M.workspace_folder(row.slot.workspace)
+                        local profile = admission.profile_for(row.slot.workspace, row.slot.name, art.origin.node,
+                            {local_node = node_id, workspace_folder = ws_folder})
+                        local next_rev = profile and admission.admission(art, profile, {workspace_folder = ws_folder}) or nil
+                        if profile and next_rev then
+                            approval.exchange({slot = row.slot, expected_generation = row.generation, artifact = art.digest, review = next_rev}, nil,
+                                {policy = profile.approval_policy, prev_review = rev})
+                        end
                     end
                 end
             end

@@ -16,9 +16,9 @@ local agent_tool = require("agent_tool")
 local M = {}
 M.SCHEMA = "bee.governance-capability-grants@1"
 M.PREFIX = "bee.gov.grants:"
-M.VOLUME_PREFIX = "bee.gov.grants:volume."
-M.DATABASE_PREFIX = "bee.gov.grants:database."
-M.EXECUTOR_PREFIX = "bee.gov.grants:executor."
+M.VOLUME_PREFIX = M.PREFIX .. "volume."
+M.DATABASE_PREFIX = M.PREFIX .. "database."
+M.EXECUTOR_PREFIX = M.PREFIX .. "executor."
 M.DATABASE_ROOT = "${env:bee.capability:app_database_root}"
 M.EXEC_PATH = "${env:bee.capability:exec_path}"
 M.CONTRACT_CALL = "bee.gov:contract_call"
@@ -29,88 +29,39 @@ M.MAX_TTL_MS = 86400000
 M.DEFAULT_TTL_MS = 3600000
 M.MAX_BODY = 1048576
 M.MAX_RESPONSE = 4194304
-
-local PRIVATE_ROOT = ".wippy"
-local PRIVATE_PREFIX = ".wippy/"
+local PRIVATE_ROOT, PRIVATE_PREFIX = ".wippy", ".wippy/"
 local DATABASE_FILE_PATTERN = "^" .. (M.DATABASE_ROOT:gsub("%p", "%%%0")) .. "/[0-9a-f]+%.db$"
-local EXPRESSION_CAPABILITIES: {[string]: boolean} = {
-    ["agents.launch"] = true, ["process.exec"] = true, ["workspace.files.watch"] = true,
-}
+local EXPRESSION_CAPABILITIES: {[string]: boolean} = {["agents.launch"] = true, ["process.exec"] = true, ["workspace.files.watch"] = true}
+local SESSION_OPS = {"open", "run", "send", "get", "list", "history", "await", "join", "cancel", "close"}
+local function qlist(items: {string}, pfx: string?): string
+    local out: {string} = {}
+    for _, n in ipairs(items) do out[#out + 1] = '"' .. (pfx or "") .. n .. '"' end
+    return table.concat(out, ", ")
+end
 local SESSIONS_EXPRESSION = '(action == "bee.sessions.remote") || (action == "funcs.call" && resource == "bee.hive.binding:call")'
     .. ' || (action == "contract.get" && resource in ["bee.threads.sessions:contract", "bee.threads.sessions:catalog"])'
     .. ' || (action == "contract.open" && resource in ["bee.threads.sessions:contract", "bee.threads.sessions:catalog", "bee.threads.sessions.binding:owner_binding", "bee.threads.sessions.binding:catalog_binding"])'
-    .. ' || (action == "contract.call" && resource in ["open", "run", "send", "get", "list", "history", "await", "join", "cancel", "close"])'
-    .. ' || (action == "funcs.call" && resource in ["bee.threads.sessions.binding:open", "bee.threads.sessions.binding:run", "bee.threads.sessions.binding:send", "bee.threads.sessions.binding:get", "bee.threads.sessions.binding:list", "bee.threads.sessions.binding:history", "bee.threads.sessions.binding:await", "bee.threads.sessions.binding:join", "bee.threads.sessions.binding:cancel", "bee.threads.sessions.binding:close", "bee.threads.sessions.binding:catalog"])'
-
+    .. ' || (action == "contract.call" && resource in [' .. qlist(SESSION_OPS) .. '])'
+    .. ' || (action == "funcs.call" && resource in [' .. qlist(SESSION_OPS, "bee.threads.sessions.binding:") .. ', "bee.threads.sessions.binding:catalog"])'
 type Object = {[string]: unknown}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
 type FolderRoot = {root_ref: string, directory: string, base: string?, subpath: string}
 type RequiredFolder = {root_ref: string, path: string, subpath: string}
 type Caller = {actor_id: string, workspace_id: string, definition_id: string}
-type Proposal = {
-    capabilities: {capability_model.Grant}, policies: {Object},
-    volumes: {Object}, databases: {Object}, executors: {Object},
-    folder: FolderRoot?, thread_access: string, digest: string,
-}
-type Installed = {
-    schema_revision: string, overlay_owner: string, workspace_id: string, application: string,
-    capabilities: {capability_model.Grant}, policies: {Object}, thread_access: string,
-    digest: string, approval_id: string, revision: integer, artifact_digest: string?,
-    version: string?, volumes: {Object}?, databases: {Object}?, executors: {Object}?,
-    folder: FolderRoot?, record_digest: string,
-}
+type Proposal = {capabilities: {capability_model.Grant}, policies: {Object}, volumes: {Object}, databases: {Object}, executors: {Object}, folder: FolderRoot?, thread_access: string, digest: string}
+type Installed = {schema_revision: string, overlay_owner: string, workspace_id: string, application: string, capabilities: {capability_model.Grant}, policies: {Object}, thread_access: string, digest: string, approval_id: string, revision: integer, artifact_digest: string?, version: string?, volumes: {Object}?, databases: {Object}?, executors: {Object}?, folder: FolderRoot?, record_digest: string}
 type Change = {before: capability_model.Grant?, after: capability_model.Grant?}
-type DiffReview = {
-    added: {Change}, widened: {Change}, narrowed: {Change}, removed: {Change}, changed: {Change},
-    requires_approval: boolean, revocation: capability_model.Revocation,
-    lines: {string}, resolved: {string}, delta: {string},
-}
-type ElevationRequest = {
-    capability: string, template_revision: integer, parameters: capability_model.Parameters,
-    parameters_digest: string, ttl_ms: integer, idempotency_key: string?,
-    operations: {capability_model.Grant}, wording: string,
-    thread_id: string, attempt_id: string, action_id: string,
-    grant_source: string?, grant_access: string?, tools: {string},
-}
-type RequestItem = {
-    application: string, package: string, capability: string,
-    parameters: {[string]: string | {string}}, reason: string,
-    catalog_revision: integer, template_revision: integer,
-}
-
-local function fail(code: string, message: string): Reply
-    return {ok = false, error = {code = code, message = message}, value = nil}
-end
-
-local function succeed(value: unknown): Reply
-    return {ok = true, error = nil, value = value}
-end
-
-local function digest_val(value: unknown): string?
-    local bytes = canonical.encode(value)
-    return bytes and hash.sha256(bytes) or nil
-end
-
-local function hex(value: string): (string?, string?)
-    local d, err = hash.sha256(value)
-    if not d then return nil, tostring(err or "measure grant identity") end
-    return d, nil
-end
-
-function M.reserved(raw: unknown): boolean
-    return type(raw) == "string" and raw:sub(1, #M.PREFIX) == M.PREFIX
-end
-
-function M.expression(capability: unknown): boolean
-    return type(capability) == "string" and EXPRESSION_CAPABILITIES[capability] == true
-end
-
-function M.record_id(owner_raw: unknown): string?
-    local owner = bounds.id(owner_raw)
-    local suffix = owner and hash.sha256(owner) or nil
-    return suffix and (M.PREFIX .. "record." .. suffix) or nil
-end
+type DiffReview = {added: {Change}, widened: {Change}, narrowed: {Change}, removed: {Change}, changed: {Change}, requires_approval: boolean, revocation: capability_model.Revocation, lines: {string}, resolved: {string}, delta: {string}}
+type ElevationRequest = {capability: string, template_revision: integer, parameters: capability_model.Parameters, parameters_digest: string, ttl_ms: integer, idempotency_key: string?, operations: {capability_model.Grant}, wording: string, thread_id: string, attempt_id: string, action_id: string, grant_source: string?, grant_access: string?, tools: {string}}
+type RequestItem = {application: string, package: string, capability: string, parameters: {[string]: string | {string}}, reason: string, catalog_revision: integer, template_revision: integer}
+local function fail(code: string, message: string): Reply return {ok = false, error = {code = code, message = message}, value = nil} end
+local function succeed(value: unknown): Reply return {ok = true, error = nil, value = value} end
+local function digest_val(value: unknown): string? local b = canonical.encode(value); return b and hash.sha256(b) or nil end
+local function hex(value: string): (string?, string?) local d, e = hash.sha256(value); if not d then return nil, tostring(e or "measure grant identity") end; return d, nil end
+function M.reserved(raw: unknown): boolean return type(raw) == "string" and raw:sub(1, #M.PREFIX) == M.PREFIX end
+function M.expression(capability: unknown): boolean return type(capability) == "string" and EXPRESSION_CAPABILITIES[capability] == true end
+function M.record_id(owner_raw: unknown): string? local o = bounds.id(owner_raw); local s = o and hash.sha256(o) or nil; return s and (M.PREFIX .. "record." .. s) or nil end
 
 -- Subpath and workspace folder derivation.
 local function subpath_segments(value: unknown): ({string}?, string?)
@@ -973,12 +924,10 @@ function M.http_request(request_raw: unknown): Reply
         return caps, nil
     end)
 end
-
 function M.granted_resources(_request: unknown): Reply
     local _, rec, live, refusal = M.access_granted()
     if refusal or not live or not rec then return refusal or fail("DENIED", "the caller holds no live application grants") end
-    local databases: {[string]: string} = {}
-    local executors: {[string]: {[string]: string}} = {}
+    local databases: {[string]: string}, executors: {[string]: {[string]: string}} = {}, {}
     for _, grant in ipairs(rec.capabilities) do
         local sc = grant.scope
         if grant.capability == "app.database" and type(sc.name) == "string" then
@@ -994,7 +943,6 @@ function M.granted_resources(_request: unknown): Reply
     end
     return succeed({databases = databases, executors = executors})
 end
-
 -- Agent attempt capability elevation (used by gateway/security/elevation.lua).
 local function grant_mapping(template: capability_model.Template, params: capability_model.Parameters): (string?, string?, string?)
     local res_list = template.resources
@@ -1062,27 +1010,20 @@ function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (Elevati
 end
 
 function M.wording(req: ElevationRequest): string return req.wording end
-
 function M.proposal(req: ElevationRequest): Object
-    local payload: Object = {
-        thread_id = req.thread_id, attempt_id = req.attempt_id, action_id = req.action_id,
-        capability = req.capability, template_revision = req.template_revision,
-        parameters = req.parameters, parameters_digest = req.parameters_digest,
-        ttl_ms = req.ttl_ms, wording = req.wording,
-    }
+    local payload: Object = {thread_id = req.thread_id, attempt_id = req.attempt_id, action_id = req.action_id,
+        capability = req.capability, template_revision = req.template_revision, parameters = req.parameters,
+        parameters_digest = req.parameters_digest, ttl_ms = req.ttl_ms, wording = req.wording}
     payload.proposal_digest = canonical.digest(payload) or ""
     return {kind = "attempt", ref = req.attempt_id, action_id = req.action_id, revision = M.ELEVATION_REVISION,
         input_digest = req.parameters_digest, payload = payload}
 end
-
 local function elev_key(pfx: string, req: ElevationRequest): string
     return pfx .. "-" .. tostring(hash.sha256(pfx .. "\n" .. req.thread_id .. "\n" .. req.attempt_id .. "\n" .. req.capability .. "\n" .. req.parameters_digest))
 end
-
 function M.request_key(req: ElevationRequest): string return elev_key("capability-request", req) end
 function M.effect_key(req: ElevationRequest): string return elev_key("capability-effect", req) end
 function M.held_effect(approval_id: string): string return "capability:" .. approval_id end
-
 function M.grant_write(req: ElevationRequest, ws_raw: unknown, actor_raw: unknown): (Object?, string?)
     if not req.grant_source or not req.grant_access then return nil, "capability names no workspace resource grant" end
     local ws, actor = bounds.id(ws_raw), bounds.id(actor_raw)
@@ -1091,29 +1032,22 @@ function M.grant_write(req: ElevationRequest, ws_raw: unknown, actor_raw: unknow
         audience = actor, subject = actor, thread_id = req.thread_id, attempt_id = req.attempt_id,
         ttl_ms = req.ttl_ms, idempotency_key = M.effect_key(req)}, nil
 end
-
 function M.check_consumption(req: ElevationRequest, appr_raw: unknown): (boolean?, string?)
     local a = bounds.object(appr_raw)
     if not a then return nil, "approval is invalid" end
-    if a.thread_id ~= req.thread_id or a.attempt_id ~= req.attempt_id then
-        return nil, "approval does not belong to this thread and attempt"
-    end
+    if a.thread_id ~= req.thread_id or a.attempt_id ~= req.attempt_id then return nil, "approval does not belong to this thread and attempt" end
     local expected = (bounds.object(M.proposal(req).payload) or {}).proposal_digest
-    if a.capability ~= req.capability or a.template_revision ~= req.template_revision
-        or a.parameters_digest ~= req.parameters_digest or a.proposal_digest ~= expected then
+    if a.capability ~= req.capability or a.template_revision ~= req.template_revision or a.parameters_digest ~= req.parameters_digest or a.proposal_digest ~= expected then
         return nil, "approval proposal differs from the requested capability"
     end
     return true, nil
 end
-
 function M.held(req: ElevationRequest, view_raw: unknown, subject: string, tool: string, now_ms: integer): (integer?, string?)
     local view = bounds.object(view_raw)
     local aid = view and bounds.id(view.approval_id) or nil
     if not view or not aid then return nil, "the approval is malformed" end
     if view.state ~= "decided" or view.decision ~= "approved" then return nil, "the capability is not approved" end
-    if view.consumed_effect ~= M.held_effect(aid) or view.consumer_id ~= subject then
-        return nil, "the approval is not consumed for this grant"
-    end
+    if view.consumed_effect ~= M.held_effect(aid) or view.consumer_id ~= subject then return nil, "the approval is not consumed for this grant" end
     local ok_tool = false
     for _, t in ipairs(req.tools) do if t == tool then ok_tool = true end end
     if not ok_tool then return nil, "the approved capability is not exercised through " .. tool end

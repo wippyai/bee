@@ -57,32 +57,40 @@ end
 function M.available(_workspace: string): {Available}
     local handle = replicas.open()
     if not handle then return {} end
-    local listed = replicas.list(handle, M.FEED)
-    replicas.close(handle)
-    local val = listed and listed.ok == true and bounds.object(listed.value) or nil
-    local rows = val and bounds.array(val.versions, 512) or {}
+    local src_res = replicas.sources(handle, M.FEED, 128)
+    local src_val = src_res and src_res.ok == true and bounds.object(src_res.value) or nil
+    local owners = src_val and bounds.array(src_val.sources, 128) or {}
     local out: {Available} = {}
-    for _, raw in ipairs(rows) do
-        local desc = bounds.object(raw)
-        local manifest = desc and bounds.object(desc.manifest) or nil
-        if desc and manifest and desc.content_kind == M.CONTENT_KIND
-            and bounds.id(desc.owner_id) and bounds.id(desc.key)
-            and bounds.digest_hex(desc.digest) and bounds.digest_hex(manifest.artifact_digest) then
-            out[#out + 1] = {
-                origin = {
-                    node = tostring(desc.owner_id),
-                    component = tostring(desc.object_id),
-                    version = tostring(desc.version_id),
-                    maker = tostring(manifest.author or ""),
-                },
-                title = tostring(manifest.title or manifest.source_workspace or desc.object_id),
-                digest = tostring(manifest.artifact_digest),
-                version_key = tostring(desc.key),
-                descriptor_digest = tostring(desc.digest),
-                feed = M.FEED,
-            }
+    for _, raw_owner in ipairs(owners) do
+        local owner = bounds.id(raw_owner)
+        if owner then
+            local listed = replicas.available(handle, owner, M.FEED, 128)
+            local val = listed and listed.ok == true and bounds.object(listed.value) or nil
+            local rows = val and bounds.array(val.items, 128) or {}
+            for _, raw in ipairs(rows) do
+                local desc = bounds.object(raw)
+                local manifest = desc and bounds.object(desc.manifest) or nil
+                if desc and manifest and desc.content_kind == M.CONTENT_KIND
+                    and bounds.id(desc.owner_id) and bounds.id(desc.key)
+                    and bounds.digest_hex(desc.digest) and bounds.digest_hex(manifest.artifact_digest) then
+                    out[#out + 1] = {
+                        origin = {
+                            node = tostring(desc.owner_id),
+                            component = tostring(desc.object_id),
+                            version = tostring(desc.version_id),
+                            maker = tostring(manifest.author or ""),
+                        },
+                        title = tostring(manifest.title or manifest.source_workspace or desc.object_id),
+                        digest = tostring(manifest.artifact_digest),
+                        version_key = tostring(desc.key),
+                        descriptor_digest = tostring(desc.digest),
+                        feed = M.FEED,
+                    }
+                end
+            end
         end
     end
+    replicas.close(handle)
     return out
 end
 

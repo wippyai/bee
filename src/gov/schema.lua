@@ -8,6 +8,7 @@ local M = {}
 M.TABLES = {
     "gov_artifact",
     "gov_install",
+    "gov_slot_lock",
     "gov_database",
     "gov_staging_overlays",
     "gov_staging_files",
@@ -46,6 +47,17 @@ CREATE TABLE IF NOT EXISTS gov_install (
     PRIMARY KEY (workspace, slot)
 )]])
                     db:execute("CREATE INDEX IF NOT EXISTS idx_gov_install_approval ON gov_install(approval_id) WHERE approval_id IS NOT NULL")
+                    db:execute([[
+CREATE TABLE IF NOT EXISTS gov_slot_lock (
+    workspace TEXT NOT NULL,
+    slot TEXT NOT NULL,
+    fence INTEGER NOT NULL DEFAULT 0,
+    holder TEXT NULL,
+    operation TEXT NULL,
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (workspace, slot)
+)]])
                     db:execute([[
 CREATE TABLE IF NOT EXISTS gov_database (
     workspace TEXT NOT NULL,

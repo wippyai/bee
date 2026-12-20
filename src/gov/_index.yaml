@@ -215,9 +215,11 @@ entries:
 - name: store
   kind: library.lua
   source: file://store.lua
-  modules: [sql, json, time, registry]
+  modules: [sql, json, time, registry, hash]
   imports:
     bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    transaction: bee.persist:transaction
 - name: artifact
   kind: library.lua
   source: file://artifact.lua
@@ -284,10 +286,9 @@ entries:
 - name: approval
   kind: library.lua
   source: file://approval.lua
-  modules: [funcs]
+  modules: [funcs, hash]
   imports:
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     admission: bee.gov:admission
     store: bee.gov:store
 - name: share

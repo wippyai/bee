@@ -288,7 +288,7 @@ local function define_tests()
                 version_key = item.key, descriptor_digest = item.digest})
             test.eq(corrupt_transfer.code, "INTERNAL")
             execute(store, "UPDATE bee_sync_replica_sources SET cursor = ? WHERE source_owner = ? AND feed = ?",
-                {-1, item.owner_id, item.feed})
+                {"corrupt", item.owner_id, item.feed})
             local corrupt_cursor = replicas.cursor(store, {source_owner = item.owner_id, feed = item.feed})
             test.eq(corrupt_cursor.code, "INTERNAL")
             test.is_true(replicas.close(store))

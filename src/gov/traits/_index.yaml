@@ -1,85 +1,88 @@
 version: '1.0'
 namespace: bee.gov.traits
 entries:
-- name: guide
-  kind: library.lua
-  source: file://guide.lua
-  modules:
-  - json
-  imports:
-    preflight: bee.gov.binding:preflight
-    workspace_applications: bee.gov.types:workspace_applications
-    drivers: bee.gov.types:drivers
-    hive_sdk_example: bee.gov.traits:hive_sdk_example
-- name: hive_sdk_example
-  kind: library.lua
-  source: file://hive_sdk_example.lua
-  modules: [json]
 - name: overlay_call
   kind: function.lua
-  source: file://overlay_call.lua
-  method: handle
-  modules:
-  - funcs
+  source: file://../author.lua
+  method: overlay_call
+  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    transaction: bee.persist:transaction
+    artifact: bee.gov:artifact
+    store: bee.gov:store
+    guide: bee.gov:guide
+  security:
+    policies: [bee.gov:service_policy]
   meta:
     type: tool
     title: Overlay authoring
     llm_alias: BeeOverlay
-    llm_description: Read this destination's component authoring guide, or create, list, read, put, append, remove or freeze files in your host-admitted private overlay.
-      Put replaces a file; append adds bytes at an exact offset and verifies the complete result_digest. Read returns a base64 window of at most 16,384 bytes; use
-      offset and limit to page. Writes require the current revision and a stable retry key. Freeze stages measured content only; it neither requests approval nor
-      activates it. Use BeeComponents to inspect installed and Hub components for examples. Binary files use canonical base64. There is no host filesystem write or
-      registry access. Source reads a bounded non-private file relative to the authenticated workspace folder; it names no overlay.
+    llm_description: Read the authoring guide, read workspace source, or create, list, read, put, append, remove or freeze files in your caller-owned overlay.
     input_schema: '{"type":"object","additionalProperties":false,"required":["operation"],"properties":{"operation":{"type":"string","enum":["guide","source","create","list","read","put","append","remove","freeze"]},"overlay_id":{"type":"string","minLength":1,"maxLength":160},"expected_revision":{"type":"integer","minimum":0,"maximum":9007199254740990},"idempotency_key":{"type":"string","minLength":1,"maxLength":160},"path":{"type":"string","minLength":1,"maxLength":240},"offset":{"type":"integer","minimum":0,"maximum":4194304},"limit":{"type":"integer","minimum":1,"maximum":16384},"result_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"content":{"type":"string","maxLength":4194304},"content_base64":{"type":"string","maxLength":5592408},"snapshot_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"section":{"type":"string","pattern":"^[a-z0-9_-]+$","maxLength":64},"include_example":{"type":"boolean"}}}'
-    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}},"if":{"properties":{"ok":{"const":false}}},"then":{"required":["code","message"]}}'
+    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}}}'
     mcp:
-      required_scopes:
-      - bee.security.gateway:gateway_tool_overlay_policy
+      required_scopes: [bee.security.gateway:gateway_tool_overlay_policy]
 - name: delivery_call
   kind: function.lua
-  source: file://delivery_call.lua
-  method: handle
-  modules:
-  - funcs
+  source: file://../install.lua
+  method: delivery_call
+  modules: [security, system, registry, funcs]
+  imports: &del_imports
+    bounds: bee.drivers.values:bounds
+    transaction: bee.persist:transaction
+    demand: bee.process:demand
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    store: bee.gov:store
+    approval: bee.gov:approval
+    reconcile: bee.gov:reconcile
+    share: bee.gov:share
+    author: bee.gov:author
+    guide: bee.gov:guide
+  security:
+    policies: [bee.gov:service_policy]
   meta:
     type: tool
     title: Application delivery
     llm_alias: BeeDelivery
-    llm_description: Request delivery and inspect its status under the caller workspace.
+    llm_description: Preflight, request installation, or inspect delivery status under the caller workspace.
     input_schema: '{"type":"object","required":["operation","source_overlay_id","version"],"properties":{"operation":{"type":"string","enum":["request","status","preflight"]},"workspace_id":{"type":"string"},"source_overlay_id":{"type":"string"},"version":{"type":"string"},"snapshot_digest":{"type":"string"},"intent_id":{"type":"string"}}}'
-    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}},"if":{"properties":{"ok":{"const":false}}},"then":{"required":["code","message"]}}'
+    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}}}'
     mcp:
-      required_scopes:
-      - bee.security.gateway:gateway_tool_delivery_policy
+      required_scopes: [bee.security.gateway:gateway_tool_delivery_policy]
 - name: tests_call
   kind: function.lua
-  source: file://tests_call.lua
-  method: handle
-  modules:
-  - funcs
+  source: file://../install.lua
+  method: tests_call
+  modules: [security, system, registry, funcs]
+  imports: *del_imports
   meta:
     type: tool
     title: Application tests
     llm_alias: BeeTests
     llm_description: List, run and read the caller application tests.
     input_schema: '{"type":"object","required":["operation"],"properties":{"operation":{"type":"string"},"application":{"type":"string"},"run_id":{"type":"string"}}}'
-    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"error":{"type":"object","required":["code","message"],"properties":{"code":{"type":"string"},"message":{"type":"string"}}}},"if":{"properties":{"ok":{"const":false}}},"then":{"required":["error"]}}'
+    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"error":{"type":"object"}}}'
     mcp:
-      required_scopes:
-      - bee.security.gateway:gateway_tool_tests_policy
+      required_scopes: [bee.security.gateway:gateway_tool_tests_policy]
 - name: publish_call
   kind: function.lua
-  source: file://publish_call.lua
-  method: handle
-  modules:
-  - funcs
+  source: file://../install.lua
+  method: publish_call
+  modules: [security, system, registry, funcs]
+  imports: *del_imports
+  security:
+    policies: [bee.gov:service_policy]
   meta:
     type: tool
     title: Application publication
     llm_alias: BeePublish
-    llm_description: Publish the exact locally approved and applied application version.
-    input_schema: '{"type":"object","required":["operation","source_overlay_id","version"],"properties":{"operation":{"type":"string","enum":["publish"]},"workspace_id":{"type":"string"},"source_overlay_id":{"type":"string"},"version":{"type":"string"},"snapshot_digest":{"type":"string"},"intent_id":{"type":"string"}}}'
-    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}},"if":{"properties":{"ok":{"const":false}}},"then":{"required":["code","message"]}}'
+    llm_description: Share the exact locally installed application version with the hive.
+    input_schema: '{"type":"object","required":["operation","source_overlay_id","version"],"properties":{"operation":{"type":"string","enum":["publish"]},"workspace_id":{"type":"string"},"source_overlay_id":{"type":"string"},"version":{"type":"string"}}}'
+    output_schema: '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"value":{},"code":{"type":"string"},"message":{"type":"string"},"replayed":{"type":"boolean"}}}'
     mcp:
-      required_scopes:
-      - bee.security.gateway:gateway_tool_publish_policy
+      required_scopes: [bee.security.gateway:gateway_tool_publish_policy]

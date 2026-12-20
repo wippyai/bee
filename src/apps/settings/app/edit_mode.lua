@@ -1,8 +1,7 @@
 -- MIT
 local forms = require("forms")
 local bounds = require("bounds")
-local profiles = require("profiles")
-local kernel = require("kernel")
+local admission = require("admission")
 local super_edit = require("super_edit")
 local time = require("time")
 local seam = require("seam")
@@ -16,8 +15,8 @@ function M.new(): State return {areas = {}, grants = {}, form = nil, problem = "
 -- namespaces, hold an entry the host opens to editing; no listed namespace
 -- may sit in the protected kernel. An area's id is the namespaces it lists.
 function M.load(state: State, workspace: string, apps: unknown, configuration: unknown, protection: unknown, declared: unknown): string?
-    local manifest, manifest_error = kernel.decode(protection)
-    local decoded, decode_error = profiles.decode(configuration)
+    local manifest, manifest_error = admission.protected_kernel_decode(protection)
+    local decoded, decode_error = super_edit.decode_profiles(configuration)
     local installed, apps_error = bounds.dense_list(apps, 128, "installed apps")
     local listed, areas_error = bounds.dense_list(declared == nil and {} or declared, 64, "edit areas")
     state.areas, state.grants = {}, {}

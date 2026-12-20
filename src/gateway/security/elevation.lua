@@ -24,7 +24,7 @@ type Object = {[string]: unknown}
 type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
 type Approvals = (string, Object) -> Reply
-type Held = capability.Request
+type Held = capability.ElevationRequest
 local fail = subject_call.fail
 -- The approval bound to this thread and attempt is the authority for every
 -- effect; the scope is server-side plumbing.
@@ -39,7 +39,7 @@ local function grant(binding: Binding, value: Object): Reply
 end
 -- A resource-backed capability needs a grantable workspace association; a
 -- tool-exercised one names none.
-local function check_resource(binding: Binding, request: capability.Request): Reply
+local function check_resource(binding: Binding, request: capability.ElevationRequest): Reply
     local workspace_id = binding.workspace_id
     if not workspace_id then return fail("DENIED", "this binding names no workspace to elevate a capability in") end
     local source, access = request.grant_source, request.grant_access
@@ -52,7 +52,7 @@ local function catalog_entry(): (unknown?, Reply?)
     if entry_error or not entry then return nil, fail("UNAVAILABLE", "host capability catalog is unavailable") end
     return entry, nil
 end
-local function measured(entry: unknown, binding: Binding, raw: unknown): (capability.Request?, Reply?)
+local function measured(entry: unknown, binding: Binding, raw: unknown): (capability.ElevationRequest?, Reply?)
     local request, request_error = capability.request(entry, {thread_id = binding.thread_id,
         attempt_id = binding.attempt_id, action_id = binding.action_id}, raw)
     if not request then return nil, fail("INVALID", request_error or "invalid capability request") end
@@ -79,7 +79,7 @@ end
 -- digests or wording. The stored proposal is re-measured against the
 -- current catalog, so a narrowed template refuses before any grant row is
 -- written.
-local function verified(binding: Binding, policy_name: string, entry: unknown, view: Object): (capability.Request?, string?, Reply?)
+local function verified(binding: Binding, policy_name: string, entry: unknown, view: Object): (capability.ElevationRequest?, string?, Reply?)
     local stored = bounds.object(view.proposal)
     local payload = stored and bounds.object(stored.payload) or nil
     local approval_id = bounds.id(view.approval_id)
@@ -156,7 +156,7 @@ end
 -- held: the approved capability a tool exercises, re-measured against the
 -- current catalog and checked as approved, consumed by this subject and not
 -- expired on every use.
-function M.held(binding: Binding, policy_name: string, approval_id_raw: unknown, tool: string): (capability.Request?, Reply?)
+function M.held(binding: Binding, policy_name: string, approval_id_raw: unknown, tool: string): (capability.ElevationRequest?, Reply?)
     local approval_id = bounds.id(approval_id_raw)
     if not approval_id then return nil, fail("INVALID", "approval_id is required") end
     local entry, entry_error = catalog_entry()

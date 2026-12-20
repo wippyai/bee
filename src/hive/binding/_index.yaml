@@ -19,7 +19,7 @@ entries:
   imports:
     application: bee.node:application
     bounds: bee.drivers.values:bounds
-    access: bee.gov.binding:capability_access
+    capabilities: bee.gov:capabilities
     outbound: bee.hive:outbound
     protocol: bee.hive:protocol
     schemas: bee.gateway.catalog:json_schema

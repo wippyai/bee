@@ -9,7 +9,7 @@ local function define_tests()
     test.describe("Hive SDK authoring guide", function()
         test.it("teaches bounded peer calls and explicit destination consent", function()
             local section = assert(guide.section_text("hive_sdk"))
-            for _, phrase in ipairs({"hive.call", "hive.expose", "agent.tools", "app_tools", "idempotency_key", "outcome unknown", "follow_source"}) do
+            for _, phrase in ipairs({"hive.call", "hive.expose", "agent.tools", "app_tools", "idempotency_key", "outcome unknown"}) do
                 test.contains(section, phrase)
             end
             test.contains(section, '"app.testsdk:app"')
@@ -27,7 +27,7 @@ local function define_tests()
             local diagnostics = assert(json.encode(result.diagnostics))
             test.is_true(result.ready == true, diagnostics)
             test.eq(result.pending_migrations, 0)
-            test.eq(result.activation_phase, "approval_bound", assert(json.encode(result)))
+            test.eq(result.phase, "waiting for you", assert(json.encode(result)))
             test.not_nil(bounds.id(result.approval_id))
             harness.answer(workspace, result.approval_id, "denied")
             harness.drain()

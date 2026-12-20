@@ -71,7 +71,7 @@ entries:
       resolves the public sessions contracts and opens any definition the person picks, and their owner authorizes each operation
   policy:
     expression: (action == "bee.harness.setup" && resource != "" && resource == actor.meta.workspace_id) || (action == "funcs.call"
-      && resource in ["bee.credentials.binding:configuration_setup", "bee.harness.binding:setup", "bee.harness.binding:set_credential", "bee.gov.binding:driver_bindings"])
+      && resource in ["bee.credentials.binding:configuration_setup", "bee.harness.binding:setup", "bee.harness.binding:set_credential", "bee.gov:driver_bindings"])
       || (action == "contract.get" && (resource == "bee.threads.sessions:contract" || resource == "bee.threads.sessions:catalog"))
       || (action == "contract.call" && resource in ["open", "run", "send", "await", "join", "get", "list", "history", "cancel",
       "close", "remove", "rename"]) || (action == "contract.open" && (resource == "bee.threads.sessions.binding:owner_binding" || resource ==
@@ -105,7 +105,7 @@ entries:
   meta:
     comment: The host readiness probe resolves activated CLI descriptors, their nonsecret PATH executables and version strings, and alternative login metadata without reading credential contents
   policy:
-    expression: (action == "funcs.call" && resource == "bee.gov.binding:driver_bindings") || (action == "env.get" && (resource == "bee.harness.launch:host_environment_names"
+    expression: (action == "funcs.call" && resource == "bee.gov:driver_bindings") || (action == "env.get" && (resource == "bee.harness.launch:host_environment_names"
       || resource == "bee.env:machine_home")) || ((action == "registry.get" || action == "registry.snapshot") && resource != "") || (action == "exec.get" && resource == "bee.placement.native.env:placement_executor") || (action == "exec.run" && meta.executor == "bee.placement.native.env:placement_executor")
       || (action == "fs.get" && resource == "bee.env:machine_login_source")
       || (action == "fs.get" && resource == "bee.placement.native.env:placement_host_files") || action == "fs.stat"
@@ -135,7 +135,7 @@ entries:
   meta:
     comment: Saved profile facade storage and read-only registry validation; callers separately require workspace read or write authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov.binding:driver_bindings" || resource == "bee.placement.native.service:revoke_trust" || resource == "bee.placement.profiles:context")) || action != "funcs.call"
+    expression: (action == "funcs.call" && (resource == "bee.gov:driver_bindings" || resource == "bee.placement.native.service:revoke_trust" || resource == "bee.placement.profiles:context")) || action != "funcs.call"
     actions:
     - funcs.call
     - db.get

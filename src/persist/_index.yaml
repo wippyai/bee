@@ -20,7 +20,7 @@ entries:
   imports:
     ledger: wippy.migration:repository
     writer_version: bee.env.identity:state_writer_version
-    activations: bee.gov.persist:activation_store
+    gov_store: bee.gov:store
     bounds: bee.drivers.values:bounds
 - name: state_guard_bootloader
   kind: function.lua
@@ -30,7 +30,7 @@ entries:
   imports:
     ledger: wippy.migration:repository
     writer_version: bee.env.identity:state_writer_version
-    activations: bee.gov.persist:activation_store
+    gov_store: bee.gov:store
     bounds: bee.drivers.values:bounds
   meta:
     type: bootloader

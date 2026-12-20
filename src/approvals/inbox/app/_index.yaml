@@ -61,7 +61,6 @@ entries:
     - bee.security.approvals:confirmation_client
     - bee.security.approvals:confirmation_authority
     - bee.security.approvals:approval_decide_policy
-    - bee.gov.security:governance_delivery_lease_policy
     - bee.approvals.inbox.security:changes_policy
     - bee.approvals.inbox.security:client_policy
     - bee.approvals.inbox.security:peer_operations

@@ -1,4 +1,5 @@
--- MIT. The Library folds governed versions and Hub packages into one list per tab
+-- SPDX-License-Identifier: MIT
+-- The Library folds governed versions and Hub packages into one list per tab
 -- and names every row's status in the person-facing vocabulary only.
 local test = require("test")
 local model = require("model")
@@ -7,9 +8,11 @@ local hub = require("hub")
 
 local WORKSPACE = "workspace-destination"
 local NODE = "node-destination"
+local DIGEST = string.rep("a", 64)
+local DIGEST_B = string.rep("b", 64)
 
 local function reply(value: unknown): governed.Reply
-    local result = governed.reply({ok = true, value = value, replayed = false})
+    local result = governed.reply({ok = true, value = value})
     if not result then error("valid fixture reply was rejected") end
     return result
 end
@@ -18,57 +21,55 @@ local function hub_reply(value: unknown): hub.Reply
     return {ok = true, code = nil, message = nil, value = value, replayed = false}
 end
 
-local function version(source_workspace: string, release: string, owner: string): {[string]: unknown}
-    return {schema = "bee.sync-version@1", owner_id = owner, feed = "governance.application_versions",
-        key = "key-" .. source_workspace .. "-" .. release, object_id = "app." .. source_workspace, version_id = release,
-        content_digest = string.rep("a", 64), manifest_digest = string.rep("b", 64),
-        content_kind = "bee.governance-application-version@2", total_bytes = 2048,
-        manifest = {schema_revision = "bee.governance-application-version@2", source_workspace = source_workspace,
-            component = "app." .. source_workspace, artifact_digest = string.rep("c", 64)}, digest = string.rep("d", 64)}
+local function version(slot: string, release: string, owner: string, opts: {[string]: unknown}?): {[string]: unknown}
+    local o = opts or {}
+    return {
+        digest = DIGEST, title = o.title, version_key = "key-" .. slot .. "-" .. release,
+        descriptor_digest = DIGEST_B,
+        origin = {node = owner, component = "app." .. slot, version = release, maker = o.author or ""},
+    }
 end
 
-local function activation(id: string, source_workspace: string, release: string, phase: string, outcome: string?,
-    observed: string?, source_node: string?): {[string]: unknown}
-    return {owner_node = NODE, workspace_id = WORKSPACE, intent_id = id, overlay_owner = "owner-" .. source_workspace,
-        source_node = source_node or NODE, source_workspace = source_workspace, version = release, revision = 3,
-        phase = phase, outcome = outcome, observed_intent_id = observed,
-        observed_outcome = observed and "applied" or nil}
+local function install_row(slot: string, release: string, phase: string, source_node: string?, opts: {[string]: unknown}?): {[string]: unknown}
+    local row: {[string]: unknown} = {
+        workspace = WORKSPACE, slot = slot, generation = 3, phase = phase,
+        title = "", version = release, source_node = source_node or NODE, component = "app." .. slot,
+        maker = "", follow = false,
+    }
+    for k, v in pairs(opts or {}) do row[k] = v end
+    return row
 end
 
 local function fresh(): model.State
     local state = model.new(WORKSPACE)
     state.machines = {["node-laptop"] = "laptop"}
-    test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, workspace_id = WORKSPACE, plans = {}})))
+    test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, installs = {}})))
     return state
 end
 
-local function load(state: model.State, available: {unknown}, activations: {unknown})
-    test.is_true(governed.apply_available(state.governed, reply({workspace_id = WORKSPACE, versions = available})))
-    test.is_true(governed.apply_activations(state.governed, reply({workspace_id = WORKSPACE, activations = activations})))
+local function load(state: model.State, available: {unknown}, installs: {unknown})
+    test.is_true(governed.apply_available(state.governed, reply({owner_node = NODE, versions = available})))
+    test.is_true(governed.apply_list(state.governed, reply({owner_node = NODE, installs = installs})))
 end
 
 local function define_tests()
     test.describe("Library model", function()
-        test.it("shows following state and the last source update outcome", function()
+        test.it("shows following state for a remote source", function()
             local state = fresh()
-            local item = activation("follow-current", "notes", "1.0.1", "settled", "applied", "follow-current", "source-bee")
-            item.component = "shared/notes"
-            item.follow_state, item.follow_outcome, item.follow_message = "following", "applied", "Applied 1.0.1"
+            local item = install_row("notes", "1.0.1", "installed", "source-bee", {component = "shared/notes", follow = true})
             load(state, {}, {item})
             local row = model.rows(state, "installed")[1]
             test.eq(row.follow_state, "following")
-            test.eq(row.follow_outcome, "applied")
             test.eq(row.component, "shared/notes")
             local lines = model.version_lines(state, row)
-            local following, outcome = false, false
+            local following = false
             for _, line in ipairs(lines) do
                 if line.label == "Updates" and line.value == "Following source" then following = true end
-                if line.label == "Last update" and line.value == "Applied 1.0.1" then outcome = true end
             end
-            test.is_true(following); test.is_true(outcome)
-            item.follow_state = "pinned"
+            test.is_true(following)
+            item.follow = false
             load(state, {}, {item})
-            test.eq(model.rows(state, "installed")[1].follow_state, "pinned")
+            test.eq(model.rows(state, "installed")[1].follow_state, "off")
         end)
 
         test.it("speaks only the person-facing status words", function()
@@ -83,7 +84,7 @@ local function define_tests()
 
         test.it("lists an installed application made on this bee", function()
             local state = fresh()
-            load(state, {}, {activation("i1", "notes", "1.0.1", "settled", "applied", "i1")})
+            load(state, {}, {install_row("notes", "1.0.1", "installed")})
             local rows = model.rows(state, "installed")
             test.eq(#rows, 1)
             test.eq(rows[1].name, "Notes")
@@ -95,7 +96,7 @@ local function define_tests()
 
         test.it("keeps a governed Hub application in Installed with Hub provenance", function()
             local state = fresh()
-            load(state, {}, {activation("hub-i1", "hub:bee/progress", "1.0.0", "settled", "applied", "hub-i1")})
+            load(state, {}, {install_row("hub:bee/progress", "1.0.0", "installed", NODE, {title = "Progress"})})
             hub.apply_catalog(state.hub, hub_reply({total = 1, items = {
                 {component = "bee/progress", title = "Progress", latest_version = "1.0.0", description = "Tasks", type = "application"}}}))
             state.hub_open = true
@@ -110,7 +111,7 @@ local function define_tests()
         test.it("offers the newer shared version of an installed application as an update", function()
             local state = fresh()
             load(state, {version("todo", "1.0.1", "node-laptop"), version("todo", "0.9.0", "node-laptop")},
-                {activation("i1", "todo", "1.0.0", "settled", "applied", "i1", "node-laptop")})
+                {install_row("todo", "1.0.0", "installed", "node-laptop")})
             local rows = model.rows(state, "installed")
             test.eq(#rows, 1)
             test.eq(rows[1].status, "Update available")
@@ -119,27 +120,13 @@ local function define_tests()
             test.eq(#model.rows(state, "shared"), 0)
         end)
 
-        test.it("says an install is waiting for approval, then installing", function()
+        test.it("says an install is waiting for approval", function()
             local state = fresh()
-            load(state, {version("tally", "1.0.0", "node-laptop")}, {activation("i2", "tally", "1.0.0", "approval_bound", nil, nil, "node-laptop")})
+            load(state, {version("tally", "1.0.0", "node-laptop")}, {install_row("tally", "1.0.0", "waiting for you", "node-laptop")})
             local rows = model.rows(state, "installed")
             test.eq(#rows, 1)
             test.eq(rows[1].status, "Waiting for your approval")
             test.eq(#model.rows(state, "shared"), 0)
-            for _, phase in ipairs({"consuming", "authorized", "applying"}) do
-                load(state, {}, {activation("i2", "tally", "1.0.0", phase, nil, nil, "node-laptop")})
-                test.eq(model.rows(state, "installed")[1].status, "Installing")
-            end
-        end)
-
-        test.it("keeps the installed version while its update waits for approval", function()
-            local state = fresh()
-            load(state, {}, {activation("i3", "notes", "1.0.2", "prepared", nil, "i1"),
-                activation("i1", "notes", "1.0.1", "settled", "applied", "i1")})
-            local rows = model.rows(state, "installed")
-            test.eq(#rows, 1)
-            test.eq(rows[1].status, "Waiting for your approval")
-            test.eq(rows[1].version, "1.0.2")
         end)
 
         test.it("shares a version another bee made as a row from that bee", function()
@@ -156,50 +143,17 @@ local function define_tests()
 
         test.it("names a shared version by the title its application declares, as Needs you does", function()
             local state = fresh()
-            local tasks = version("hivetasks", "1.0.0", "node-laptop")
-            assert(tasks.manifest :: {[string]: unknown}).title = "Hive Tasks"
-            load(state, {tasks, version("tally", "1.0.0", "node-laptop")}, {})
+            load(state, {version("hivetasks", "1.0.0", "node-laptop", {title = "Hive Tasks"}), version("tally", "1.0.0", "node-laptop")}, {})
             local names: {string} = {}
             for _, row in ipairs(model.rows(state, "shared")) do names[#names + 1] = row.name end
             table.sort(names)
             test.eq(table.concat(names, ","), "Hive Tasks,Tally")
         end)
 
-        test.it("returns a version that could not be installed to Shared", function()
-            local state = fresh()
-            load(state, {version("tally", "1.0.0", "node-laptop")}, {activation("i4", "tally", "1.0.0", "settled", "failed", nil, "node-laptop")})
-            test.eq(#model.rows(state, "installed"), 0)
-            test.eq(#model.rows(state, "shared"), 1)
-            local history = model.rows(state, "history")
-            test.eq(#history, 1)
-            test.eq(history[1].status, "Shared")
-            test.eq(history[1].note, "could not be installed")
-        end)
-
-        test.it("returns a version whose approval expired or was denied to Shared, to install again", function()
-            local state = fresh()
-            load(state, {version("tally", "1.0.0", "node-laptop"), version("notes", "1.0.0", "node-laptop")},
-                {activation("i6", "tally", "1.0.0", "settled", "expired", nil, "node-laptop"),
-                    activation("i7", "notes", "1.0.0", "settled", "denied", nil, "node-laptop")})
-            test.eq(#model.rows(state, "installed"), 0)
-            test.eq(model.summary(state), "0 installed · 2 shared")
-            local shared: {[string]: string} = {}
-            for _, row in ipairs(model.rows(state, "shared")) do
-                test.eq(row.status, "Shared")
-                shared[row.name] = row.note
-            end
-            test.eq(shared["Tally"], "Approval expired — install again")
-            test.eq(shared["Notes"], "Denied")
-            local history: {[string]: string} = {}
-            for _, row in ipairs(model.rows(state, "history")) do history[row.name] = row.note end
-            test.eq(history["Tally"], "Approval expired — install again")
-            test.eq(history["Notes"], "Denied")
-        end)
-
         test.it("counts only installed versions in the header", function()
             local state = fresh()
-            load(state, {}, {activation("i2", "tally", "1.0.0", "approval_bound", nil, nil, "node-laptop"),
-                activation("i1", "notes", "1.0.1", "settled", "applied", "i1")})
+            load(state, {}, {install_row("tally", "1.0.0", "waiting for you", "node-laptop"),
+                install_row("notes", "1.0.1", "installed")})
             test.eq(#model.rows(state, "installed"), 2)
             test.eq(model.summary(state), "1 installed · 0 shared")
         end)
@@ -239,9 +193,7 @@ local function define_tests()
 
         test.it("names an application by its title and a package by its Hub title once the catalog is known", function()
             local state = fresh()
-            local current = activation("i1", "notes_app", "1.0.0", "settled", "applied", "i1")
-            current.title = "Notes"
-            load(state, {}, {current})
+            load(state, {}, {install_row("notes_app", "1.0.0", "installed", NODE, {title = "Notes"})})
             hub.apply_installed(state.hub, hub_reply({modules = {
                 {component = "userspace/calc", version = "1.0.0", source = "hub", direct = true, used_by = {}}}, roots = {}}))
             test.eq(model.rows(state, "installed")[1].name, "Notes")
@@ -253,9 +205,7 @@ local function define_tests()
 
         test.it("marks a driver and keeps a package other things need out of removal", function()
             local state = fresh()
-            local driver = activation("i1", "driver_stub", "1.0.0", "settled", "applied", "i1")
-            driver.overlay_owner = "bee.gov.drivers:workspace-destination.stub"
-            load(state, {}, {driver})
+            load(state, {}, {install_row("driver.stub", "1.0.0", "installed", NODE)})
             hub.apply_installed(state.hub, hub_reply({modules = {
                 {component = "userspace/editor", version = "1.0.0", source = "hub", direct = true, used_by = {"userspace/suite"}}}, roots = {}}))
             local rows = model.rows(state, "installed")
@@ -293,13 +243,6 @@ local function define_tests()
             test.eq(rows[2].name, "Editor")
             test.eq(rows[2].note, "Text editor app")
             test.is_true(model.summary(state):find("2 shared", 1, true) ~= nil)
-            state.hub_open = true
-            rows = model.rows(state, "shared")
-            test.eq(#rows, 2)
-            test.eq(rows[2].name, "Editor")
-            test.eq(rows[2].component, "userspace/editor")
-            test.eq(rows[2].source, "from Hub")
-            test.eq(rows[2].status, "Shared")
             hub.set_developer_packages(state.hub, true)
             test.eq(#model.rows(state, "shared"), 3)
         end)
@@ -319,8 +262,7 @@ local function define_tests()
 
         test.it("records installs, removals and unfinished work in History", function()
             local state = fresh()
-            load(state, {}, {activation("i5", "notes", "1.0.2", "settled", "applied", "i5"),
-                activation("i1", "notes", "1.0.1", "settled", "applied", "i5")})
+            load(state, {}, {install_row("notes", "1.0.2", "installed"), install_row("old", "1.0.0", "removed")})
             hub.apply_history(state.hub, hub_reply({page = 1, total = 3, page_size = 25, operations = {
                 {digest = string.rep("a", 64), component = "acme/app", action = "uninstall", state = "complete", message = "done", baseline_revision = 3},
                 {digest = string.rep("b", 64), component = "acme/new", action = "install", state = "complete", message = "done", baseline_revision = 2,
@@ -330,8 +272,7 @@ local function define_tests()
             local rows = model.rows(state, "history")
             test.eq(#rows, 5)
             test.eq(rows[1].status, "Installed")
-            test.eq(rows[2].status, "Replaced")
-            test.eq(rows[2].replaced_by, "1.0.2")
+            test.eq(rows[2].status, "Removed")
             test.eq(rows[3].status, "Removed")
             test.eq(rows[4].status, "Installed")
             test.eq(rows[4].version, "1.4.0")
@@ -361,12 +302,9 @@ local function define_tests()
 
         test.it("names the agent that made a version on this bee and the bee a shared version came from", function()
             local state = fresh()
-            local made = version("notes", "1.0.1", NODE)
-            local made_manifest = made.manifest :: {[string]: unknown}
-            made_manifest.author = "Claude Code"
-            load(state, {made, version("tally", "1.0.0", "node-laptop")}, {
-                activation("i1", "notes", "1.0.1", "settled", "applied", "i1"),
-                activation("i2", "other", "1.0.0", "settled", "applied", "i2")})
+            load(state, {version("notes", "1.0.1", NODE, {author = "Claude Code"}), version("tally", "1.0.0", "node-laptop")}, {
+                install_row("notes", "1.0.1", "installed", NODE, {maker = "Claude Code"}),
+                install_row("other", "1.0.0", "installed", NODE)})
             local rows = model.rows(state, "installed")
             test.eq(rows[1].source, "made by Claude Code")
             test.eq(rows[2].source, "made on this bee")
@@ -377,21 +315,9 @@ local function define_tests()
             test.eq(model.rows(state, "shared")[1].source, "from studio")
         end)
 
-        test.it("names this bee's own agent before the plan list has loaded", function()
-            local state = model.new(WORKSPACE)
-            local made = version("notes", "1.0.1", NODE)
-            local made_manifest = made.manifest :: {[string]: unknown}
-            made_manifest.author = "Claude Code"
-            load(state, {made}, {activation("i1", "notes", "1.0.1", "settled", "applied", "i1")})
-            test.eq(model.rows(state, "installed")[1].source, "made by Claude Code")
-        end)
-
         test.it("says who made a shared version when it names its agent", function()
             local state = fresh()
-            local shared = version("tally", "1.0.0", "node-laptop")
-            local shared_manifest = shared.manifest :: {[string]: unknown}
-            shared_manifest.author = "Codex"
-            load(state, {shared}, {})
+            load(state, {version("tally", "1.0.0", "node-laptop", {author = "Codex"})}, {})
             model.show_tab(state, "shared")
             local lines = model.version_lines(state, assert(model.selected_row(state)))
             local made_by = ""
@@ -401,10 +327,9 @@ local function define_tests()
 
         test.it("opens an installed application by its definition and removes it back to the version before", function()
             local state = fresh()
-            local installed = activation("i2", "notes", "1.0.1", "settled", "applied", "i2")
-            installed.application = "app.notes:main"
-            installed.baseline_intent_id = "i1"
-            load(state, {}, {installed, activation("i1", "notes", "1.0.0", "settled", "applied", "i2")})
+            load(state, {}, {install_row("notes", "1.0.1", "installed", NODE, {
+                application = "app.notes:main", previous_version = "1.0.0",
+            })})
             local row = model.rows(state, "installed")[1]
             test.eq(row.application, "app.notes:main")
             test.eq(row.baseline, "1.0.0")
@@ -430,8 +355,7 @@ local function define_tests()
 
         test.it("removes a first version outright but goes back only to an earlier one, and neither for an install on its way", function()
             local state = fresh()
-            load(state, {}, {activation("i1", "notes", "1.0.0", "settled", "applied", "i1"),
-                activation("i3", "tally", "1.0.0", "prepared", nil, nil)})
+            load(state, {}, {install_row("notes", "1.0.0", "installed"), install_row("tally", "1.0.0", "waiting for you")})
             local rows = model.rows(state, "installed")
             local by_name: {[string]: model.Row} = {}
             for _, row in ipairs(rows) do by_name[row.name] = row end

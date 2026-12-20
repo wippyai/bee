@@ -84,7 +84,7 @@ entries:
   modules: [security, process]
   meta: {type: internal}
   imports:
-    hub_package: bee.gov.binding:hub_package
+    admission: bee.gov:admission
     plan: bee.hub.package:plan
     bounds: bee.drivers.values:bounds
     catalog: bee.hub.binding:catalog

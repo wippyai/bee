@@ -6,7 +6,7 @@ local tests = require("tests")
 local peers = require("peers")
 local seam = require("seam")
 
-local OVERLAYS = "bee.gov.binding:overlay_call"
+local OVERLAYS = "bee.gov:overlay_call"
 local BACKEND = "bee.node.binding:tests_backend"
 local SCOPE = "bee.node.security:tests_backend"
 

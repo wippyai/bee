@@ -84,7 +84,7 @@ entries:
     demand: bee.process:demand
     discovery: wippy.test:discovery
     application_tests: bee.node:application_tests
-    activation_profiles: bee.gov.types:activation_profile_decoder
+    admission: bee.gov:admission
     bounds: bee.drivers.values:bounds
 - name: app_tools
   kind: function.lua
@@ -168,7 +168,7 @@ entries:
     demand: bee.process:demand
     discovery: wippy.test:discovery
     application_tests: bee.node:application_tests
-    activation_profiles: bee.gov.types:activation_profile_decoder
+    admission: bee.gov:admission
     bounds: bee.drivers.values:bounds
 - name: workspace
   kind: function.lua

@@ -83,7 +83,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
             changed(); return
         end
         hub.begin_plan(hubs)
-        governed.select(gov, nil)
+        gov.selected_slot = nil
         ui.status = "Reading changes…"
         ui.offset = 0
         begin({intent})

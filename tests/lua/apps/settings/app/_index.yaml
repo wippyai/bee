@@ -42,7 +42,7 @@ entries:
     view: bee.apps.settings.app:view
     model: bee.apps.settings.app:edit_mode
     forms: bee.ui.forms:forms
-    super_edit: bee.gov.security:super_edit
+    super_edit: bee.gov:super_edit
 - name: native_theme_test
   kind: function.lua
   source: file://native_theme_test.lua

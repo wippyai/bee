@@ -9,7 +9,7 @@ entries:
     actions:
     - funcs.call
     resources:
-    - bee.gov.binding:driver_bindings
+    - bee.gov:driver_bindings
     - bee.drivers.*.binding:prepare
     - bee.drivers.*.binding:dispatch
     - bee.drivers.*.binding:normalize

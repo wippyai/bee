@@ -3,66 +3,53 @@ namespace: bee.gov.service
 entries:
 - name: recovery_cli
   kind: process.lua
-  source: file://recovery_cli.lua
-  method: main
-  modules:
-  - io
-  imports:
-    recovery: bee.gov.binding:recovery_service
+  source: file://../reconcile.lua
+  method: cli_main
+  modules: [logger, system, events, fs, funcs, registry, io]
+  imports: &rec_imports
+    bounds: bee.drivers.values:bounds
+    worker: bee.process:worker
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    store: bee.gov:store
+    approval: bee.gov:approval
+    share: bee.gov:share
+    state_guard: bee.persist:state_guard
+    seam: bee.process:seam
   meta:
     command:
       name: gov
       host: bee:terminal
       short: Restore an installed application's previous version without a display
       security:
-        actor:
-          id: bee.gov.recovery
-        policies:
-        - bee.gov.security:recovery_command_policy
+        actor: {id: bee.gov.recovery}
+        policies: [bee.gov:recovery_command_policy]
 - name: recovery
   kind: process.lua
-  source: file://recovery.lua
-  method: main
-  modules:
-  - logger
-  imports:
-    service: bee.gov.binding.destination:reconcile
-    seam: bee.process:seam
+  source: file://../reconcile.lua
+  method: recovery_main
+  modules: [logger, system, events, fs, funcs, registry, io]
+  imports: *rec_imports
 - name: recovery_service
-  meta:
-    title: Library · boot recovery
+  meta: {title: Library · boot recovery}
   kind: process.service
   process: bee.gov.service:recovery
   host: bee:workers
   lifecycle:
     auto_start: true
     startup: complete
-    requires:
-    - wippy.bootloader:bootloader.service
+    requires: [wippy.bootloader:bootloader.service]
     security:
-      actor:
-        id: bee.gov.activation
-      policies:
-      - bee.gov.security:destination_service_policy
-- name: activation_pass
-  kind: library.lua
-  source: file://activation_pass.lua
-  modules:
-  - funcs
-  imports:
-    bounds: bee.drivers.values:bounds
-    service: bee.gov.binding:destination_service
+      actor: {id: bee.gov.activation}
+      policies: [bee.gov:service_policy]
 - name: activation_worker
   kind: process.lua
-  source: file://activation_worker.lua
-  method: main
-  modules:
-  - logger
-  imports:
-    worker: bee.process:worker
-    service: bee.gov.binding.destination:reconcile
-    bounds: bee.drivers.values:bounds
-    pass: bee.gov.service:activation_pass
+  source: file://../reconcile.lua
+  method: worker_main
+  modules: [logger, system, events, fs, funcs, registry, io]
+  imports: *rec_imports
   meta:
     type: bee.approvals.effect-consumer
     destination: gov.activation
@@ -70,7 +57,7 @@ entries:
     worker_name: bee.gov.activation_worker
 - name: activation_service
   meta:
-    title: "Library \xB7 activation"
+    title: Library · activation
     type: bee.process.demand
     demand:
       name: bee.gov.activation_worker
@@ -81,30 +68,20 @@ entries:
   host: bee:workers
   lifecycle:
     auto_start: false
-    requires:
-    - bee.hive.service:supervisor_service
+    requires: [bee.hive.service:supervisor_service]
     security:
-      actor:
-        id: bee.gov.activation
+      actor: {id: bee.gov.activation}
       policies:
-      - bee.gov.security:destination_service_policy
+      - bee.gov:service_policy
       - bee.security.approvals:approval_activation_effects_policy
-      - bee.gov.security:activation_announce_policy
-      - bee.gov.security:activation_worker_policy
+      - bee.gov:activation_announce_policy
+      - bee.gov:activation_worker_policy
       - bee.process:backlog_policy
       - bee.process:client_policy
-    restart:
-      max_attempts: 10
-- name: follow_wake
-  kind: library.lua
-  source: file://follow_wake.lua
-  imports:
-    demand: bee.process:demand
+    restart: {max_attempts: 10}
 - name: backlog
   kind: function.lua
-  source: file://backlog.lua
-  method: pending
-  imports:
-    pass: bee.gov.service:activation_pass
-    service: bee.gov.binding.destination:reconcile
-    seam: bee.process:seam
+  source: file://../reconcile.lua
+  method: backlog
+  modules: [logger, system, events, fs, funcs, registry, io]
+  imports: *rec_imports

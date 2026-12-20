@@ -19,7 +19,7 @@ local function define_tests()
             local identity = assert(principal.value(WORKSPACE, "settings-instance", "bee.apps.settings.app:app", "1", 1))
             local executor = assert(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata)))
                 :with_scope(settings_scope()))
-            local raw, err = executor:call("bee.gov.binding:super_edit_call", {
+            local raw, err = executor:call("bee.gov:super_edit_call", {
                 operation = "enable", workspace_id = WORKSPACE, input = "invalid"})
             test.is_nil(err, tostring(err))
             test.eq(assert(bounds.object(raw)).code, "INVALID")
@@ -28,7 +28,7 @@ local function define_tests()
             local identity = assert(principal.value(WORKSPACE, "settings-instance", "bee.apps.settings.app:app", "1", 1))
             local actor = assert(security.new_actor(identity.id, identity.metadata))
             local executor = assert(funcs.new():with_actor(actor))
-            local raw, err = executor:call("bee.gov.binding:super_edit_call", {
+            local raw, err = executor:call("bee.gov:super_edit_call", {
                 operation = "enable", workspace_id = WORKSPACE, input = "invalid"})
             test.is_nil(err)
             local result = assert(bounds.object(raw))
@@ -40,12 +40,12 @@ local function define_tests()
             local identity = assert(principal.value(WORKSPACE, "settings-instance", "bee.apps.settings.app:app", "1", 1))
             local executor = assert(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata)))
                 :with_scope(settings_scope()))
-            local raw, err = executor:call("bee.gov.binding:super_edit_call", {
+            local raw, err = executor:call("bee.gov:super_edit_call", {
                 operation = "enable", workspace_id = WORKSPACE, input = "bee.settings.app --for 5m"})
             local policy = assert(security.policy("bee.security.gateway:gateway_tool_delivery_policy"))
             local author = assert(funcs.new():with_actor(assert(security.new_actor("fixture.author")))
                 :with_scope(assert(security.new_scope({policy}))))
-            local delivered, delivery_error = author:call("bee.gov.binding:delivery_call", {
+            local delivered, delivery_error = author:call("bee.gov:delivery_call", {
                 operation = "request", workspace_id = WORKSPACE, source_overlay_id = "bee.settings.app",
                 version = "1.0.0", snapshot_digest = string.rep("a", 64)})
             local restore = assert(registry.snapshot()):changes()
@@ -62,13 +62,13 @@ local function define_tests()
             local identity = assert(principal.value(WORKSPACE, "settings-instance", "bee.apps.settings.app:app", "1", 2))
             local executor = assert(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata)))
                 :with_scope(settings_scope()))
-            local enabled, enable_error = executor:call("bee.gov.binding:super_edit_call", {
+            local enabled, enable_error = executor:call("bee.gov:super_edit_call", {
                 operation = "enable", workspace_id = WORKSPACE, input = "bee.settings.app --for 5m"})
             local status_revision = assert(registry.snapshot()):version():string()
-            local active, active_error = executor:call("bee.gov.binding:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
+            local active, active_error = executor:call("bee.gov:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
             test.eq(assert(registry.snapshot()):version():string(), status_revision, "status wrote registry state")
-            local disabled, disable_error = executor:call("bee.gov.binding:super_edit_call", {operation = "disable", workspace_id = WORKSPACE})
-            local inactive, inactive_error = executor:call("bee.gov.binding:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
+            local disabled, disable_error = executor:call("bee.gov:super_edit_call", {operation = "disable", workspace_id = WORKSPACE})
+            local inactive, inactive_error = executor:call("bee.gov:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
             local restore = assert(registry.snapshot()):changes()
             assert(restore:update(original)); assert(restore:apply())
             test.is_nil(enable_error); test.is_nil(active_error); test.is_nil(disable_error); test.is_nil(inactive_error)
@@ -97,7 +97,7 @@ local function define_tests()
             local identity = assert(principal.value(WORKSPACE, "settings-instance", "bee.apps.settings.app:app", "1", 1))
             local executor = assert(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata)))
                 :with_scope(settings_scope()))
-            local raw, err = executor:call("bee.gov.binding:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
+            local raw, err = executor:call("bee.gov:super_edit_call", {operation = "status", workspace_id = WORKSPACE})
             local restore = assert(registry.snapshot()):changes()
             assert(restore:update(original)); assert(restore:apply())
             test.is_nil(err)
@@ -111,7 +111,7 @@ local function define_tests()
             for _, definition in ipairs({"bee.console.app:app", "bee.apps.settings.app:app"}) do
                 local identity = assert(principal.value(WORKSPACE, "origin-instance", definition, "1", 1))
                 local executor = assert(funcs.new():with_actor(assert(security.new_actor(identity.id, identity.metadata))))
-                local raw, err = executor:call("bee.gov.binding:super_edit_call", {
+                local raw, err = executor:call("bee.gov:super_edit_call", {
                     operation = "enable", workspace_id = definition == "bee.apps.settings.app:app" and string.rep("b", 32) or WORKSPACE,
                     input = "bee.settings.app --for 5m"})
                 test.is_nil(err)
@@ -124,7 +124,7 @@ local function define_tests()
                 :with_scope(settings_scope()))
             local before = assert(registry.snapshot()):version():string()
             for _, input in ipairs({"*", "* --for 5m", "bee.* --for 5m", "bee.settings? --for 5m"}) do
-                local raw, err = executor:call("bee.gov.binding:super_edit_call", {operation = "enable", workspace_id = WORKSPACE, input = input})
+                local raw, err = executor:call("bee.gov:super_edit_call", {operation = "enable", workspace_id = WORKSPACE, input = input})
                 test.is_nil(err)
                 local result = assert(bounds.object(raw))
                 test.eq(result.code, "INVALID")
@@ -137,7 +137,7 @@ local function define_tests()
             for _, case in ipairs({{actor = "bee.gov.super_edit", request = {operation = "status", workspace_id = WORKSPACE}},
                 {actor = "bee.gov.recovery", request = {operation = "disable_all"}}}) do
                 local executor = assert(funcs.new():with_actor(assert(security.new_actor(case.actor))):with_scope(assert(security.new_scope())))
-                local raw, err = executor:call("bee.gov.binding:super_edit_backend_call", case.request)
+                local raw, err = executor:call("bee.gov:super_edit_backend", case.request)
                 test.is_nil(err, tostring(err))
                 local result = assert(bounds.object(raw))
                 test.eq(result.code, "DENIED")

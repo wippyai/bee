@@ -3,9 +3,8 @@
 -- them, with the built-in tool descriptions. Configured component tools join
 -- these at admission. Nothing here executes a tool or reads a store.
 local bounds = require("bounds")
-local workspace_protocol = require("workspace_protocol")
 local docs_protocol = require("docs_protocol")
-local delivery_protocol = require("delivery_protocol")
+local author = require("author")
 local session_tools = require("session_tools")
 local json_schema = require("json_schema")
 local canonical = require("canonical")
@@ -122,7 +121,7 @@ local TOOLS: {Tool} = {
     {name = "overlay", title = "Overlay", description = "Read-only guide index, sections and worked example (guide names no overlay_id; without section it returns the short index, with section one section, with include_example the entries JSON), or create, list files in, read, put, append, remove or freeze a caller-owned overlay. List files in overlay requires overlay_id; without one list returns your own overlay IDs. For files over 65,536 bytes, put the first chunk then append bounded chunks with the exact byte offset. The owner returns the file's SHA-256 digest; put and append take result_digest as an optional assertion of the resulting file's digest. Reads change nothing; creates, puts, appends, removes and freezes change the overlay.",
         operation = "bee.gov.traits:overlay_call",
         policies = {TOOL_POLICY_REFS.overlay}, annotations = WRITE_ANNOTATIONS,
-        schema = workspace_protocol.overlay_schema(part_arguments.MAX_WORKSPACE_TEXT_BYTES, part_arguments.MAX_WORKSPACE_BASE64_BYTES)},
+        schema = author.overlay_schema(part_arguments.MAX_WORKSPACE_TEXT_BYTES, part_arguments.MAX_WORKSPACE_BASE64_BYTES)},
     {name = "docs", title = "Docs", description = "Read the platform documentation that ships inside Bee, offline: list the corpus by topic (at most 64 per page), search it for a phrase (at most 16 matches per page), or read one bounded window of one document by stable id (at most 16,384 bytes per window, honoring offset after section selection). For anything the bundled corpus does not cover, web_search, web_read, web_toc and web_index read the live documentation site the corpus is selected from (search results, one page by path, the table of contents, the curated llms.txt index), each as one window with next_offset. Use it to look up how the runtime modules an application author calls work (process, channel, tty, registry, sql, fs, http, events), Bee's own contracts (application, threads, hive and cross-node subscriptions, placement, gateway, storage, UI) and the terminal toolkit for drawing, layout, styles and input.", operation = "bee.docs.traits:call",
         policies = {TOOL_POLICY_REFS.docs}, annotations = READ_ANNOTATIONS,
         schema = docs_protocol.schema()},
@@ -192,7 +191,7 @@ local TOOLS: {Tool} = {
     {name = "delivery", title = "Deliver application changes", description = "Check a frozen component pack without staging it (preflight needs the frozen snapshot_digest, runs the destination checks for modules, capabilities, protected definitions and host policies, and stages nothing; call it before request), request delivery of your frozen pack to this destination (request publishes the frozen artifact, stages it and reads the destination's preflight verdict and needs snapshot_digest), or read a staged version's review, selection and activation status (status needs neither digest nor node; source_node and intent_id narrow it). It names the human steps it cannot take: the person approves the installation in Needs you, with the permissions it adds and every database migration it runs, and Bee installs it at once; the application then opens from Start, Apps, and Library shows installed versions and their history. Preflight checks without staging; request stages and prepares installation for person approval; status only reads.",
         operation = "bee.gov.traits:delivery_call",
         policies = {TOOL_POLICY_REFS.delivery}, annotations = WRITE_ANNOTATIONS,
-        schema = delivery_protocol.schema()},
+        schema = author.delivery_schema()},
     {name = "publish", title = "Publish", consent = true, description = "Publish the exact application version a person has already reviewed, selected, approved and had applied at this destination. Use delivery request first and wait for the person; publication refuses any version that is not locally reviewed and applied.", operation = "bee.gov.traits:publish_call",
         policies = {TOOL_POLICY_REFS.publish}, annotations = WRITE_ANNOTATIONS,
         schema = {type = "object", additionalProperties = false, required = {"source_overlay_id", "version"}, properties = {

@@ -101,7 +101,7 @@ entries:
   policy:
     actions: [registry.get]
     resources:
-    - bee.gov.binding:overlay_call
+    - bee.gov:overlay_call
     effect: allow
 - name: context_test
   kind: function.lua

@@ -1,0 +1,118 @@
+-- SPDX-License-Identifier: MIT
+-- Cross-machine artifact sharing over Sync feed governance.application_versions.
+local base64 = require("base64")
+local bounds = require("bounds")
+local artifact = require("artifact")
+local sync_store = require("sync_store")
+local replicas = require("replicas")
+local sync_version = require("sync_version")
+
+local M = {}
+
+M.FEED = "governance.application_versions"
+M.CONTENT_KIND = "bee.governance-application-version@2"
+
+type Object = {[string]: unknown}
+type Refusal = {code: string, target: string?, message: string, remedy: string}
+type Available = {
+    origin: artifact.Origin, title: string, digest: string,
+    version_key: string, descriptor_digest: string, feed: string,
+}
+
+local function refuse(code: string, message: string, target: string?): Refusal
+    return {code = code, target = target, message = message, remedy = "verify sync replication and artifact bytes"}
+end
+
+-- Publish an artifact to this node's Sync feed so peers in the hive receive it.
+function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
+    local ok, err = artifact.verify(art)
+    if not ok then return nil, err end
+    local handle, oerr = sync_store.open(node)
+    if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open sync store"), node) end
+    local manifest: Object = {
+        schema_revision = M.CONTENT_KIND,
+        source_workspace = art.origin.component:gsub("^app%.", ""),
+        component = art.origin.component,
+        artifact_digest = art.digest,
+        author = art.origin.maker,
+        title = art.title,
+    }
+    local published = sync_store.publish(handle, {
+        feed = M.FEED,
+        object_id = art.origin.component,
+        version_id = art.origin.version,
+        content_kind = M.CONTENT_KIND,
+        manifest = manifest,
+        content_base64 = assert(base64.encode(art.bytes)),
+    })
+    sync_store.close(handle)
+    if not published or published.ok ~= true then
+        return nil, refuse(published and tostring(published.code or "FAILED") or "FAILED",
+            published and tostring(published.message or "publish failed") or "publish failed", art.digest)
+    end
+    return art.digest, nil
+end
+
+-- List artifacts shared on governance.application_versions across Sync replicas.
+function M.available(_workspace: string): {Available}
+    local handle = replicas.open()
+    if not handle then return {} end
+    local listed = replicas.list(handle, M.FEED)
+    replicas.close(handle)
+    local val = listed and listed.ok == true and bounds.object(listed.value) or nil
+    local rows = val and bounds.array(val.versions, 512) or {}
+    local out: {Available} = {}
+    for _, raw in ipairs(rows) do
+        local desc = bounds.object(raw)
+        local manifest = desc and bounds.object(desc.manifest) or nil
+        if desc and manifest and desc.content_kind == M.CONTENT_KIND
+            and bounds.id(desc.owner_id) and bounds.id(desc.key)
+            and bounds.digest_hex(desc.digest) and bounds.digest_hex(manifest.artifact_digest) then
+            out[#out + 1] = {
+                origin = {
+                    node = tostring(desc.owner_id),
+                    component = tostring(desc.object_id),
+                    version = tostring(desc.version_id),
+                    maker = tostring(manifest.author or ""),
+                },
+                title = tostring(manifest.title or manifest.source_workspace or desc.object_id),
+                digest = tostring(manifest.artifact_digest),
+                version_key = tostring(desc.key),
+                descriptor_digest = tostring(desc.digest),
+                feed = M.FEED,
+            }
+        end
+    end
+    return out
+end
+
+-- Read and verify one replicated artifact from Sync replicas.
+function M.read(source_node: string, version_key: string, descriptor_digest: string): (artifact.Artifact?, Refusal?)
+    local handle, oerr = replicas.open()
+    if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open replicas")) end
+    local res = replicas.read(handle, {
+        source_owner = source_node, feed = M.FEED,
+        version_key = version_key, descriptor_digest = descriptor_digest,
+    })
+    replicas.close(handle)
+    if not res or res.ok ~= true then
+        return nil, refuse(res and tostring(res.code or "NOT_FOUND") or "NOT_FOUND",
+            res and tostring(res.message or "shared artifact not found") or "shared artifact not found")
+    end
+    local val = bounds.object(res.value)
+    local desc = val and bounds.object(val.descriptor) or nil
+    local manifest = desc and bounds.object(desc.manifest) or nil
+    local content = val and type(val.content) == "string" and (val.content :: string) or nil
+    if not desc or not manifest or not content then
+        return nil, refuse("INVALID", "replicated artifact payload is malformed")
+    end
+    local origin: artifact.Origin = {
+        node = tostring(desc.owner_id or source_node),
+        component = tostring(manifest.component or desc.object_id or ""),
+        version = tostring(desc.version_id or ""),
+        maker = tostring(manifest.author or ""),
+    }
+    return artifact.decode(content, manifest.artifact_digest, origin, type(manifest.title) == "string" and (manifest.title :: string) or nil)
+end
+
+return M

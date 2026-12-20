@@ -12,7 +12,7 @@ entries:
     - funcs.call
     - bee.harness.permission.answer
     resources:
-    - bee.gov.binding:driver_bindings
+    - bee.gov:driver_bindings
     - bee.harness.permission.external.binding:answer_hook
     - bs:*
     - bee.threads.sessions.binding:open

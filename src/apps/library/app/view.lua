@@ -77,8 +77,7 @@ function M.actions(state: model.State, row: model.Row?, with_filters: boolean?):
                 buttons[#buttons + 1] = {kind = "install_follow", key = "F", label = "Install & follow", enabled = true}
             else
                 local follows = row.follow_state == "following"
-                buttons[#buttons + 1] = {kind = follows and "pause_follow" or "follow", key = "F", label = follows and "Pause updates" or "Follow source", enabled = true}
-                buttons[#buttons + 1] = {kind = "pin_follow", key = "V", label = "Pin version", enabled = row.follow_state ~= "pinned"}
+                buttons[#buttons + 1] = {kind = follows and "pause_follow" or "follow", key = "F", label = follows and "Stop following" or "Follow updates", enabled = true}
             end
         end
         buttons[#buttons + 1] = {kind = "technical", key = "T", label = state.governed.technical and "Hide technical" or "Technical", enabled = true}
@@ -89,16 +88,6 @@ function M.actions(state: model.State, row: model.Row?, with_filters: boolean?):
         if model.can_share(row) then buttons[#buttons + 1] = {kind = "share", key = "H", label = "Share with your hive", enabled = true} end
         if model.can_go_back(row) then buttons[#buttons + 1] = {kind = "go_back", key = "B", label = "Go back", enabled = true} end
         if model.can_remove(row) then buttons[#buttons + 1] = {kind = "remove", key = "X", label = "Remove", enabled = true} end
-        if state.governed.technical then
-            local item = governed.selected(state.governed)
-            buttons[#buttons + 1] = {kind = "accept", label = "Accept", enabled = governed.accepts_review(item)}
-            buttons[#buttons + 1] = {kind = "reject", label = "Reject", enabled = governed.accepts_review(item)}
-            buttons[#buttons + 1] = {kind = "select", label = "Select", enabled = governed.can_select(item)}
-            buttons[#buttons + 1] = {kind = "prepare", label = "Prepare", enabled = governed.can_prepare(state.governed, item)}
-            buttons[#buttons + 1] = {kind = "step", label = "Apply", enabled = governed.can_advance(state.governed)}
-            buttons[#buttons + 1] = {kind = "status", label = "Status", enabled = state.governed.intent ~= nil}
-            buttons[#buttons + 1] = {kind = "recover", label = "Recover", enabled = item ~= nil}
-        end
         return buttons
     end
     local tab = state.tab
@@ -156,12 +145,11 @@ local function lines_of(state: model.State, row: model.Row): {string}
     if row.origin == "governed" and state.tab == "history" then
         lines[#lines + 1] = "Status   " .. row.status .. (row.replaced_by and (" by " .. row.replaced_by) or "") .. (row.note ~= "" and (" · " .. row.note) or "")
         lines[#lines + 1] = "Source   " .. row.source
-        if state.governed.technical then
-            for _, item in ipairs(state.governed.activations) do
-                if item.intent_id == row.intent_id then
-                    lines[#lines + 1] = "Activation " .. item.phase .. (item.outcome and ("  " .. item.outcome) or "") .. "  " .. item.intent_id
-                    if item.diagnostics and item.diagnostics ~= "" then lines[#lines + 1] = item.diagnostics end
-                end
+        if state.governed.technical and row.app then
+            local item = governed.find_install(state.governed, row.app)
+            if item then
+                lines[#lines + 1] = "Install " .. item.phase .. "  gen " .. tostring(item.generation)
+                if item.problem then lines[#lines + 1] = item.problem.code .. ": " .. item.problem.message end
             end
         end
         return lines
@@ -291,16 +279,19 @@ local function draw_version(width: integer, height: integer, preferences: appear
     local laid: {{text: string, heading: boolean, summary: string?}} = {}
     if row then
         if state.governed.technical then
-            local plan = governed.selected(state.governed)
-            for index, line in ipairs(governed.review_rows(state.governed)) do
-                if line.heading and index > 1 then laid[#laid + 1] = {text = "", heading = false} end
-                laid[#laid + 1] = {text = line.text, heading = line.heading, summary = line.summary}
-            end
-            if not plan then
-                for _, item in ipairs(state.governed.available) do
-                    if governed.available_key(item) == row.available_key then
-                        laid[#laid + 1] = {text = "Descriptor " .. item.descriptor_digest, heading = false}
-                        laid[#laid + 1] = {text = "Source " .. item.source_workspace .. " · " .. item.owner_id, heading = false}
+            local item = row.app and governed.find_install(state.governed, row.app) or nil
+            if item then
+                laid[#laid + 1] = {text = "Slot " .. item.slot .. " · generation " .. tostring(item.generation), heading = true}
+                laid[#laid + 1] = {text = "Phase " .. item.phase, heading = false}
+                if item.wanted_digest then laid[#laid + 1] = {text = "Wanted " .. item.wanted_digest, heading = false} end
+                if item.applied_digest then laid[#laid + 1] = {text = "Applied " .. item.applied_digest, heading = false} end
+                if item.previous_digest then laid[#laid + 1] = {text = "Previous " .. item.previous_digest, heading = false} end
+                if item.problem then laid[#laid + 1] = {text = item.problem.code .. ": " .. item.problem.message, heading = false} end
+            else
+                for _, avail in ipairs(state.governed.available) do
+                    if governed.available_key(avail) == row.available_key then
+                        laid[#laid + 1] = {text = "Artifact " .. avail.digest, heading = false}
+                        laid[#laid + 1] = {text = "Source " .. avail.source_workspace .. " · " .. avail.owner_id, heading = false}
                     end
                 end
             end

@@ -66,14 +66,14 @@ entries:
   meta:
     comment: A bound MCP subject may run and read the tests of an application delivered from an overlay it owns through the node's test facade, which verifies ownership through the overlay facade and enters the node's private test backend; this grants no authority for the tests themselves, which run as the application
   policy:
-    expression: (action == "funcs.call" && ((resource == "bee.node.binding:tests_call" || resource == "bee.gov.traits:tests_call") || (resource == "bee.gov.binding:overlay_call" || resource == "bee.gov.traits:overlay_call"))) || (action == "bee.gov.overlay.read" && resource == "own-overlays")
+    expression: (action == "funcs.call" && ((resource == "bee.node.binding:tests_call" || resource == "bee.gov.traits:tests_call") || (resource == "bee.gov:overlay_call" || resource == "bee.gov.traits:overlay_call"))) || (action == "bee.gov.overlay.read" && resource == "own-overlays")
     actions:
     - funcs.call
     - bee.gov.overlay.read
     resources:
     - bee.node.binding:tests_call
     - bee.gov.traits:tests_call
-    - bee.gov.binding:overlay_call
+    - bee.gov:overlay_call
     - bee.gov.traits:overlay_call
     - own-overlays
     - '*'
@@ -99,14 +99,14 @@ entries:
     comment: A bound MCP subject may request delivery of its frozen artifact (publication prepare, destination stage and preflight, and once ready the activation that asks the person) and read delivery
       status; the facade and the owner services enforce workspace, profile and destination authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov.binding:delivery_call" || resource == "bee.gov.traits:delivery_call")) || ((action == "bee.gov.delivery.manage" || action == "bee.gov.delivery.read" || action == "bee.gov.delivery.activate") && resource != "")
+    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:delivery_call")) || ((action == "bee.gov.delivery.manage" || action == "bee.gov.delivery.read" || action == "bee.gov.delivery.activate") && resource != "")
     actions:
     - funcs.call
     - bee.gov.delivery.manage
     - bee.gov.delivery.read
     - bee.gov.delivery.activate
     resources:
-    - bee.gov.binding:delivery_call
+    - bee.gov:delivery_call
     - bee.gov.traits:delivery_call
     - '*'
     effect: allow
@@ -173,7 +173,7 @@ entries:
   meta:
     comment: A bound MCP subject may author only through the overlay facade; the store enforces actor ownership and this grants no publication or activation authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov.binding:overlay_call" || resource == "bee.gov.traits:overlay_call")) || ((action == "bee.gov.overlay.read" || action == "bee.gov.overlay.write" || action == "bee.gov.overlay.source") &&
+    expression: (action == "funcs.call" && (resource == "bee.gov:overlay_call" || resource == "bee.gov.traits:overlay_call")) || ((action == "bee.gov.overlay.read" || action == "bee.gov.overlay.write" || action == "bee.gov.overlay.source") &&
       resource != "")
     actions:
     - funcs.call
@@ -181,7 +181,7 @@ entries:
     - bee.gov.overlay.write
     - bee.gov.overlay.source
     resources:
-    - bee.gov.binding:overlay_call
+    - bee.gov:overlay_call
     - bee.gov.traits:overlay_call
     - '*'
     effect: allow
@@ -190,12 +190,12 @@ entries:
   meta:
     comment: A bound MCP subject may publish only the exact locally reviewed and applied version; publication refuses anything else, and this grants no review, selection, approval or overlay authority
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.gov.binding:delivery_call" || resource == "bee.gov.traits:publish_call")) || (action == "bee.gov.delivery.publish" && resource != "")
+    expression: (action == "funcs.call" && (resource == "bee.gov:delivery_call" || resource == "bee.gov.traits:publish_call")) || (action == "bee.gov.delivery.publish" && resource != "")
     actions:
     - funcs.call
     - bee.gov.delivery.publish
     resources:
-    - bee.gov.binding:delivery_call
+    - bee.gov:delivery_call
     - bee.gov.traits:publish_call
     - '*'
     effect: allow

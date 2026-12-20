@@ -15,6 +15,7 @@ local appearance = require("appearance")
 local client = require("client")
 local application = require("application")
 local broker = require("broker")
+local arguments = require("arguments")
 local confirmation = require("confirmation")
 local bounds = require("bounds")
 local app_identity = require("app_identity")
@@ -155,10 +156,19 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
     if request then
         for _, running in pairs(state.instances) do
             local earlier = running.request
-            if earlier and earlier.opener == request.opener and earlier.key == request.key and running.desktop == desktop then
-                local value = describe(running)
-                value.existing = true
-                return protocol.ok(value)
+            if earlier and earlier.opener == request.opener and earlier.key == request.key then
+                if not attention then
+                    if running.app ~= app or arguments.fingerprint(words(running.args)) ~= arguments.fingerprint(words(opened_args)) then
+                        return protocol.fail("request key " .. request.key .. " was already used for another window")
+                    end
+                    local value = describe(running)
+                    value.existing = true
+                    return protocol.ok(value)
+                elseif running.desktop == desktop then
+                    local value = describe(running)
+                    value.existing = true
+                    return protocol.ok(value)
+                end
             end
         end
     end
@@ -243,7 +253,10 @@ end
 function M.close(state: State, id: unknown, force: unknown, expected_execution: unknown, opener: unknown): protocol.Reply
     if type(id) ~= "string" then return protocol.fail("close needs an instance id") end
     local instance = state.instances[id]
-    if not instance then return protocol.ok({id = id}) end
+    if not instance then
+        if opener ~= nil then return protocol.fail("window " .. id .. " not found") end
+        return protocol.ok({id = id})
+    end
     if opener ~= nil and (not instance.request or instance.request.opener ~= opener) then
         return protocol.fail("window " .. id .. " was not opened by this agent")
     end

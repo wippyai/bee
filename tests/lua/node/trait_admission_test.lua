@@ -131,11 +131,11 @@ visible -]==],
 policy refused: bee.driver.claude.security:launch_policy_claude_batch: trait outside launch ceiling: bee.app:share]==],
     external = [==[
 pairing bee.mcp:read
-offered app_tools,application_open,capabilities,components,delivery,docs,elevation,http_request,hub_install,hub_publish,overlay,process_run,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
+offered app_tools,application_open,capabilities,components,delivery,docs,elevation,http_request,hub_install,hub_publish,overlay,process_run,profile,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read,workspace
 base -
 active -
 free -
-requestable bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library,bee.mcp:authoring,bee.mcp:capabilities,bee.mcp:notes,bee.mcp:packages,bee.mcp:read,bee.mcp:sessions
+requestable bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library,bee.mcp:authoring,bee.mcp:capabilities,bee.mcp:notes,bee.mcp:packages,bee.mcp:profiles,bee.mcp:read,bee.mcp:sessions,bee.node:workspace
 visible -
 trait bee.app:runtime application_open
 trait bee.app:share publish
@@ -145,8 +145,10 @@ trait bee.mcp:authoring delivery,overlay,tests
 trait bee.mcp:capabilities elevation,http_request,process_run
 trait bee.mcp:notes question,thread_message
 trait bee.mcp:packages hub_publish
+trait bee.mcp:profiles profile
 trait bee.mcp:read capabilities,docs,thread_read
 trait bee.mcp:sessions session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send
+trait bee.node:workspace workspace
 grant bee.app:runtime application_open
 grant bee.app:share publish
 grant bee.app:tools app_tools
@@ -155,38 +157,44 @@ grant bee.mcp:authoring delivery,overlay,tests
 grant bee.mcp:capabilities elevation,http_request,process_run
 grant bee.mcp:notes question,thread_message
 grant bee.mcp:packages hub_publish
+grant bee.mcp:profiles profile
 grant bee.mcp:read capabilities,docs,thread_read
-grant bee.mcp:sessions session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send]==],
+grant bee.mcp:sessions session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send
+grant bee.node:workspace workspace]==],
     window = [==[
-offered app_tools,application_open,capabilities,components,delivery,docs,hub_install,overlay,profile,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
+offered app_tools,application_open,capabilities,components,delivery,docs,hub_install,overlay,profile,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read,workspace
 base capabilities,delivery,docs,overlay,profile,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
 active -
 free -
-requestable bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library
+requestable bee.app:runtime,bee.app:share,bee.app:tools,bee.hub:library,bee.node:workspace
 visible capabilities,delivery,docs,overlay,profile,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
 trait bee.app:runtime application_open
 trait bee.app:share publish
 trait bee.app:tools app_tools
 trait bee.hub:library components,hub_install
+trait bee.node:workspace workspace
 grant bee.app:runtime application_open
 grant bee.app:share publish
 grant bee.app:tools app_tools
-grant bee.hub:library components,hub_install]==],
+grant bee.hub:library components,hub_install
+grant bee.node:workspace workspace]==],
     window_app = [==[
-offered app_tools,application_open,capabilities,components,delivery,docs,hub_install,overlay,profile,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
+offered app_tools,application_open,capabilities,components,delivery,docs,hub_install,overlay,profile,publish,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read,workspace
 base capabilities,delivery,docs,overlay,profile,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
 active -
 free -
-requestable bee.app:runtime,bee.app:share,APP,bee.hub:library
+requestable bee.app:runtime,bee.app:share,APP,bee.hub:library,bee.node:workspace
 visible capabilities,delivery,docs,overlay,profile,question,session_await,session_cancel,session_catalog,session_get,session_join,session_list,session_manage,session_open,session_run,session_send,tests,thread_message,thread_read
 trait bee.app:runtime application_open
 trait bee.app:share publish
 trait APP notes_add,notes_list
 trait bee.hub:library components,hub_install
+trait bee.node:workspace workspace
 grant bee.app:runtime application_open
 grant bee.app:share publish
 grant APP notes_add,notes_list
-grant bee.hub:library components,hub_install]==],
+grant bee.hub:library components,hub_install
+grant bee.node:workspace workspace]==],
     window_app_active = [==[
 offered app_tools
 base -

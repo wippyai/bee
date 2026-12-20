@@ -54,6 +54,7 @@ entries:
     client: bee.node:client
     application: bee.node:application
     broker: bee.node:broker
+    arguments: bee.app:arguments
     confirmation: bee.approvals.app:confirmation
     bounds: bee.drivers.values:bounds
     app_identity: bee.drivers.records:app_identity

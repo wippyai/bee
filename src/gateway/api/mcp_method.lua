@@ -445,16 +445,16 @@ local function handle(): nil
     local argument_error: string? = nil
     if session_tools.is_session_tool(tool.name) then
         arguments, argument_error = session_tools.decode(tool.name, parameters)
-        if arguments then
-            argument_error = session_tools.resolve_node(arguments, machines.read())
-            if argument_error then arguments = nil end
-        end
-    elseif tool.name == "profile" then
-        arguments, argument_error = mcp.profile_arguments(tool, parameters)
+    elseif tool.name == "profile" or tool.name == "workspace" then
+        arguments, argument_error = mcp.folded_arguments(tool, parameters)
     else
         local decoded, err, handled = tool_arguments.decode(tool.name, parameters, binding.workspace_id)
         if handled then arguments, argument_error = decoded, err
         else arguments, argument_error = mcp.configured_arguments(tool, parameters) end
+    end
+    if arguments and (session_tools.is_session_tool(tool.name) or tool.name == "workspace") then
+        argument_error = session_tools.resolve_node(arguments, machines.read())
+        if argument_error then arguments = nil end
     end
     if arguments and (tool.name == "delivery" or tool.name == "publish") then
         argument_error = tool_arguments.bound_workspace(arguments, binding.workspace_id)

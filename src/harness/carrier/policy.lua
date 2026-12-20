@@ -379,6 +379,7 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
         local synthesized = host ~= nil or (bounds.object(data.gateway_surface) or {}).base_tools == nil
         local configured, _, err = surface.prepare(resolved, mcp.TOOLS, synthesized and gateway_tools or admitted_tools)
         if not configured then return nil, ref .. ": gateway_surface: " .. tostring(err) end
+        gateway_surface = resolved
     elseif selected and (#(selected.active_traits or {}) > 0 or #(selected.requestable or {}) > 0) then
         return nil, ref .. ": trait outside launch ceiling: " .. ((selected.active_traits or {})[1] or (selected.requestable or {})[1])
     end

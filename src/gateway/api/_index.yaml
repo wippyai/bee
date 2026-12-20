@@ -173,6 +173,7 @@ entries:
     - bee.security.gateway:gateway_tool_install_policy
     - bee.security.gateway:gateway_tool_session_policy
     - bee.security.gateway:gateway_tool_hub_publish_policy
+    - bee.security.gateway:gateway_tool_workspace_policy
 - name: address_value
   kind: library.lua
   source: file://address_value.lua

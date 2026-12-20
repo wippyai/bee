@@ -144,7 +144,8 @@ end
 local function draw_prompt(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, detail: model.ApprovalView, offset: integer, status: string): Frame
     local painter = frame.new(width, height, preferences)
     local group: {model.ApprovalView} = {detail}
-    local one_time = detail.proposal.ref == leases.ACTIVATION
+    local activation = detail.proposal.ref == leases.ACTIVATION
+    local one_time = activation or detail.proposal.ref == "bee.harness.profiles:propose"
     local cap = one_time and 0 or model.window_cap(state)
     frame.header(painter, "NEEDS YOU", detail.state == "pending" and "Reviewing request" or model.decision_line(detail, state.displays, state.owners, state.machines))
     local lines: {string} = {}
@@ -204,7 +205,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
     buttons[#buttons + 1] = {kind = "deny", key = "D", label = "Deny", enabled = idle}
     buttons[#buttons + 1] = {kind = "back", key = "Esc", label = "Requests", enabled = true}
     buttons[#buttons + 1] = {kind = "technical", key = "T", label = "Details", enabled = true, more = true}
-    if one_time then buttons[#buttons + 1] = {kind = "lease", key = "E", label = "Allow future updates", enabled = idle, more = true} end
+    if activation then buttons[#buttons + 1] = {kind = "lease", key = "E", label = "Allow future updates", enabled = idle, more = true} end
     buttons[#buttons + 1] = {kind = "windows", key = "U", label = "Your access", enabled = true, more = true}
     if detail.requesting_session then buttons[#buttons + 1] = {kind = "source", key = "S", label = "Conversation", enabled = true, more = true} end
     if state.longer then
@@ -301,7 +302,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if review.access then summary = glyphs.capability .. " Can use " .. review.access end
         local workspace = locations[row.workspace_id]
         if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end
-        local one_time = row.view.proposal.ref == leases.ACTIVATION
+        local one_time = row.view.proposal.ref == leases.ACTIVATION or row.view.proposal.ref == "bee.harness.profiles:propose"
         local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "for this action or 30 min" or "for this action"
         if row.view.window_grant then
             local grant = row.view.window_grant

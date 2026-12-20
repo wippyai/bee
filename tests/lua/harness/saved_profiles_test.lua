@@ -134,6 +134,35 @@ local function define_tests()
             })
             test.eq(bad_ws, "workspace_id must be an identifier")
         end)
+        test.it("bounds profile proposals to new profiles without literal environment values", function()
+            local base = {schema_revision = "bee.agent-profile@3", name = "Agy Helium",
+                definition_ref = "bee.driver.agy.profiles:default_window",
+                driver_binding_ref = "bee.drivers.agy.binding:binding",
+                provider = {model = "gemini-helium", env = {API_KEY = {kind = "credential", credential_ref = "agy_api_key"}}},
+                bee = {mcp = {}}}
+            local ok_prop, prop_err = protocol.decode({operation = "propose", workspace_id = "workspace", profile_id = "p1",
+                expected_revision = 0, idempotency_key = "k1", profile = base})
+            if not ok_prop then error(tostring(prop_err)) end
+            test.eq(ok_prop.expected_revision, 0)
+            local _, non_zero = protocol.decode({operation = "propose", workspace_id = "workspace", profile_id = "p1",
+                expected_revision = 1, idempotency_key = "k1", profile = base})
+            test.not_nil(non_zero)
+            local with_literal = {schema_revision = "bee.agent-profile@3", name = "Agy Secret",
+                definition_ref = "bee.driver.agy.profiles:default_window",
+                driver_binding_ref = "bee.drivers.agy.binding:binding",
+                provider = {model = "gemini-helium", env = {API_KEY = {kind = "literal", value = "raw-secret"}}},
+                bee = {mcp = {}}}
+            local _, literal_err = protocol.decode({operation = "propose", workspace_id = "workspace", profile_id = "p1",
+                expected_revision = 0, idempotency_key = "k2", profile = with_literal})
+            test.is_true(tostring(literal_err):find("credential reference", 1, true) ~= nil, tostring(literal_err))
+            local _, put_non_zero = protocol.decode({operation = "put", workspace_id = "workspace", profile_id = "p1",
+                expected_revision = 1, idempotency_key = "k3", approval_id = "a1", profile = base})
+            test.not_nil(put_non_zero)
+            local ok_put, put_err = protocol.decode({operation = "put", workspace_id = "workspace", profile_id = "p1",
+                expected_revision = 0, idempotency_key = "k3", approval_id = "a1", profile = base})
+            if not ok_put then error(tostring(put_err)) end
+            test.eq(ok_put.approval_id, "a1")
+        end)
     end)
 end
 return test.run_cases(define_tests)

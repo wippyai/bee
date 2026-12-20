@@ -11,7 +11,7 @@ function M.read(db: sql.DB, id: string)
         b.revoked_at, b.expires_at FROM bee_gateway_external_clients c JOIN bee_gateway_bindings b USING(binding_id) WHERE c.client_id = ?]], {id})
 end
 function M.by_binding(db: sql.DB, binding: string)
-    return db:query("SELECT client_id FROM bee_gateway_external_clients WHERE binding_id = ?", {binding})
+    return db:query("SELECT client_id, name FROM bee_gateway_external_clients WHERE binding_id = ?", {binding})
 end
 function M.claim(db: sql.DB, id: string)
     return db:execute([[UPDATE bee_gateway_external_clients SET issued = 1 WHERE client_id = ? AND issued = 0

@@ -145,6 +145,7 @@ entries:
     machines: bee.node:machines
     bounds: bee.drivers.values:bounds
     subject_call: bee.gateway.security:subject_call
+    profile_proposals: bee.gateway.api:profile_proposals
   security:
     policies:
     - bee.resources.security:resource_resolve_policy
@@ -256,3 +257,17 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
+- name: profile_proposals
+  kind: library.lua
+  source: file://profile_proposals.lua
+  modules:
+  - funcs
+  - security
+  imports:
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
+    gateway: bee.gateway.binding:gateway
+    access: bee.gateway.security:access
+    subject_call: bee.gateway.security:subject_call
+    profile_protocol: bee.harness.profiles:protocol
+    profile_proposal: bee.harness.profiles:proposal

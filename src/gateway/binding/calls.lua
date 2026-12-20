@@ -87,4 +87,12 @@ function M.record_external_call(binding: Binding, name: string): Reply
     return subject_call.call(binding, {policy}, "bee.threads.binding:record", {thread_id = binding.thread_id,
         idempotency_key = id, kind = "message", body = {message_id = id, message_kind = "progress", recipient_ids = {}, content = {text = "MCP tool: " .. name}}})
 end
+function M.external_name(binding_id: string): string?
+    local db = open()
+    if not db then return nil end
+    local rows = external_store.by_binding(db, binding_id)
+    db:release()
+    local row = rows and #rows == 1 and bounds.object(rows[1])
+    return row and bounds.line(row.name, 80) or nil
+end
 return M

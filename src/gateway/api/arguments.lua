@@ -67,7 +67,9 @@ end
 -- The fields each operation of a tool that takes an operation names.
 local OPERATION_FIELDS: {[string]: {[string]: {string}}} = {
     profile = {get = {"profile_id"}, list = {"after_key", "expected_cursor", "limit", "definition_ref", "query", "sort"},
-        put = {"profile_id", "expected_revision", "idempotency_key", "profile"}},
+        put = {"profile_id", "expected_revision", "idempotency_key", "profile", "approval_id"},
+        propose = {"profile_id", "expected_revision", "idempotency_key", "profile"},
+        status = {"approval_id"}},
     elevation = {request = {"capability", "parameters", "ttl_ms"}, status = {"approval_id"}},
     hub_install = {install = {"component", "version", "parameters"}, uninstall = {"component"}, status = {"request_id"}},
     hub_publish = {publish = {"component", "version", "visibility", "source"}, status = {"request_id"}},

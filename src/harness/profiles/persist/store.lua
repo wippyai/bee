@@ -7,6 +7,7 @@ local bounds = require("bounds")
 local sync = require("sync")
 local transaction = require("transaction")
 local protocol = require("protocol")
+local proposal = require("proposal")
 local migration = require("migration")
 
 local authority = require("authority")
@@ -189,11 +190,44 @@ local function list(store: sync.Store, tx: sql.Transaction, input: Request, feed
         next_key = not complete and collected[last].profile_id or nil, complete = complete}, false)
 end
 
-local function put(store: sync.Store, tx: sql.Transaction, input: Request, node: string, actor: string, feed_name: string): Result
+local function propose(store: sync.Store, tx: sql.Transaction, input: Request, feed_name: string): Result
+    local profile = input.profile
+    if not profile or input.expected_revision ~= 0 then
+        return failure("INVALID_ARGUMENT", "only a new saved profile (expected_revision 0) can be proposed")
+    end
+    local profile_error = authority.check_proposal_profile(profile)
+    if profile_error then
+        local code = profile_error:sub(1, 8) == "DENIED: " and "DENIED" or "INVALID_ARGUMENT"
+        return failure(code, profile_error)
+    end
+    local existing = store:projection_in(tx, feed_name, input.profile_id)
+    if not existing.ok then return clean(existing) end
+    if existing.value ~= nil then return failure("CONFLICT", "profile already exists; only a new profile can be proposed") end
+    local taken: string? = nil
+    local _, walk_failure = every(store, tx, input, feed_name, function(item: Stored)
+        local other = item.profile
+        if other and item.profile_id ~= input.profile_id
+            and protocol.same_name(other.name, profile.name) then taken = other.name end
+    end)
+    if walk_failure then return walk_failure end
+    if taken then return failure("INVALID_ARGUMENT", "Another profile in this workspace is already named " .. taken) end
+    local stored, storage_error = protocol.storage(profile)
+    if not stored then return failure("INVALID_ARGUMENT", storage_error or "Invalid driver options") end
+    local draft_digest, draft_error = proposal.digest(profile)
+    local storage_digest, stored_error = proposal.digest(stored)
+    if not draft_digest or not storage_digest then return failure("INTERNAL", draft_error or stored_error or "measure profile proposal") end
+    return transaction.success({workspace_id = input.workspace_id, profile_id = input.profile_id, expected_revision = 0,
+        profile = profile, draft_digest = draft_digest, storage_digest = storage_digest}, false)
+end
+
+local function put(store: sync.Store, tx: sql.Transaction, input: Request, node: string, actor: string, feed_name: string, approved_proposal: authority.ProposalDecision?): Result
     local profile = input.profile
     if not profile then return failure("INVALID_ARGUMENT", "put profile is required") end
-    local approving, authorization_error = authority.authorize(tx, input.workspace_id, profile)
-    if authorization_error then return failure("DENIED", authorization_error) end
+    local approving, authorization_error = nil, nil
+    if not approved_proposal then
+        approving, authorization_error = authority.authorize(tx, input.workspace_id, profile)
+        if authorization_error then return failure("DENIED", authorization_error) end
+    end
     local result = append(store, tx, input, node, actor, feed_name, input.profile_id, profile, false)
     if not result.ok then return clean(result) end
     local value = bounds.object(result.value)
@@ -211,7 +245,7 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
         local retired = authority.retire(tx,node,input.workspace_id,input.profile_id,actor,approving and approving.grant_id or nil,true)
         if retired then return failure("STORAGE",retired) end
         local stored = assert(protocol.storage(profile))
-        local record, err = authority.save(tx,node,input.workspace_id,input.profile_id,revision,stored,actor,false,clock.now(),approving)
+        local record, err = authority.save(tx,node,input.workspace_id,input.profile_id,revision,stored,actor,false,clock.now(),approving,approved_proposal)
         if not record then return failure("STORAGE",err or "save profile grant") end
     end
     local saved = reply(input,input.profile_id,revision,profile,false)
@@ -259,7 +293,7 @@ function M.call(input: Request, node: string, actor: string, pinned: registry.Sn
     if not migrated.ok then store:close(); return clean(migrated) end
     local request: Request = {operation = input.operation, workspace_id = input.workspace_id,
         profile_id = input.profile_id, profile = input.profile, expected_revision = input.expected_revision,
-        idempotency_key = input.idempotency_key, after_key = input.after_key,
+        idempotency_key = input.idempotency_key, approval_id = input.approval_id, after_key = input.after_key,
         expected_cursor = input.expected_cursor, limit = input.limit, definition_ref = input.definition_ref,
         query = input.query, sort = input.sort}
     local result: Result
@@ -267,8 +301,20 @@ function M.call(input: Request, node: string, actor: string, pinned: registry.Sn
         result = transaction.read(store.db, "profiles", function(tx: sql.Transaction): Result return get(store, tx, request, selected_feed,owner) end)
     elseif input.operation == "list" then
         result = transaction.read(store.db, "profiles", function(tx: sql.Transaction): Result return list(store, tx, request, selected_feed,owner) end)
+    elseif input.operation == "propose" then
+        result = transaction.read(store.db, "profiles", function(tx: sql.Transaction): Result return propose(store, tx, request, selected_feed) end)
     elseif input.operation == "put" then
-        result = transaction.write(store.db, "profiles", function(tx: sql.Transaction): Result return put(store, tx, request, owner, caller, selected_feed) end)
+        local approved_proposal: authority.ProposalDecision? = nil
+        if request.approval_id then
+            local profile = request.profile
+            if not profile then store:close(); return failure("INVALID_ARGUMENT", "put profile is required") end
+            local stored, storage_error = protocol.storage(profile)
+            if not stored then store:close(); return failure("INVALID_ARGUMENT", storage_error or "Invalid driver options") end
+            local verified, decision_error = authority.proposal_decision(request.approval_id, request.workspace_id, request, stored)
+            if not verified then store:close(); return failure("DENIED", decision_error or "DENIED: profile approval is invalid") end
+            approved_proposal = verified
+        end
+        result = transaction.write(store.db, "profiles", function(tx: sql.Transaction): Result return put(store, tx, request, owner, caller, selected_feed, approved_proposal) end)
     else
         result = transaction.write(store.db, "profiles", function(tx: sql.Transaction): Result
             local changed: Result

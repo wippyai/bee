@@ -26,7 +26,7 @@ local FOLDS: {[string]: Fold} = {
 -- The operations each carrier takes, in published order.
 local OPERATIONS: {[string]: {string}} = {
     session_manage = {"close", "remove", "rename"},
-    profile = {"get", "list", "put"},
+    profile = {"get", "list", "put", "propose", "status"},
     elevation = {"request", "status"},
     hub_install = {"install", "uninstall", "status"},
     hub_publish = {"publish", "status"},

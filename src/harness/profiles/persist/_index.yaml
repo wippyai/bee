@@ -23,6 +23,7 @@ entries:
     sync: bee.sync.persist:store
     transaction: bee.persist:transaction
     protocol: bee.harness.profiles:protocol
+    proposal: bee.harness.profiles:proposal
     migration: bee.harness.profiles.persist:migration
     authority: bee.harness.profiles.persist:grants
     clock: bee.drivers.values:clock
@@ -33,6 +34,7 @@ entries:
   modules: [sql, security, ctx, funcs]
   imports:
     protocol: bee.harness.profiles:protocol
+    proposal: bee.harness.profiles:proposal
     profile_values: bee.drivers.descriptor:profile_values
     profile_grants: bee.harness.profiles:grants
     profile_consent: bee.gateway.persist:profile_consent

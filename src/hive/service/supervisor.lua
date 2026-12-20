@@ -85,21 +85,32 @@ local function main(saved: upgrade.Saved?)
         return protocol.expired(request.expires)
     end
 
+    local function enqueue(request: protocol.Forwarded)
+        if #applications >= receiver.MAX_QUEUED then process.send(request.caller, request.reply_topic, protocol.fail("application queue is full"))
+        else applications[#applications + 1] = request end
+    end
+    local function await_call(request: protocol.Forwarded, done: channel.Channel<any>, on_done: (unknown) -> protocol.Reply)
+        active = active + 1
+        local deadline = assert(time.after(tostring(math.max(1, math.floor(request.expires - time.now():unix_nano()))) .. "ns"))
+        coroutine.spawn(function()
+            local selected = channel.select({done:case_receive(), deadline:case_receive()})
+            process.unlisten(deadline)
+            if selected.channel == deadline then
+                completions:send({request = request, reply = protocol.fail("application deadline reached; outcome unknown"), complete = false})
+                local value = done:receive()
+                on_done(value)
+                completions:send({request = request, reply = nil, complete = true})
+            else
+                completions:send({request = request, reply = on_done(selected.value), complete = true})
+            end
+        end)
+    end
     local function application_call(request: protocol.Forwarded)
         if expired(request) then return end
-        if upgrading then
-            if #applications >= receiver.MAX_QUEUED then process.send(request.caller, request.reply_topic, protocol.fail("application queue is full"))
-            else applications[#applications + 1] = request end
-            return
-        end
+        if upgrading then enqueue(request); return end
         if request.op ~= receiver.CALL then
-            if active >= receiver.MAX_ACTIVE then
-                if #applications >= receiver.MAX_QUEUED then process.send(request.caller, request.reply_topic, protocol.fail("application queue is full"))
-                else applications[#applications + 1] = request end
-                return
-            end
-            active = active + 1
-            local output = channel.new(1)
+            if active >= receiver.MAX_ACTIVE then enqueue(request); return end
+            local output: channel.Channel<any> = channel.new(1)
             local origin = request.peer or node
             coroutine.spawn(function()
                 local ok, reply
@@ -107,59 +118,25 @@ local function main(saved: upgrade.Saved?)
                 else ok, reply = pcall(remote.tests, request.args, request.caller, origin, node) end
                 output:send(ok and reply or protocol.fail(tostring(reply)))
             end)
-            coroutine.spawn(function()
-                local deadline = assert(time.after(tostring(math.max(1, math.floor(request.expires - time.now():unix_nano()))) .. "ns"))
-                local selected = channel.select({output:case_receive(), deadline:case_receive()})
-                process.unlisten(deadline)
-                if selected.channel == deadline then
-                    completions:send({request = request, reply = protocol.fail("application deadline reached; outcome unknown"), complete = false})
-                    output:receive()
-                    completions:send({request = request, reply = nil, complete = true})
-                else
-                    completions:send({request = request, reply = selected.value, complete = true})
-                end
-            end)
+            await_call(request, output, function(reply: unknown): protocol.Reply return reply :: protocol.Reply end)
             return
         end
         local invocation, admission_error = receiver.authorize(request.args, request.caller, request.peer or node)
-        if not invocation then
-            process.send(request.caller, request.reply_topic, protocol.fail(tostring(admission_error)))
-            return
-        end
-        if active >= receiver.MAX_ACTIVE then
-            if #applications >= receiver.MAX_QUEUED then
-                process.send(request.caller, request.reply_topic, protocol.fail("application queue is full"))
-            else
-                applications[#applications + 1] = request
-            end
-            return
-        end
+        if not invocation then process.send(request.caller, request.reply_topic, protocol.fail(tostring(admission_error))); return end
+        if active >= receiver.MAX_ACTIVE then enqueue(request); return end
         local fresh, replay, claim_error = receiver.claim(invocation)
-        if not fresh then
-            process.send(request.caller, request.reply_topic, replay or protocol.fail(tostring(claim_error)))
-            return
-        end
+        if not fresh then process.send(request.caller, request.reply_topic, replay or protocol.fail(tostring(claim_error))); return end
         local future, call_error = receiver.start(invocation)
-        if not future then
-            process.send(request.caller, request.reply_topic, receiver.save(invocation, protocol.fail(tostring(call_error))))
-            return
-        end
-        local remaining = math.floor(request.expires - time.now():unix_nano())
-        local deadline = assert(time.after(tostring(math.max(1, remaining)) .. "ns"))
-        active = active + 1
-        local response = future:response()
-        coroutine.spawn(function()
-            local selected = channel.select({response:case_receive(), deadline:case_receive()})
-            process.unlisten(deadline)
-            if selected.channel == deadline then
-                completions:send({request = request, reply = protocol.fail("application deadline reached; outcome unknown"), complete = false})
-                response:receive()
-                receiver.save(invocation, receiver.finish(invocation, future))
-                completions:send({request = request, reply = nil, complete = true})
-            else
-                completions:send({request = request, reply = receiver.save(invocation, receiver.finish(invocation, future)), complete = true})
-            end
+        if not future then process.send(request.caller, request.reply_topic, receiver.save(invocation, protocol.fail(tostring(call_error)))); return end
+        await_call(request, future:response(), function(): protocol.Reply
+            local reply, encoded = receiver.finish(invocation, future)
+            return receiver.save(invocation, reply, encoded)
         end)
+    end
+    local function drain()
+        while not upgrading and active < receiver.MAX_ACTIVE and #applications > 0 do
+            application_call(assert(table.remove(applications, 1)))
+        end
     end
 
     local function serve(name: string, pid: string)
@@ -256,9 +233,7 @@ local function main(saved: upgrade.Saved?)
         demand_owner.recover(demanded, nil)
     end
     demand_owner.recover(demanded, nil)
-    while active < receiver.MAX_ACTIVE and #applications > 0 do
-        application_call(assert(table.remove(applications, 1)))
-    end
+    drain()
     while true do
         if upgrading and active == 0 then
             registry_subscription:close()
@@ -360,7 +335,7 @@ local function main(saved: upgrade.Saved?)
                     process.send(caller, data.reply_topic, protocol.fail("operation names node " .. data.node .. ", not " .. node))
                 elseif data.op == receiver.CALL or data.op == "application.discover" or data.op == "application.tests" then
                     local extra = bounds.fields(data, {"node", "op", "args", "caller", "reply_topic", "ttl", "deadline_ns"})
-                    if extra or data.ttl ~= data.ttl or data.ttl <= 0 or data.ttl > receiver.MAX_TTL then
+                    if extra or data.ttl > receiver.MAX_TTL then
                         process.send(caller, data.reply_topic, protocol.fail(extra or "application deadline exceeds its bound"))
                     else
                         application_call({op = data.op, args = args, caller = caller, reply_topic = data.reply_topic,
@@ -385,9 +360,7 @@ local function main(saved: upgrade.Saved?)
             end
             if completed.complete then
                 active = active - 1
-                while not upgrading and active < receiver.MAX_ACTIVE and #applications > 0 do
-                    application_call(assert(table.remove(applications, 1)))
-                end
+                drain()
             end
         end
     end

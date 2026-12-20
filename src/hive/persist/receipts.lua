@@ -36,13 +36,14 @@ function M.claim(key: string, fingerprint: string): (boolean, protocol.Reply?, s
     if result.replayed then return false, stored, nil end
     return true, nil, nil
 end
-function M.complete(key: string, reply: protocol.Reply): (boolean, string?)
-    local encoded, err = canonical.encode(reply, protocol.MAX_BYTES)
-    if not encoded then return false, err end
+function M.complete(key: string, reply: protocol.Reply, encoded: string?): (boolean, string?)
+    local body: string?, err: string? = encoded, nil
+    if not body then body, err = canonical.encode(reply, protocol.MAX_BYTES) end
+    if not body then return false, err end
     local db, open_error = database.open()
     if not db then return false, open_error end
     local result = transaction.write(db, "Hive receipts", function(tx: sql.Transaction): transaction.Result
-        local _, write_error = tx:execute("UPDATE bee_hive_receipts SET reply_json = ? WHERE receipt_key = ? AND reply_json IS NULL", {encoded, key})
+        local _, write_error = tx:execute("UPDATE bee_hive_receipts SET reply_json = ? WHERE receipt_key = ? AND reply_json IS NULL", {body, key})
         if write_error then return transaction.sql_failure(write_error, "complete Hive receipt") end
         return transaction.success(nil, false)
     end)

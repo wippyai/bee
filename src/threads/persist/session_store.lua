@@ -594,4 +594,5 @@ M.decode_json = decode_json
 M.current_epoch = current_epoch
 M.MAX_SESSION_SCAN = MAX_SESSION_SCAN
 M.consumption = consumption
+M.shown_title = shown_title
 return M

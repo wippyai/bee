@@ -185,4 +185,5 @@ entries:
   security:
     policies:
     - bee.hive.security:caller
+    - bee.hive.security:messaging
     - bee.node.security:workspace_operations

@@ -14,7 +14,7 @@ type Object = {[string]: unknown}
 type Reply = {ok: boolean, value: Object?, error: {code: string, message: string}?}
 
 local AGENTS = "bee.harness.app:app"
-local TERMINAL = "bee.apps.terminal:app"
+local TERMINAL = "bee.apps.terminal.app:app"
 local INBOX = "bee.approvals.inbox.app:app"
 local MAX_KEY_BYTES = 64
 local NO_AGENT_ARGS: {[string]: boolean} = {

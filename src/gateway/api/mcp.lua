@@ -274,7 +274,7 @@ local TOOLS: {Tool} = {
             desktop_workspace = {"desktop", "workspace"}, window_open = {"desktop", "key"}, window_move = {"window", "desktop"},
             window_close = {"window"}},
             {{operation = "desktop_create", title = "API", workspace = "0198f1c20000700080000000000000aa", key = "api-desktop"},
-                {operation = "window_open", desktop = "0198f1c2-0000-7000-8000-000000000000", app = "bee.apps.terminal:app", key = "api-terminal"}})},
+                {operation = "window_open", desktop = "0198f1c2-0000-7000-8000-000000000000", app = "bee.apps.terminal.app:app", key = "api-terminal"}})},
 }
 -- The ten default session tools project the bee.sessions owner contracts.
 for _, tool in ipairs(session_tools.tools(TOOL_POLICY_REFS.session, READ_ANNOTATIONS, WRITE_ANNOTATIONS)) do

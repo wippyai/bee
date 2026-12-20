@@ -23,7 +23,8 @@ type Session = {url: string, token: string, thread_id: string}
 
 local PROBE = "bee.tests.node:probe_app"
 local AGENTS = "bee.harness.app:app"
-local TERMINAL = "bee.apps.terminal:app"
+local TERMINAL = "bee.apps.terminal.app:app"
+local UNADMITTED = "bee.tests.node:tools_app"
 local INBOX = "bee.approvals.inbox.app:app"
 
 local function node(): string return assert(system.node.id()) end
@@ -54,6 +55,19 @@ local function wait_closed(id: string)
         local selected = channel.select({time.after("50ms"):case_receive(), deadline:case_receive()})
         assert(selected.channel ~= deadline, "window " .. id .. " did not close")
     end
+end
+
+local function close_desktops(ids: {string})
+    local skip: {[string]: boolean} = {}
+    for _, id in ipairs(ids) do skip[id] = true end
+    local keeper: string? = nil
+    for _, raw in ipairs(assert(bounds.array(call("list", {}).desktops, 4096))) do
+        local id = tostring(assert(bounds.object(raw)).id)
+        if not skip[id] then keeper = id; break end
+    end
+    call("watch", {desktop = keeper})
+    for _, id in ipairs(ids) do assert(desktops.close(id)) end
+    call("leave", {})
 end
 
 -- counts is what the node holds: its workspaces, desktops and windows.
@@ -119,7 +133,12 @@ local function define_tests()
             test.eq(windows, before_windows + 3)
 
             local second = setup(session, base)
-            test.eq(json.encode(second), json.encode(first))
+            test.eq(#second.folders, #first.folders)
+            for index, id in ipairs(first.folders) do test.eq(second.folders[index], id) end
+            test.eq(#second.desktops, #first.desktops)
+            for index, id in ipairs(first.desktops) do test.eq(second.desktops[index], id) end
+            test.eq(#second.windows, #first.windows)
+            for index, id in ipairs(first.windows) do test.eq(second.windows[index], id) end
             local again_folders, again_desktops, again_windows = counts()
             test.eq(again_folders, folders)
             test.eq(again_desktops, desktop_count)
@@ -160,6 +179,11 @@ local function define_tests()
                 local rejected = refusal(sessions.tool_call(session, "workspace", bad))
                 test.is_true(rejected:find("INVALID", 1, true) ~= nil, rejected)
             end
+
+            -- Unadmitted applications cannot be opened through workspace.window_open.
+            local unadmitted = refusal(sessions.tool_call(session, "workspace", {operation = "window_open",
+                desktop = first.desktops[1], app = UNADMITTED, key = "bad-unadmitted"}))
+            test.is_true(unadmitted:find("no admission", 1, true) ~= nil, unadmitted)
 
             -- Reusing an idempotency key for a different window is refused with CONFLICT.
             local conflict_app = refusal(sessions.tool_call(session, "workspace", {operation = "window_open",
@@ -206,7 +230,7 @@ local function define_tests()
 
             call("close", {id = persons, force = true})
             for _, window in ipairs(first.windows) do call("close", {id = window, force = true}) end
-            for _, desktop in ipairs(first.desktops) do assert(desktops.close(desktop)) end
+            close_desktops(first.desktops)
         end)
 
         test.it("isolates idempotency keys and window ownership across agents", function()
@@ -253,8 +277,7 @@ local function define_tests()
             test.eq(sessions.structured(sessions.tool_call(agent_b, "workspace", {operation = "window_close", window = win_b.window})).window, win_b.window)
             wait_closed(tostring(win_a.window))
             wait_closed(tostring(win_b.window))
-            assert(desktops.close(tostring(desk_a.desktop)))
-            assert(desktops.close(tostring(desk_b.desktop)))
+            close_desktops({tostring(desk_a.desktop), tostring(desk_b.desktop)})
         end)
 
         test.it("refuses the next call once the person revokes the trait", function()
@@ -325,7 +348,7 @@ local function define_tests()
 
             call("close", {id = win.window, force = true})
             wait_closed(tostring(win.window))
-            assert(desktops.close(tostring(desk.desktop)))
+            close_desktops({tostring(desk.desktop)})
         end)
 
         test.it("gives an installed app neither the tool's function nor the node operations it calls", function()

@@ -61,8 +61,8 @@ local function define_tests()
                     shown = await(view, function(text) return selected(text) ~= prior end)
                 end
                 test.eq(selected(shown), target_pid)
-                local query = [[SELECT d.assurance_json FROM bee_approval_decisions d JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                    WHERE json_extract(r.proposal_json, '$.payload.action') = 'app.stop' AND json_extract(r.proposal_json, '$.payload.target.execution_id') = ?]]
+                local query = [[SELECT json_extract(decision_json, '$.assurance') AS assurance_json FROM bee_approval_requests
+                    WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.action') = 'app.stop' AND json_extract(proposal_json, '$.payload.target.execution_id') = ?]]
                 key(view, "delete")
                 await(view, function(text) return text:find("Enter confirms", 1, true) ~= nil end)
                 key(view, "esc")

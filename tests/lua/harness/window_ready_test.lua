@@ -166,10 +166,9 @@ local function define_tests()
                 end
             end
             local db = assert(sql.get("bee:db"))
-            local decisions = assert(db:query([[SELECT d.assurance_json FROM bee_approval_decisions d
-                JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                WHERE json_extract(r.contract_json, '$.origin.instance_id') = ?
-                AND json_extract(r.proposal_json, '$.payload.action') = 'login.acknowledge']], {instance_id}))
+            local decisions = assert(db:query([[SELECT json_extract(decision_json, '$.assurance') AS assurance_json FROM bee_approval_requests
+                WHERE decision_json IS NOT NULL AND json_extract(contract_json, '$.origin.instance_id') = ?
+                AND json_extract(proposal_json, '$.payload.action') = 'login.acknowledge']], {instance_id}))
             test.eq(#decisions, 1)
             local assurance = assert(bounds.object(json.decode(tostring(decisions[1].assurance_json))))
             test.eq(assurance.gesture, "enter")

@@ -103,9 +103,6 @@ function M.prepare(actor: string, request: Object, proposal: Object, proposal_di
         requesting_session = requesting_session(actor, origin)}, nil
 end
 function M.attach(tx: sql.Transaction, approval_id: string, contract: Contract, at: string): string?
-    local err = execute(tx, "UPDATE bee_approval_requests SET contract_version = ?, contract_json = ?, reviewed_digest = ?, effect_admission_ms = ?, requesting_session = ? WHERE approval_id = ?",
-        {M.VERSION, contract.encoded, contract.reviewed_digest, contract.effect_admission_ms, contract.requesting_session, approval_id})
-    if err then return err end
     local continuation = bounds.object(contract.value.continuation)
     local effect_id = continuation and bounds.id(continuation.effect_id) or approval_id
     if not continuation then
@@ -134,26 +131,20 @@ local function effect_of(row: Object): (Object?, string?)
         revision = row.revision, consumer_id = row.consumer_id, owner_incarnation = row.owner_incarnation,
         receipt = receipt, updated_at = row.updated_at}, nil
 end
--- Fetched holds the effect, decision and grant rows of several requests, read
--- in one query each, so a listing reads its lifecycles without a query a request.
-type Fetched = {effects: {[string]: Object}, decisions: {[string]: {unknown}}, grants: {[string]: {unknown}}}
+-- Fetched holds the effect and grant rows of several requests, read in one
+-- query each, so a listing reads its lifecycles without a query per request.
+type Fetched = {effects: {[string]: Object}, grants: {[string]: {unknown}}}
 function M.fetch(tx: sql.Transaction, ids: {string}): (Fetched?, string?)
-    local fetched: Fetched = {effects = {}, decisions = {}, grants = {}}
+    local fetched: Fetched = {effects = {}, grants = {}}
     if #ids == 0 then return fetched, nil end
     local marks = string.rep("?,", #ids):sub(1, -2)
     local effects, effect_error = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id IN (" .. marks .. ")", ids)
-    local decisions, decision_error = tx:query("SELECT * FROM bee_approval_decisions WHERE approval_id IN (" .. marks .. ") ORDER BY revision", ids)
     local grants, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id IN (" .. marks .. ")", ids)
-    if not effects or effect_error or not decisions or decision_error or not grants or grant_error then return nil, "read lifecycle records" end
+    if not effects or effect_error or not grants or grant_error then return nil, "read lifecycle records" end
     for _, raw in ipairs(effects) do
         local row = bounds.object(raw)
         local id = row and bounds.id(row.approval_id)
         if row and id then fetched.effects[id] = row end
-    end
-    for _, raw in ipairs(decisions) do
-        local row = bounds.object(raw)
-        local id = row and bounds.id(row.approval_id)
-        if id then fetched.decisions[id] = fetched.decisions[id] or {}; table.insert(fetched.decisions[id], raw) end
     end
     for _, raw in ipairs(grants) do
         local row = bounds.object(raw)
@@ -174,76 +165,84 @@ function M.read(tx: sql.Transaction, approval_id: string, fetched: Fetched?): (O
     if not row then return nil, "invalid approval effect" end
     return effect_of(row)
 end
-function M.change(tx: sql.Transaction, row: Object, revision: integer, state: string, decision: string?, actor: string, reason: string, at: string, response: unknown?): string?
+function M.change(tx: sql.Transaction, row: Object, revision: integer, state: string, decision: string?, actor: string, reason: string, at: string, response: unknown?, window_id: string?, assurance: Object?): (string?, string?)
     local approval_id = bounds.id(row.approval_id)
     local contract = bounds.object(row.contract)
-    if not approval_id or not contract then return "approval contract is missing" end
+    if not approval_id or not contract then return nil, "approval contract is missing" end
     local effect, read_error = M.read(tx, approval_id)
-    if not effect then return read_error end
+    if not effect then return nil, read_error end
     local outcome = state == "decided" and (decision == "approved" and "decided" or "denied") or state
     local event: Object = {contract_version = row.contract_version, approval_id = approval_id, owner_node = row.owner_node,
         workspace_id = row.workspace_id, revision = revision, state = state, decision = decision,
         reviewed_digest = row.reviewed_digest, effect_id = effect.effect_id, destination = effect.destination,
         requester = contract.requester, subject = contract.subject, presentation = contract.presentation, response = response}
     local body, body_error = canonical.encode(event, 16384)
-    if not body then return body_error end
+    if not body then return nil, body_error end
     local destinations = requester_destinations(row)
     if state ~= "pending" and type(effect.destination) == "string" then destinations[#destinations + 1] = effect.destination end
     for _, destination in ipairs(destinations) do
         local event_id = approval_id .. ":" .. tostring(revision) .. ":" .. destination
         local err = execute(tx, "INSERT INTO bee_approval_events(event_id, approval_id, revision, kind, destination, body_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             {event_id, approval_id, revision, state == "pending" and "approval.requested" or "approval." .. outcome, destination, body, at})
-        if err then return err end
+        if err then return nil, err end
     end
-    if state == "pending" then return nil end
+    if state == "pending" then return nil, nil end
     local effect_state = decision == "approved" and "authorized" or "canceled"
     local update_error = execute(tx, "UPDATE bee_approval_effects SET state = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ? AND state = 'waiting'", {effect_state, at, approval_id})
-    if update_error then return update_error end
-    if state ~= "decided" then return nil end
-    local windows, window_error = tx:query("SELECT window_grant_id, response_json FROM bee_approval_requests WHERE approval_id = ?", {approval_id})
-    if not windows or window_error then return "read decision grant terms" end
-    local kind = decision == "denied" and "deny" or (row.request_kind == "question" and "answer" or (windows[1].window_grant_id ~= nil and "allow_grant" or "allow_once"))
+    if update_error then return nil, update_error end
+    if state ~= "decided" then return nil, nil end
+    local kind = decision == "denied" and "deny" or (row.request_kind == "question" and "answer" or (window_id ~= nil and "allow_grant" or "allow_once"))
     local decision_id = approval_id .. ":decision:" .. tostring(revision)
-    local principal_json = canonical.encode(M.principal(actor))
-    local decision_error = execute(tx, "INSERT INTO bee_approval_decisions (decision_id, approval_id, revision, kind, decider_json, reviewed_digest, reviewed_revision, reason, assurance_json, response_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        {decision_id, approval_id, revision, kind, principal_json, row.reviewed_digest, revision - 1, reason, '{"kind":"policy_decision"}', windows[1].response_json, at})
-    if decision_error or decision ~= "approved" or row.request_kind == "question" then return decision_error end
-    local window_id = bounds.id(windows[1].window_grant_id)
-    if window_id then
-        return execute(tx, "UPDATE bee_approval_grants SET decision_id = COALESCE(decision_id, ?) WHERE grant_id = ?", {decision_id, window_id})
+    local principal = M.principal(actor)
+    local definition_id = bounds.id(principal.definition_id)
+    if decision == "approved" and row.request_kind ~= "question" then
+        if window_id then
+            local window_error = execute(tx, "UPDATE bee_approval_grants SET decision_id = COALESCE(decision_id, ?) WHERE grant_id = ?", {decision_id, window_id})
+            if window_error then return nil, window_error end
+        else
+            local proposal = assert(bounds.object(row.proposal))
+            if proposal.ref ~= "bee.approvals:confirmation" then
+                local selector: Object = {["meta.type"] = "bee.approvals.grant-adapter"}
+                if proposal.grant_adapter ~= nil then selector["meta.adapter_id"] = proposal.grant_adapter
+                else selector["meta.operation_ref"] = proposal.ref end
+                local adapters, adapter_error = registry.find(selector)
+                if not adapters or adapter_error or #adapters > 1 then return nil, "grant adapter discovery failed" end
+                if #adapters == 1 then
+                    local seed, build_error = funcs.call(adapters[1].id, {approval_id = approval_id, decision_id = decision_id, owner_node = row.owner_node, workspace_id = row.workspace_id, requester_id = row.requester_id, actor_id = actor, definition_id = definition_id, policy_snapshot = contract.policy_snapshot, proposal = row.proposal, proposal_digest = row.proposal_digest, reviewed_digest = row.reviewed_digest, owner_incarnation = row.owner_incarnation, at = at, now = math.floor(assert(clock.parse(at)):unix_nano() / 1000000)})
+                    if build_error then return nil, "grant adapter failed: " .. tostring(build_error) end
+                    local record = bounds.object(seed)
+                    if not record then return nil, "grant adapter returned no record" end
+                    local encoded = {grant_id = record.grant_id, approval_id = record.approval_id, decision_id = record.decision_id, subject_json = canonical.encode(record.subject), scope_json = canonical.encode(record.scope), terms_json = canonical.encode(record.terms), state = record.state, revision = record.revision, used = record.used, reserved = record.reserved, until_ms = record.until_ms, max_uses = record.max_uses, created_at = record.created_at, domain = record.domain, owner_node = record.owner_node, workspace_id = record.workspace_id, requester_id = record.requester_id, granted_by = record.granted_by, granted_definition = record.granted_definition, provenance_json = canonical.encode(record.provenance), metadata_json = canonical.encode(record.metadata)}
+                    local grant, decode_error = grants.decode(encoded)
+                    local adapter_meta = assert(bounds.object(adapters[1].meta))
+                    if not grant or grant.domain ~= adapter_meta.domain or grant.decision_id ~= decision_id or grant.requester_id ~= row.requester_id or grant.provenance.kind ~= "decision" or grant.provenance.reviewed_digest ~= row.reviewed_digest or grant.granted_definition ~= definition_id or grant.approval_id ~= approval_id or grant.owner_node ~= row.owner_node or grant.workspace_id ~= row.workspace_id or grant.granted_by ~= actor then return nil, decode_error or "grant adapter authority differs" end
+                    kind = "allow_grant"
+                    local create_error = grants.create(tx, grant)
+                    if create_error then return nil, create_error end
+                else
+                    local owner_node, workspace_id, requester_id = bounds.id(row.owner_node), bounds.id(row.workspace_id), bounds.id(row.requester_id)
+                    local subject, scope = bounds.object(contract.subject), bounds.object(contract.scope)
+                    if not owner_node or not workspace_id or not requester_id or not subject or not scope then return nil, "decision grant authority is corrupt" end
+                    local create_error = grants.create(tx, {
+                        grant_id = approval_id .. ":grant", approval_id = approval_id, decision_id = decision_id,
+                        domain = "decision", owner_node = owner_node, workspace_id = workspace_id, requester_id = requester_id,
+                        granted_by = actor, granted_definition = definition_id,
+                        subject = subject, scope = scope, terms = {kind = "once", time_basis = "absolute"},
+                        provenance = {kind = "decision", approval_id = approval_id, reviewed_digest = row.reviewed_digest},
+                        metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
+                        until_ms = bounds.integer(row.effect_admission_ms), max_uses = 1, created_at = at,
+                    })
+                    if create_error then return nil, create_error end
+                end
+            end
+        end
     end
-    local proposal = assert(bounds.object(row.proposal))
-    if proposal.ref == "bee.approvals:confirmation" then return nil end
-    local selector: Object = {["meta.type"] = "bee.approvals.grant-adapter"}
-    if proposal.grant_adapter ~= nil then selector["meta.adapter_id"] = proposal.grant_adapter
-    else selector["meta.operation_ref"] = proposal.ref end
-    local adapters, adapter_error = registry.find(selector)
-    if not adapters or adapter_error or #adapters > 1 then return "grant adapter discovery failed" end
-    if #adapters == 1 then
-        local seed, build_error = funcs.call(adapters[1].id,{approval_id = approval_id,decision_id = decision_id,owner_node = row.owner_node,workspace_id = row.workspace_id,requester_id = row.requester_id,actor_id = actor,definition_id = M.principal(actor).definition_id,policy_snapshot = contract.policy_snapshot,proposal = row.proposal,proposal_digest = row.proposal_digest,reviewed_digest = row.reviewed_digest,owner_incarnation = row.owner_incarnation,at = at,now = math.floor(assert(clock.parse(at)):unix_nano() / 1000000)})
-        if build_error then return "grant adapter failed: " .. tostring(build_error) end
-        local record = bounds.object(seed)
-        if not record then return "grant adapter returned no record" end
-        local encoded = {grant_id = record.grant_id,approval_id = record.approval_id,decision_id = record.decision_id,subject_json = canonical.encode(record.subject),scope_json = canonical.encode(record.scope),terms_json = canonical.encode(record.terms),state = record.state,revision = record.revision,used = record.used,reserved = record.reserved,until_ms = record.until_ms,max_uses = record.max_uses,created_at = record.created_at,domain = record.domain,owner_node = record.owner_node,workspace_id = record.workspace_id,requester_id = record.requester_id,granted_by = record.granted_by,granted_definition = record.granted_definition,provenance_json = canonical.encode(record.provenance),metadata_json = canonical.encode(record.metadata)}
-        local grant, decode_error = grants.decode(encoded)
-        local adapter_meta = assert(bounds.object(adapters[1].meta))
-        if not grant or grant.domain ~= adapter_meta.domain or grant.decision_id ~= decision_id or grant.requester_id ~= row.requester_id or grant.provenance.kind ~= "decision" or grant.provenance.reviewed_digest ~= row.reviewed_digest or grant.granted_definition ~= M.principal(actor).definition_id or grant.approval_id ~= approval_id or grant.owner_node ~= row.owner_node or grant.workspace_id ~= row.workspace_id or grant.granted_by ~= actor then return decode_error or "grant adapter authority differs" end
-        local changed = execute(tx,"UPDATE bee_approval_decisions SET kind = 'allow_grant' WHERE decision_id = ?",{decision_id})
-        if changed then return changed end
-        return grants.create(tx,grant)
-    end
-    local owner_node, workspace_id, requester_id = bounds.id(row.owner_node), bounds.id(row.workspace_id), bounds.id(row.requester_id)
-    local subject, scope = bounds.object(contract.subject), bounds.object(contract.scope)
-    if not owner_node or not workspace_id or not requester_id or not subject or not scope then return "decision grant authority is corrupt" end
-    return grants.create(tx, {
-        grant_id = approval_id .. ":grant", approval_id = approval_id, decision_id = decision_id,
-        domain = "decision", owner_node = owner_node, workspace_id = workspace_id, requester_id = requester_id,
-        granted_by = actor, granted_definition = bounds.id(M.principal(actor).definition_id),
-        subject = subject, scope = scope, terms = {kind = "once", time_basis = "absolute"},
-        provenance = {kind = "decision", approval_id = approval_id, reviewed_digest = row.reviewed_digest},
-        metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
-        until_ms = bounds.integer(row.effect_admission_ms), max_uses = 1, created_at = at,
-    })
+    local decision_json, decision_error = canonical.encode({
+        decision_id = decision_id, revision = revision, kind = kind, decider = principal,
+        reviewed_revision = revision - 1, reason = reason, assurance = assurance or {kind = "policy_decision"},
+    }, 8192)
+    if not decision_json then return nil, decision_error end
+    return decision_json, nil
 end
 function M.grant_revoked(tx: sql.Transaction, approval_id: string, requester: string, revision: integer, at: string): string?
     local effect, read_error = M.read(tx, approval_id)
@@ -314,11 +313,10 @@ end
 function M.ack_effect(tx: sql.Transaction, approval_id: string, at: string): string?
     return execute(tx, "UPDATE bee_approval_events SET acknowledged_at = COALESCE(acknowledged_at, ?) WHERE approval_id = ? AND destination IN (SELECT destination FROM bee_approval_effects WHERE approval_id = ?)", {at, approval_id, approval_id})
 end
-function M.records(tx: sql.Transaction, approval_id: string, fetched: Fetched?): (Object?, string?)
-    if fetched then return {decisions = fetched.decisions[approval_id] or {}, grants = fetched.grants[approval_id] or {}}, nil end
-    local decisions, decision_error = tx:query("SELECT * FROM bee_approval_decisions WHERE approval_id = ? ORDER BY revision", {approval_id})
-    local grants, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {approval_id})
-    if not decisions or decision_error or not grants or grant_error then return nil, "read lifecycle records" end
-    return {decisions = decisions, grants = grants}, nil
+function M.grants(tx: sql.Transaction, approval_id: string, fetched: Fetched?): ({unknown}?, string?)
+    if fetched then return fetched.grants[approval_id] or {}, nil end
+    local rows, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {approval_id})
+    if not rows or grant_error then return nil, "read lifecycle records" end
+    return rows, nil
 end
 return M

@@ -309,10 +309,8 @@ entries:
   modules: [sql, funcs, hash, json]
   imports:
     test: wippy.test:test
-    clock: bee.drivers.values:clock
-    service: bee.approvals.binding:service
-    canonical: bee.drivers.values:canonical
-    bounds: bee.drivers.values:bounds
+    guard: bee.persist:state_guard
+    schema: bee.approvals.migrations:schema
   security:
     policies: [bee.tests.approvals:migration_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_consume_policy]
 - name: migration_test_policy

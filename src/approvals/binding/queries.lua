@@ -330,11 +330,13 @@ function M.op_consumed_decision(tx: sql.Transaction, actor: string, object: Obje
     local row = bounds.object(raw)
     if not row then return failure("DENIED", "caller has no consumed decision for this effect") end
     local proposal = bounds.object(json.decode(tostring(row.proposal_json)))
-    local decider = bounds.object(json.decode(tostring(row.decider_json)))
-    if not proposal or not decider then return storage("consumed decision is corrupt") end
+    local decision = type(row.decision_json) == "string" and bounds.object(json.decode(row.decision_json)) or nil
+    local decider = decision and bounds.object(decision.decider) or nil
+    local decision_id = decision and bounds.id(decision.decision_id) or nil
+    if not proposal or not decider or not decision_id then return storage("consumed decision is corrupt") end
     return success({approval_id = approval, workspace_id = workspace, consumer_id = actor, effect_key = effect,
         proposal = proposal, decider = decider, decider_id = row.decider_id,
-        decision_id = row.decision_id, decided_at = row.decided_at}, false)
+        decision_id = decision_id, decided_at = row.decided_at}, false)
 end
 M.op_events = op_events
 M.op_feed_read_after = op_feed_read_after

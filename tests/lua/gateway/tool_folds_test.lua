@@ -114,7 +114,7 @@ local function define_tests()
             for _, item in ipairs(SELECTION) do names[#names + 1] = item.tool end
             assert(db:execute("INSERT INTO bee_gateway_bindings VALUES ('binding', ?)", {json.encode(names)}))
             for _, id in ipairs({"bee.harness.migrations:tool_folds", "bee.threads.migrations:tool_folds",
-                "bee.approvals.migrations:tool_folds", "bee.gateway.migrations:tool_folds"}) do migrate(id) end
+                "bee.gateway.migrations:tool_folds"}) do migrate(id) end
 
             local saved = decoded(db, "SELECT value_json AS value FROM bee_sync_projections WHERE projection_key = 'p1'")
             test.eq(table.concat(tools(assert(bounds.object(saved.bee)).mcp), ","), "session_open,session_manage,profile,elevation,hub_install")
@@ -133,15 +133,6 @@ local function define_tests()
                 local declaration = decoded(db, "SELECT declaration_json AS value FROM " .. table_name)
                 test.eq(table.concat(assert(bounds.ids(declaration.tools, true)), ","), "session_open,session_manage")
             end
-
-            local consent = decoded(db, "SELECT scope_json AS value FROM bee_approval_grants WHERE grant_id = 'consent'")
-            local configuration = assert(bounds.object(assert(bounds.object(consent.parameters)).configuration))
-            test.eq(table.concat(tools(assert(bounds.object(configuration.bee)).mcp), ","), "session_open,session_manage,profile,elevation,hub_install")
-            test.eq(table.concat(assert(bounds.ids(configuration.mcp_tools, true)), ","), "hub_publish")
-            local declared = decoded(db, "SELECT scope_json AS value FROM bee_approval_grants WHERE grant_id = 'access'")
-            local payload = assert(bounds.object(assert(bounds.object(declared.parameters)).payload))
-            local declaration = assert(bounds.object(assert(bounds.array(payload.declarations, 16))[1]))
-            test.eq(table.concat(assert(bounds.ids(declaration.tools, true)), ","), "session_open,session_manage")
 
             local binding = assert(db:query("SELECT tools_json FROM bee_gateway_bindings"))[1]
             test.eq(table.concat(assert(bounds.ids(json.decode(tostring(binding.tools_json)), true)), ","),

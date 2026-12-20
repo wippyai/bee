@@ -142,9 +142,8 @@ local function define_tests()
             call("answer", {id = id, request_id = dialog.request_id, action = "accept", value = "", gesture = "enter"})
             closed(events, id)
             local db = assert(sql.get("bee:db"))
-            local decisions = assert(db:query([[SELECT d.assurance_json FROM bee_approval_decisions d
-                JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                WHERE json_extract(r.proposal_json, '$.payload.target.instance_id') = ?]], {id}))
+            local decisions = assert(db:query([[SELECT json_extract(decision_json, '$.assurance') AS assurance_json FROM bee_approval_requests
+                WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.target.instance_id') = ?]], {id}))
             test.eq(#decisions, 1)
             local assurance = assert(bounds.object(json.decode(tostring(decisions[1].assurance_json))))
             test.eq(assurance.gesture, "enter")
@@ -166,9 +165,8 @@ local function define_tests()
             local dialog = asked.dialog :: Object
             call("answer", {id = id, request_id = dialog.request_id, action = "cancel", value = ""})
             local db = assert(sql.get("bee:db"))
-            local decisions = assert(db:query([[SELECT d.decision_id FROM bee_approval_decisions d
-                JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                WHERE json_extract(r.proposal_json, '$.payload.target.instance_id') = ?]], {id}))
+            local decisions = assert(db:query([[SELECT json_extract(decision_json, '$.decision_id') AS decision_id FROM bee_approval_requests
+                WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.target.instance_id') = ?]], {id}))
             test.eq(#decisions, 0)
             local requests = assert(db:query("SELECT state FROM bee_approval_requests WHERE json_extract(proposal_json, '$.payload.target.instance_id') = ?", {id}))
             test.eq(#requests, 1)
@@ -189,9 +187,8 @@ local function define_tests()
             local current = call("desktop_confirmation", {id = desktop})
             call("desktop_close", {id = desktop, approval_id = current.approval_id, gesture = "enter"})
             local db = assert(sql.get("bee:db"))
-            local decisions = assert(db:query([[SELECT d.decision_id FROM bee_approval_decisions d
-                JOIN bee_approval_requests r ON r.approval_id = d.approval_id
-                WHERE json_extract(r.proposal_json, '$.payload.target.desktop_id') = ?]], {desktop}))
+            local decisions = assert(db:query([[SELECT json_extract(decision_json, '$.decision_id') AS decision_id FROM bee_approval_requests
+                WHERE decision_json IS NOT NULL AND json_extract(proposal_json, '$.payload.target.desktop_id') = ?]], {desktop}))
             test.eq(#decisions, 1)
             db:release()
         end)

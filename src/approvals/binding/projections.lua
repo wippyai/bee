@@ -40,15 +40,15 @@ local function notice_of(row: Row, revision: integer, outcome: string): Object
 end
 -- Every change is one revision: the history row, the inbox change and,
 -- when the request projects onto a thread, the outbox rows all commit with it.
-local function record_change(tx: sql.Transaction, row: Row, revision: integer, state: string, decision: string?, actor: string, reason: string, now: integer, body: Object?): string?
+local function record_change(tx: sql.Transaction, row: Row, revision: integer, state: string, decision: string?, actor: string, reason: string, now: integer, body: Object?, window_id: string?, assurance: Object?): (string?, string?)
     local approval_id, workspace_id = text(row.approval_id) or "", text(row.workspace_id) or ""
     local at = stamp(now)
     local history_error = store.insert_history(tx, approval_id, revision, state, decision, actor, reason, at)
-    if history_error then return "record approval history" end
+    if history_error then return nil, "record approval history" end
     local inbox_error = store.insert_inbox(tx, workspace_id, approval_id, revision, at)
-    if inbox_error then return "record inbox change" end
-    local lifecycle_error = lifecycle.change(tx, part_records.view(row), revision, state, decision, actor, reason, at, body and body.response)
-    if lifecycle_error then return lifecycle_error end
+    if inbox_error then return nil, "record inbox change" end
+    local decision_json, lifecycle_error = lifecycle.change(tx, part_records.view(row), revision, state, decision, actor, reason, at, body and body.response, window_id, assurance)
+    if lifecycle_error then return nil, lifecycle_error end
     local thread_id = text(row.thread_id)
     if thread_id and body then
         local kind = "approval.transition"
@@ -57,12 +57,12 @@ local function record_change(tx: sql.Transaction, row: Row, revision: integer, s
         local binding = row.binding
         if binding and binding.attempt_id then
             local encoded, encode_error = canonical.encode({action_id = binding.action_id, attempt_id = binding.attempt_id})
-            if not encoded then return "encode thread projection context: " .. tostring(encode_error) end
+            if not encoded then return nil, "encode thread projection context: " .. tostring(encode_error) end
             context_json = encoded
         end
         local event_id = approval_id .. ":" .. tostring(revision)
         local queued = enqueue(tx, event_id, approval_id, revision, thread_id, kind, body, context_json, now, at)
-        if queued then return queued end
+        if queued then return nil, queued end
         -- Every terminal outcome is announced, a denial and an expiry as
         -- much as an approval: what leaves an agent waiting is not the
         -- refusal but the silence. The notice is a side effect of the
@@ -72,20 +72,20 @@ local function record_change(tx: sql.Transaction, row: Row, revision: integer, s
         if state ~= "pending" then
             local announced = enqueue(tx, event_id .. ":notice", approval_id, revision, thread_id, "message",
                 notice_of(row, revision, thread_state(state, decision)), context_json, now, at)
-            if announced then return announced end
+            if announced then return nil, announced end
         end
     end
-    return nil
+    return decision_json, nil
 end
 local function transition_body(row: Row, state: string, decision: string?, decider: string?, response: unknown, reason: string): Object
     return {approval_id = row.approval_id, expected_revision = row.revision, state = thread_state(state, decision), decider_id = decider, response = response, reason = reason}
 end
 -- Moves one pending request to a terminal state at the next revision.
-local function settle(tx: sql.Transaction, row: Row, state: string, decision: string?, decider: string?, response: unknown, actor: string, reason: string, now: integer): (Row?, string?)
+local function settle(tx: sql.Transaction, row: Row, state: string, decision: string?, decider: string?, response: unknown, actor: string, reason: string, now: integer, window_id: string?, assurance: Object?): (Row?, string?)
     local approval_id = text(row.approval_id) or ""
     local revision = row.revision + 1
     local body = transition_body(row, state, decision, decider, response, reason)
-    local change_error = record_change(tx, row, revision, state, decision, actor, reason, now, body)
+    local decision_json, change_error = record_change(tx, row, revision, state, decision, actor, reason, now, body, window_id, assurance)
     if change_error then return nil, change_error end
     local response_json: string? = nil
     if response ~= nil then
@@ -95,12 +95,8 @@ local function settle(tx: sql.Transaction, row: Row, state: string, decision: st
     end
     local decided_at: string? = nil
     if state == "decided" then decided_at = stamp(now) end
-    local update_error = store.transition(tx, approval_id, revision, state, decision, decider, decided_at, response_json, stamp(now))
+    local update_error = store.transition(tx, approval_id, revision, state, decision, decider, decided_at, response_json, decision_json, stamp(now))
     if update_error then return nil, "settle approval request" end
-    if state == "decided" then
-        local _, response_error = tx:execute("UPDATE bee_approval_decisions SET response_json = ? WHERE approval_id = ? AND revision = ?", {response_json, approval_id, revision})
-        if response_error then return nil, "record decision response" end
-    end
     return load(tx, approval_id)
 end
 -- Returns the current row and whether this call enforced the deadline.

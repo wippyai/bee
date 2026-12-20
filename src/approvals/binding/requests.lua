@@ -35,26 +35,6 @@ local proposal_of = part_records.proposal_of
 local incarnation = part_authority.incarnation
 local record_change = part_projections.record_change
 local settle = part_projections.settle
-local function legacy_replay(object: Object, row: Row, contract: Object): boolean
-    if row.contract_version ~= 1 then return false end
-    if canonical.encode(contract.subject) ~= canonical.encode(row.contract.subject) then return false end
-    local scope, previous_scope = bounds.object(contract.scope), bounds.object(row.contract.scope)
-    if not scope or not previous_scope or scope.type ~= previous_scope.type
-        or canonical.encode(scope.parameters) ~= canonical.encode(previous_scope.parameters) then return false end
-    local evidence = bounds.array(contract.evidence, 64)
-    if not evidence or #evidence ~= 0 then return false end
-    if object.effect_admission_ms ~= nil and object.effect_admission_ms ~= row.effect_admission_ms then return false end
-    local continuation = bounds.object(contract.continuation)
-    if continuation and continuation.destination ~= row.effect.destination then return false end
-    local fields: {[string]: boolean} = {contract_version = true, subject = true, origin = true, scope = true,
-        evidence = true, presentation = true, continuation = true, effect_admission_ms = true}
-    local original: Object = {}
-    for name, value in pairs(object) do
-        if not fields[name] then original[name] = value end
-    end
-    local digest = digest_of(original, part_model.MAX_PROPOSAL_BYTES + part_model.MAX_SCHEMA_BYTES + 16384)
-    return digest == row.request_digest
-end
 local function thread_reply(executor: funcs.Executor, target: string, request: Object): (Object?, Result?)
     local reply, call_error = executor:call(target, request)
     if call_error then return nil, failure("UNAVAILABLE", "thread authority call failed: " .. tostring(call_error)) end
@@ -173,7 +153,7 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
     if #existing_rows > 0 then
         local existing, decode_error = decode_row(existing_rows[1], tx)
         if not existing then return storage("decode existing approval request: " .. tostring(decode_error)) end
-        if existing.request_digest ~= request_digest and not legacy_replay(object, existing, contract.value) then
+        if existing.request_digest ~= request_digest then
             return failure("CONFLICT", "idempotency key was used by a different request")
         end
         return success(part_records.view(existing), true)
@@ -210,7 +190,9 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
         workspace_id = workspace_id, requester_id = actor, requester_key = key, request_digest = request_digest,
         request_kind = request_kind, policy = policy_name, proposal_json = proposal_json, proposal_digest = proposal_digest,
         prompt_json = prompt_json, response_schema_json = schema_json, thread_id = thread_id, binding_json = binding_json,
-        expires_ms = expires, expires_at = stamp(expires), created_at = at})
+        expires_ms = expires, expires_at = stamp(expires), created_at = at, contract_version = lifecycle.VERSION,
+        contract_json = contract.encoded, reviewed_digest = contract.reviewed_digest,
+        effect_admission_ms = contract.effect_admission_ms, requesting_session = contract.requesting_session})
     if insert_error then return storage("record approval request") end
     local attach_error = lifecycle.attach(tx, approval_id, contract, at)
     if attach_error then return storage(attach_error) end
@@ -218,7 +200,7 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
     if not row then return storage(load_error or "read approval request") end
     local body: Object = {approval_id = approval_id, request_kind = request_kind, requester_id = actor, operation_ref = proposal.ref, prompt = prompt,
         response_schema = schema, expires_at = stamp(expires), state = "pending"}
-    local change_error = record_change(tx, row, 1, "pending", nil, actor, "requested", now, body)
+    local _, change_error = record_change(tx, row, 1, "pending", nil, actor, "requested", now, body)
     if change_error then return storage(change_error) end
     if request_kind == "permission" and contract.value.reviewed_required ~= true then
         local scope_digest, scope_error = windows.scope_digest(proposal)
@@ -238,7 +220,7 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
                 local attach_error = store.attach_window(tx, row.approval_id, grant.grant_id, true)
                 if attach_error then return storage(attach_error) end
                 local settled, settle_error = settle(tx, row, "decided", "approved", grant.granted_by, nil, grant.granted_by,
-                    "allowed by window grant " .. grant.grant_id, now)
+                    "allowed by window grant " .. grant.grant_id, now, grant.grant_id)
                 if not settled then return storage(settle_error or "settle by approval window") end
                 return success(part_records.view(settled), false)
             end

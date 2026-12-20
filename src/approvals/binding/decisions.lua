@@ -121,9 +121,8 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
                     or (object.window_permanent == true and current.window_grant.until_ms == windows.PERMANENT_UNTIL_MS)))
         if current.decider_id == actor and current.decision == decision and same_response and same_window then
             if assurance then
-                local records = assert(bounds.array(current.lifecycle_records.decisions, 64))
-                local record = records[1] and bounds.object(records[1])
-                if not record or record.assurance_json ~= canonical.encode(assurance) then return failure("CONFLICT", "decision assurance differs", part_records.view(current)) end
+                local stored = current.decision_record and current.decision_record.assurance
+                if not stored or canonical.encode(stored) ~= canonical.encode(assurance) then return failure("CONFLICT", "decision assurance differs", part_records.view(current)) end
             end
             return success(part_records.view(current), true)
         end
@@ -132,6 +131,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
     if expired_now then return refusal("INVALID_STATE", "request expired at its deadline", part_records.view(current)) end
     if current.state ~= "pending" then return failure("INVALID_STATE", "request is " .. tostring(current.state), part_records.view(current)) end
     if current.revision ~= expected then return failure("CONFLICT", "request is at revision " .. tostring(current.revision), part_records.view(current)) end
+    local window_id: string? = nil
     if window_ttl then
         local grant_id = current.approval_id
         local scope_digest, scope_error = windows.scope_digest(current.proposal)
@@ -173,17 +173,10 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
         end
         local attach_error = store.attach_window(tx, current.approval_id, grant_id, false)
         if attach_error then return storage(attach_error) end
+        window_id = grant_id
     end
-    local settled, settle_error = settle(tx, current, "decided", decision, actor, response, actor, "decided " .. decision, now)
+    local settled, settle_error = settle(tx, current, "decided", decision, actor, response, actor, "decided " .. decision, now, window_id, assurance)
     if not settled then return storage(settle_error or "settle decision") end
-    if assurance then
-        local _, assurance_error = tx:execute("UPDATE bee_approval_decisions SET assurance_json = ? WHERE approval_id = ? AND revision = ?",
-            {canonical.encode(assurance), settled.approval_id, settled.revision})
-        if assurance_error then return storage("record decision assurance") end
-        local refreshed, refresh_error = load(tx, settled.approval_id)
-        if not refreshed then return storage(refresh_error or "read confirmation decision") end
-        settled = refreshed
-    end
     return success(part_records.view(settled), false)
 end
 -- decide_batch: several pending requests of one requester in one workspace are

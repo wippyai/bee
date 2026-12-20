@@ -64,8 +64,6 @@ local function upgrade(ids: {string}, literal_key: boolean)
     local declaration = {id = "bee.gov.traits:authoring_trait", tools = RETIRED, prompt = OLD}
     assert(db:execute("INSERT INTO bee_sync_projections VALUES ('owner', 'harness.profiles:workspace', 'profile', ?, 0)", {json.encode(profile)}))
     assert(db:execute("INSERT INTO bee_sync_feeds VALUES ('owner', 'harness.profiles:workspace', 7, 1)"))
-    assert(db:execute("INSERT INTO bee_approval_grants VALUES ('profile-consent', 'profile_choices', ?)", {json.encode({parameters = {configuration = profile}})}))
-    assert(db:execute("INSERT INTO bee_approval_grants VALUES ('trait-consent', 'gateway_access', ?)", {json.encode({parameters = {payload = {declarations = {declaration}}}})}))
     assert(db:execute("INSERT INTO bee_sessions VALUES ('session', ?)", {json.encode({effective_profile = profile, profile_digest = "before", note = OLD})}))
     for _, name in ipairs({"bee_session_traits", "bee_session_trait_intervals"}) do
         assert(db:execute("INSERT INTO " .. name .. " VALUES ('session', ?)", {json.encode(declaration)}))
@@ -91,12 +89,9 @@ local function upgrade(ids: {string}, literal_key: boolean)
     test.eq(feed.head_sequence, 8)
     test.eq(feed.earliest_sequence, 9)
 
-    local consent = stored(db, "SELECT scope_json AS value FROM bee_approval_grants WHERE grant_id = 'profile-consent'")
-    test.eq(canonical.encode(consent.parameters.configuration), canonical.encode(upgraded))
-    local trait = stored(db, "SELECT scope_json AS value FROM bee_approval_grants WHERE grant_id = 'trait-consent'").parameters.payload.declarations[1]
     for _, name in ipairs({"bee_session_traits", "bee_session_trait_intervals"}) do
         local saved = stored(db, "SELECT declaration_json AS value FROM " .. name)
-        test.eq(canonical.encode(saved), canonical.encode(trait))
+        test.eq(saved.id, declaration.id)
         test.eq(table.concat(saved.tools, ","), table.concat(MOVED, ","))
         test.eq(saved.prompt, OLD)
     end
@@ -107,8 +102,8 @@ local function upgrade(ids: {string}, literal_key: boolean)
     db:release()
 end
 
-local SELECTIONS = {"bee.harness.migrations:tool_selections", "bee.approvals.migrations:tool_selections", "bee.threads.migrations:tool_selections"}
-local REPAIRS = {"bee.harness.migrations:tool_selection_paths", "bee.approvals.migrations:tool_selection_paths", "bee.threads.migrations:tool_selection_paths"}
+local SELECTIONS = {"bee.harness.migrations:tool_selections", "bee.threads.migrations:tool_selections"}
+local REPAIRS = {"bee.harness.migrations:tool_selection_paths", "bee.threads.migrations:tool_selection_paths"}
 
 local function define_tests()
     test.describe("retired tool selection migrations", function()

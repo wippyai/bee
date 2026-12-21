@@ -5,7 +5,7 @@ entries:
   kind: process.lua
   source: file://../reconcile.lua
   method: cli_main
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, security, registry, io]
   imports: &rec_imports
     bounds: bee.drivers.values:bounds
     worker: bee.process:worker
@@ -31,7 +31,7 @@ entries:
   kind: process.lua
   source: file://../reconcile.lua
   method: recovery_main
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, security, registry, io]
   imports: *rec_imports
 - name: recovery_service
   meta: {title: Library · boot recovery}
@@ -49,7 +49,7 @@ entries:
   kind: process.lua
   source: file://../reconcile.lua
   method: worker_main
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, security, registry, io]
   imports: *rec_imports
   meta:
     type: bee.approvals.effect-consumer
@@ -84,5 +84,5 @@ entries:
   kind: function.lua
   source: file://../reconcile.lua
   method: backlog
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, security, registry, io]
   imports: *rec_imports

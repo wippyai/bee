@@ -8,6 +8,7 @@ local system = require("system")
 local events = require("events")
 local fs = require("fs")
 local funcs = require("funcs")
+local security = require("security")
 local registry = require("registry")
 local io_mod = require("io")
 local bounds = require("bounds")
@@ -51,12 +52,26 @@ local function folder_exists(root_ref: string, path: string): boolean
 end
 
 function M.workspace_folder(workspace_id: string): Object?
-    local ref = registry.get("bee.gov:workspace_folder_read_ref")
-    local target = ref and type((ref :: Object).resource_ref) == "string" and ((ref :: Object).resource_ref :: string) or "bee.node.binding:read"
-    local raw = funcs.call(target, {workspace_id = workspace_id})
+    local ref = bounds.object(registry.get("bee.gov:workspace_folder_read_ref"))
+    local data = ref and bounds.object(ref.data) or nil
+    local raw_target = ref and (ref.resource_ref ~= nil and ref.resource_ref or (data and data.resource_ref)) or nil
+    local target = raw_target ~= nil and bounds.id(raw_target) or (not ref and "bee.node.binding:read" or nil)
+    local policy = security.policy("bee.node.security:workspace_folder_read_policy")
+    local actor = security.new_actor("bee.gov.authoring")
+    if not target or not policy or not actor then return nil end
+    local raw = funcs.new():with_actor(actor):with_scope(security.new_scope({policy})):call(target, {workspace_id = workspace_id})
     local rep = bounds.object(raw)
     local val = rep and rep.ok == true and bounds.object(rep.value) or nil
-    return val and bounds.object(val.folder) or nil
+    local row = val and bounds.object(val.workspace) or nil
+    local root_ref = row and bounds.id(row.root_ref) or nil
+    local subpath = row and row.subpath or nil
+    if not root_ref or type(subpath) ~= "string" then return nil end
+    local root = registry.get(root_ref)
+    local root_data = root and bounds.object(root.data) or nil
+    if not root or root.kind ~= "fs.directory" or not root_data or type(root_data.directory) ~= "string" then
+        return nil
+    end
+    return {root_ref = root_ref, directory = root_data.directory, base = root_data.base, subpath = subpath}
 end
 
 local function resolve_owner(slot: admission.Slot, row: store.InstallRow?): string?

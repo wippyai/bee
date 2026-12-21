@@ -319,7 +319,7 @@ entries:
 - name: reconcile
   kind: library.lua
   source: file://reconcile.lua
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, security, registry, io]
   imports:
     bounds: bee.drivers.values:bounds
     worker: bee.process:worker

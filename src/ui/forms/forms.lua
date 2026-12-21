@@ -552,6 +552,12 @@ function M.select_key(field: Select, event: unknown): boolean
             field.open, field.highlighted = true, maximum(1, field.selected)
             return true
         end
+        if (key == "left" or key == "right") and #field.options > 0 then
+            local delta = key == "left" and -1 or 1
+            field.selected = math.floor(((maximum(1, field.selected) - 1 + delta) % #field.options) + 1)
+            field.highlighted = field.selected
+            return true
+        end
         return false
     end
     local count_options = #field.options
@@ -986,6 +992,7 @@ function M.draw(painter: frame.Painter, rect: frame.Rect, form: Form, index: int
         if body_width > 0 then M.number_draw(painter, body_x, rect.y, body_width, field.number, focused, hit) end
     elseif field.kind == "select" and field.select then
         frame.put(painter, rect.x, rect.y, frame.pad(field.label, label_width), label_width, theme.muted)
+        if hit then frame.add_hit(painter, "field", hit, "", rect.x, rect.y, label_width + 1, 1) end
         M.select_draw(painter, {x = body_x, y = rect.y, width = body_width, height = total}, field.select, focused, hit)
     elseif field.kind == "textarea" and field.area then
         frame.put(painter, rect.x, rect.y, string.upper(field.label), rect.width, theme.muted)

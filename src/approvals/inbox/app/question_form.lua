@@ -30,6 +30,10 @@ function M.new(view: model.ApprovalView): State
             end
         end
     end
+    if #widgets == 1 and widgets[1].select and #widgets[1].select.options > 1 then
+        widgets[1].select.open = true
+        widgets[1].select.highlighted = 2
+    end
     return {form = forms.form_new(widgets), fields = fields, view = view, status = problem or ""}
 end
 
@@ -73,7 +77,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         forms.draw(painter, {x = 2, y = row, width = math.floor(math.max(1, width - 4)), height = rows}, state.form, index)
         row = row + rows
     end
-    frame.footer(painter, state.status, "Tab next · Ctrl+S answer · Esc back", nil, {
+    frame.footer(painter, state.status, "↑↓ choose · Enter select · Ctrl+S send · Esc back", nil, {
         {kind = "submit", label = "Send answer", enabled = true, primary = true},
         {kind = "cancel", label = "Back", enabled = true}})
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}

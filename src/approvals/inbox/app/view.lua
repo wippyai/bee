@@ -295,7 +295,8 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if not row then break end
         local card = review_lines.card(row.view, state.machines)
         local review = model.review(row.view)
-        local title = card and card.title or review.title
+        local is_agent_question = not card and row.view.proposal.ref == model.QUESTION and row.view.proposal.payload.review == nil
+        local title = card and card.title or (is_agent_question and ("Question: " .. model.prompt(row.view)) or review.title)
         local facts = review_lines.permission_lines(row.view)
         if card then
             facts = {}
@@ -305,7 +306,8 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         end
         local display = model.display(row.view, state.displays)
         local capability = row.effect ~= "operation" and row.effect ~= "attempt" and not (display and display.effect_field)
-        local summary = #facts > 0 and table.concat(facts, " · ") or (capability and (glyphs.capability .. " Can use " .. row.effect) or "Open to read what this allows")
+        local question_hint = is_agent_question and (model.question_summary(row.view) or "Press A to answer") or nil
+        local summary = question_hint or (#facts > 0 and table.concat(facts, " · ") or (capability and (glyphs.capability .. " Can use " .. row.effect) or "Open to read what this allows"))
         if review.access then summary = glyphs.capability .. " Can use " .. review.access end
         local workspace = locations[row.workspace_id]
         if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end

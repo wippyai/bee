@@ -7,6 +7,7 @@ local model = require("model")
 local wire = require("wire")
 local leases = require("leases")
 local view = require("view")
+local question_form = require("question_form")
 local appearance = require("appearance")
 type Object = {[string]: unknown}
 local function reply(raw: Object): model.Reply
@@ -132,6 +133,22 @@ local function define_tests()
             test.is_false(model.arrive(state, model.rows(state)))
             local listed = tty.text.plain(table.concat(view.draw(120, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
             test.contains(listed, "Run the tests")
+        end)
+        test.it("shows agent question text and choices on the main list and expands single-choice forms", function()
+            local state = new_state({"ws-1"})
+            local q = request("q-first", "pending", "Ship release v0.2.1?")
+            q.request_kind = "question"
+            q.proposal = {kind = "operation", ref = model.QUESTION, revision = "1", payload = {}}
+            q.response_schema = {type = "object", required = {"release"}, properties = {release = {type = "string", enum = {"yes", "no"}}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = q}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(140, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true).rows, "\n"))
+            test.contains(listed, "Question: Ship release v0.2.1?")
+            test.contains(listed, "Answer: release (yes | no)")
+            model.select(state, "q-first")
+            model.apply_read(state, "q-first", reply({ok = true, value = q}))
+            local form = question_form.new(assert(state.detail))
+            test.is_true(assert(form.form.fields[1].select).open)
+            test.eq(assert(form.form.fields[1].select).highlighted, 2)
         end)
     end)
 end

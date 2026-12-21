@@ -74,6 +74,7 @@ entries:
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
+    question_form: bee.approvals.inbox.app:question_form
     appearance: bee.ui:appearance
 - name: surface_test
   kind: function.lua
@@ -95,6 +96,7 @@ entries:
     source_config: bee.approvals.inbox.app:source_config
     caller: bee.app:caller
     view: bee.approvals.inbox.app:view
+    question_form: bee.approvals.inbox.app:question_form
     appearance: bee.ui:appearance
     shared_authority: bee.tests.support:authority
 - name: admission_probe

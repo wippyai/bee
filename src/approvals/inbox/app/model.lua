@@ -86,6 +86,30 @@ end
 function M.prompt(view: ApprovalView): string
     return wire.text(view.prompt.text, 16384)
 end
+function M.question_summary(view: ApprovalView): string?
+    if view.request_kind ~= "question" then return nil end
+    local declared = typed_form.fields({{id = "answer", schema = view.response_schema or {}, has_default = false}}, {})
+    local parts: {string} = {}
+    for _, field in ipairs(declared) do
+        if field.kind ~= "object" or #field.choices > 0 then
+            local name = wire.text(field.id:gsub("^answer%.", ""), 48)
+            if #field.choices > 0 then
+                local opts: {string} = {}
+                for index, choice in ipairs(field.choices) do
+                    if index > 4 then opts[#opts + 1] = "…" break end
+                    opts[#opts + 1] = wire.text(typed_form.label(choice), 32)
+                end
+                parts[#parts + 1] = name .. " (" .. table.concat(opts, " | ") .. ")"
+            elseif field.kind == "boolean" then
+                parts[#parts + 1] = name .. " (Yes | No)"
+            else
+                parts[#parts + 1] = name
+            end
+        end
+    end
+    if #parts == 0 then return nil end
+    return "Answer: " .. table.concat(parts, ", ")
+end
 type Review = {title: string, access: string?, reason: string?, exposure: string?}
 M.QUESTION = "bee.approvals:question"
 -- review: the facts of a request as the card words them. A question an agent

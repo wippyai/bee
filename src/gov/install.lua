@@ -230,7 +230,7 @@ end
 -- Public facade replies.
 type FacadeReply = {
     ok: boolean, value: unknown, replayed: boolean,
-    code: string?, message: string?, error: Object?,
+    code: string?, message: string?, error: Object?, commit: boolean?,
 }
 
 type HubAdmitted = {
@@ -241,9 +241,10 @@ type HubAdmitted = {
 local function facade_fail(code: string, message: string, details: Object?): FacadeReply
     local err: Object = {code = code, message = message}
     if details then
-        for k, v in pairs(details) do err[k] = v end
+        local remedy = bounds.text(details.remedy, 4096)
+        if remedy then err.remedy = remedy end
     end
-    return {ok = false, code = code, message = message, error = err, value = details, replayed = false}
+    return {ok = false, error = err, value = details, replayed = false}
 end
 
 local function fail_reply(ref: Refusal): FacadeReply
@@ -480,7 +481,16 @@ local DELIVERY_ACTIONS: {[string]: string} = {
     publish = "bee.gov.delivery.publish",
 }
 
-function M.delivery_call(raw: unknown): FacadeReply
+local function as_transaction(reply: FacadeReply): FacadeReply
+    if reply.ok or not reply.error then return reply end
+    local err = reply.error
+    return transaction.failure(
+        type(err.code) == "string" and (err.code :: string) or "FAILED",
+        type(err.message) == "string" and (err.message :: string) or "operation failed",
+        reply.value)
+end
+
+local function delivery_impl(raw: unknown): FacadeReply
     local req = bounds.object(raw)
     if not req then return facade_fail("INVALID", "delivery request must be an object") end
     local op = bounds.id(req.operation)
@@ -563,6 +573,10 @@ function M.delivery_call(raw: unknown): FacadeReply
         generation = out.install.generation, approval_id = out.install.approval_id, phase = out.phase,
         human_steps = steps, human_steps_where = {approve = "Needs you", open = opening},
     }, false)
+end
+
+function M.delivery_call(raw: unknown): FacadeReply
+    return as_transaction(delivery_impl(raw))
 end
 
 function M.publish_call(raw: unknown): FacadeReply

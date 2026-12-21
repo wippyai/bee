@@ -437,7 +437,6 @@ function M.drain(): boolean
 end
 
 function M.backlog(): boolean
-    if seam.call("bee.gov.service.backlog.disabled") == true then return false end
     local installs = store.list_all_installs() or {}
     for _, row in ipairs(installs) do
         if (row.wanted_digest and (row.wanted_digest ~= row.applied_digest or row.approval_id ~= nil or row.follow)) or needs_clear(row) then
@@ -445,6 +444,11 @@ function M.backlog(): boolean
         end
     end
     return approval.has_activation_backlog()
+end
+
+function M.service_backlog(): boolean
+    if seam.call("bee.gov.service.backlog.disabled") == true then return false end
+    return M.backlog()
 end
 
 function M.recovery_main()

@@ -84,6 +84,6 @@ entries:
 - name: backlog
   kind: function.lua
   source: file://../reconcile.lua
-  method: backlog
+  method: service_backlog
   modules: [logger, system, events, fs, funcs, io]
   imports: *rec_imports

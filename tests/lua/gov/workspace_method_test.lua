@@ -35,12 +35,23 @@ local function define_tests()
             local other = call_as("agent-three", string.rep("b", 32), {operation = "put", overlay_id = overlay,
                 expected_revision = 3, idempotency_key = overlay .. "-three", path = "app.lua", content = "return 3"})
             test.is_false(other.ok == true)
+            local frozen = call_as("agent-two", workspace, {operation = "freeze", overlay_id = overlay,
+                expected_revision = 3, idempotency_key = overlay .. "-freeze"})
+            test.is_true(frozen.ok == true, tostring(frozen.message))
+            local digest = assert(bounds.object(frozen.value)).digest
+            local other_read = call_as("agent-three", string.rep("b", 32), {operation = "read", overlay_id = overlay,
+                path = "app.lua", snapshot_digest = digest})
+            test.is_false(other_read.ok == true)
+            local bad_ws = call_as("agent-bad", "", {operation = "list"})
+            test.eq(bad_ws.code, "DENIED")
         end)
     end)
     test.describe("Source workspace authentication", function()
         test.it("refuses an author with no authenticated workspace metadata", function()
             local result = call({operation = "source", path = "bin/cli"})
             test.eq(result.code, "DENIED")
+            local unknown_ws = call_as("agent-unknown", string.rep("f", 32), {operation = "source", path = "bin/cli"})
+            test.eq(unknown_ws.code, "DENIED")
         end)
     end)
     test.describe("Governance overlay facade vocabulary", function()

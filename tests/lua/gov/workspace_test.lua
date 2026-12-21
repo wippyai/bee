@@ -40,14 +40,54 @@ local function define_tests()
                 operation = "freeze", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
             })))
             test.is_true(f1.ok, tostring(f1.message))
+            test.eq(f1.value and f1.value.revision, 3)
+            local digest1 = f1.value and f1.value.digest
+            test.not_nil(digest1)
             local f1_replay = author.execute(WS, OWNER, assert(author.decode_overlay({
                 operation = "freeze", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
             })))
             test.is_true(f1_replay.ok)
             test.is_true(f1_replay.replayed)
-            local art, aerr = author.freeze(WS, id, 4, {owner_id = OWNER, node = "local", version = "1.0.0"})
+            test.eq(f1_replay.value and f1_replay.value.digest, digest1)
+            -- Reusing an idempotency_key for a different request conflicts.
+            local idem_conflict = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
+                path = "main.lua", content = "return {main = function() return 2 end}",
+            })))
+            test.is_false(idem_conflict.ok)
+            test.eq(idem_conflict.code, "CONFLICT")
+            -- Freezing does not advance revision: rev 4 fails, rev 3 succeeds.
+            local stale_art, stale_err = author.freeze(WS, id, 4, {owner_id = OWNER, node = "local", version = "1.0.0"})
+            test.is_nil(stale_art)
+            test.eq(stale_err and stale_err.code, "CONFLICT")
+            local art, aerr = author.freeze(WS, id, 3, {owner_id = OWNER, node = "local", version = "1.0.0"})
             test.not_nil(art, tostring(aerr and aerr.message))
             test.eq(assert(art).title, "WS Demo")
+            -- Mutating after freeze advances revision and changes snapshot digest
+            -- while keeping the earlier frozen snapshot readable.
+            local p3 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-p3",
+                path = "main.lua", content = "return {main = function() return 2 end}",
+            })))
+            test.is_true(p3.ok, tostring(p3.message))
+            test.eq(p3.value and p3.value.revision, 4)
+            local f2 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "freeze", overlay_id = id, expected_revision = 4, idempotency_key = id .. "-f2",
+            })))
+            test.is_true(f2.ok, tostring(f2.message))
+            test.is_false((f2.value and f2.value.digest) == digest1)
+            local snap_list = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "list", overlay_id = id, snapshot_digest = digest1,
+            })))
+            test.is_true(snap_list.ok, tostring(snap_list.message))
+            test.eq(snap_list.value and snap_list.value.revision, 3)
+            -- File/directory path collisions are refused atomically.
+            local collision = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 4, idempotency_key = id .. "-col",
+                path = "main.lua/child.lua", content = "return 1",
+            })))
+            test.is_false(collision.ok)
+            test.eq(collision.code, "INVALID")
         end)
 
         test.it("rejects hostile paths before touching storage", function()

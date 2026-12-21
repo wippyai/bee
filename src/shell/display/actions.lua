@@ -122,11 +122,11 @@ function M.connect(state: State, requested: string, leaving: string?)
     state.generation = state.generation + 1
     state.synced, state.pending, state.pending_from = false, {}, {}
     state.attaching = {}
-    local node, stamp = state.target, state.generation
+    local node, stamp, strict = state.target, state.generation, state.strict_desktop
     local watch_job = state.jobs.watch_job
     run(state, function(): Result
         if leaving then client.call(leaving, "leave", {}) end
-        return watch_job(node, requested, stamp)
+        return watch_job(node, requested, stamp, strict)
     end)
 end
 local connect = M.connect
@@ -146,6 +146,7 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     state.running, state.catalog, state.workspaces, state.desktops = {}, {}, {}, {}
     state.catalog_problem = nil
     state.desktop = ""
+    state.strict_desktop = false
     state.target = node
     state.status = "Connecting to " .. display_state.node_name(state, state.target) .. "…"
     connect(state, requested or "", left)

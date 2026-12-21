@@ -11,7 +11,7 @@ closed while the node and its apps keep running.
 |---|---|---|
 | `bee` | `bee.shell:main` | Open the shell of this folder's node, or with an app command name (`bee claude`) open that app full-pane |
 | `bee node` | `bee.node:headless` | Run this folder's node without a display |
-| `bee client` | `bee.shell:client` | Display a running node's apps from an in-memory client node |
+| `bee client [--node NAME] [--desktop ID]` | `bee.shell:client` | Display a running node's apps from an in-memory client node (with `--desktop`, attach strictly to that desktop id; with `--node`, target that trusted Hive node) |
 
 Each folder runs its own node with its own state.
 

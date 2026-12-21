@@ -65,7 +65,7 @@ end
 
 -- display shows target's desktops on this terminal until Ctrl+Q. saved is
 -- the handover of an upgraded predecessor.
-local function display(target: string, saved: Saved?, launch: Launch?): integer
+local function display(target: string, saved: Saved?, launch: Launch?, requested_desktop: string?): integer
     assert(process.set_options({upgradable = true}))
     local lifecycle = assert(process.events())
     local inputs = assert(tty.events())
@@ -79,7 +79,7 @@ local function display(target: string, saved: Saved?, launch: Launch?): integer
     tty.mouse(true)
     local surface = assert(tty.surface({alternate_screen = true, hide_cursor = true, synchronized_output = true}))
     local screen_width, screen_height = tty.screen_size()
-    local state = display_state.new(target, saved, launch, surface, math.floor(screen_width), math.floor(screen_height))
+    local state = display_state.new(target, saved, launch, surface, math.floor(screen_width), math.floor(screen_height), requested_desktop)
     for _, member in ipairs(system.cluster.members() or {}) do
         if type(member.id) == "string" then actions.check(state, membership.member(state.hive, member.id)) end
     end
@@ -274,16 +274,43 @@ local function hive_node(): string?
     end
 end
 
+local function desktop_id(value: unknown): string?
+    if type(value) ~= "string" or value == "" or #value > 160 or value:sub(1, 1) == "-" then return nil end
+    if not value:match("^[A-Za-z0-9_:%-%.]+$") then return nil end
+    return value
+end
+
 -- client is a display run by an in-memory client node: of the node it is
--- given (the one running in this folder), opening the app command given after
--- it, else of a node of the hive; the workspace menu moves it to any other.
+-- given (the one running in this folder or --node NAME), optionally strictly
+-- showing --desktop ID, or opening the app command given after it, else of a
+-- node of the hive; the workspace menu moves it to any other.
 local function client_display(...: unknown): integer
     local first: unknown = ...
     local handover = saved_handover(first)
     if handover then return display(handover.target, handover) end
     if type(first) == "string" and first ~= "" then
-        -- The words after the node name are the app command bee was run with.
+        if first:sub(1, 1) == "-" then
+            io.print("bee client: usage: bee client [--node NAME] [--desktop ID]")
+            return 2
+        end
+        -- Either an explicit --desktop ID, or the app command bee was run with.
         local name: unknown = select(2, ...)
+        if name == "--desktop" then
+            if select("#", ...) ~= 3 then
+                io.print("bee client: usage: bee client [--node NAME] [--desktop ID]")
+                return 2
+            end
+            local desktop = desktop_id(select(3, ...))
+            if not desktop then
+                io.print("bee client: ID must be a desktop id")
+                return 2
+            end
+            return display(first, nil, nil, desktop)
+        end
+        if type(name) == "string" and name ~= "" and name:sub(1, 1) == "-" then
+            io.print("bee client: usage: bee client [--node NAME] [--desktop ID]")
+            return 2
+        end
         if type(name) ~= "string" then return display(first, nil) end
         local tail: {string} = {}
         for index = 3, select("#", ...) do

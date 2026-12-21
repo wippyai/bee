@@ -6,12 +6,12 @@ local appearance = require("appearance")
 local profiles = require("profiles")
 local M = {}
 type State = {fields: {forms.TextField}, selected: integer, status: string, subject: string}
-local labels = {"Name (optional)", "Role (optional)", "Folder root (optional)", "Folder path (optional)", "Account (optional)", "Resume ID (optional)"}
+local labels = {"Name (optional)", "Role (optional)", "Folder root (optional)", "Folder path (optional)", "Worktree (optional: dedicated)", "Account (optional)", "Resume ID (optional)"}
 -- subject names the profile or driver the agent starts from.
 function M.new(subject: string): State
     return {fields = {forms.text_new("", "", 80, false), forms.text_new("", "", 256, false),
         forms.text_new("", "", 512, false), forms.text_new("", "", 512, false),
-        forms.text_new("", "", 32, false), forms.text_new("", "", 128, false)}, selected = 1, status = "", subject = subject}
+        forms.text_new("", "", 16, false), forms.text_new("", "", 32, false), forms.text_new("", "", 128, false)}, selected = 1, status = "", subject = subject}
 end
 function M.value(state: State): (profiles.Overrides?, string?)
     local raw: {[string]: unknown} = {}
@@ -22,9 +22,11 @@ function M.value(state: State): (profiles.Overrides?, string?)
     if values[3] ~= "" or values[4] ~= "" then
         raw.workdir = {root_ref = values[3] ~= "" and values[3] or "bee.node:machine", path = values[4]}
     end
-    local account = values[5]:match("^%s*(.-)%s*$") or ""
+    local worktree = (values[5]:match("^%s*(.-)%s*$") or ""):lower()
+    if worktree ~= "" then raw.worktree = worktree end
+    local account = values[6]:match("^%s*(.-)%s*$") or ""
     if account ~= "" then raw.account = account end
-    local resume = values[6]:match("^%s*(.-)%s*$") or ""
+    local resume = values[7]:match("^%s*(.-)%s*$") or ""
     if resume ~= "" then raw.resume_ref = resume end
     return profiles.overrides(raw)
 end

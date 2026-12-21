@@ -33,7 +33,7 @@ type Allowed = {
     -- the agent.
     consent: {[string]: string}?,
 }
-type Draft = {role: string?, account: string?, context: protocol.Context?, active_traits: {string}?, requestable: {string}?, schema_revision: string, definition_ref: string, driver_binding_ref: string, name: string,
+type Draft = {role: string?, account: string?, worktree: string?, context: protocol.Context?, active_traits: {string}?, requestable: {string}?, schema_revision: string, definition_ref: string, driver_binding_ref: string, name: string,
     provider: protocol.Provider, bee: protocol.Bee, placement: protocol.Placement?,
     workdir: protocol.Workdir?, thread: protocol.Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?,
     -- Kept out of the public result. It is copied at construction and is
@@ -116,7 +116,7 @@ local function decode_allowed(value: unknown): (Allowed?, string?)
 end
 
 local function raw_profile(draft: Profile): {[string]: unknown}
-    return {role = draft.role, account = draft.account, context = draft.context, active_traits = draft.active_traits, requestable = draft.requestable, schema_revision = draft.schema_revision, name = draft.name, definition_ref = draft.definition_ref,
+    return {role = draft.role, account = draft.account, worktree = draft.worktree, context = draft.context, active_traits = draft.active_traits, requestable = draft.requestable, schema_revision = draft.schema_revision, name = draft.name, definition_ref = draft.definition_ref,
         driver_binding_ref = draft.driver_binding_ref, provider = draft.provider, bee = draft.bee, placement = draft.placement,
         workdir = draft.workdir, thread = draft.thread, agent_ref = draft.agent_ref,
         owner_component_revision = draft.owner_component_revision, spec_digest = draft.spec_digest}
@@ -196,7 +196,7 @@ local function current(draft: Draft): (Profile?, string?)
 end
 
 local function replace(draft: Draft, profile: Profile)
-    draft.role, draft.account, draft.context, draft.active_traits, draft.requestable = profile.role, profile.account, profile.context, profile.active_traits, profile.requestable
+    draft.role, draft.account, draft.worktree, draft.context, draft.active_traits, draft.requestable = profile.role, profile.account, profile.worktree, profile.context, profile.active_traits, profile.requestable
     draft.name, draft.definition_ref, draft.driver_binding_ref = profile.name, profile.definition_ref, profile.driver_binding_ref
     draft.provider, draft.bee, draft.placement = profile.provider, profile.bee, profile.placement
     draft.workdir, draft.thread = profile.workdir, profile.thread
@@ -207,7 +207,7 @@ function M.edit(profile: Profile, raw_allowed: unknown): (Draft?, string?)
     if not allowed then return nil, allowed_error end
     local decoded, profile_error = protocol.profile(profile)
     if not decoded then return nil, profile_error end
-    local draft: Draft = {role = decoded.role, account = decoded.account, context = decoded.context, active_traits = decoded.active_traits, requestable = decoded.requestable, schema_revision = decoded.schema_revision, name = decoded.name,
+    local draft: Draft = {role = decoded.role, account = decoded.account, worktree = decoded.worktree, context = decoded.context, active_traits = decoded.active_traits, requestable = decoded.requestable, schema_revision = decoded.schema_revision, name = decoded.name,
         definition_ref = decoded.definition_ref, driver_binding_ref = decoded.driver_binding_ref,
         provider = decoded.provider, bee = decoded.bee, placement = decoded.placement,
         workdir = decoded.workdir, thread = decoded.thread, agent_ref = decoded.agent_ref,
@@ -276,6 +276,11 @@ function M.set_account(draft: Draft, value: unknown): (boolean, string?)
     local account = protocol.account(trimmed)
     if not account then return false, "Account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')" end
     draft.account = account
+    return true, nil
+end
+
+function M.cycle_worktree(draft: Draft): (boolean, string?)
+    if draft.worktree == "dedicated" then draft.worktree = nil else draft.worktree = "dedicated" end
     return true, nil
 end
 function M.set_context(draft: Draft, rows: {{key: string, value: string}}): (boolean, string?)

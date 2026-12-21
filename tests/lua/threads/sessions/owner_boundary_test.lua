@@ -114,6 +114,7 @@ local function define_tests()
             local appr_exec = assert(funcs.new():with_actor(approver):with_scope(scope))
             local read_raw = assert(appr_exec:call("bee.approvals.binding:read", {approval_id = approval_id}))
             local view = assert(bounds.object(assert(bounds.object(read_raw)).value))
+            test.eq(view.requesting_session, "bs:node:" .. ws .. ":caller-1")
             local decided_raw = assert(appr_exec:call("bee.approvals.binding:decide", {
                 approval_id = approval_id,
                 expected_revision = view.revision,

@@ -222,6 +222,18 @@ local function define_tests()
             test.eq(stop.last_assistant_message, "alpha")
             test.eq(stop.prompt_id, "6")
         end)
+
+        test.it("skips trailing empty PLANNER_RESPONSE records when reading Stop answer", function()
+            local owner = session()
+            local located = conversation(owner, "conversation-empty-planner", table.concat({
+                '{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\\nFix it\\n</USER_REQUEST>"}\n',
+                '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"Fixed cleanly."}\n',
+                '{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":""}\n',
+            }))
+            local stop = payload_of(read(owner, "Stop", with(located, {fullyIdle = true})))
+            test.eq(stop.last_assistant_message, "Fixed cleanly.")
+            test.eq(stop.prompt_id, "0")
+        end)
     end)
 end
 return {run = native_fixture.suite(define_tests)}

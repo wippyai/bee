@@ -67,6 +67,7 @@ function M.review(form: Form): (string?, string?)
     local credentials = profile.bee.credential_refs or definition.credential_names(declared, profile.placement and profile.placement.kind or "native", true)
     review = review .. "\nSelected credentials: " .. (#credentials == 0 and "none" or table.concat(credentials, ", "))
     if profile.workdir then review = review .. "\nLaunch folder: " .. profile.workdir.root_ref .. "/" .. profile.workdir.path end
+    if profile.worktree == "dedicated" then review = review .. "\nWorktree: dedicated git worktree" end
     return review, nil
 end
 

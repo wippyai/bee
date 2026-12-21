@@ -44,7 +44,7 @@ function M.authorize(tx: sql.Transaction | sql.DB, workspace: string, configurat
         if decoded then requested = decoded end
     end
     if parent.domain ~= "profile_choices" or profile_grants.live(tx, parent) or not approved or not requested then return nil, "DENIED: grant does not approve profile choices" end
-    for _, field in ipairs({"definition_ref", "driver_binding_ref", "provider", "bee", "placement", "workdir", "thread", "agent_ref", "owner_component_revision", "spec_digest"}) do
+    for _, field in ipairs({"definition_ref", "driver_binding_ref", "provider", "bee", "placement", "workdir", "worktree", "thread", "agent_ref", "owner_component_revision", "spec_digest"}) do
         if canonical.encode(approved[field]) ~= canonical.encode(requested[field]) then return nil, "DENIED: delegated profile exceeds approved " .. field end
     end
     return parent, nil

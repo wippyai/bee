@@ -111,8 +111,27 @@ local function main(value: unknown)
     local capacity = 0
     local hits: {frame.Hit} = {}
     local shown_review: model.Confirmation? = nil
+    local list_armed: model.Confirmation? = nil
+    local list_needs_focus = false
     local review_progress: model.Confirmation? = nil
     local review_end = 0
+    local function list_confirmation(row: model.Row?): model.Confirmation?
+        if not row or row.approval_id ~= state.selected or not view.quick_decidable(row, state.displays) then return nil end
+        local item = row.view
+        return {approval_id = item.approval_id, revision = item.revision, proposal_digest = item.proposal_digest,
+            reviewed_digest = item.reviewed_digest, owner_node = item.owner_node, owner_incarnation = item.owner_incarnation}
+    end
+    local function same_confirmation(a: model.Confirmation?, b: model.Confirmation?): boolean
+        return a ~= nil and b ~= nil and a.approval_id == b.approval_id and a.revision == b.revision
+            and a.proposal_digest == b.proposal_digest and a.reviewed_digest == b.reviewed_digest
+            and a.owner_node == b.owner_node and a.owner_incarnation == b.owner_incarnation
+    end
+    local function row_visible(drawn_hits: {frame.Hit}, approval_id: string): boolean
+        for _, hit in ipairs(drawn_hits) do
+            if hit.kind == "row" and hit.key == approval_id then return true end
+        end
+        return false
+    end
     local status = ""
     local announced = false
     local last_checkpoint = ""
@@ -219,7 +238,7 @@ local function main(value: unknown)
             end
         end
         rows = model.rows(state)
-        if model.arrive(state, rows) then offset = 0 end
+        if model.arrive(state, rows) then offset = 0; list_needs_focus = true; list_armed = nil end
         if not state.selected and rows[1] then model.select(state, rows[1].approval_id) end
         state.requester_names = state.requester_names or {}
         local directory = node_client.call(local_node, "list", {})
@@ -455,6 +474,41 @@ local function main(value: unknown)
     end
     local function ask(kind: string, gesture: string?)
         if dialog or state.pending or action_busy then return end
+        local selected_list = model.selected_row(state)
+        local quick = not state.detail and not state.technical and not state.grants_view and not list_needs_focus
+            and (kind == "approve" or kind == "deny")
+            and same_confirmation(list_armed, list_confirmation(selected_list))
+        if quick and selected_list then
+            local asked = list_armed
+            model.apply_read(state, selected_list.approval_id, {kind = "success", value = selected_list.view})
+            local detail_display = state.detail and model.display(state.detail, state.displays)
+            if kind == "approve" and state.detail and detail_display and detail_display.form == "allowance" then
+                allowance_request = allowance_form.new(state.detail.source_workspace_id or state.detail.workspace_id, state.detail, nil, state.machines)
+                dirty = true; return
+            end
+            if kind == "approve" and state.detail and access_form.applies(state.detail) then
+                access_request = access_form.new(state.detail, access_form.locate(state.detail))
+                dirty = true; return
+            end
+            if kind == "approve" and state.detail and state.detail.request_kind == "question" then
+                answer_form = question_form.new(state.detail)
+                dirty = true; return
+            end
+            perform(function()
+                if asked and model.confirmation_matches(state, asked) then
+                    act(kind, nil, gesture)
+                    state.longer = false
+                    state.detail = nil
+                    shown_review = nil
+                    list_armed = nil
+                    if rows[1] and rows[1].state == "pending" then model.select(state, rows[1].approval_id) end
+                else
+                    state.detail = nil
+                    status = "Request changed. Open it and read it again."
+                end
+            end, true)
+            return
+        end
         if not reviewed() then return end
         local selected = model.selected_row(state)
         local confirmation = model.confirmation(state)
@@ -495,7 +549,10 @@ local function main(value: unknown)
         dialog = {request_id = request_id, kind = kind, confirmation = confirmation}
         dirty = true
     end
-    if #launch.arguments == 2 and (launch.arguments[1] == "--approval" or launch.arguments[1] == "--review") then model.select(state, launch.arguments[2]) end
+    if #launch.arguments == 2 and (launch.arguments[1] == "--approval" or launch.arguments[1] == "--review") then
+        model.select(state, launch.arguments[2])
+        list_needs_focus = true
+    end
     state.detail = nil
     name_machines()
     coroutine.spawn(function() discover(nil) end)
@@ -526,7 +583,9 @@ local function main(value: unknown)
                 assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
             else
                 seam.hold("bee.approvals.inbox.app.draw", {detail = state.detail ~= nil})
-                local drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names)
+                local list_ready = not state.detail and not state.technical and not state.grants_view and not list_needs_focus
+                    and view.quick_decidable(model.selected_row(state), state.displays)
+                local drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, list_ready)
                 frame.render(drawn, menu, preferences)
                 hits = drawn.hits
                 offset = drawn.offset
@@ -539,11 +598,12 @@ local function main(value: unknown)
                         if data.type == "resize" then width, height = data.width, data.height; dirty = true
                         elseif data.type == "close" then running = false end
                     end
-                    drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names)
+                    drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, false)
                     frame.render(drawn, menu, preferences); hits = drawn.hits; offset = drawn.offset; capacity = drawn.capacity
                 end
                 assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
                 shown_review = nil
+                list_armed = nil
                 local current = model.confirmation(state)
                 if current and not state.technical and not state.grants_view then
                     if not review_progress or not model.confirmation_matches(state, review_progress) then
@@ -553,7 +613,13 @@ local function main(value: unknown)
                         if drawn.review_first <= review_end + 1 then review_end = math.floor(math.max(review_end, drawn.review_last)) end
                         if review_end >= drawn.review_total and drawn.review_last >= drawn.review_total then shown_review = current end
                     elseif leases.is_review(state.detail) and slice.review_complete then shown_review = current end
-                else review_progress = nil; review_end = 0 end
+                else
+                    review_progress = nil; review_end = 0
+                    if list_ready then
+                        local candidate = list_confirmation(model.selected_row(state))
+                        if candidate and row_visible(drawn.hits, candidate.approval_id) then list_armed = candidate end
+                    end
+                end
             end
             if not announced then client.ready(launch); announced = true end
             local checkpoint = model.checkpoint(state)
@@ -621,6 +687,7 @@ local function main(value: unknown)
                 if state.selected ~= args[2] then
                     model.select(state, args[2]); state.detail = nil; shown_review = nil; review_progress = nil; review_end = 0; offset = 0
                 end
+                list_needs_focus = true; list_armed = nil
                 state.grants_view = false; dirty = true
                 navigation = args
                 follow()
@@ -763,10 +830,10 @@ local function main(value: unknown)
                     elseif state.detail and (key == "up" or key == "down" or key == "pgup" or key == "pgdown" or text == "j" or text == "k") then
                         offset = math.floor(math.max(0, offset + ((key == "up" or text == "k") and -1 or (key == "pgup" and -math.max(1, capacity) or (key == "pgdown" and math.max(1, capacity) or 1)))))
                         dirty = true
-                    elseif key == "up" or text == "k" then model.move(state, -1); dirty = true
-                    elseif key == "down" or text == "j" then model.move(state, 1); dirty = true
-                    elseif key == "pgup" then model.move(state, -math.floor(math.max(1, capacity))); dirty = true
-                    elseif key == "pgdown" then model.move(state, math.floor(math.max(1, capacity))); dirty = true
+                    elseif key == "up" or text == "k" then model.move(state, -1); list_needs_focus = false; list_armed = nil; dirty = true
+                    elseif key == "down" or text == "j" then model.move(state, 1); list_needs_focus = false; list_armed = nil; dirty = true
+                    elseif key == "pgup" then model.move(state, -math.floor(math.max(1, capacity))); list_needs_focus = false; list_armed = nil; dirty = true
+                    elseif key == "pgdown" then model.move(state, math.floor(math.max(1, capacity))); list_needs_focus = false; list_armed = nil; dirty = true
                     elseif text == "l" or text == "e" then ask_lease("lease_propose")
                     elseif text == "s" or text == "b" then
                         local detail = state.detail
@@ -784,7 +851,7 @@ local function main(value: unknown)
                     elseif key == "esc" or key == "escape" then
                         if state.longer then state.longer = false; dirty = true
                         elseif state.technical then state.technical = false; offset = 0; dirty = true
-                        elseif state.detail then state.detail = nil; offset = 0; shown_review = nil; dirty = true else running = false end
+                        elseif state.detail then state.detail = nil; offset = 0; shown_review = nil; list_needs_focus = false; list_armed = nil; dirty = true else running = false end
                     end
                 elseif data.type == "mouse" and data.action == "press" and data.button == "left" then
                     local hit = frame.hit(hits, math.floor(tonumber(data.x) or 1), math.floor(tonumber(data.y) or 1))
@@ -807,7 +874,14 @@ local function main(value: unknown)
                         elseif hit.kind == "technical" then model.toggle_technical(state); offset = 0; shown_review = nil; dirty = true
                         elseif hit.kind == "row" then
                             local row = rows[hit.index]
-                            if row then model.select(state, row.approval_id); dirty = true end
+                            if row then
+                                list_needs_focus = false
+                                if state.selected == row.approval_id then
+                                    open_selected()
+                                else
+                                    model.select(state, row.approval_id); list_armed = nil; dirty = true
+                                end
+                            end
                         elseif hit.kind == "source" then
                             local detail = state.detail
                             if detail and detail.requesting_session then
@@ -824,7 +898,7 @@ local function main(value: unknown)
                 elseif data.type == "mouse" and data.action == "wheel" then
                     local step = (data.button == "wheel_up" or data.button == "up") and -1 or 1
                     if leases.is_review(state.detail) then leases.review_scroll(slice, step)
-                    elseif state.detail then offset = math.floor(math.max(0, offset + step)) else model.move(state, step) end
+                    elseif state.detail then offset = math.floor(math.max(0, offset + step)) else model.move(state, step); list_needs_focus = false; list_armed = nil end
                     dirty = true
                 end
             end

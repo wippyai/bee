@@ -124,8 +124,8 @@ local function transcript_turn(hook: Object, event: string, conversation: string
                 taken = true
                 return false, nil
             end
-            if step.type == "PLANNER_RESPONSE" and step.status == "DONE" and not answered then
-                answer, answered = type(step.content) == "string" and step.content or "", true
+            if step.type == "PLANNER_RESPONSE" and step.status == "DONE" and not answered and type(step.content) == "string" and step.content ~= "" then
+                answer, answered = step.content, true
             end
         end
         return true, nil

@@ -85,11 +85,14 @@ function M.propose(target: Target): (ProposalReceipt?, string?, string?)
     if not payload or not digest then return nil, "INVALID", tostring(digest) end
     local text = M.prompt(target)
     local key = "session-resume:" .. digest
+    local origin: Object? = nil
+    if target.requester:match("^bs:") then origin = {session_id = target.requester} end
     local view, code, err = call_approval("request", {
         workspace_id = target.workspace_id,
         idempotency_key = key,
         request_kind = "permission",
         policy = M.POLICY,
+        origin = origin,
         proposal = {kind = "operation", ref = M.REF, revision = M.REVISION, payload = payload},
         prompt = {text = text},
     }, target.workspace_id)

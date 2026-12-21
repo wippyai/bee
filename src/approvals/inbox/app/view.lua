@@ -220,7 +220,14 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
         review_first = top + 1, review_last = math.min(#lines, top + visible), review_total = readable and #lines or nil}
 end
 
-function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, rows: {model.Row}, offset: integer, status: string, slice: leases.Slice, workspace_names: {[string]: wire.Workspace}?): Frame
+function M.quick_decidable(row: model.Row?, displays: {[string]: model.Display}?): boolean
+    if not row or row.state ~= "pending" then return false end
+    if model.answered_where_asked(row.view, displays) then return false end
+    if row.view.proposal.ref == leases.ACTIVATION then return false end
+    return not leases.is_review(row.view)
+end
+
+function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, rows: {model.Row}, offset: integer, status: string, slice: leases.Slice, workspace_names: {[string]: wire.Workspace}?, quick_decide: boolean?): Frame
     if state.grants_view then return draw_windows(width, height, preferences, state, offset, status) end
     local open = state.detail
     local chosen = model.selected_row(state)
@@ -324,10 +331,18 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             window.offset + slot == selected_index, "row", window.offset + slot, row.approval_id)
     end
     local idle = state.pending == nil
+    local quick = quick_decide == true and M.quick_decidable(selected, state.displays)
+    local approve_label = selected and selected.request_kind == "question" and "Answer" or "Approve"
     if height >= 4 then
         local can_open = selected ~= nil
         local buttons: {frame.Button} = {}
-        if #rows > 0 then buttons[#buttons + 1] = {kind = "open", key = "Enter", label = "Open", enabled = can_open, primary = true} end
+        if quick then
+            buttons[#buttons + 1] = {kind = "approve", key = "A", label = approve_label, enabled = idle, primary = true}
+            buttons[#buttons + 1] = {kind = "deny", key = "D", label = "Deny", enabled = idle}
+            buttons[#buttons + 1] = {kind = "open", key = "Enter", label = "Open", enabled = can_open}
+        elseif #rows > 0 then
+            buttons[#buttons + 1] = {kind = "open", key = "Enter", label = "Open", enabled = can_open, primary = true}
+        end
         buttons[#buttons + 1] = {kind = "refresh", key = "R", label = "Refresh", enabled = idle, primary = #rows == 0, more = #rows > 0}
         buttons[#buttons + 1] = {kind = "windows", key = "U", label = "Your access", enabled = true, more = true}
         footer_buttons = buttons
@@ -336,7 +351,9 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     if message == "" then message = state.notice end
     if message == "" then message = slice.notice end
     if message == "" and state.pending then message = "Saving your decision…" end
-    if message == "" and #rows > 0 and not state.detail then message = "Choose a request and press Enter to read it before deciding" end
+    if message == "" and #rows > 0 and not state.detail then
+        message = quick and ("Press A to " .. approve_label:lower() .. ", D to deny, or Enter to read details") or "Choose a request and press Enter to read it before deciding"
+    end
     for _, workspace in ipairs(state.workspaces) do
         local unavailable = state.unavailable[workspace]
         if message == "" and unavailable then

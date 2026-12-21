@@ -142,6 +142,7 @@ local function fields(state: State): {Field}
         (state.form.permission_transport and "" or " · host transport unavailable")}
     if state.form.draft._allowed.instructions then result[#result + 1] = {kind = "guidance", name = "", label = "System prompt"} end
     if state.form.draft._allowed.workdir then result[#result + 1] = {kind = "workdir", name = "", label = folder_label(state)} end
+    result[#result + 1] = {kind = "worktree", name = "", label = "Worktree: " .. (state.form.draft.worktree == "dedicated" and "Dedicated git worktree" or "Workspace folder")}
     if #(state.form.draft._allowed.placements or {}) > 1 then result[#result + 1] = {kind = "placement", name = "", label = "Run in: " .. ((state.form.placement_names or {})[editor.placement_ref(state.form.draft) or "bee.placement.profiles:native"] or editor.placement_ref(state.form.draft) or "Definition default")} end
     local options = editor.options(state.form.draft)
     local option_errors, diagnostic_error = forms.option_errors(state.form)
@@ -569,7 +570,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
         end
         return nil
     end
-    if field.kind == "trait" or field.kind == "context_add" or field.kind == "home" or field.kind == "answers" or field.kind == "placement" or field.kind == "credential" or field.kind == "workspace_grant" or field.kind == "lease" or field.kind == "refresh" or field.kind == "tool" or (field.kind == "option" and field.option_kind == "enum") then
+    if field.kind == "trait" or field.kind == "context_add" or field.kind == "home" or field.kind == "worktree" or field.kind == "answers" or field.kind == "placement" or field.kind == "credential" or field.kind == "workspace_grant" or field.kind == "lease" or field.kind == "refresh" or field.kind == "tool" or (field.kind == "option" and field.option_kind == "enum") then
         if event.type == "key" and event.action == "press" and
             (event.key_type == "enter" or event.key_type == "space" or event.key == " " or event.key_type == "left" or event.key_type == "right") then
             local ok: boolean = false
@@ -579,6 +580,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
                 if #state.context_rows >= 24 then err = "At most 24 context keys"
                 else state.context_rows[#state.context_rows + 1] = {key = "", value = ""}; ok = true end
             elseif field.kind == "home" then ok, err = editor.cycle_home(state.form.draft)
+            elseif field.kind == "worktree" then ok, err = editor.cycle_worktree(state.form.draft)
             elseif field.kind == "answers" then
                 local current = state.form.draft.bee.permission_answers
                 if state.form.permission_transport then

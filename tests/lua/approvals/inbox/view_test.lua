@@ -822,6 +822,31 @@ local function define_tests()
             local frame = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
             test.is_true(table.concat(frame.rows, "\n"):find("R refreshes", 1, true) ~= nil)
         end)
+        test.it("offers quick Approve and Deny on the main list when armed, except for governance reviews", function()
+            local state = new_state({"ws-1"})
+            local normal = request("quick-ok", "pending", "Resume conversation?")
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = normal}}, next_seq = 1, more = false}}))
+            model.select(state, "quick-ok")
+            local quick_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true)
+            local footer = tty.text.plain(quick_frame.rows[24])
+            test.contains(footer, "A Approve")
+            test.contains(footer, "D Deny")
+            local has_approve, has_deny = false, false
+            for _, hit in ipairs(quick_frame.hits) do
+                if hit.kind == "approve" then has_approve = true end
+                if hit.kind == "deny" then has_deny = true end
+            end
+            test.is_true(has_approve)
+            test.is_true(has_deny)
+            local gov = request("gov-review", "pending", "Install app?")
+            gov.proposal = {kind = "operation", ref = leases.ACTIVATION, revision = "1", payload = {title = "App", version = "1.0.0"}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 2, request = gov}}, next_seq = 2, more = false}}))
+            model.select(state, "gov-review")
+            local gov_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true)
+            for _, hit in ipairs(gov_frame.hits) do
+                test.is_false(hit.kind == "approve" or hit.kind == "deny")
+            end
+        end)
     end)
 end
 return test.run_cases(define_tests)

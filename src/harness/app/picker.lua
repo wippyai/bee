@@ -31,6 +31,7 @@ local confirmation = require("confirmation")
 local terminal_view = require("terminal_view")
 local text = require("text")
 local restore_view = require("restore_view")
+local waiting = require("waiting")
 local M = {}
 type Channel = channel.Channel
 -- The kinds a session row's menu chooses; each carries the row's index.
@@ -41,7 +42,7 @@ local function ask(target: string, request: {[string]: unknown}): caller.Reply
     if err then return caller.unknown() end
     return caller.decode(raw) or caller.unknown()
 end
-type Loaded = {partial: boolean?, drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, error: string?}
+type Loaded = {partial: boolean?, drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, waiting: {[string]: boolean}?, error: string?}
 type Opened = {serial: integer, conversation: agents.Conversation?, error: string?}
 type Progress = {conversation: agents.Conversation, error: string?}
 
@@ -53,7 +54,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
     local spawning: spawn_form.State? = nil
     local spawning_frame: frame.View? = nil
-    local launch_options: {name: string?, role: string?, workdir: sessions_protocol.Workdir?, account: string?, resume_ref: string?}? = nil
+    local launch_options: {name: string?, role: string?, workdir: sessions_protocol.Workdir?, worktree: string?, account: string?, resume_ref: string?}? = nil
     local running = true
     local load_serial = 0
     local loads = channel.new(1)
@@ -67,6 +68,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     end
     local peers_subscription = assert(events.subscribe("bee.sessions.peers"))
     local peers_changed = peers_subscription:channel()
+    local attention_subscription = assert(events.subscribe("bee.attention"))
+    local attention_changed = attention_subscription:channel()
     local function finish(admitted: nil, err: string?): (nil, string?)
         confirmation.cancel(review)
         running = false
@@ -74,6 +77,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         process.unlisten(states)
         process.unlisten(navigation)
         peers_subscription:close()
+        attention_subscription:close()
         local closed, close_error = output:close()
         return admitted, not closed and ("Close profile screen: " .. tostring(close_error)) or err
     end
@@ -81,6 +85,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local preferences = launch.appearance
     local function no_agents(): agents.Listing return {items = {}, unavailable = 0, notes = {}} end
     local directory: {sessions_protocol.SessionSnapshot} = {}
+    local waiting_map: {[string]: boolean} = {}
     local allowances: allowance_form.State? = nil
     local listed_details: {entry: sessions_protocol.SessionSnapshot, access: {string}?, profile: string?}? = nil
     local allowance_frame: allowance_form.Frame = {rows = {}, hits = {}}
@@ -139,6 +144,19 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local drawn: view.Frame = {rows = {}, hits = {}, capacity = 0, offset = 0}
     -- directory_loaded reads the sessions and the workspaces they live in.
     -- With local_only the other bees' rows stay as they are shown.
+    local function read_waiting(rows: {sessions_protocol.SessionSnapshot}): {[string]: boolean}
+        local pending: {[string]: boolean} = {}
+        for _, row in ipairs(rows) do
+            if not row.node and row.lifecycle ~= "closed" and row.thread_ref then
+                local review_item = waiting.read(row.thread_ref)
+                if review_item then
+                    pending[row.session] = true
+                    pending[row.thread_ref] = true
+                end
+            end
+        end
+        return pending
+    end
     local function directory_loaded(serial: integer, workspace_filter: string?, closed_requested: boolean, local_only: boolean?): Loaded
         local kept: {sessions_protocol.SessionSnapshot}? = nil
         if local_only then
@@ -153,10 +171,10 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             workspace = function(id: string) return agents.workspace(id, ask) end,
         }, launch.workspace_id, workspace_filter, closed_requested, function(read_rows, read_names)
             if running and serial == load_serial then
-                send_loads({serial = serial, partial = true, directory = read_rows, workspaces = read_names})
+                send_loads({serial = serial, partial = true, directory = read_rows, workspaces = read_names, waiting = read_waiting(read_rows)})
             end
         end, kept)
-        return {serial = serial, directory = rows, workspaces = names, error = load_error}
+        return {serial = serial, directory = rows, workspaces = names, waiting = read_waiting(rows), error = load_error}
     end
     local function load(local_only: boolean?)
         if loading then reload_pending = true; return end
@@ -459,7 +477,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 rows = shown.rows
             elseif not catalog_open then
                 local line = renaming and agents.rename_message(renaming.title, message_draft.line(renaming.name, sessions_protocol.MAX_NAME_BYTES)) or confirmation.active(review) and prompt or status
-                drawn = directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed)
+                drawn = directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waiting_map)
                 frame.render(drawn, menu, preferences)
                 rows = drawn.rows
             elseif opening and launching then
@@ -480,6 +498,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             states = states:case_receive(), navigation = navigation:case_receive(), loads = loads:case_receive(),
             opens = opens:case_receive(), progress = progress:case_receive()}
         cases.peers = peers_changed:case_receive()
+        cases.attention = attention_changed:case_receive()
         seam.call("bee.harness.app.picker.waiting", {barrier = barrier, loading = loading, busy = session_busy})
         local event = channel.select(cases)
         if not event.ok then return finish(nil, nil) end
@@ -517,6 +536,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             if result.partial then
                 if result.serial == load_serial and not catalog_open then
                     if result.directory then show_rows(result.directory) end
+                    if result.waiting then waiting_map = result.waiting end
                     workspace_names = result.workspaces or workspace_names
                     status = applied ~= "" and applied or "Reading other bees…"
                     dirty = true
@@ -536,6 +556,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 if result.directory then
                     if catalog_open then directory = result.directory else show_rows(result.directory) end
                 end
+                if result.waiting then waiting_map = result.waiting end
                 if conversation and conversation.node then
                     local found = false
                     for _, row in ipairs(directory) do
@@ -610,6 +631,12 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                     if next_task then start_task(next_task) end
                 end
             end
+        elseif event.channel == attention_changed then
+            local announced = bounds.object(event.value)
+            if announced and (announced.kind == "approval.requested" or announced.kind == "approval.changed")
+                and not catalog_open and not editing and not allowances and not spawning then
+                load(true)
+            end
         elseif event.channel == peers_changed then
             local kind, source = event.value.kind, event.value.path
             if kind == "barrier" then barrier = bounds.id(source) end
@@ -650,7 +677,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                             local raw, call_error = funcs.call(intent.target, intent.request)
                             local reply = bounds.object(raw)
                             if call_error or not reply or reply.ok ~= true then opened_form.status = tostring(call_error or (reply and reply.error) or "Allowance did not apply")
-                            else allowances = nil; applied = allowance_form.confirmation(opened_form); load() end
+                            else allowances = nil; applied = allowance_form.confirmation(opened_form); status = applied; load() end
                         else opened_form.status = err or "Invalid allowance" end
                     end
                     dirty = true

@@ -45,7 +45,7 @@ function M.decode(arguments: {string}, workspace_id: string, origin_view: {view_
     local workdir: string? = nil
     if object.workdir ~= nil then
         workdir = bounds.id(object.workdir)
-        if not workdir then return nil, "workdir is not an identifier" end
+        if not workdir or workdir:find("[/\\]") or workdir == "." or workdir == ".." then return nil, "workdir is not an identifier" end
     end
     local thread_id: string? = nil
     if object.thread_id ~= nil then

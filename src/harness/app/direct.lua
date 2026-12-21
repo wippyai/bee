@@ -56,7 +56,20 @@ function M.restore(request: admission.Request, operation_key: string?, call: Cal
         expected_plan_digest = request.expected_plan_digest, saved_profile_id = request.saved_profile_id,
         saved_profile_revision = request.saved_profile_revision, overrides = request.overrides})
     if not prepared then return nil, {ok = false, error = {code = "UNAVAILABLE", message = tostring(setup_error)}, value = nil} end
-    return (admit or admission.admit_request)(request, operation_key)
+    local admitted_request = request
+    if prepared.workdir ~= nil and request.workdir == nil then
+        local workdir = bounds.id(prepared.workdir)
+        if not workdir or workdir:find("[/\\]") or workdir == "." or workdir == ".." then
+            return nil, {ok = false, error = {code = "UNAVAILABLE", message = "Agent resource setup returned an invalid workdir"}, value = nil}
+        end
+        admitted_request = {request_id = request.request_id, definition_ref = request.definition_ref, workspace_id = request.workspace_id,
+            brief = request.brief, mode = request.mode, workdir = workdir, thread_id = request.thread_id, thread_title = request.thread_title,
+            placement = request.placement, placement_override = request.placement_override, expected_plan_digest = request.expected_plan_digest,
+            continuation = request.continuation, saved_profile_id = request.saved_profile_id, saved_profile_revision = request.saved_profile_revision,
+            parent_action_id = request.parent_action_id, origin_view = request.origin_view, agent_ref = request.agent_ref,
+            owner_component_revision = request.owner_component_revision, spec_digest = request.spec_digest, overrides = request.overrides}
+    end
+    return (admit or admission.admit_request)(admitted_request, operation_key)
 end
 
 return M

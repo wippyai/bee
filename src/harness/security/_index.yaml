@@ -76,11 +76,12 @@ entries:
       || (action == "contract.call" && resource in ["open", "run", "send", "await", "join", "get", "list", "history", "cancel",
       "close", "remove", "rename"]) || (action == "contract.open" && (resource == "bee.threads.sessions.binding:owner_binding" || resource ==
       "bee.threads.sessions.binding:catalog_binding")) || (action == "funcs.call" && resource == "bee.node.binding:read")
-      || (action == "bee.node.workspace.read" && resource == actor.meta.workspace_id) || action == "bee.harness.launch" ||
+      || (action == "bee.node.workspace.read" && resource == actor.meta.workspace_id) || (action == "system.read" && resource == "cwd") || action == "bee.harness.launch" ||
       action == "bee.sessions.remote" || (action == "funcs.call" && resource == "bee.hive.binding:call")
     actions:
     - bee.harness.launch
     - bee.node.workspace.read
+    - system.read
     - bee.harness.setup
     - funcs.call
     - contract.get

@@ -7,21 +7,22 @@ local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
 local definition = require("definition")
+local resources = require("resources")
 local sources = require("sources")
 local formats = require("formats")
 local canonical = require("canonical")
 local SETUP = "bee.harness.launch:harness_setup"
 local MACHINE_LOGIN = "bee.env:machine_login_source"
 local function fail(message: string): {[string]: unknown} return {ok = false, error = message} end
-local function same(value: unknown, root: string, access: string): boolean
+local function same(value: unknown, root: string, subpath: string, access: string): boolean
     local object = bounds.object(value)
-    return object ~= nil and object.root_ref == root and object.subpath == "" and object.allowed_access == access
+    return object ~= nil and object.root_ref == root and object.subpath == subpath and object.allowed_access == access
 end
-local function ensure(workspace: string, name: string, root: string): (boolean, string?)
-    local reply, call_error = funcs.call("bee.resources.binding:associate", {workspace_id = workspace, name = name, root_ref = root, subpath = "", allowed_access = "write", expected_revision = 0})
+local function ensure(workspace: string, name: string, root: string, subpath: string): (boolean, string?)
+    local reply, call_error = funcs.call("bee.resources.binding:associate", {workspace_id = workspace, name = name, root_ref = root, subpath = subpath, allowed_access = "write", expected_revision = 0})
     local value = bounds.object(reply)
     if call_error or not value then return false, tostring(call_error or "associate") end
-    if value.ok == true and same(value.value, root, "write") then return true, nil end
+    if value.ok == true and same(value.value, root, subpath, "write") then return true, nil end
     if value.ok ~= false then return false, "associate reply" end
     local error = bounds.object(value.error)
     if not error or error.code ~= "CONFLICT" then return false, tostring(error and error.message or "associate") end
@@ -33,15 +34,25 @@ local function ensure(workspace: string, name: string, root: string): (boolean, 
     for _, item in ipairs(associations) do
         local association = bounds.object(item)
         if association and association.name == name then
-            if association.subpath ~= "" or association.allowed_access ~= "write" then
+            local matches = association.subpath == subpath
+            local same_target = false
+            if not matches and type(association.root_ref) == "string" and type(association.subpath) == "string" then
+                local existing_root = resources.directory(association.root_ref)
+                local target_root = resources.directory(root)
+                if existing_root and target_root then
+                    same_target = definition.join_subpath(existing_root, association.subpath) == definition.join_subpath(target_root, subpath)
+                end
+            end
+            local narrow_stale_root = association.root_ref == root and association.subpath == "" and subpath ~= ""
+            if association.allowed_access ~= "write" or (not matches and not same_target and not narrow_stale_root) then
                 return false, "existing association " .. name .. " differs from host setup"
             end
             local revision = bounds.count(association.revision)
             if not revision or revision < 1 then return false, "existing association " .. name .. " has an invalid revision" end
             local refreshed, refresh_error = funcs.call("bee.resources.binding:associate", {workspace_id = workspace, name = name,
-                root_ref = root, subpath = "", allowed_access = "write", expected_revision = revision})
+                root_ref = root, subpath = subpath, allowed_access = "write", expected_revision = revision})
             local refreshed_value = bounds.object(refreshed)
-            if refresh_error or not refreshed_value or refreshed_value.ok ~= true or not same(refreshed_value.value, root, "write") then
+            if refresh_error or not refreshed_value or refreshed_value.ok ~= true or not same(refreshed_value.value, root, subpath, "write") then
                 local refresh_fault = refreshed_value and bounds.object(refreshed_value.error)
                 return false, tostring(refresh_error or (refresh_fault and refresh_fault.message) or "refresh association")
             end
@@ -49,6 +60,11 @@ local function ensure(workspace: string, name: string, root: string): (boolean, 
         end
     end
     return false, "association conflict was not readable"
+end
+local function read_workspace(workspace_id: string): (unknown, string?)
+    local reply, err = funcs.call("bee.node.binding:read", {workspace_id = workspace_id})
+    if err then return nil, tostring(err) end
+    return reply, nil
 end
 -- The folder's association name is derived from its root and path, so the
 -- same folder is one resource however often it is chosen.
@@ -210,10 +226,19 @@ local function handle(raw: unknown): {[string]: unknown}
         if not chosen then return fail("host setup has no valid credential for " .. name) end
         selected[name] = chosen
     end
+    local project_name = launch.workdir_policy.kind == "declared_resource" and launch.workdir_policy.resource_ref or nil
     for _, name in ipairs(names) do
         local root = roots and bounds.id(roots[name])
         if not root then return fail("host setup has no root for " .. name) end
-        local ok, setup_error = ensure(workspace, name, root)
+        local subpath = ""
+        if project_name and name == project_name then
+            local ws_dir, ws_error = definition.workspace_folder(workspace, read_workspace, resources.directory)
+            if not ws_dir then return fail(ws_error or "workspace folder unavailable") end
+            local resolved, subpath_error = definition.workspace_subpath(ws_dir, root, resources.directory)
+            if not resolved then return fail(subpath_error or "workspace folder is outside host project root") end
+            subpath = resolved
+        end
+        local ok, setup_error = ensure(workspace, name, root, subpath)
         if not ok then return fail(setup_error or "associate") end
     end
     for _, name in ipairs(launch.credentials) do

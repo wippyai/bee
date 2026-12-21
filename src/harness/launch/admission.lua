@@ -11,6 +11,7 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local catalog = require("catalog")
 local definition = require("definition")
+local resources_env = require("resources_env")
 local carrier = require("carrier")
 local placement_types = require("placement_types")
 local continuation = require("continuation")
@@ -237,6 +238,20 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         if not granted then return nil, grant_refused end
         local typed, grant_error = resource_grant(granted, request.workspace_id, workdir_name, "project", requester, ids.attempt_id)
         if not typed then return nil, resolution.fail("UNAVAILABLE", grant_error or "resource grant is invalid") end
+        if launch.workdir_policy.kind == "declared_resource" and workdir_name == launch.workdir_policy.resource_ref then
+            local ws_dir, ws_error = definition.workspace_folder(request.workspace_id, function(id: string): (unknown, string?)
+                local raw, err = funcs.call("bee.node.binding:read", {workspace_id = id})
+                if err then return nil, tostring(err) end
+                return raw, nil
+            end, resources_env.directory)
+            if not ws_dir then return nil, resolution.fail("DENIED", ws_error or "workspace folder unavailable") end
+            local grant_root_dir, root_error = resources_env.directory(typed.root_ref)
+            if not grant_root_dir then return nil, resolution.fail("UNAVAILABLE", root_error or "workdir root unavailable") end
+            local grant_dir = definition.join_subpath(grant_root_dir, typed.subpath)
+            if not definition.contains_path(ws_dir, grant_dir) then
+                return nil, resolution.fail("CONFLICT", "project working directory is outside the registered workspace folder")
+            end
+        end
         resources[#resources + 1] = typed
         working = workdir_name
     end

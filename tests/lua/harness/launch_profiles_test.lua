@@ -62,7 +62,7 @@ local function define_tests()
                 data.credentials = {}
                 data.private_credentials = {"anthropic"}
             end, function()
-                local target, saved_id = fresh("private-provider-workspace"), fresh("private-provider-profile")
+                local target, saved_id = fixture.add_workspace("private-provider-workspace"), fresh("private-provider-profile")
                 value(call("bee.harness.binding:call", {operation = "put", workspace_id = target, profile_id = saved_id,
                     expected_revision = 0, idempotency_key = fresh("save"), profile = {schema_revision = "bee.agent-profile@3",
                         name = "Custom provider", definition_ref = DEFINITION, driver_binding_ref = "bee.drivers.claude.binding:binding",
@@ -85,7 +85,7 @@ local function define_tests()
                 policy.executable_env = {}
                 policy.executables = {opencode = "/usr/bin/true"}
             end, function()
-            local target, saved_id = workspace_id("custom-opencode"), fresh("custom-profile")
+            local target, saved_id = fixture.add_workspace("custom-opencode"), fresh("custom-profile")
             local ref = "bee.driver.opencode.profiles:default_window"
             local decoded = assert(definitions.load(ref))
             local secret = "fixture-custom-opencode-key"

@@ -70,7 +70,7 @@ local function define_tests()
             local ok, failure = pcall(function()
                 entry.data = changed
                 apply(entry)
-                local alias_workspace = string.rep("b", 32)
+                local alias_workspace, alias_subpath = fixture.add_workspace("stable-family")
                 local definition_id = "bee.harness.catalog:stable_family_fixture"
                 local stable = "bee.application:" .. alias_workspace .. ":" .. fresh("stable-family")
                 local old_app = "bee.application:" .. alias_workspace .. ":" .. fresh("old-app")
@@ -94,7 +94,7 @@ local function define_tests()
                     value(call(target, request))
                 end
                 workspace_call("bee.resources.binding:associate", {name = "project", root_ref = ROOT,
-                    subpath = "", allowed_access = "write"})
+                    subpath = alias_subpath, allowed_access = "write"})
                 workspace_call("bee.resources.binding:associate", {name = "session", root_ref = ROOT,
                     subpath = "", allowed_access = "write"})
                 workspace_call("bee.credentials.binding:define", {name = "anthropic", provider = "claude",

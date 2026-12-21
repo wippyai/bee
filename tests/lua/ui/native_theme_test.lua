@@ -67,7 +67,10 @@ local function define_tests()
             end
             local shown = settings_view.draw(80, 24, preferences, {preferences.theme}, "theme", 0)
             no_rgb(shown.rows)
-            test.contains(tty.text.plain(table.concat(shown.rows)), "Native")
+            local plain_shown = tty.text.plain(table.concat(shown.rows))
+            test.contains(plain_shown, "Native")
+            test.contains(plain_shown, "Inherits terminal")
+            test.contains(plain_shown, "Native (inherits terminal)")
         end)
 
         test.it("clears dim and reverse attributes before ordinary text", function()

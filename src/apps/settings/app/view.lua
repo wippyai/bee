@@ -278,19 +278,30 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             end
         else
             local candidate = themes[index]
-            frame.clip(painter, x + 1, y + 1, string.rep(" ", inside), inside, candidate.text, candidate.ground)
-            frame.clip(painter, x + 1, y + 2, "  Aa   Bee" .. string.rep(" ", inside), inside, candidate.text, candidate.surface)
-            local band = maximum(1, inside // 3)
-            frame.clip(painter, x + 1, y + 3, string.rep(" ", inside), inside, candidate.text, candidate.accent)
-            frame.clip(painter, x + 1 + band, y + 3, string.rep(" ", band), band, candidate.text, candidate.border)
-            frame.clip(painter, x + 1 + band * 2, y + 3, string.rep(" ", inside - band * 2), inside - band * 2, candidate.text, candidate.muted)
+            if candidate.ground == "default" and candidate.surface == "default" then
+                frame.clip(painter, x + 1, y + 1, "  Inherits terminal" .. string.rep(" ", inside), inside, candidate.muted, candidate.ground)
+                frame.clip(painter, x + 1, y + 2, "  Aa   Bee · system" .. string.rep(" ", inside), inside, candidate.text, candidate.surface)
+                local band = maximum(1, inside // 4)
+                frame.clip(painter, x + 1, y + 3, string.rep(" ", band), band, candidate.text, candidate.accent)
+                frame.clip(painter, x + 1 + band, y + 3, string.rep(" ", band), band, candidate.text, candidate.ok)
+                frame.clip(painter, x + 1 + band * 2, y + 3, string.rep(" ", band), band, candidate.text, candidate.warn)
+                frame.clip(painter, x + 1 + band * 3, y + 3, string.rep(" ", inside - band * 3), inside - band * 3, candidate.text, candidate.error)
+            else
+                frame.clip(painter, x + 1, y + 1, string.rep(" ", inside), inside, candidate.text, candidate.ground)
+                frame.clip(painter, x + 1, y + 2, "  Aa   Bee" .. string.rep(" ", inside), inside, candidate.text, candidate.surface)
+                local band = maximum(1, inside // 3)
+                frame.clip(painter, x + 1, y + 3, string.rep(" ", inside), inside, candidate.text, candidate.accent)
+                frame.clip(painter, x + 1 + band, y + 3, string.rep(" ", band), band, candidate.text, candidate.border)
+                frame.clip(painter, x + 1 + band * 2, y + 3, string.rep(" ", inside - band * 2), inside - band * 2, candidate.text, candidate.muted)
+            end
         end
         frame.add_hit(painter, "select", index, id, x, y, grid.card_width, 5)
     end
     local last = math.floor(math.min(count, offset + grid.capacity))
     local range = tostring(offset + 1) .. "–" .. tostring(last) .. "/" .. tostring(count)
-    local status = "Theme " .. theme.title .. " · Background " .. preferences.background
-    if width < 48 then status = pane == "theme" and ("Theme " .. theme.title) or ("Background " .. preferences.background) end
+    local theme_label = theme.title .. (theme.ground == "default" and theme.surface == "default" and " (inherits terminal)" or "")
+    local status = "Theme " .. theme_label .. " · Background " .. preferences.background
+    if width < 48 then status = pane == "theme" and ("Theme " .. theme_label) or ("Background " .. preferences.background) end
     if pane == "taskbar" then status = "Tabs " .. (preferences.taskbar == "icons" and "Icons" or "Labels") end
     if notice ~= "" then status = notice end
     local pager = " ‹ " .. range .. " › "

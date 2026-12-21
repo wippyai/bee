@@ -1,4 +1,5 @@
 -- MIT. Installed node applications, menus and appearance settings.
+local env = require("env")
 local registry = require("registry")
 local logger = require("logger")
 local settings = require("settings")
@@ -140,15 +141,33 @@ local function themes(): ({Theme}?, string?, string?)
     return found, default_id, nil
 end
 
--- stored_appearance returns the node's appearance settings: the installed
--- theme its setting names (else the default theme entry, else the built-in
--- palette), its background and its taskbar style.
+local function resolve_theme_override(installed: {Theme}, raw: unknown): appearance.Theme?
+    if type(raw) ~= "string" then return nil end
+    local trimmed = raw:match("^%s*(.-)%s*$") or ""
+    if trimmed == "" then return nil end
+    local key = trimmed:lower()
+    if key == "system" or key == "inherit" or key == "terminal" then key = "native" end
+    local qualified = "bee.ui.themes:" .. key
+    for _, item in ipairs(installed) do
+        if item.id == trimmed or item.id:lower() == key or item.id:lower() == qualified or item.title:lower() == key then
+            return item
+        end
+    end
+    return nil
+end
+
+-- stored_appearance returns the node's appearance settings: any BEE_THEME
+-- override, else the installed theme its setting names, else the default theme
+-- entry, else the built-in palette, its background and its taskbar style.
 local function stored_appearance(installed: {Theme}, default_id: string?): appearance.Preferences
     local defaults = appearance.defaults()
-    local chosen: appearance.Theme? = nil
-    local id = settings.get("theme")
-    for _, item in ipairs(installed) do
-        if item.id == id then chosen = item end
+    local override = env.get("bee.node.service:theme")
+    local chosen: appearance.Theme? = resolve_theme_override(installed, override)
+    if not chosen then
+        local id = settings.get("theme")
+        for _, item in ipairs(installed) do
+            if item.id == id then chosen = item end
+        end
     end
     if not chosen then
         for _, item in ipairs(installed) do

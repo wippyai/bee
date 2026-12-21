@@ -104,10 +104,19 @@ entries:
       - bee.process:backlog_policy
     restart:
       max_attempts: 10
+- name: theme
+  kind: env.variable
+  meta:
+    comment: Optional theme name or id override (for example native or system to inherit the terminal theme)
+  storage: bee:os
+  variable: BEE_THEME
+  default: ''
+  readonly: true
 - name: catalog
   kind: library.lua
   source: file://catalog.lua
   modules:
+  - env
   - logger
   - registry
   imports:

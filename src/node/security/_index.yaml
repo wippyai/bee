@@ -76,10 +76,10 @@ entries:
 - name: owner_role
   kind: security.policy
   meta:
-    comment: The node owner reads whether this process is a node or an in-memory client
+    comment: The node owner reads whether this process is a node or an in-memory client and any BEE_THEME override
   policy:
     actions: [env.get]
-    resources: [bee:role]
+    resources: [bee:role, bee.node.service:theme]
     effect: allow
 - name: application_base
   kind: security.policy

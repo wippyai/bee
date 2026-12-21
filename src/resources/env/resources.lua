@@ -7,6 +7,7 @@ local bounds = require("bounds")
 local M = {}
 M.ROOTS_REF = "bee.resources.env:roots_ref"
 M.MAX_ROOTS = 64
+local PROJECT_ROOT = "bee.env:project_root"
 local function reference(id: string, field: string, label: string): (string?, string?)
     local entry, err = registry.get(id)
     if err or not entry then return nil, label .. " reference unavailable" end
@@ -45,6 +46,15 @@ function M.host_roots(): ({[string]: string}?, string?)
     if data.roots == nil then return {}, nil end
     return M.decode_roots(data.roots)
 end
+local function valid_provisioned_root(directory: string): boolean
+    if directory:sub(1, 1) ~= "/" or directory:find("[%z\r\n]") then return false end
+    local trimmed = (directory:gsub("/+$", ""))
+    if trimmed == "" then return false end
+    for part in directory:gmatch("[^/]+") do
+        if part == "." or part == ".." then return false end
+    end
+    return true
+end
 local function resolve_directory(directory: string, root_ref: string): (string?, string?)
     local variable, rest = directory:match("^%${env:([^}]+)}(.*)$")
     if variable then
@@ -55,6 +65,13 @@ local function resolve_directory(directory: string, root_ref: string): (string?,
         directory = value .. rest
     end
     if directory:find("%${") then return nil, "resource root " .. root_ref .. " has an unresolved placeholder" end
+    if root_ref == PROJECT_ROOT then
+        if not valid_provisioned_root(directory) then
+            return nil, "resource root " .. root_ref .. " must be a non-root absolute directory without traversal"
+        end
+        local canonical = (directory:gsub("/+$", ""))
+        return canonical, nil
+    end
     if not directory:find("^/") then
         local cwd, cwd_error = system.process.cwd()
         if cwd_error or type(cwd) ~= "string" or cwd == "" then

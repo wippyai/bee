@@ -78,4 +78,5 @@ entries:
     - env.get
     resources:
     - bee.placement.native.env:root_path
+    - bee.env:project_root_path
     effect: allow

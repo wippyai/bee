@@ -1366,9 +1366,55 @@ entries:
   policy:
     actions:
     - system.read
+    - env.get
     resources:
     - cwd
+    - bee.env:project_root_path
     effect: allow
+- name: project_root_test_storage
+  kind: env.storage.memory
+  meta:
+    type: test_support
+- name: project_root_resolve_policy
+  kind: security.policy
+  meta:
+    type: test_support
+  policy:
+    actions:
+    - bee.resources.resolve
+    - funcs.call
+    resources:
+    - '*'
+    - bee.resources.binding:resolve
+    effect: allow
+- name: launch_project_root_test
+  kind: function.lua
+  source: file://launch_project_root_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+    timeout: 600s
+  modules:
+  - funcs
+  - registry
+  - security
+  - system
+  security:
+    policies:
+    - bee.tests.support:schema_policy
+    - bee.tests.harness:apply_test_policy
+    - bee.tests.harness:carrier_spawn_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.tests.harness:project_root_resolve_policy
+  imports:
+    test: wippy.test:test
+    principals: bee.tests.support.principals:bound
+    bounds: bee.drivers.values:bounds
+    resources: bee.resources.env:resources
+    node_client: bee.node:client
+    fixture: bee.tests.harness:launch_fixture
 - name: setup_call_only_policy
   kind: security.policy
   meta:

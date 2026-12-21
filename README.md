@@ -102,6 +102,14 @@ maximizes, **Ctrl+W** closes the focused app, **Ctrl+Q** leaves the desktop.
 | `bee help` | Show the commands |
 | `bee gov revert OWNER` | Restore an installed application's previous version from the command line |
 
+For a headless central node (`bee node`), the operator may set
+`BEE_PROJECT_ROOT` at startup to one existing canonical absolute directory
+(no symlinks, traversal, or filesystem root) as one additional authorized
+parent for managed project workspaces outside the node's working directory.
+Leaving it unset defaults to the node's working directory, and clients or
+requests cannot select or change it. Changing `BEE_PROJECT_ROOT` across a
+restart invalidates prior grants instead of retargeting them.
+
 ### Agents working together
 
 Every agent reaches Bee through a scoped MCP server. With it, an agent opens

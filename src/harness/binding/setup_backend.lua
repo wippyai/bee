@@ -13,6 +13,8 @@ local formats = require("formats")
 local canonical = require("canonical")
 local SETUP = "bee.harness.launch:harness_setup"
 local MACHINE_LOGIN = "bee.env:machine_login_source"
+local STANDARD_PROJECT_ROOT = "bee.env:workspace_root"
+local PROVISIONED_PROJECT_ROOT = "bee.env:project_root"
 local function fail(message: string): {[string]: unknown} return {ok = false, error = message} end
 local function same(value: unknown, root: string, subpath: string, access: string): boolean
     local object = bounds.object(value)
@@ -34,7 +36,7 @@ local function ensure(workspace: string, name: string, root: string, subpath: st
     for _, item in ipairs(associations) do
         local association = bounds.object(item)
         if association and association.name == name then
-            local matches = association.subpath == subpath
+            local matches = association.root_ref == root and association.subpath == subpath
             local same_target = false
             if not matches and type(association.root_ref) == "string" and type(association.subpath) == "string" then
                 local existing_root = resources.directory(association.root_ref)
@@ -65,6 +67,25 @@ local function read_workspace(workspace_id: string): (unknown, string?)
     local reply, err = funcs.call("bee.node.binding:read", {workspace_id = workspace_id})
     if err then return nil, tostring(err) end
     return reply, nil
+end
+local function project_root_target(ws_dir: string, configured_root: string): (string?, string?, string?)
+    local primary, primary_error = definition.workspace_subpath(ws_dir, configured_root, resources.directory)
+    if primary then return configured_root, primary, nil end
+    if configured_root ~= STANDARD_PROJECT_ROOT then
+        return nil, nil, primary_error or "workspace folder is outside host project root"
+    end
+    local base_dir = resources.directory(configured_root)
+    if not base_dir or base_dir:sub(1, 1) ~= "/" then
+        return nil, nil, primary_error or "host project root is unavailable"
+    end
+    if definition.contains_path(base_dir, ws_dir) then
+        return nil, nil, primary_error or "workspace subpath is invalid"
+    end
+    local secondary, secondary_error = definition.workspace_subpath(ws_dir, PROVISIONED_PROJECT_ROOT, resources.directory)
+    if not secondary then
+        return nil, nil, secondary_error or primary_error or "workspace folder is outside host project root"
+    end
+    return PROVISIONED_PROJECT_ROOT, secondary, nil
 end
 -- The folder's association name is derived from its root and path, so the
 -- same folder is one resource however often it is chosen.
@@ -230,15 +251,16 @@ local function handle(raw: unknown): {[string]: unknown}
     for _, name in ipairs(names) do
         local root = roots and bounds.id(roots[name])
         if not root then return fail("host setup has no root for " .. name) end
+        local target_root = root
         local subpath = ""
         if project_name and name == project_name then
             local ws_dir, ws_error = definition.workspace_folder(workspace, read_workspace, resources.directory)
             if not ws_dir then return fail(ws_error or "workspace folder unavailable") end
-            local resolved, subpath_error = definition.workspace_subpath(ws_dir, root, resources.directory)
-            if not resolved then return fail(subpath_error or "workspace folder is outside host project root") end
-            subpath = resolved
+            local resolved_root, resolved, subpath_error = project_root_target(ws_dir, root)
+            if not resolved_root or not resolved then return fail(subpath_error or "workspace folder is outside host project root") end
+            target_root, subpath = resolved_root, resolved
         end
-        local ok, setup_error = ensure(workspace, name, root, subpath)
+        local ok, setup_error = ensure(workspace, name, target_root, subpath)
         if not ok then return fail(setup_error or "associate") end
     end
     for _, name in ipairs(launch.credentials) do

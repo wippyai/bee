@@ -123,20 +123,13 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     -- Stage migration entries plus ONE narrow execution policy granting ONLY:
     -- db.get on this app's dedicated SQLite DB IDs and funcs.call on its migration IDs.
     local pid = scope_policy_id(review.owner)
+    local resources: {string} = {}
+    for _, id in ipairs(db_ids) do resources[#resources + 1] = id end
+    for _, id in ipairs(mig_ids) do resources[#resources + 1] = id end
     staged_entries[#staged_entries + 1] = {
-        id = pid,
-        kind = "security.policy",
+        id = pid, kind = "security.policy",
         meta = {comment = "Temporary app-local migration execution scope"},
-        data = {policy = {
-            actions = {"db.get", "funcs.call"},
-            resources = (function(): {string}
-                local res: {string} = {}
-                for _, id in ipairs(db_ids) do res[#res + 1] = id end
-                for _, id in ipairs(mig_ids) do res[#res + 1] = id end
-                return res
-            end)(),
-            effect = "allow",
-        }},
+        data = {policy = {actions = {"db.get", "funcs.call"}, resources = resources, effect = "allow"}},
     }
 
     local stage = staging_owner(review.owner)
@@ -152,14 +145,8 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local clear_fn = (opts and opts.clear_stage) or materialize.clear
     local ok_clear, clear_err = clear_fn(stage)
 
-    if not ok_call then
-        local msg = tostring(exec_res)
-        if not ok_clear then msg = msg .. "; staging clear failed: " .. (clear_err and clear_err.message or "unknown") end
-        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
-            "fix the migration and submit a new version")
-    end
-    if not exec_res or exec_err then
-        local msg = tostring(exec_err or "migration failed")
+    if not ok_call or not exec_res or exec_err then
+        local msg = not ok_call and tostring(exec_res) or tostring(exec_err or "migration failed")
         if not ok_clear then msg = msg .. "; staging clear failed: " .. (clear_err and clear_err.message or "unknown") end
         return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
             "fix the migration and submit a new version")

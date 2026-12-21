@@ -100,18 +100,24 @@ local function canonical_entry(value: Object): (string?, string?)
     return canonical.encode(norm, artifact.MAX_BYTES)
 end
 
--- Reconcile exact entry list into registry overlay `owner`.
-function M.reconcile_entries(owner: string, desired: {Object}): (boolean, Refusal?)
+local function open_overlay_map(owner: string): (registry.Snapshot?, {[string]: Object}?, Refusal?)
     local snap, serr = registry.overlay(owner)
-    if not snap then return false, refuse("UNAVAILABLE", tostring(serr or "open overlay"), owner) end
+    if not snap then return nil, nil, refuse("UNAVAILABLE", tostring(serr or "open overlay"), owner) end
     local cur_rows, cerr = snap:entries()
-    if not cur_rows then return false, refuse("UNAVAILABLE", tostring(cerr or "read overlay"), owner) end
+    if not cur_rows then return nil, nil, refuse("UNAVAILABLE", tostring(cerr or "read overlay"), owner) end
     local current: {[string]: Object} = {}
     for _, r in ipairs(cur_rows) do
         local o = bounds.object(r)
         local id = o and bounds.id(o.id) or nil
         if o and id then current[id] = o end
     end
+    return snap, current, nil
+end
+
+-- Reconcile exact entry list into registry overlay `owner`.
+function M.reconcile_entries(owner: string, desired: {Object}): (boolean, Refusal?)
+    local snap, current, err = open_overlay_map(owner)
+    if not snap or not current then return false, err end
     local changes = snap:changes()
     if not changes then return false, refuse("UNAVAILABLE", "open overlay changes", owner) end
     local wanted: {[string]: boolean} = {}
@@ -121,23 +127,19 @@ function M.reconcile_entries(owner: string, desired: {Object}): (boolean, Refusa
         wanted[id] = true
         local present = current[id]
         if not present then
-            local ok, err = changes:create(entry :: any)
-            if not ok then return false, refuse("APPLY_FAILED", tostring(err or "create overlay entry"), id) end
+            local ok, cerr = changes:create(entry :: any)
+            if not ok then return false, refuse("APPLY_FAILED", tostring(cerr or "create overlay entry"), id) end
             changed = true
-        else
-            local before = canonical_entry(present)
-            local after = canonical_entry(entry)
-            if before ~= after then
-                local ok, err = changes:update(entry :: any)
-                if not ok then return false, refuse("APPLY_FAILED", tostring(err or "update overlay entry"), id) end
-                changed = true
-            end
+        elseif canonical_entry(present) ~= canonical_entry(entry) then
+            local ok, uerr = changes:update(entry :: any)
+            if not ok then return false, refuse("APPLY_FAILED", tostring(uerr or "update overlay entry"), id) end
+            changed = true
         end
     end
     for id in pairs(current) do
         if not wanted[id] then
-            local ok, err = changes:delete(id)
-            if not ok then return false, refuse("APPLY_FAILED", tostring(err or "delete overlay entry"), id) end
+            local ok, derr = changes:delete(id)
+            if not ok then return false, refuse("APPLY_FAILED", tostring(derr or "delete overlay entry"), id) end
             changed = true
         end
     end
@@ -171,14 +173,8 @@ end
 -- Ensure dedicated app SQLite databases exist in the registry (survives removal & boot).
 function M.provide_databases(owner: string, databases: {admission.Database}): (boolean, Refusal?)
     if #databases == 0 then return true, nil end
-    local snap, serr = registry.overlay(owner)
-    if not snap then return false, refuse("UNAVAILABLE", tostring(serr), owner) end
-    local cur_rows = snap:entries() or {}
-    local current: {[string]: Object} = {}
-    for _, r in ipairs(cur_rows) do
-        local o = bounds.object(r)
-        if o and type(o.id) == "string" then current[o.id :: string] = o end
-    end
+    local snap, current, err = open_overlay_map(owner)
+    if not snap or not current then return false, err end
     local changes = snap:changes()
     if not changes then return false, refuse("UNAVAILABLE", "open overlay changes", owner) end
     local changed = false
@@ -324,40 +320,34 @@ function M.catalog_revision(workspace_id: string): string
 end
 
 -- Driver admission readers (for harness and credentials).
-function M.driver_bindings(): {string}
-    local installs = store.list_all_installs() or {}
-    local bindings: {string} = {}
-    local seen: {[string]: boolean} = {}
-    for _, inst in ipairs(installs) do
+local function each_driver_overlay(fn: ({Object}) -> ())
+    for _, inst in ipairs(store.list_all_installs() or {}) do
         if inst.applied_digest and inst.slot.name:sub(1, 7) == "driver." then
             local owner = admission.overlay_owner(inst.slot.workspace, inst.slot.name)
             local ov = owner and registry.overlay(owner) or nil
-            local rows = ov and ov:entries() or {}
-            local list = admission.driver_bindings(rows :: {Object}) or {}
-            for _, id in ipairs(list) do
-                if not seen[id] then seen[id] = true; bindings[#bindings + 1] = id end
-            end
+            fn((ov and ov:entries() or {}) :: {Object})
         end
     end
+end
+
+function M.driver_bindings(): {string}
+    local bindings: {string}, seen: {[string]: boolean} = {}, {}
+    each_driver_overlay(function(rows: {Object})
+        for _, id in ipairs(admission.driver_bindings(rows) or {}) do
+            if not seen[id] then seen[id] = true; bindings[#bindings + 1] = id end
+        end
+    end)
     table.sort(bindings)
     return bindings
 end
 
 function M.driver_logins(): {{provider: string, format: string, path: string}}
-    local installs = store.list_all_installs() or {}
-    local logins: {{provider: string, format: string, path: string}} = {}
-    local seen: {[string]: boolean} = {}
-    for _, inst in ipairs(installs) do
-        if inst.applied_digest and inst.slot.name:sub(1, 7) == "driver." then
-            local owner = admission.overlay_owner(inst.slot.workspace, inst.slot.name)
-            local ov = owner and registry.overlay(owner) or nil
-            local rows = ov and ov:entries() or {}
-            local list = admission.driver_logins(rows :: {Object}) or {}
-            for _, item in ipairs(list) do
-                if not seen[item.provider] then seen[item.provider] = true; logins[#logins + 1] = item end
-            end
+    local logins: {{provider: string, format: string, path: string}}, seen: {[string]: boolean} = {}, {}
+    each_driver_overlay(function(rows: {Object})
+        for _, item in ipairs(admission.driver_logins(rows) or {}) do
+            if not seen[item.provider] then seen[item.provider] = true; logins[#logins + 1] = item end
         end
-    end
+    end)
     table.sort(logins, function(a, b) return a.provider < b.provider end)
     return logins
 end

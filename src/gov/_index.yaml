@@ -135,6 +135,15 @@ entries:
   kind: registry.entry
   meta: {type: bee.resource_ref}
   resource_ref: bee.node.binding:read
+- name: workspace_folder_bound_read_policy
+  kind: security.policy.expr
+  meta:
+    comment: Read only the authenticated actor's own workspace catalog row
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.node.binding:read") || (action == "bee.node.workspace.read" && resource != "" && resource == actor.meta.workspace_id)
+    actions: [funcs.call, bee.node.workspace.read]
+    resources: '*'
+    effect: allow
 - name: source_compile_policy
   kind: security.policy
   policy: {actions: [eval.compile], resources: '*', effect: allow}
@@ -319,7 +328,7 @@ entries:
 - name: reconcile
   kind: library.lua
   source: file://reconcile.lua
-  modules: [logger, system, events, fs, funcs, registry, io]
+  modules: [logger, system, events, fs, funcs, io]
   imports:
     bounds: bee.drivers.values:bounds
     worker: bee.process:worker
@@ -330,6 +339,7 @@ entries:
     store: bee.gov:store
     approval: bee.gov:approval
     share: bee.gov:share
+    author: bee.gov:author
     semver: bee.hub.package:semver
     state_guard: bee.persist:state_guard
     seam: bee.process:seam

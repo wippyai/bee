@@ -8,7 +8,6 @@ local system = require("system")
 local events = require("events")
 local fs = require("fs")
 local funcs = require("funcs")
-local registry = require("registry")
 local io_mod = require("io")
 local bounds = require("bounds")
 local worker = require("worker")
@@ -19,6 +18,7 @@ local migrate = require("migrate")
 local store = require("store")
 local approval = require("approval")
 local share = require("share")
+local author = require("author")
 local semver = require("semver")
 local state_guard = require("state_guard")
 local seam = require("seam")
@@ -50,14 +50,7 @@ local function folder_exists(root_ref: string, path: string): boolean
     return ok == true
 end
 
-function M.workspace_folder(workspace_id: string): Object?
-    local ref = registry.get("bee.gov:workspace_folder_read_ref")
-    local target = ref and type((ref :: Object).resource_ref) == "string" and ((ref :: Object).resource_ref :: string) or "bee.node.binding:read"
-    local raw = funcs.call(target, {workspace_id = workspace_id})
-    local rep = bounds.object(raw)
-    local val = rep and rep.ok == true and bounds.object(rep.value) or nil
-    return val and bounds.object(val.folder) or nil
-end
+M.workspace_folder = author.workspace_folder
 
 local function resolve_owner(slot: admission.Slot, row: store.InstallRow?): string?
     local owner = admission.overlay_owner(slot.workspace, slot.name)

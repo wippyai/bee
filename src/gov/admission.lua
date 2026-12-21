@@ -903,7 +903,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             if cfg.check_folder then
                 for _, rf in ipairs(req_folders) do
                     if not cfg.check_folder(rf.root_ref, rf.path) then
-                        return nil, M.refusal("MISSING_FOLDER", rf.subpath, "granted folder " .. rf.subpath .. " is missing from workspace",
+                        return nil, M.refusal("MISSING_FOLDER", rf.subpath, "folder " .. rf.subpath .. "/ is missing; restore it or remove the grant",
                             "restore folder " .. rf.subpath .. " in the workspace")
                     end
                 end

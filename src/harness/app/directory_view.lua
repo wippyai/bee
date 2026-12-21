@@ -10,6 +10,7 @@ type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capa
 -- The footer names only keys the buttons above it do not show; help lists
 -- them all.
 local HINTS = frame.hints({{key = "Esc", verb = "back"}})
+local LIST_HINTS = frame.hints({{key = "E", verb = "rename"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "Esc", verb = "back"}})
 local MORE = frame.hints({{key = "Enter", verb = "open"}, {key = "Ctrl+D", verb = "details"}, {key = "N", verb = "start agent"}, {key = "X", verb = "close"}, {key = "D", verb = "delete"}, {key = "E", verb = "rename"}, {key = "↑↓", verb = "select"},
     {key = "W", verb = "this workspace or all"}, {key = "C", verb = "closed sessions"}, {key = "R", verb = "refresh"}, {key = "A", verb = "agent allowances"}})
 
@@ -124,7 +125,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         buttons[#buttons + 1] = {kind = "details_listed", key = "Ctrl+D", label = "Details", enabled = rows[selected] ~= nil, more = true}
         footer_buttons = buttons
     end
-    frame.footer(painter, "", HINTS, MORE, footer_buttons)
+    frame.footer(painter, "", #rows > 0 and LIST_HINTS or HINTS, MORE, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = window.capacity, offset = window.offset}
 end
 -- details draws one listed session: what it is, where it runs and the

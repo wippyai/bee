@@ -228,7 +228,7 @@ local function fields(state: State): {Field}
     if not state.advanced then
         local basic: {Field} = {}
         for _, field in ipairs(result) do
-            if field.kind == "title" or field.kind == "role" or field.kind == "workdir"
+            if field.kind == "title" or field.kind == "role" or field.kind == "account" or field.kind == "workdir" or field.kind == "placement"
                 or field.kind == "option" and (field.name == "model" or field.name == "model_provider" or field.name == "effort")
                 or field.kind == "unsupported" or field.kind == "repair" or field.kind == "permission_summary" or field.kind == "workspace_grant" then
                 basic[#basic + 1] = field
@@ -740,7 +740,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         frame.row(painter, slot + 2, text.bound(label, 4096), index == state.selected, "field", index, "")
     end
     frame.line(painter, height - 3, confirmation.matches(state.confirmation, "profile.remove") and "Remove this profile? Enter confirms; Esc keeps it." or
-        (state.form.pending and "Request submitted. Retry uses the same values." or "Instructions append to the harness. Saving does not launch."),
+        (state.form.pending and "Request submitted. Retry uses the same values." or "Saving does not launch. Ctrl+P toggles advanced."),
         confirmation.matches(state.confirmation, "profile.remove") and painter.theme.text or painter.theme.muted)
     if height >= 3 then
         local buttons: {frame.Button} = {{kind = "save", key = "Ctrl+S", label = "Save", enabled = not confirmation.matches(state.confirmation, "profile.remove") and state.form.pending ~= "remove", primary = true}}

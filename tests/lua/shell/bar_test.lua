@@ -264,6 +264,15 @@ local function define_tests()
             check_geometry(compact, 10, {w1 = true, w2 = true})
         end)
 
+        test.it("keeps the workspace desktop label untruncated at compact 80 columns", function()
+            local scene = model.add(model.new(80, 24), "w1", "w1", "Agents")
+            local frame = bar.draw(scene, {"w1"}, "", "Desktop 1 · workspace", appearance.defaults(), false, nil, false)
+            check_geometry(frame, 80, {w1 = true})
+            local plain = tty.text.plain(frame.text)
+            test.contains(plain, "Desktop 1 · workspace ▾")
+            test.is_nil((plain:find("…", 1, true)))
+        end)
+
         test.it("sanitizes ANSI escapes in review banners", function()
             local scene = model.add(model.new(100, 24), "agent", "agent", "Worker")
             local shown = render.draw(scene, {"agent"}, {}, nil, nil, "", "Workspace", appearance.defaults(),

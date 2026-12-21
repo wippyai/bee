@@ -288,7 +288,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     if #rows == 0 and list_last >= list_first then
         local resyncing = next(state.resyncing) ~= nil
         frame.empty(painter, list_first, resyncing and "Refreshing approvals…" or "No decisions needed",
-            list_last > list_first and (resyncing and "Rebuilding the current workspace snapshot" or "Keep working. Bee shows a notice when a request arrives. R refreshes this list.") or nil)
+            list_last > list_first and (resyncing and "Rebuilding the current workspace snapshot" or "Bee notifies you when a request arrives. R refreshes.") or nil)
     end
     for slot = 1, window.capacity do
         local row = rows[window.offset + slot]

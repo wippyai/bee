@@ -46,7 +46,7 @@ end
 
 local function fit_right(status: string, label: string, width: integer): (string, integer)
     if width < 24 then return "", 0 end
-    local cap = width >= 100 and 32 or (width >= 80 and 24 or width // 2)
+    local cap = width >= 100 and 32 or (width >= 80 and 30 or width // 2)
     local show_status = status ~= "" and width >= 36
     local inner = tty.text.truncate(show_status and status or label, cap - (show_status and 2 or 4), "…")
     if show_status and inner == "" then return "", 0 end

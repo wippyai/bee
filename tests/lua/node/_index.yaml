@@ -231,7 +231,7 @@ entries:
     client: bee.node:client
     app_scope: bee.tests.support.principals:application
     capability_model: bee.capability:model
-    capability_grants: bee.gov.types:capability_grants
+    capability_grants: bee.gov:capabilities
     test_fixtures: bee.tests.support:fixtures
   security:
     policies:
@@ -390,7 +390,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     capability_model: bee.capability:model
-    capability_grants: bee.gov.types:capability_grants
+    capability_grants: bee.gov:capabilities
 - name: package_application_probe
   kind: function.lua
   source: file://package_application_probe.lua

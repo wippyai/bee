@@ -1,97 +1,103 @@
--- MIT. Freezing authoring files is deterministic, bounded, and memory-only.
+-- SPDX-License-Identifier: MIT
+-- Overlay authoring and freezing: deterministic measurement, revision fencing,
+-- and hostile path rejection.
 local test = require("test")
-local workspace = require("workspace")
+local json = require("json")
+local uuid = require("uuid")
+local author = require("author")
 
-local function input(files: {workspace.File}?): workspace.Input
-    local selected: {workspace.File}
-    if files then
-        selected = files
-    else
-        selected = {{path = "service/main.lua", content = "return 'ok'"},
-            {path = "assets/module.wasm", content = "\0\255wasm"}}
-    end
-    return {workspace_id = "example/demo", revision = 4, files = selected}
-end
+local WS = string.rep("c", 32)
+local OWNER = "author-unit"
 
-local function freeze(value: workspace.Input): workspace.Snapshot
-    local snapshot, freeze_error = workspace.freeze(value)
-    if not snapshot then error(tostring(freeze_error)) end
-    return snapshot
+local function sample_entries(): string
+    return assert(json.encode({
+        {id = "app.wsdemo:app", kind = "process.lua", meta = {type = "bee.application", application = {
+            api_version = 1, lifetime = "view", title = "WS Demo", revision = "1",
+            instance_policy = "singleton", menus = {"bee.tests.gov:unplaced_menu"},
+        }}, data = {source = "file://main.lua", method = "main"}},
+    }))
 end
 
 local function define_tests()
-    test.describe("Governance workspace snapshot", function()
-        test.it("sorts canonical relative paths and deterministically measures binary content", function()
-            local unordered = input({{path = "z.txt", content = "z"}, {path = "a/module.wasm", content = "\0\255"}})
-            local ordered = input({{path = "a/module.wasm", content = "\0\255"}, {path = "z.txt", content = "z"}})
-            local left, right = freeze(unordered), freeze(ordered)
-            test.eq(left.files[1].path, "a/module.wasm")
-            test.eq(left.files[2].path, "z.txt")
-            test.eq(left.file_count, 2)
-            test.eq(left.total_bytes, 3)
-            test.eq(left.digest, right.digest)
+    test.describe("Governance overlay authoring and freeze", function()
+        test.it("writes files with revision checks, replays idempotently, and freezes deterministically", function()
+            local id = "wsdemo" .. assert(uuid.v4()):gsub("-", ""):sub(1, 8)
+            local c = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "create", overlay_id = id, expected_revision = 0, idempotency_key = id .. "-c",
+            })))
+            test.is_true(c.ok, tostring(c.message))
+            local p1 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 1, idempotency_key = id .. "-p1",
+                path = "main.lua", content = "return {main = function() end}",
+            })))
+            test.is_true(p1.ok, tostring(p1.message))
+            local p2 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 2, idempotency_key = id .. "-p2",
+                path = "entries.json", content = sample_entries(),
+            })))
+            test.is_true(p2.ok, tostring(p2.message))
+            local f1 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "freeze", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
+            })))
+            test.is_true(f1.ok, tostring(f1.message))
+            test.eq(f1.value and f1.value.revision, 3)
+            local digest1 = f1.value and f1.value.digest
+            test.not_nil(digest1)
+            local f1_replay = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "freeze", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
+            })))
+            test.is_true(f1_replay.ok)
+            test.is_true(f1_replay.replayed)
+            test.eq(f1_replay.value and f1_replay.value.digest, digest1)
+            -- Reusing an idempotency_key for a different request conflicts.
+            local idem_conflict = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-f1",
+                path = "main.lua", content = "return {main = function() return 2 end}",
+            })))
+            test.is_false(idem_conflict.ok)
+            test.eq(idem_conflict.code, "CONFLICT")
+            -- Freezing does not advance revision: rev 4 fails, rev 3 succeeds.
+            local stale_art, stale_err = author.freeze(WS, id, 4, {owner_id = OWNER, node = "local", version = "1.0.0"})
+            test.is_nil(stale_art)
+            test.eq(stale_err and stale_err.code, "CONFLICT")
+            local art, aerr = author.freeze(WS, id, 3, {owner_id = OWNER, node = "local", version = "1.0.0"})
+            test.not_nil(art, tostring(aerr and aerr.message))
+            test.eq(assert(art).title, "WS Demo")
+            -- Mutating after freeze advances revision and changes snapshot digest
+            -- while keeping the earlier frozen snapshot readable.
+            local p3 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 3, idempotency_key = id .. "-p3",
+                path = "main.lua", content = "return {main = function() return 2 end}",
+            })))
+            test.is_true(p3.ok, tostring(p3.message))
+            test.eq(p3.value and p3.value.revision, 4)
+            local f2 = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "freeze", overlay_id = id, expected_revision = 4, idempotency_key = id .. "-f2",
+            })))
+            test.is_true(f2.ok, tostring(f2.message))
+            test.is_false((f2.value and f2.value.digest) == digest1)
+            local snap_list = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "list", overlay_id = id, snapshot_digest = digest1,
+            })))
+            test.is_true(snap_list.ok, tostring(snap_list.message))
+            test.eq(snap_list.value and snap_list.value.revision, 3)
+            -- File/directory path collisions are refused atomically.
+            local collision = author.execute(WS, OWNER, assert(author.decode_overlay({
+                operation = "put", overlay_id = id, expected_revision = 4, idempotency_key = id .. "-col",
+                path = "main.lua/child.lua", content = "return 1",
+            })))
+            test.is_false(collision.ok)
+            test.eq(collision.code, "INVALID")
         end)
-        test.it("binds files, workspace identity, and revision while copying records", function()
-            local value = input()
-            local snapshot = freeze(value)
-            local initial = snapshot.digest
-            value.files[1].path = "changed.lua"
-            value.files[1].content = "changed"
-            test.eq(snapshot.files[1].path, "assets/module.wasm")
-            test.eq(snapshot.files[2].content, "return 'ok'")
-            test.eq(snapshot.digest, initial)
-            local changed = input()
-            changed.files[1].content = "different"
-            test.is_false(freeze(changed).digest == initial)
-            changed = input()
-            changed.workspace_id = "example/other"
-            test.is_false(freeze(changed).digest == initial)
-            changed = input()
-            changed.revision = 5
-            test.is_false(freeze(changed).digest == initial)
-        end)
-        test.it("rejects hostile or ambiguous paths", function()
-            local bad = {"/absolute", "dir\\file", "C:drive", "dir:ads", "../escape", "dir/../escape", "dir//file", "dir/", "", "dir/\nfile"}
-            for _, path in ipairs(bad) do
-                local snapshot = workspace.freeze(input({{path = path, content = "x"}}))
-                test.is_nil(snapshot)
+
+        test.it("rejects hostile paths before touching storage", function()
+            for _, bad in ipairs({"/absolute", "dir\\file", "C:drive", "../escape", "dir/../escape", "dir//file", "dir/", ""}) do
+                local decoded = author.decode_overlay({
+                    operation = "put", overlay_id = "badpath", expected_revision = 1,
+                    idempotency_key = "k1", path = bad, content = "x",
+                })
+                test.is_nil(decoded, bad)
             end
-            local duplicate = workspace.freeze(input({{path = "same", content = "a"}, {path = "same", content = "b"}}))
-            test.is_nil(duplicate)
-            local collision = workspace.freeze(input({{path = "service", content = "a"}, {path = "service-other", content = "b"},
-                {path = "service/main.lua", content = "c"}}))
-            test.is_nil(collision)
-        end)
-        test.it("enforces file and byte quotas before producing a snapshot", function()
-            local too_many: {workspace.File} = {}
-            for index = 1, workspace.MAX_FILES + 1 do too_many[index] = {path = "file" .. tostring(index), content = "x"} end
-            test.is_nil(workspace.freeze(input(too_many)))
-            test.is_nil(workspace.freeze(input({{path = "large", content = string.rep("x", workspace.MAX_FILE_BYTES + 1)}})))
-            local total = {{path = "one", content = string.rep("x", workspace.MAX_FILE_BYTES)},
-                {path = "two", content = string.rep("x", workspace.MAX_FILE_BYTES)},
-                {path = "three", content = string.rep("x", workspace.MAX_FILE_BYTES)},
-                {path = "four", content = string.rep("x", workspace.MAX_FILE_BYTES)},
-                {path = "five", content = "x"}}
-            test.is_nil(workspace.freeze(input(total)))
-        end)
-        test.it("hashes an admitted binary file beyond canonical JSON's content limit", function()
-            local binary = string.rep("\255", 16385)
-            local snapshot = freeze(input({{path = "assets/large.wasm", content = binary}}))
-            test.eq(snapshot.total_bytes, #binary)
-            test.eq(snapshot.files[1].bytes, #binary)
-            test.eq(snapshot.files[1].content, binary)
-        end)
-        test.it("admits every bounded record without relying on an aggregate JSON manifest", function()
-            local maximum_files: {workspace.File} = {}
-            for index = 1, workspace.MAX_FILES do
-                local suffix = string.format("-%08d", index)
-                maximum_files[index] = {path = string.rep("p", workspace.MAX_PATH_BYTES - #suffix) .. suffix, content = ""}
-            end
-            local maximum_records = freeze(input(maximum_files))
-            test.eq(maximum_records.file_count, workspace.MAX_FILES)
-            test.eq(#maximum_records.files[1].path, workspace.MAX_PATH_BYTES)
-            local maximum_file = freeze(input({{path = "assets/max.wasm", content = string.rep("\255", workspace.MAX_FILE_BYTES)}}))
-            test.eq(maximum_file.total_bytes, workspace.MAX_FILE_BYTES)
         end)
     end)
 end

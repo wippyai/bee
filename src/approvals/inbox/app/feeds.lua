@@ -331,7 +331,7 @@ local function lease(self: Client, source_id: string, value: unknown): unknown?
     local outbound: Object = {}
     for key, item in pairs(request) do outbound[key] = item end
     outbound.workspace_id = source.workspace_id
-    local raw, err = self.call(source, "bee.gov.binding:destination_call", outbound)
+    local raw, err = self.call(source, "bee.gov:destination_call", outbound)
     if err then return nil end
     return raw
 end

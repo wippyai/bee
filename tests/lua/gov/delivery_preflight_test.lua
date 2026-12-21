@@ -15,7 +15,7 @@ local process = require("process")
 local tty = require("tty")
 type Object = {[string]: unknown}
 local function entries(name: string): {Object}
-    local bytes = assert(json.encode(guide.example())):gsub("app.counter", "app." .. name)
+    local bytes = assert(json.encode(guide.example())):gsub("app%.hello", "app." .. name)
     return assert(json.decode(bytes)) :: {Object}
 end
 local function define_tests()
@@ -43,11 +43,9 @@ local function define_tests()
                 local requested = harness.value(harness.deliver(author, "personprogress", workspace, entries("personprogress"), "1"))
                 shown("Waiting for your approval")
                 harness.approve(workspace, requested.approval_id)
-                harness.value(harness.library(workspace, {operation = "step", intent_id = requested.intent_id, receipt_key = "person-progress-step"}))
-                shown("Installing")
-                harness.installed(author, "personprogress", workspace, "1", requested.intent_id)
+                harness.installed(author, "personprogress", workspace, "1", requested.generation)
                 shown("Installed")
-                harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = "personprogress", receipt_key = "person-progress-remove"}))
+                harness.value(harness.library(workspace, {operation = "remove", slot = "personprogress"}))
             end)
             assert(process.cancel(tostring(pid), "person progress proof complete"))
             viewport:close()
@@ -89,7 +87,7 @@ local function define_tests()
             local cards = assert(db:query("SELECT approval_id FROM bee_approval_requests WHERE workspace_id = ?", {workspace}))
             test.eq(#cards, 1)
             db:release()
-            test.eq(harness.settle(author, "bundle", workspace, requested, "1").outcome, "applied")
+            test.eq(harness.settle(author, "bundle", workspace, requested, "1").phase, "installed")
             local granted = false
             for _, record in ipairs(assert(registry.find({[".kind"] = "registry.entry", ["meta.type"] = "bee.governance-capability-grants@1"}))) do
                 local data = assert(bounds.object(record.data))
@@ -100,7 +98,7 @@ local function define_tests()
                 end
             end
             test.is_true(granted)
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = "bundle", receipt_key = "bundle-remove"}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = "bundle"}))
             harness.close_presented(before)
             assert(files:remove(directory .. "/testdata"))
             assert(files:remove(directory))
@@ -112,13 +110,13 @@ local function define_tests()
             local data = assert(bounds.object(pack[1].data))
             data.source = "local value =\nreturn { main = function() end }"
             local digest = harness.freeze(author, "syntax", pack, "1")
-            local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local checked = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "syntax",
                 version = "1", snapshot_digest = digest})))
             test.eq(checked.ready, false)
             local diagnostics = assert(bounds.array(checked.diagnostics, 128))
             local diagnostic = assert(bounds.object(diagnostics[1]))
-            test.eq(diagnostic.code, "LUA_LOAD_FAILED")
+            test.eq(diagnostic.code, "SOURCE_SYNTAX")
             test.contains(tostring(diagnostic.message), "app.syntax:")
             test.contains(tostring(diagnostic.message), ":2:")
             local delivered = harness.value(harness.request(author, "syntax", workspace, "1", digest))
@@ -132,13 +130,13 @@ local function define_tests()
             local pack = entries("eof")
             assert(bounds.object(pack[1].data)).source = "local value = "
             local digest = harness.freeze(author, "eof", pack, "1")
-            local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local checked = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "eof",
                 version = "1", snapshot_digest = digest})))
             test.eq(checked.ready, false)
             local rows = assert(bounds.array(checked.diagnostics, 128))
             local diagnostic = assert(bounds.object(rows[1]))
-            test.eq(diagnostic.code, "LUA_LOAD_FAILED")
+            test.eq(diagnostic.code, "SOURCE_SYNTAX")
             test.contains(tostring(diagnostic.message), "app.eof:app:1:15")
         end)
         test.it("admits an application that only messages processes and asks no capability", function()
@@ -152,7 +150,7 @@ local function define_tests()
             data.modules = declared.modules
             data.imports = nil
             local digest = harness.freeze(author, "dxmessaging", pack, "1")
-            local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local checked = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "dxmessaging",
                 version = "1", snapshot_digest = digest})))
             test.eq(checked.ready, true, tostring(json.encode(checked.diagnostics)))
@@ -164,11 +162,11 @@ local function define_tests()
             pack[#pack + 1] = {id = "bee.hive.binding:dispatch", kind = "function.lua",
                 data = {source = "return {dispatch = function() return {ok = true} end}", method = "dispatch"}}
             local digest = harness.freeze(author, "dxdispatch", pack, "1")
-            local answer = harness.reply(author:call("bee.gov.binding:delivery_call", {
+            local answer = harness.reply(author:call("bee.gov:delivery_call", {
                 operation = "preflight", workspace_id = workspace, source_overlay_id = "dxdispatch",
                 version = "1", snapshot_digest = digest}))
-            test.is_false(answer.ok == true)
-            test.contains(tostring(answer.message), "collides with destination definition bee.hive.binding:dispatch")
+            test.eq(answer.ok, true)
+            test.eq(assert(bounds.object(answer.value)).ready, false)
         end)
 
         test.it("checks destination admission without staging or asking for approval", function()
@@ -182,7 +180,7 @@ local function define_tests()
                 if module ~= "tty" then modules[#modules + 1] = module end
                 data.modules = modules
                 local digest = harness.freeze(author, name, pack, "1")
-                local checked = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+                local checked = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                     operation = "preflight", workspace_id = workspace, source_overlay_id = name,
                     version = "1", snapshot_digest = digest})))
                 test.eq(checked.ready, module == "tty")
@@ -190,7 +188,7 @@ local function define_tests()
                 test.is_nil(json_schema.validate(assert(mcp.OUTPUT_SCHEMAS.delivery), {ok = true, value = checked}))
                 test.is_nil(checked.approval_id)
                 local listed = harness.value(harness.library(workspace, {operation = "list"}))
-                test.eq(#assert(bounds.array(listed.plans, 128)), 0)
+                test.eq(#assert(bounds.array(listed.installs, 128)), 0)
                 if module == "registry" then
                     local rows = assert(bounds.array(checked.diagnostics, 128))
                     local found = false
@@ -207,7 +205,7 @@ local function define_tests()
                     local delivered = harness.value(harness.request(author, name, workspace, "1", digest))
                     test.eq(delivered.ready, false)
                     test.eq(assert(json.encode(delivered.diagnostics)), assert(json.encode(checked.diagnostics)))
-                    local status = harness.value(harness.reply(author:call("bee.gov.binding:delivery_call", {
+                    local status = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
                         operation = "status", workspace_id = workspace, source_overlay_id = name, version = "1"})))
                     test.is_nil(json_schema.validate(assert(mcp.OUTPUT_SCHEMAS.delivery), {ok = true, value = status}))
                 end
@@ -219,7 +217,7 @@ local function define_tests()
             local function preflight(overlay: string, entry: string): Object
                 local pack: {Object} = {{id = entry, kind = "library.lua", data = {source = "return {}"}}}
                 local digest = harness.freeze(author, overlay, pack, "1")
-                local refused = harness.reply(author:call("bee.gov.binding:delivery_call", {operation = "preflight",
+                local refused = harness.reply(author:call("bee.gov:delivery_call", {operation = "preflight",
                     workspace_id = workspace, source_overlay_id = overlay, version = "1", snapshot_digest = digest}))
                 test.eq(refused.ok, false)
                 return refused

@@ -7,9 +7,8 @@ local security = require("security")
 local system = require("system")
 local principal = require("principal")
 local descriptor = require("descriptor")
-local governed_admission = require("governed_admission")
-local application_admissions = require("application_admissions")
-local grants = require("capability_grants")
+local materialize = require("materialize")
+local capabilities = require("capabilities")
 local bounds = require("bounds")
 
 local M = {}
@@ -27,7 +26,7 @@ type Object = {[string]: unknown}
 local function host_entries(pinned: registry.Snapshot, entry_type: string, entry_kind: string?): {Object}
     local kind = entry_kind or "registry.entry"
     local owners: {[string]: boolean} = {}
-    for _, schema in ipairs({grants.SCHEMA, governed_admission.SCHEMA}) do
+    for _, schema in ipairs({capabilities.SCHEMA, materialize.ADMISSION_SCHEMA}) do
         for _, entry in ipairs(assert(pinned:find({[".kind"] = "registry.entry", ["meta.type"] = schema}))) do
             local data = bounds.object(entry.data)
             local owner = data and bounds.id(data.overlay_owner)
@@ -65,11 +64,11 @@ function M.definition(id: string, preloaded: registry.Entry?): (Definition?, str
         resume_schema = declared.resume_schema, singleton = declared.singleton}, nil
 end
 
-local function host_binding(definition_id: string): (governed_admission.Binding?, {[string]: unknown}?, string?)
+local function host_binding(definition_id: string): (materialize.AppBinding?, {[string]: unknown}?, string?)
     local pinned = assert(registry.snapshot())
     for _, entry in ipairs(host_entries(pinned, M.ADMISSION_TYPE)) do
         local data = bounds.object(entry.data)
-        local bindings, bindings_error = governed_admission.bindings(type(data) == "table" and data.bindings or nil)
+        local bindings, bindings_error = materialize.bindings(type(data) == "table" and data.bindings or nil)
         if not bindings then return nil, nil, "admission " .. entry.id .. ": " .. tostring(bindings_error) end
         for _, binding in ipairs(bindings) do
             if binding.definition_id == definition_id then return binding, data, nil end
@@ -101,12 +100,12 @@ end
 -- host's own admissions first, then the overlays governance admitted for the
 -- workspace, then the packages it composes. The record is the governed
 -- admission the binding came from; a host admission has none.
-function M.admission(definition_id: string, workspace_id: string): (governed_admission.Binding?, governed_admission.Record?, string?)
+function M.admission(definition_id: string, workspace_id: string): (materialize.AppBinding?, materialize.AdmissionRecord?, string?)
     local host, _, host_error = host_binding(definition_id)
     if host_error then return nil, nil, host_error end
     if host then return host, nil, nil end
     local pinned = assert(registry.snapshot())
-    local selection, selection_error = application_admissions.read(pinned, pinned:version():string(), workspace_id,
+    local selection, selection_error = materialize.read_admissions(pinned, pinned:version():string(), workspace_id,
         assert(system.node.id()))
     if not selection then return nil, nil, selection_error end
     for _, source in ipairs({selection.governed, selection.packages}) do
@@ -119,12 +118,12 @@ function M.admission(definition_id: string, workspace_id: string): (governed_adm
     return nil, nil, nil
 end
 
-function M.origin(definition_id: string, workspace_id: string): (governed_admission.Record?, string?)
+function M.origin(definition_id: string, workspace_id: string): (materialize.AdmissionRecord?, string?)
     local pinned = assert(registry.snapshot())
-    local selection, selection_error = application_admissions.read(pinned, pinned:version():string(), workspace_id,
+    local selection, selection_error = materialize.read_admissions(pinned, pinned:version():string(), workspace_id,
         assert(system.node.id()))
     if not selection then return nil, selection_error end
-    local origin: governed_admission.Record? = nil
+    local origin: materialize.AdmissionRecord? = nil
     for _, source in ipairs({selection.governed, selection.packages}) do
         for _, measured in ipairs(source) do
             for _, binding in ipairs(measured.record.bindings) do
@@ -152,11 +151,11 @@ function M.definitions(workspace_id: string): ({string}?, string?)
     local pinned = assert(registry.snapshot())
     for _, entry in ipairs(host_entries(pinned, M.ADMISSION_TYPE)) do
         local data: unknown = entry.data
-        local bindings, bindings_error = governed_admission.bindings(type(data) == "table" and data.bindings or nil)
+        local bindings, bindings_error = materialize.bindings(type(data) == "table" and data.bindings or nil)
         if not bindings then return nil, "admission " .. tostring(entry.id) .. ": " .. tostring(bindings_error) end
         for _, binding in ipairs(bindings) do add(binding.definition_id) end
     end
-    local selection, selection_error = application_admissions.read(pinned, pinned:version():string(), workspace_id,
+    local selection, selection_error = materialize.read_admissions(pinned, pinned:version():string(), workspace_id,
         assert(system.node.id()))
     if not selection then return nil, selection_error end
     for _, source in ipairs({selection.governed, selection.packages}) do

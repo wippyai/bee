@@ -46,6 +46,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local function leave_package()
         ui.content.open = false
         ui.reading = false
+        governed.clear_hub_review(gov)
         invalidate()
         local showing_result = hubs.phase == "result"
         hub.show(hubs, tab_phase(state.tab))
@@ -83,7 +84,8 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
             changed(); return
         end
         hub.begin_plan(hubs)
-        governed.select(gov, nil)
+        governed.clear_hub_review(gov)
+        gov.selected_slot = nil
         ui.status = "Reading changes…"
         ui.offset = 0
         begin({intent})

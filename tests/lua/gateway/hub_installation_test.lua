@@ -50,7 +50,7 @@ local function define_tests()
             end, governed = function(request: Object): installer.Reply
                 if request.operation == "status" then return {ok = false, value = nil, error = {code = "NOT_FOUND", message = "absent"}} end
                 stages = stages + 1
-                test.eq(request.operation, "stage_hub")
+                test.eq(request.operation, "install_hub")
                 test.eq(request.workspace_id, "workspace")
                 test.eq(assert(bounds.object(assert(bounds.array(request.parameters, 128))[1])).value, "Team progress")
                 return {ok = false, value = nil, error = {code = "DENIED", message = "fixture refuses staging"}}
@@ -66,20 +66,19 @@ local function define_tests()
         test.it("pins application removal to its activation and polling reads the recorded effect", function()
             local binding = {binding_id = "binding", subject = "agent", thread_id = "thread", action_id = "action",
                 attempt_id = "attempt", workspace_id = "workspace"}
-            local current = {intent_id = "library-intent", observed_intent_id = "library-intent", source_node = "node",
-                source_workspace = "hub:bee/progress", version = "1.0.0", artifact_digest = string.rep("a", 64),
-                workspace_id = "workspace", phase = "settled", outcome = "applied"}
+            local current = {slot = "hub:bee/progress", workspace = "workspace", version = "1.0.0",
+                generation = 7, applied_digest = string.rep("a", 64), phase = "installed"}
             local view: Object = {}
             local effect_id = ""
             local removals, consumes = 0, 0
             local port: installer.Port = {hub = function(_request: Object, _manage: boolean): Object
                 error("application removal never calls legacy Hub apply")
             end, governed = function(request: Object): installer.Reply
-                if request.operation == "activations" then return {ok = true, value = {workspace_id = "workspace", activations = {current}}} end
+                if request.operation == "list" then return {ok = true, value = {workspace_id = "workspace", installs = {current}}} end
                 if request.operation == "status" then return {ok = true, value = current} end
-                test.eq(request.operation, "uninstall")
-                test.eq(request.expected_intent_id, "library-intent")
-                test.eq(request.receipt_key, effect_id)
+                test.eq(request.operation, "remove")
+                test.eq(request.slot, "hub:bee/progress")
+                test.eq(request.expected_generation, 7)
                 removals = removals + 1
                 return {ok = true, value = {removed = true}}
             end, approvals = function(operation: string, request: Object): installer.Reply

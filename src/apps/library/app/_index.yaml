@@ -32,9 +32,8 @@ entries:
   kind: library.lua
   source: file://model.lua
   imports:
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
-    drivers: bee.gov.types:drivers
     glyphs: bee.ui:glyphs
 - name: hub_view
   kind: library.lua
@@ -57,7 +56,7 @@ entries:
     frame: bee.ui:frame
     appearance: bee.ui:appearance
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     hub_view: bee.apps.library.app:hub_view
     contents: bee.apps.library.app:contents
@@ -73,7 +72,7 @@ entries:
     confirmation: bee.approvals.app:confirmation
     client: bee.app:client
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     view: bee.apps.library.app:view
 - name: reads
@@ -95,7 +94,7 @@ entries:
   imports:
     confirmation: bee.approvals.app:confirmation
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     delivery_actions: bee.apps.library.app:delivery_actions
     session: bee.apps.library.app:session
@@ -107,7 +106,7 @@ entries:
     client: bee.app:client
     confirmation: bee.approvals.app:confirmation
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     view: bee.apps.library.app:view
     contents: bee.apps.library.app:contents
@@ -141,8 +140,7 @@ entries:
     client: bee.app:client
     appearance: bee.ui:appearance
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
-    governance_changes: bee.gov.client:changes
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub
     view: bee.apps.library.app:view
     contents: bee.apps.library.app:contents
@@ -180,5 +178,5 @@ entries:
   imports:
     confirmation: bee.approvals.app:confirmation
     model: bee.apps.library.app:model
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     hub: bee.apps.library.app:hub

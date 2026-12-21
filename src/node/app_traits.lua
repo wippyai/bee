@@ -8,9 +8,8 @@ local agent_trait = require("agent_trait")
 local app_identity = require("app_identity")
 local application = require("application")
 local app_tools = require("app_tools")
-local capability_access = require("capability_access")
-local capability_grants = require("capability_grants")
-local governed_admission = require("governed_admission")
+local capabilities = require("capabilities")
+local materialize = require("materialize")
 local M = {}
 type Catalog = {traits: {agent_trait.Declaration}, tools: {app_tools.Tool}}
 function M.workspace(): string?
@@ -19,7 +18,7 @@ function M.workspace(): string?
     return meta and bounds.id(meta.workspace_id) or nil
 end
 function M.catalog(workspace: string): (Catalog?, string?)
-    local records, record_error = registry.find({[".kind"] = "registry.entry", ["meta.type"] = capability_grants.SCHEMA})
+    local records, record_error = registry.find({[".kind"] = "registry.entry", ["meta.type"] = capabilities.SCHEMA})
     if not records then return nil, tostring(record_error) end
     local offers_tools = false
     for _, entry in ipairs(records) do
@@ -38,7 +37,7 @@ function M.catalog(workspace: string): (Catalog?, string?)
     if not definitions then return nil, invalid end
     local traits: {agent_trait.Declaration} = {}
     for _, definition in ipairs(definitions) do
-        local record, refusal = capability_access.record(workspace, definition)
+        local record, refusal = capabilities.access_record(workspace, definition)
         if refusal then return nil, refusal.error and refusal.error.message or "application grants unavailable" end
         local offered = false
         for _, grant in ipairs(record and record.capabilities or {}) do
@@ -93,9 +92,9 @@ function M.catalog(workspace: string): (Catalog?, string?)
 end
 function M.load(ref: string, workspace: string?): (agent_trait.Declaration?, string?, string?)
     local home = workspace or M.workspace()
-    local records, err = registry.find({[".kind"] = "registry.entry", ["meta.type"] = capability_grants.SCHEMA})
+    local records, err = registry.find({[".kind"] = "registry.entry", ["meta.type"] = capabilities.SCHEMA})
     if not records then return nil, tostring(err) end
-    local admissions, err = registry.find({[".kind"] = "registry.entry", ["meta.type"] = governed_admission.SCHEMA})
+    local admissions, err = registry.find({[".kind"] = "registry.entry", ["meta.type"] = materialize.ADMISSION_SCHEMA})
     if not admissions then return nil, tostring(err) end
     for _, entry in ipairs(records) do
         local data = bounds.object(entry.data)

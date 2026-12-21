@@ -2,9 +2,8 @@
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
 local message = require("message")
-local workspace_protocol = require("workspace_protocol")
+local author = require("author")
 local docs_protocol = require("docs_protocol")
-local delivery_protocol = require("delivery_protocol")
 local arguments = require("arguments")
 local node_tests = require("node_tests")
 local app_requests = require("app_requests")
@@ -263,7 +262,7 @@ function M.delivery_arguments(params: Object, workspace_id: string?): (Object?, 
     local supplied = bounds.object(params.arguments)
     if not supplied then return nil, "arguments must be an object" end
     local arguments = with_workspace(supplied, workspace_id)
-    local _, decode_error = delivery_protocol.decode(arguments)
+    local _, decode_error = author.decode_delivery(arguments)
     if decode_error then return nil, decode_error end
     -- The public delivery facade owns the public-to-private translation.
     -- Preserve its source_overlay_id payload instead of decoding it twice.
@@ -277,7 +276,7 @@ function M.publish_arguments(params: Object, workspace_id: string?): (Object?, s
     local arguments = with_workspace(supplied, workspace_id)
     local request: Object = {operation = "publish", workspace_id = arguments.workspace_id,
         source_overlay_id = arguments.source_overlay_id, version = arguments.version}
-    local _, decode_error = delivery_protocol.decode(request)
+    local _, decode_error = author.decode_delivery(request)
     if decode_error then return nil, decode_error end
     return request, nil
 end
@@ -356,7 +355,7 @@ function M.overlay_arguments(params: Object): (Object?, string?)
     if type(arguments.content_base64) == "string" and #arguments.content_base64 > M.MAX_WORKSPACE_BASE64_BYTES then
         return nil, "content_base64 exceeds the MCP body bound"
     end
-    local decoded, decode_error = workspace_protocol.decode_overlay(arguments)
+    local decoded, decode_error = author.decode_overlay(arguments)
     if not decoded then return nil, decode_error end
     if type(decoded.content) == "string" and #decoded.content > M.MAX_WORKSPACE_TEXT_BYTES then
         return nil, "decoded content exceeds the MCP file bound"

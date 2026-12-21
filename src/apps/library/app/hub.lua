@@ -415,9 +415,8 @@ function M.governed_request(state: State, reply: Reply, workspace_id: string, ke
         or state.action == "uninstall" then return nil, "Application plan does not match the selected version" end
     local parameters: {Object} = {}
     for _, parameter in ipairs(state.parameters) do parameters[#parameters + 1] = {name = parameter.name, value = parameter.value} end
-    return {operation = "stage_hub", workspace_id = workspace_id, component = value.component,
-        version = value.version, parameters = parameters,
-        artifact_digest = measured, idempotency_key = key}, nil
+    return {operation = "install_hub", workspace_id = workspace_id, component = value.component,
+        version = value.version, parameters = parameters}, nil
 end
 
 function M.confirm_intent(state: State): (Intent?, string?)

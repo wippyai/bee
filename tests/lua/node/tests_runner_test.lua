@@ -27,7 +27,7 @@ local function agent(id: string, workspace: string?): security.Actor
 end
 
 local function overlay(actor: security.Actor, request: Object): Object
-    local raw, err = funcs.new():with_actor(actor):call("bee.gov.binding:overlay_call", request)
+    local raw, err = funcs.new():with_actor(actor):call("bee.gov:overlay_call", request)
     if type(raw) ~= "table" then error(tostring(err or "overlay call returned no result")) end
     return assert(bounds.object(raw))
 end
@@ -169,7 +169,7 @@ local function define_tests()
             test.is_nil(err, tostring(err))
             local value = value_of(assert(bounds.object(raw)))
             test.eq(#(value.tests :: {unknown}), 3)
-            local refused = executor:call("bee.gov.binding:delivery_call", {operation = "status"})
+            local refused = executor:call("bee.gov:delivery_call", {operation = "status"})
             test.is_false(type(refused) == "table" and (refused :: Object).ok == true)
         end)
 

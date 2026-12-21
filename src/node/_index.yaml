@@ -49,9 +49,8 @@ entries:
     bounds: bee.drivers.values:bounds
     principal: bee.node:principal
     descriptor: bee.app:descriptor
-    governed_admission: bee.gov.types:governed_application_admission
-    application_admissions: bee.gov.binding:application_admissions
-    capability_grants: bee.gov.types:capability_grants
+    materialize: bee.gov:materialize
+    capabilities: bee.gov:capabilities
 - name: app_tools
   kind: library.lua
   source: file://app_tools.lua
@@ -60,7 +59,7 @@ entries:
     bounds: bee.drivers.values:bounds
     agent_tool: bee.drivers.values:agent_tool
     application: bee.node:application
-    capability_access: bee.gov.binding:capability_access
+    capabilities: bee.gov:capabilities
 - name: tests
   kind: library.lua
   source: file://tests.lua
@@ -147,15 +146,14 @@ entries:
   source: file://app_traits.lua
   modules: [registry, security, hash]
   imports:
-    governed_admission: bee.gov.types:governed_application_admission
+    materialize: bee.gov:materialize
     bounds: bee.drivers.values:bounds
     agent_trait: bee.drivers.values:agent_trait
     canonical: bee.drivers.values:canonical
     app_identity: bee.drivers.records:app_identity
     application: bee.node:application
     app_tools: bee.node:app_tools
-    capability_access: bee.gov.binding:capability_access
-    capability_grants: bee.gov.types:capability_grants
+    capabilities: bee.gov:capabilities
 - name: kernel
   kind: registry.entry
   meta:

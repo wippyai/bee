@@ -37,7 +37,7 @@ entries:
     comment: Settings may ask governance to change this workspace's edit mode; governance checks the Settings actor and the person approves each change
   policy:
     actions: [funcs.call]
-    resources: [bee.gov.binding:super_edit_call]
+    resources: [bee.gov:super_edit_call]
     effect: allow
 - name: edit_policy_read
   kind: security.policy

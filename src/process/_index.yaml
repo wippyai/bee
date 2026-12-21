@@ -59,8 +59,6 @@ entries:
     path: .imports.seam
   - entry: bee.gateway.binding:directory
     path: .imports.seam
-  - entry: bee.gov.binding:publication_service
-    path: .imports.seam
   - entry: bee.gateway.security:subject_call
     path: .imports.seam
   - entry: bee.gov.service:recovery

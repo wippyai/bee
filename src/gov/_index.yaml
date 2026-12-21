@@ -11,62 +11,36 @@ entries:
     duration: Until the app is replaced or removed
     subject: Installation
     announce_failure: true
-- name: lease_display
-  kind: registry.entry
-  meta:
-    type: bee.approvals.display
-    operation_ref: bee.gov:grant-lease
-    comment: How Needs you words a request for an update lease
-  data:
-    duration: For the time shown below
 - name: delivery_contract
   kind: contract.definition
   methods:
   - name: call
-    description: Discover, stage, review, select and locally activate overlay versions for one destination workspace
+    description: Discover, review, propose, install, revert and remove governed applications for one workspace
     input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","properties":{"operation":{"type":"string"},"workspace_id":{"type":"string"},"source_workspace":{"type":"string"},"source_node":{"type":"string"},"version":{"type":"string"},"snapshot_digest":{"type":"string"},"intent_id":{"type":"string"},"expected_revision":{"type":"integer"},"receipt_key":{"type":"string"}},"additionalProperties":true,"description":"Discover, stage, review, select and locally activate overlay versions for one destination workspace"}}
+    - {format: application/schema+json, definition: {"type":"object","properties":{"operation":{"type":"string"},"workspace_id":{"type":"string"},"slot":{"type":"string"},"source_workspace":{"type":"string"},"version":{"type":"string"},"artifact_digest":{"type":"string"},"expected_generation":{"type":"integer"},"enabled":{"type":"boolean"}},"additionalProperties":true}}
     output_schemas:
-    - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
+    - {format: application/schema+json, definition: {"type":"object","properties":{"ok":{"type":"boolean"},"value":{},"error":{"type":"object"}},"required":["ok"],"additionalProperties":true}}
 - name: overlay_contract
   kind: contract.definition
   methods:
   - name: call
-    description: Author a caller-owned overlay with revision checks; freeze content without executing or approving it
+    description: Author a caller-owned overlay with revision checks and freeze content without executing or approving it
     input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","additionalProperties":false,"required":["operation"],"properties":{"operation":{"type":"string","enum":["guide","source","create","list","read","put","append","remove","freeze"]},"overlay_id":{"type":"string","minLength":1,"maxLength":160},"expected_revision":{"type":"integer","minimum":0,"maximum":9007199254740990},"idempotency_key":{"type":"string","minLength":1,"maxLength":160},"path":{"type":"string","minLength":1,"maxLength":240},"offset":{"type":"integer","minimum":0,"maximum":4194304},"limit":{"type":"integer","minimum":1,"maximum":16384},"result_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"content":{"type":"string","maxLength":4194304},"content_base64":{"type":"string","maxLength":5592408},"snapshot_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"description":"Author a caller-owned overlay with revision checks; freeze content without executing or approving it"}}
+    - {format: application/schema+json, definition: {"type":"object","additionalProperties":false,"required":["operation"],"properties":{"operation":{"type":"string","enum":["guide","source","create","list","read","put","append","remove","freeze"]},"overlay_id":{"type":"string","minLength":1,"maxLength":160},"expected_revision":{"type":"integer","minimum":0,"maximum":9007199254740990},"idempotency_key":{"type":"string","minLength":1,"maxLength":160},"path":{"type":"string","minLength":1,"maxLength":240},"offset":{"type":"integer","minimum":0,"maximum":4194304},"limit":{"type":"integer","minimum":1,"maximum":16384},"result_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"},"content":{"type":"string","maxLength":4194304},"content_base64":{"type":"string","maxLength":5592408},"snapshot_digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}}
     output_schemas:
-    - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"code":{"type":"string"},"message":{"type":"string"},"ok":{"const":false}},"additionalProperties":true,"required":["ok","code","message"]}]}}
+    - {format: application/schema+json, definition: {"type":"object","properties":{"ok":{"type":"boolean"},"value":{},"replayed":{"type":"boolean"},"code":{"type":"string"},"message":{"type":"string"}},"required":["ok"],"additionalProperties":true}}
 - name: activation_profiles
   kind: registry.entry
   meta:
     type: bee.gov.activation_profiles
-    comment: Host-selected destination mappings and capability ceilings. workspace_applications is the ceiling for applications a workspace's agents author for it and, with hive, for the same applications
-      received from another node; workspace_drivers is the ceiling for drivers those agents author; packages is the ceiling for Bee packages this node composes. Their policies are the security policies such content may name beyond the application policy group every app runs in; types are the platform meta.types (bee., agent., harness., docker., tool, test, migration) such content may declare, every other meta.type being the content's own. Remote artifacts cannot edit this entry
+    comment: Host-selected capability ceilings and explicit profiles; remote artifacts cannot edit this entry
   data:
     profiles: []
     workspace_applications:
       approval_policy: workspace-application-delivery
-      kinds:
-      - process.lua
-      - function.lua
-      - library.lua
-      - ns.definition
-      - ns.requirement
-      - registry.entry
+      kinds: [process.lua, function.lua, library.lua, ns.definition, ns.requirement, registry.entry]
       types: [bee.application, bee.menu, bee.session.hook, agent.trait, tool, test, migration]
-      modules:
-      - tty
-      - process
-      - channel
-      - json
-      - time
-      - uuid
-      - base64
-      - hash
-      - funcs
-      - fs
-      - sql
+      modules: [tty, process, channel, json, time, uuid, base64, hash, funcs, fs, sql]
       policies: []
       thread_access: none
       hive: true
@@ -89,8 +63,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.gov.publication_profiles
-    comment: Host-selected source workspaces and overlay owners available for immutable publication; workspace_applications publishes the overlays a workspace's own agents author under the app.<overlay_id>
-      naming rule, workspace_drivers those under the driver.<name> rule
+    comment: Host-selected source workspaces available for publication
   data:
     profiles: []
     workspace_applications: true
@@ -99,8 +72,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.protected_kernel
-    comment: Host trust map. Kernel components declare their own protection with bee.kernel entries; preflight refuses edits to the definitions they cover, their transitive code dependencies and
-      requirement selectors aimed at them. super_edit names exact entries a person may open to a time-bounded edit
+    comment: Host trust map; super_edit names exact entries open to time-bounded Edit mode
   data:
     revision: 1
     super_edit:
@@ -154,11 +126,417 @@ entries:
   data:
     exports:
     - feed: governance.application_versions
-      content_kinds:
-      - bee.governance-application-version@2
-- name: follow_grant_policy
+      content_kinds: [bee.governance-application-version@2]
+- name: database_ref
   kind: registry.entry
+  meta: {type: bee.resource_ref}
+  resource_ref: bee:db
+- name: workspace_folder_read_ref
+  kind: registry.entry
+  meta: {type: bee.resource_ref}
+  resource_ref: bee.node.binding:read
+- name: source_compile_policy
+  kind: security.policy
+  policy: {actions: [eval.compile], resources: '*', effect: allow}
+- name: activation_worker_policy
+  kind: security.policy
+  policy: {actions: [process.registry.register], resources: [bee.gov.activation_worker], effect: allow}
+- name: activation_announce_policy
+  kind: security.policy
+  policy: {actions: [events.send], resources: [bee.attention], effect: allow}
+- name: service_policy
+  kind: security.policy
+  policy:
+    actions: [fs.get, process.registry.lookup, process.send, db.get, registry.get, registry.snapshot, registry.preview, hub.versions.open, hub.versions.list, system.read, funcs.call, funcs.security, security.actor.get, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.shadow, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
+    resources: '*'
+    effect: allow
+- name: driver_bindings_policy
+  kind: security.policy.expr
+  policy:
+    expression: (action == "db.get" && resource == "bee:db") || (action in ["registry.get", "registry.overlay.get", "registry.snapshot"] && resource != "") || (action == "system.read" && resource == "node")
+    actions: [db.get, registry.get, registry.overlay.get, registry.snapshot, system.read]
+    resources: '*'
+    effect: allow
+- name: gateway_policy
+  kind: security.policy.expr
+  policy:
+    expression: action != "security.policy_group.get" || resource == "bee.gov:gateway_callee_scope"
+    actions: [registry.get, contract.get, contract.open, contract.call, contract.security, security.policy_group.get, http_client.request]
+    resources: '*'
+    effect: allow
+- name: gateway_callee_policy
+  kind: security.policy.expr
+  groups: [gateway_callee_scope]
+  policy: {expression: 'false', actions: '*', resources: '*', effect: allow}
+- name: super_edit_facade_policy
+  kind: security.policy.expr
+  policy:
+    expression: (action == "funcs.security" && resource == "security") || (action == "security.actor.get" && resource == "*") || (action == "security.policy_group.get" && resource == "bee.gov:super_edit_execution_scope") || (action == "funcs.call" && resource == "bee.gov:super_edit_backend")
+    actions: [funcs.security, security.actor.get, security.policy_group.get, funcs.call]
+    resources: [security, '*', bee.gov:super_edit_execution_scope, bee.gov:super_edit_backend]
+    effect: allow
+- name: super_edit_execution_policy
+  kind: security.policy
+  groups: [super_edit_execution_scope]
+  policy:
+    actions: [bee.gov.super_edit.execute, registry.get, registry.snapshot, registry.apply, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*, system.read]
+    resources: '*'
+    effect: allow
+- name: super_edit_recovery_facade_policy
+  kind: security.policy.expr
+  policy:
+    expression: (action == "funcs.security" && resource == "security") || (action == "security.policy_group.get" && resource == "bee.gov:super_edit_recovery_scope") || (action == "funcs.call" && resource == "bee.gov:super_edit_backend")
+    actions: [funcs.security, security.policy_group.get, funcs.call]
+    resources: [security, bee.gov:super_edit_recovery_scope, bee.gov:super_edit_backend]
+    effect: allow
+- name: super_edit_recovery_execution_policy
+  kind: security.policy
+  groups: [super_edit_recovery_scope]
+  policy:
+    actions: [bee.gov.super_edit.recover, registry.get, registry.snapshot, registry.apply, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*, system.read]
+    resources: '*'
+    effect: allow
+- name: recovery_command_policy
+  kind: security.policy
+  policy:
+    actions: [db.get, registry.get, registry.snapshot, registry.apply, system.read, funcs.call, funcs.security, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
+    resources: '*'
+    effect: allow
+- name: schema
+  kind: function.lua
+  source: file://schema.lua
+  method: run
   meta:
-    type: bee.approvals.grant-policy
-    domain: follow_source
-    allow_permanent: true
+    type: migration
+    target_db: bee:db
+    timestamp: '2026-12-16T00:00:00Z'
+  imports:
+    migration: wippy.migration:migration
+- name: store
+  kind: library.lua
+  source: file://store.lua
+  modules: [sql, json, time, registry, hash]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    transaction: bee.persist:transaction
+- name: artifact
+  kind: library.lua
+  source: file://artifact.lua
+  modules: [hash, json]
+  imports:
+    canonical: bee.drivers.values:canonical
+    bounds: bee.drivers.values:bounds
+    hive_operations: bee.hive:operations
+    descriptor: bee.app:descriptor
+    store: bee.gov:store
+- name: capabilities
+  kind: library.lua
+  source: file://capabilities.lua
+  modules: [hash, registry, security, contract, http_client]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    clock: bee.drivers.values:clock
+    capability_model: bee.capability:model
+    agent_tool: bee.drivers.values:agent_tool
+- name: admission
+  kind: library.lua
+  source: file://admission.lua
+  modules: [registry, hash, json, funcs, time]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    capabilities: bee.gov:capabilities
+    capability_model: bee.capability:model
+    policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
+    driver_resolver: bee.drivers.binding:resolver
+    cred_format: bee.drivers.credentials:format
+    agent_tool: bee.drivers.values:agent_tool
+    graph: bee.hub.package:graph
+    inventory: bee.hub.package:inventory
+    inspection: bee.hub.package:inspection
+    requirements_pkg: bee.hub.package:requirements
+    artifact_source: bee.hub.binding:artifact_source
+- name: materialize
+  kind: library.lua
+  source: file://materialize.lua
+  modules: [registry, hash]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    capabilities: bee.gov:capabilities
+    capability_model: bee.capability:model
+    store: bee.gov:store
+- name: migrate
+  kind: library.lua
+  source: file://migrate.lua
+  modules: [sql, registry, security]
+  imports:
+    bounds: bee.drivers.values:bounds
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    hub_migrations: bee.hub.activation:migrations
+    migration_runner: bee.hub.binding:migration_runner
+- name: approval
+  kind: library.lua
+  source: file://approval.lua
+  modules: [funcs, hash]
+  imports:
+    bounds: bee.drivers.values:bounds
+    admission: bee.gov:admission
+    store: bee.gov:store
+- name: share
+  kind: library.lua
+  source: file://share.lua
+  modules: [base64, hash]
+  imports:
+    bounds: bee.drivers.values:bounds
+    artifact: bee.gov:artifact
+    sync_store: bee.sync.persist:store
+    replicas: bee.sync.persist:replicas
+    sync_version: bee.sync.values:version
+- name: reconcile
+  kind: library.lua
+  source: file://reconcile.lua
+  modules: [logger, system, events, fs, funcs, registry, io]
+  imports:
+    bounds: bee.drivers.values:bounds
+    worker: bee.process:worker
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    store: bee.gov:store
+    approval: bee.gov:approval
+    share: bee.gov:share
+    semver: bee.hub.package:semver
+    state_guard: bee.persist:state_guard
+    seam: bee.process:seam
+- name: guide
+  kind: library.lua
+  source: file://guide.lua
+  modules: [json]
+  imports:
+    admission: bee.gov:admission
+- name: author
+  kind: library.lua
+  source: file://author.lua
+  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    transaction: bee.persist:transaction
+    artifact: bee.gov:artifact
+    store: bee.gov:store
+    guide: bee.gov:guide
+- name: install
+  kind: library.lua
+  source: file://install.lua
+  modules: [security, system, registry, funcs]
+  imports:
+    bounds: bee.drivers.values:bounds
+    transaction: bee.persist:transaction
+    demand: bee.process:demand
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    store: bee.gov:store
+    approval: bee.gov:approval
+    reconcile: bee.gov:reconcile
+    share: bee.gov:share
+    author: bee.gov:author
+    guide: bee.gov:guide
+- name: super_edit
+  kind: library.lua
+  source: file://super_edit.lua
+  modules: [registry, security, system, time, uuid, hash, funcs]
+  imports:
+    bounds: bee.drivers.values:bounds
+    transaction: bee.persist:transaction
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+- name: client
+  kind: library.lua
+  source: file://client.lua
+  modules: [cdc]
+  imports:
+    bounds: bee.drivers.values:bounds
+- name: destination_call
+  kind: function.lua
+  source: file://install.lua
+  method: destination_call
+  modules: [security, system, registry, funcs]
+  imports: &install_imports
+    bounds: bee.drivers.values:bounds
+    transaction: bee.persist:transaction
+    demand: bee.process:demand
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+    migrate: bee.gov:migrate
+    store: bee.gov:store
+    approval: bee.gov:approval
+    reconcile: bee.gov:reconcile
+    share: bee.gov:share
+    author: bee.gov:author
+    guide: bee.gov:guide
+  security:
+    policies:
+    - bee.gov:service_policy
+    - bee.security.approvals:approval_request_policy
+    - bee.security.approvals:approval_activation_effects_policy
+- name: delivery_call
+  kind: function.lua
+  source: file://install.lua
+  method: delivery_call
+  modules: [security, system, registry, funcs]
+  imports: *install_imports
+  security:
+    policies:
+    - bee.gov:service_policy
+    - bee.security.approvals:approval_request_policy
+    - bee.security.approvals:approval_activation_effects_policy
+    - bee.security.approvals:session_relay_policy
+- name: publish_call
+  kind: function.lua
+  source: file://install.lua
+  method: publish_call
+  modules: [security, system, registry, funcs]
+  imports: *install_imports
+  security:
+    policies: [bee.gov:service_policy]
+- name: tests_call
+  kind: function.lua
+  source: file://install.lua
+  method: tests_call
+  modules: [security, system, registry, funcs]
+  imports: *install_imports
+- name: kernel_area
+  kind: function.lua
+  source: file://install.lua
+  method: kernel_area
+  modules: [security, system, registry, funcs]
+  imports: *install_imports
+  security:
+    policies: [bee.gov:service_policy]
+- name: source_load
+  kind: function.lua
+  source: file://install.lua
+  method: source_load
+  modules: [eval_runner, security, system, registry, funcs]
+  imports: *install_imports
+  security:
+    policies: [bee.gov:source_compile_policy]
+  meta: {type: internal}
+- name: overlay_call
+  kind: function.lua
+  source: file://author.lua
+  method: overlay_call
+  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    transaction: bee.persist:transaction
+    artifact: bee.gov:artifact
+    store: bee.gov:store
+    guide: bee.gov:guide
+  security:
+    policies: [bee.gov:service_policy]
+- name: contract_call
+  kind: function.lua
+  source: file://capabilities.lua
+  method: contract_call
+  modules: [hash, registry, security, contract, http_client]
+  imports: &cap_imports
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    clock: bee.drivers.values:clock
+    capability_model: bee.capability:model
+    agent_tool: bee.drivers.values:agent_tool
+  security:
+    policies: [bee.gov:gateway_policy]
+- name: http_request
+  kind: function.lua
+  source: file://capabilities.lua
+  method: http_request
+  modules: [hash, registry, security, contract, http_client]
+  imports: *cap_imports
+  security:
+    policies: [bee.gov:gateway_policy]
+- name: granted_resources
+  kind: function.lua
+  source: file://capabilities.lua
+  method: granted_resources
+  modules: [hash, registry, security, contract, http_client]
+  imports: *cap_imports
+  security:
+    policies: [bee.gov:gateway_policy]
+- name: driver_bindings
+  kind: function.lua
+  source: file://materialize.lua
+  method: driver_bindings
+  modules: [registry, hash]
+  imports: &mat_imports
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    capabilities: bee.gov:capabilities
+    capability_model: bee.capability:model
+    store: bee.gov:store
+  security:
+    policies: [bee.gov:driver_bindings_policy]
+- name: driver_logins
+  kind: function.lua
+  source: file://materialize.lua
+  method: driver_logins
+  modules: [registry, hash]
+  imports: *mat_imports
+  security:
+    policies: [bee.gov:driver_bindings_policy]
+- name: super_edit_call
+  kind: function.lua
+  source: file://super_edit.lua
+  method: facade
+  modules: [registry, security, system, time, uuid, hash, funcs]
+  imports: &se_imports
+    bounds: bee.drivers.values:bounds
+    transaction: bee.persist:transaction
+    admission: bee.gov:admission
+    materialize: bee.gov:materialize
+  security:
+    policies: [bee.gov:super_edit_facade_policy]
+- name: super_edit_recovery_call
+  kind: function.lua
+  source: file://super_edit.lua
+  method: recovery_facade
+  modules: [registry, security, system, time, uuid, hash, funcs]
+  imports: *se_imports
+  security:
+    policies: [bee.gov:super_edit_recovery_facade_policy]
+- name: super_edit_backend
+  kind: function.lua
+  source: file://super_edit.lua
+  method: backend
+  modules: [registry, security, system, time, uuid, hash, funcs]
+  imports: *se_imports
+  meta: {type: internal}
+- name: delivery_local
+  kind: contract.binding
+  contracts:
+  - contract: bee.gov:delivery_contract
+    default: true
+    methods: {call: bee.gov:destination_call}
+- name: overlay_local
+  kind: contract.binding
+  contracts:
+  - contract: bee.gov:overlay_contract
+    default: true
+    methods: {call: bee.gov:overlay_call}

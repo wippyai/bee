@@ -26,7 +26,7 @@ type Result = {kind: string, themes: {appearance.Theme}?, problem: string?, sequ
 type UpdateRead = {future: funcs.Future, response: channel.Channel}
 
 local HUB = "bee.hub.binding:call"
-local SUPER_EDIT = "bee.gov.binding:super_edit_call"
+local SUPER_EDIT = "bee.gov:super_edit_call"
 
 local function main(options: unknown)
     local node = assert(system.node.id())

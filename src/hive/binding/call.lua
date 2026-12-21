@@ -1,5 +1,5 @@
 -- MIT
-local access = require("access")
+local capabilities = require("capabilities")
 local outbound = require("outbound")
 local protocol = require("protocol")
 local application = require("application")
@@ -62,7 +62,7 @@ local function call(raw: unknown): Reply
             return {ok = true, value = result}
         end
     end
-    local caller, record, live, refusal = access.granted()
+    local caller, record, live, refusal = capabilities.access_granted()
     if refusal then return refusal end
     local identity = bounds.object(caller)
     if not identity or not record then return fail("DENIED", "application identity is unavailable") end

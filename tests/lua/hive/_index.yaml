@@ -24,10 +24,9 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     model: bee.capability:model
-    grants: bee.gov.types:capability_grants
-    materializer: bee.gov.binding:materializer
+    grants: bee.gov:capabilities
+    materializer: bee.gov:materialize
     application: bee.node:application
-    admission: bee.gov.types:governed_application_admission
     protocol: bee.hive:protocol
 - name: exposure_scope_test
   kind: function.lua
@@ -38,7 +37,7 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
-    grants: bee.gov.types:capability_grants
+    grants: bee.gov:capabilities
     capability: bee.capability:model
 - name: exposure_probe
   kind: function.lua
@@ -88,7 +87,7 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     model: bee.capability:model
-    grants: bee.gov.types:capability_grants
+    grants: bee.gov:capabilities
     outbound: bee.hive:outbound
     protocol: bee.hive:protocol
 - name: remote_discovery_test
@@ -100,7 +99,7 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
-    grants: bee.gov.types:capability_grants
+    grants: bee.gov:capabilities
     protocol: bee.hive:protocol
     workspaces: bee.node.persist:workspaces
     point_count: bee.tests.support:point_count

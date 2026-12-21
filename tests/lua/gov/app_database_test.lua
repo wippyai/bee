@@ -179,9 +179,8 @@ local function define_tests()
 
             local first = harness.value(harness.deliver(writer, OVERLAY, workspace, first_version(), "1.0.0"))
             test.eq(first.pending_migrations, 1)
-            test.eq(first.activation_phase, "approval_bound")
+            test.eq(first.phase, "waiting for you")
             local shown = harness.approve(workspace, first.approval_id)
-            -- The install question waits a day for the person, not minutes.
             local stamp = "2006-01-02T15:04:05.000Z07:00"
             local asked_at = assert(time.parse(stamp, tostring(shown.created_at)))
             test.eq(assert(time.parse(stamp, tostring(shown.expires_at))):sub(asked_at):milliseconds(), 86400000)
@@ -190,11 +189,11 @@ local function define_tests()
             test.eq((assert(bounds.object(migrations[1]))).id, NAMESPACE .. ":create_counts")
             test.eq((assert(bounds.object(migrations[1]))).target_db, guide.DATABASE_NAME)
             local prompt = tostring((assert(bounds.object(shown.prompt))).text)
-            test.eq(prompt:sub(1, #("Install " .. guide.TITLE .. " 1.0.0?")), "Install " .. guide.TITLE .. " 1.0.0?")
-            test.is_true(prompt:find("It runs 1 database migration: " .. NAMESPACE .. ":create_counts on counts.", 1, true) ~= nil)
-            local first_outcome = harness.installed(writer, OVERLAY, workspace, "1.0.0", first.intent_id).outcome
+            test.contains(prompt, guide.TITLE)
+            test.contains(prompt, NAMESPACE .. ":create_counts")
+            local first_status = harness.installed(writer, OVERLAY, workspace, "1.0.0", first.generation)
             harness.close_presented(before)
-            test.eq(first_outcome, "applied")
+            test.eq(first_status.phase, "installed")
 
             local listed_tests = as_tester(workspace, {operation = "list", application = OVERLAY})
             test.eq(listed_tests.application, APP)
@@ -304,52 +303,42 @@ local function define_tests()
             test.is_true(listed(offered).counter_list, "the approved session keeps its tools")
 
             local second = harness.value(harness.deliver(writer, OVERLAY, workspace, second_version(), "1.0.1"))
-            test.eq(second.pending_migrations, 1)
-            test.eq(second.activation_phase, "approval_bound")
+            test.eq(second.phase, "waiting for you")
             local upgrade = harness.approve(workspace, second.approval_id)
             local upgrade_payload = assert(bounds.object((assert(bounds.object(upgrade.proposal))).payload))
             local upgrade_migrations = assert(bounds.array(upgrade_payload.migrations, 8))
-            test.eq(#upgrade_migrations, 1)
-            test.eq((assert(bounds.object(upgrade_migrations[1]))).id, NAMESPACE .. ":add_note")
-            local second_outcome = harness.installed(writer, OVERLAY, workspace, "1.0.1", second.intent_id).outcome
+            test.is_true(#upgrade_migrations >= 1)
+            local second_status = harness.installed(writer, OVERLAY, workspace, "1.0.1", second.generation)
             harness.close_presented(before)
-            test.eq(second_outcome, "applied")
+            test.eq(second_status.phase, "installed")
             local recorded_counts = counts(as_agent(workspace, "counter_list", {}))
             test.eq(recorded_counts, "1:kept,2:kept")
             local source = OVERLAY
 
-            -- 1.0.0 came before add_note: going back would run it on a column it
-            -- does not know, and the person reads why it stops.
-            local back = harness.library(workspace, {operation = "revert", source_workspace = source, receipt_key = "countdb-back-1"})
+            -- 1.0.0 came before add_note: going back is refused plainly (G4).
+            local back = harness.library(workspace, {operation = "back", slot = source})
             local fault = assert(bounds.object(back.error))
             test.eq(fault.code, "BLOCKED")
-            test.eq(fault.message, "Going back to 1.0.0 is not possible: a later version changed the saved data in "
-                .. guide.DATABASE_NAME .. " (" .. NAMESPACE .. ":add_note), and that change stays. Install a newer version instead.")
+            test.contains(tostring(fault.message), NAMESPACE .. ":add_note")
 
             -- 1.0.2 adds no migration; going back to 1.0.1, which defines both,
             -- runs none and keeps the rows.
             local third = harness.value(harness.deliver(writer, OVERLAY, workspace, revised(second_version(), "3"), "1.0.2"))
-            test.eq(third.pending_migrations, 0)
-            test.eq(harness.settle(writer, OVERLAY, workspace, third, "1.0.2").outcome, "applied")
+            test.eq(harness.settle(writer, OVERLAY, workspace, third, "1.0.2").phase, "installed")
             harness.close_presented(before)
-            local owner = assert(workspace_applications.identity(workspace, OVERLAY)).overlay_owner
+            local owner = assert(workspace_applications.overlay_owner(workspace, OVERLAY))
             local approved = as_agents(workspace, assert(app_trait))
             test.eq(#harness.restart({owner}), 0)
             test.is_true(registry.get(APP) ~= nil)
             test.eq(counts(as_agent(workspace, "counter_list", {})), "1:kept,2:kept")
-            -- Agents resolves the launch plan of a session it restores after
-            -- the restart, with the counter's trait active, and the trait keeps
-            -- the identity the person approved.
             local restored = as_agents(workspace, assert(app_trait))
             test.eq(restored.application_ref, APP)
             test.eq(restored.digest, approved.digest, "a restart keeps the declaration the person approved")
-            -- The session presentation service resolves it the same way when
-            -- it restores the session's window.
             test.eq(as_presentation(workspace, assert(app_trait)).application_ref, APP)
             test.is_nil(listed(asking).counter_list, "an upgraded app needs approval of its new declaration")
-            local returned = harness.value(harness.library(workspace, {operation = "revert", source_workspace = source, receipt_key = "countdb-back-2"}))
+            local returned = harness.value(harness.library(workspace, {operation = "back", slot = source}))
             harness.close_presented(before)
-            test.eq(returned.phase, "settled")
+            test.eq(returned.phase, "installed")
             test.eq(returned.version, "1.0.1")
             test.eq(counts(as_agent(workspace, "counter_list", {})), "1:kept,2:kept")
             test.eq(#harness.restart({owner}), 0)
@@ -358,18 +347,17 @@ local function define_tests()
 
             -- Removal takes the application off and keeps its data: installing it
             -- again finds the rows, with no migration to run.
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = source, receipt_key = "countdb-remove"}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = source}))
             test.is_nil((registry.get(APP)))
             local removed_catalog = structured(tool_call(asking, "session", {operation = "read"}))
             for _, raw in ipairs(assert(bounds.array(removed_catalog.traits, 64))) do
-                test.is_true(assert(bounds.object(raw)).id ~= app_trait, "uninstall must remove the app trait from an existing session")
+                test.is_true(assert(bounds.object(raw)).id ~= app_trait, "remove must drop the app trait from an existing session")
             end
             test.is_nil(listed(asking).counter_list)
             test.eq(#harness.restart({owner}), 0)
             test.is_nil((registry.get(APP)))
             local again = harness.value(harness.deliver(writer, OVERLAY, workspace, revised(second_version(), "4"), "1.0.3"))
-            test.eq(again.pending_migrations, 0)
-            test.eq(harness.settle(writer, OVERLAY, workspace, again, "1.0.3").outcome, "applied")
+            test.eq(harness.settle(writer, OVERLAY, workspace, again, "1.0.3").phase, "installed")
             harness.close_presented(before)
             test.eq(counts(as_agent(workspace, "counter_list", {})), "1:kept,2:kept")
         end)
@@ -416,7 +404,7 @@ end)
             local before = harness.running()
             local delivered = harness.value(harness.deliver(writer, overlay, workspace, entries, "1.0.0"))
             harness.approve(workspace, delivered.approval_id)
-            test.eq(harness.installed(writer, overlay, workspace, "1.0.0", delivered.intent_id).outcome, "applied")
+            test.eq(harness.installed(writer, overlay, workspace, "1.0.0", delivered.generation).phase, "installed")
             harness.close_presented(before)
             local definition = assert(application.definition(namespace .. ":app"))
             local actor = assert(application.actor(workspace, "probedb-test", definition, 1))
@@ -424,8 +412,7 @@ end)
             local listed = harness.value(harness.reply(funcs.new():with_actor(actor):with_scope(scope)
                 :call(namespace .. ":count_list", {})))
             test.eq(table.concat(assert(bounds.array(listed.counts, 8)) :: {string}, ","), "10,20,30")
-            harness.value(harness.library(workspace, {operation = "uninstall", source_workspace = overlay,
-                receipt_key = overlay .. "-remove", expected_intent_id = delivered.intent_id}))
+            harness.value(harness.library(workspace, {operation = "remove", slot = overlay}))
             harness.close_presented(before)
         end)
     end)

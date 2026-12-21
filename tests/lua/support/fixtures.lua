@@ -38,8 +38,17 @@ function M.registry_cleanup(governed: boolean?): () -> ()
         end
         if governed then
             local db = assert(sql.get("bee:db"))
-            for _, row in ipairs(assert(db:query("SELECT DISTINCT overlay_owner FROM bee_governance_activation_intents"))) do
-                owners[assert(bounds.id(row.overlay_owner))] = true
+            local present = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'gov_install'"))
+            if #present > 0 then
+                for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_install"))) do
+                    local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+                    if ws and slot then
+                        owners["bee.gov.apps:" .. ws .. "." .. slot] = true
+                        owners["bee.gov.apps:" .. ws .. "." .. slot .. ".migrations"] = true
+                        owners["bee.gov.drivers:" .. ws .. "." .. slot] = true
+                        owners["bee.gov.hub:" .. ws .. "." .. slot] = true
+                    end
+                end
             end
             db:release()
         end

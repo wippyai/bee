@@ -25,8 +25,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local begin = feed.begin
     local invoke, refresh_activations, refresh_governed = actions.invoke, actions.refresh_activations, actions.refresh_governed
     local remove_now, share_now, install_now, open_version_now = actions.remove_now, actions.share_now, actions.install_now, actions.open_version_now
-    local review_transition, select_transition, prepare_transition = actions.review_transition, actions.select_transition, actions.prepare_transition
-    local confirm_hub_now, step_now, status_now, recover_now = actions.confirm_hub_now, actions.step_now, actions.status_now, actions.recover_now
+    local confirm_hub_now = actions.confirm_hub_now
     local choose, details, requirements, plan = flow.choose, flow.details, flow.requirements, flow.plan
     local load_tab, show_tab, leave_package = flow.load_tab, flow.show_tab, flow.leave_package
     local update_bee, update_package, remove_package = flow.update_bee, flow.update_package, flow.remove_package
@@ -140,12 +139,13 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
             if tab then show_tab(tab) end
         end
     end
-    local function follow_now(row: model.Row, mode: string)
-        if not model.can_follow(row) or not row.source_node or not row.app or not row.component then return end
-        local answer = invoke(governed.follow_request(gov, row.source_node, row.app, row.component, mode))
+    local function follow_now(row: model.Row, enabled: boolean)
+        if not model.can_follow(row) or not row.app then return end
+        local current = governed.find_install(gov, row.app)
+        local answer = invoke(governed.follow_request(gov, row.app, enabled, current and current.generation or nil))
         if answer and answer.ok then
             refresh_activations()
-            state.notice = mode == "following" and "Following source" or (mode == "paused" and "Updates paused" or "Version pinned")
+            state.notice = enabled and "Following updates from source" or "Stopped following updates"
         else state.notice = answer and answer.error and answer.error.message or "Following choice did not finish" end
     end
     local function version_hit(kind: string)
@@ -153,9 +153,8 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         local row = model.selected_row(state)
         if kind == "install" and row then perform(function() install_now(row) end)
         elseif kind == "install_follow" and row then perform(function() install_now(row, true) end)
-        elseif kind == "follow" and row then perform(function() follow_now(row, "following") end)
-        elseif kind == "pause_follow" and row then perform(function() follow_now(row, "paused") end)
-        elseif kind == "pin_follow" and row then perform(function() follow_now(row, "pinned") end)
+        elseif kind == "follow" and row then perform(function() follow_now(row, true) end)
+        elseif kind == "pause_follow" and row then perform(function() follow_now(row, false) end)
         elseif kind == "update" and row then update_row(row)
         elseif kind == "refresh" then perform(function() refresh_governed(); if row then open_version_now(row) end end)
         elseif kind == "technical" then model.toggle_technical(state); ui.offset = 0; changed()
@@ -164,13 +163,6 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         elseif kind == "share" and row then perform(function() share_now(row) end)
         elseif kind == "launch" and row then launch_row(row)
         elseif kind == "back" then model.show_version(state, false); ui.offset = 0; changed()
-        elseif kind == "accept" then perform(function() review_transition(true) end)
-        elseif kind == "reject" then perform(function() review_transition(false) end)
-        elseif kind == "select" then perform(select_transition)
-        elseif kind == "prepare" then perform(prepare_transition)
-        elseif kind == "step" then perform(step_now)
-        elseif kind == "status" then perform(status_now)
-        elseif kind == "recover" then perform(recover_now)
         else
             local tab = view.tab_of(kind)
             if tab then show_tab(tab) end

@@ -1,9 +1,9 @@
--- MIT. A node restart for the delivery suites: registry overlays are
--- process-local, so a restarted node holds none of the named owners' entries
--- until boot recovery, run here under the recovery service's own policy,
--- restores them.
+-- SPDX-License-Identifier: MIT
+-- A node restart for the delivery suites: registry overlays are process-local,
+-- so a restarted node holds none of the named owners' entries until boot
+-- recovery, run here under the recovery service's own policy, restores them.
 local registry = require("registry")
-local service = require("service")
+local reconcile = require("reconcile")
 
 type Request = {owners: {string}}
 
@@ -17,7 +17,7 @@ local function restart(request: Request): {string}
             assert(changes:apply())
         end
     end
-    local recovered, recovery_error, refused = service.recover_all()
+    local recovered, recovery_error, refused = reconcile.recover_all()
     if not recovered then error("recover destination applications: " .. tostring(recovery_error)) end
     return refused or {}
 end

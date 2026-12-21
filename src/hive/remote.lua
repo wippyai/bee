@@ -11,7 +11,7 @@ local canonical = require("canonical")
 local tests = require("tests")
 local test_runs = require("test_runs")
 local backend = require("backend")
-local grants = require("grants")
+local capabilities = require("capabilities")
 local seam = require("seam")
 local M = {}
 type Object = {[string]: unknown}
@@ -20,7 +20,7 @@ type Selection = {workspace: string, application: string, owner: string}
 local function find_grants()
     local fault = seam.call("bee.hive.remote.find_fault")
     if fault ~= nil then return nil, tostring(fault) end
-    return registry.find({["meta.type"] = grants.SCHEMA})
+    return registry.find({["meta.type"] = capabilities.SCHEMA})
 end
 local function open_overlay(owner: string)
     local fault = seam.call("bee.hive.remote.overlay_fault")

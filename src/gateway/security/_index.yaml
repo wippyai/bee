@@ -330,9 +330,7 @@ entries:
     quote: bee.drivers.binding:quote
     probe_capture: bee.drivers.locate:probe_capture
     resources: bee.resources.env:resources
-    capability_files: bee.gov.types:capability_files
-    capability_http: bee.gov.binding:capability_http
-    capability: bee.gov.types:capability_request
+    capabilities: bee.gov:capabilities
     subject_call: bee.gateway.security:subject_call
 - name: elevation
   kind: library.lua
@@ -344,7 +342,7 @@ entries:
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
     canonical: bee.drivers.values:canonical
-    capability: bee.gov.types:capability_request
+    capability: bee.gov:capabilities
     subject_call: bee.gateway.security:subject_call
 - name: installation_policy
   kind: security.policy
@@ -681,9 +679,9 @@ entries:
     - bee.gov.delivery.manage
     - bee.gov.delivery.activate
     resources:
-    - bee.gov.binding:destination_call
+    - bee.gov:destination_call
     - '*'
-    expression: (action == "funcs.call" && resource == "bee.gov.binding:destination_call")
+    expression: (action == "funcs.call" && resource == "bee.gov:destination_call")
       || (action != "funcs.call" && resource == actor.meta.workspace_id)
 - name: library_installation
   kind: library.lua
@@ -692,7 +690,7 @@ entries:
   - hash
   imports:
     bounds: bee.drivers.values:bounds
-    governed: bee.gov.client:governed
+    governed: bee.gov:client
     installation: bee.hub.activation:installation
     canonical: bee.drivers.values:canonical
 - name: effects_host_policy

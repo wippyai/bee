@@ -40,7 +40,7 @@ function M.port(binding: Binding): Port
     return {
         approvals = subject_call.approvals(binding, M.CALL_POLICY),
         governed = function(value: Object): Reply
-            return subject_call.call(binding, {M.LIBRARY_POLICY}, "bee.gov.binding:destination_call", value)
+            return subject_call.call(binding, {M.LIBRARY_POLICY}, "bee.gov:destination_call", value)
         end,
         hub = (seam.call("bee.gateway.security.installation_hub") :: ((Object, boolean) -> Object)?)
             or subject_call.hub(binding, M.CALL_POLICY, M.READ_POLICY, M.APPLY_POLICY, M.HUB),

@@ -2,7 +2,7 @@
 local time = require("time")
 local protocol = require("protocol")
 local bounds = require("bounds")
-local gateway = require("gateway")
+local capabilities = require("capabilities")
 local canonical = require("canonical")
 local schemas = require("schemas")
 local declarations = require("declarations")
@@ -52,14 +52,14 @@ function M.parse(raw: unknown): (Asked?, string?)
         operation = operation, arguments = arguments, timeout = tostring(timeout), idempotency_key = key}, nil
 end
 function M.authorize(raw: unknown, record: unknown, caller: unknown, live: boolean): (Request?, string?)
-    local capabilities, err = gateway.own(record, caller, live)
-    if not capabilities then return nil, err end
+    local caps, err = capabilities.own(record, caller, live)
+    if not caps then return nil, err end
     local asked, parse_error = M.parse(raw)
     if not asked then return nil, parse_error end
     local app = application_key(asked.application)
     if not app then return nil, "Hive call target or deadline is malformed" end
     local selected: Request? = nil
-    for _, raw_grant in ipairs(capabilities) do
+    for _, raw_grant in ipairs(caps) do
         local grant = bounds.object(raw_grant)
         local scope = grant and bounds.object(grant.scope) or nil
         if grant and scope and grant.capability == "hive.call" and grant.operation == "hive.call"

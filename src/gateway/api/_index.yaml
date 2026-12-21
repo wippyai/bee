@@ -197,6 +197,13 @@ entries:
     comment: Native HTTP selects and retains an available loopback port; gateway address resolves it from supervisor state
   data:
     address: 127.0.0.1:0
+- name: docker_gateway_endpoint
+  kind: registry.entry
+  meta:
+    type: bee.gateway_endpoint
+    comment: Docker bridge HTTP selects and retains an available bridge port once approved; never stops the native loopback listener
+  data:
+    address: 127.0.0.1:0
 - name: api_router
   kind: ns.requirement
   meta:
@@ -207,6 +214,17 @@ entries:
   - entry: gateway_ready
     path: .meta.router
   - entry: gateway_mcp
+    path: .meta.router
+- name: docker_api_router
+  kind: ns.requirement
+  meta:
+    value_kind: http.router
+    comment: The host router the Gateway's Docker bridge endpoints register on
+  default: bee:docker_gateway_router
+  targets:
+  - entry: docker_gateway_ready
+    path: .meta.router
+  - entry: docker_gateway_mcp
     path: .meta.router
 - name: gateway_ready
   kind: http.endpoint
@@ -219,6 +237,20 @@ entries:
   kind: http.endpoint
   meta:
     router: bee:gateway_router
+  method: POST
+  path: /mcp/:action
+  func: bee.gateway.api:mcp_http
+- name: docker_gateway_ready
+  kind: http.endpoint
+  meta:
+    router: bee:docker_gateway_router
+  method: GET
+  path: /ready
+  func: bee.gateway.api:ready_http
+- name: docker_gateway_mcp
+  kind: http.endpoint
+  meta:
+    router: bee:docker_gateway_router
   method: POST
   path: /mcp/:action
   func: bee.gateway.api:mcp_http

@@ -1024,6 +1024,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     local done = terminal:done()
     local terminal_result: exec.TerminalResult? = nil
     local closing = false
+    local cancelled = false
     -- Hooks queued before the subscription are taken by the first claim; each
     -- later one wakes the carrier as the gateway queues it.
     local signals = nil
@@ -1092,6 +1093,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         elseif selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then
                 closing = true
+                cancelled = true
                 terminal:close()
                 break
             end
@@ -1123,6 +1125,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if signals then signals:close() end
     terminal:close()
     if not terminal_result then terminal_result = done:receive() end
+    if cancelled and state.drain_ms > 1000 then state.drain_ms = 1000 end
     delivery.shutdown(driver, now_ms(), closing)
     drain_hooks(driver)
     local finished, finish_error = terminal:finish(terminal_result)

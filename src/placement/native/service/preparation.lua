@@ -303,7 +303,8 @@ local function configuration_input(pinned: registry.Snapshot, request: types.Lau
     table.sort(tools)
     local gateway: configuration_types.GatewayInput? = nil
     if #tools > 0 or #hooks > 0 then
-        local endpoint, endpoint_error = gateway_configuration.endpoint()
+        local scope = option_placement.kind == "docker" and "docker" or nil
+        local endpoint, endpoint_error = gateway_configuration.endpoint(scope)
         if not endpoint then return nil, nil, endpoint_error or "gateway endpoint" end
         local hook_command, command_error = M.policy_hook_command(data, hooks)
         if command_error then return nil, nil, command_error end

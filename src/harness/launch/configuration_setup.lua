@@ -91,7 +91,13 @@ function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
     local profile = resolver.profile(pinned, plan.binding_ref, plan.profile_id)
     hooks = resolver.select_hooks(profile, hooks)
     if #tools > 0 or #hooks > 0 then
-        local endpoint, endpoint_error = gateway_configuration.endpoint()
+        local endpoint, endpoint_error = nil, nil
+        if plan.placement_kind == "docker" then
+            endpoint = gateway_configuration.endpoint("docker")
+        end
+        if not endpoint then
+            endpoint, endpoint_error = gateway_configuration.endpoint()
+        end
         if not endpoint then return nil, endpoint_error end
         local command, command_error = gateway_configuration.hook_command(bounds.id(data.hook_command_ref))
         if command_error then return nil, command_error end

@@ -13,8 +13,8 @@ entries:
   data:
     value:
       network: bee-coding
-      endpoint: bee.gateway.api:gateway_endpoint
-      listener: bee:gateway_listener
+      endpoint: bee.gateway.api:docker_gateway_endpoint
+      listener: bee:docker_gateway_listener
       approval_policy: docker-environment
       readiness_policy: bee.gateway.security:readiness_policy
 - name: grant

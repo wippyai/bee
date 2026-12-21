@@ -37,7 +37,9 @@ local view = part_records.view
 local binding_by_id = part_records.binding_by_id
 function M.accepts_host(value: unknown): boolean
     local current = configuration.current()
-    return current ~= nil and configuration.host_matches(value, current.address)
+    if current ~= nil and configuration.host_matches(value, current.address) then return true end
+    local docker = configuration.current("docker")
+    return docker ~= nil and configuration.host_matches(value, docker.address)
 end
 function M.endpoint(): (string?, string?)
     return configuration.endpoint()

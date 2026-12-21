@@ -72,6 +72,18 @@ entries:
   meta:
     server: bee:gateway_listener
   prefix: /
+- name: docker_gateway_listener
+  kind: http.service
+  meta:
+    title: Gateway · Docker bridge listener
+  addr: 127.0.0.1:0
+  lifecycle:
+    auto_start: false
+- name: docker_gateway_router
+  kind: http.router
+  meta:
+    server: bee:docker_gateway_listener
+  prefix: /
 - name: kernel
   kind: registry.entry
   meta:

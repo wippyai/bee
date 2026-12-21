@@ -74,6 +74,9 @@ entries:
     - bee.gateway.env:listener_ref
     - bee.gateway.env:endpoint_ref
     - bee.gateway.api:gateway_endpoint
+    - bee.gateway.env:docker_listener_ref
+    - bee.gateway.env:docker_endpoint_ref
+    - bee.gateway.api:docker_gateway_endpoint
     effect: allow
 - name: supervisor_policy
   kind: security.policy

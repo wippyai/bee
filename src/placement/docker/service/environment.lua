@@ -114,6 +114,8 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         return nil
     end
     local function listener_action(kind: string, expected: string): string?
+        local initial, initial_error = system.supervisor.state(tostring(config.listener))
+        if not initial_error and initial and initial.status == expected then return nil end
         local updates, subscribe_error = events.subscribe("supervisor", "service.update")
         if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
         local sent, send_error = events.send("supervisor", "service." .. kind, tostring(config.listener))
@@ -140,6 +142,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         if not grant then return nil,authority_error end
         local revoked, revoke_error = approval_call("grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = grant.revision})
         if not revoked then return nil,revoke_error end
+        listener_action("stop", "stopped")
         return "revoked",nil
     end
     local io: environment.IO = {
@@ -232,7 +235,9 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             local active_data = active and bounds.object(active.data)
             local active_listener = registry.get(tostring(config.listener))
             local listener_data = active_listener and bounds.object(active_listener.data)
-            if not active_data or active_data.address ~= recorded.address or not listener_data or listener_data.addr ~= recorded.address then
+            local current_state = system.supervisor.state(tostring(config.listener))
+            local running = current_state ~= nil and current_state.status == "running"
+            if not running or not active_data or active_data.address ~= recorded.address or not listener_data or listener_data.addr ~= recorded.address then
                 local endpoint = registry.get(tostring(config.endpoint))
                 local listener = registry.get(tostring(config.listener))
                 if not endpoint or not listener then return "host-selected gateway entries unavailable" end
@@ -245,7 +250,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                 if not bridge_host then return "Docker gateway address is malformed" end
                 changes:update({id = tostring(config.readiness_policy), kind = "security.policy.expr", data = {policy = {
                     actions = {"http_client.request", "http_client.private_ip"}, resources = "*", effect = "allow",
-                    expression = '(action == "http_client.private_ip" && resource == "' .. bridge_host .. '") || (action == "http_client.request" && resource matches "^http://' .. bridge_host:gsub("%.", "[.]") .. ':[0-9]+/ready$")'}}})
+                    expression = '(action == "http_client.private_ip" && (resource == "127.0.0.1" || resource == "' .. bridge_host .. '")) || (action == "http_client.request" && (resource matches "^http://127[.]0[.]0[.]1:[0-9]+/ready$" || resource matches "^http://' .. bridge_host:gsub("%.", "[.]") .. ':[0-9]+/ready$"))'}}})
                 local _, apply_error = changes:apply()
                 if apply_error then return tostring(apply_error) end
                 local started = listener_action("start", "running")
@@ -255,7 +260,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
             local result: string? = nil
             while true do
-                local address = funcs.call("bee.gateway.binding:address", {})
+                local address = funcs.call("bee.gateway.binding:address", {scope = "docker"})
                 local chosen = bounds.object(address)
                 if chosen and type(chosen.address) == "string" and chosen.address:match("^([^:]+):") == recorded.address:match("^([^:]+):") then break end
                 local _, open = updates:channel():receive()

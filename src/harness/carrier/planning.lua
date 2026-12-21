@@ -205,7 +205,8 @@ local function measure(request: Request): (Measured?, string?)
     if selected_error then return nil, selected_error end
     local selected_hooks = driver_resolver.select_hooks(selected, launch_policy.gateway_hooks)
     if #launch_policy.gateway_tools > 0 or #selected_hooks > 0 then
-        local address, endpoint_error = gateway_configuration.endpoint()
+        local scope = option_placement.kind == "docker" and "docker" or nil
+        local address, endpoint_error = gateway_configuration.endpoint(scope)
         if not address then return nil, "gateway: " .. tostring(endpoint_error) end
         local hook_destination: string? = nil
         if #selected_hooks > 0 then hook_destination = gateway_configuration.HOOK_DESTINATION end

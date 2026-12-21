@@ -15,6 +15,20 @@ entries:
   targets:
   - entry: listener_ref
     path: .resource_ref
+- name: docker_listener_ref
+  kind: registry.entry
+  meta:
+    type: bee.resource_ref
+    comment: The linked Docker bridge listener service; docker_listener_link fills resource_ref
+- name: docker_listener_link
+  kind: ns.requirement
+  meta:
+    value_kind: http.service
+    comment: The host Docker bridge listener the Gateway reports its Docker address from
+  default: bee:docker_gateway_listener
+  targets:
+  - entry: docker_listener_ref
+    path: .resource_ref
 - name: environment
   kind: env.storage.os
   lifecycle:
@@ -31,6 +45,12 @@ entries:
     type: bee.resource_ref
     comment: Linked host endpoint configuration; target_endpoint fills resource_ref
   resource_ref: bee.gateway.api:gateway_endpoint
+- name: docker_endpoint_ref
+  kind: registry.entry
+  meta:
+    type: bee.resource_ref
+    comment: Linked host Docker bridge endpoint configuration
+  resource_ref: bee.gateway.api:docker_gateway_endpoint
 - name: approval_request_policy_ref
   kind: registry.entry
   meta:

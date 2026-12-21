@@ -9,14 +9,16 @@ M.DESTINATION = "BEE_GATEWAY_TOKEN"
 M.HOOK_DESTINATION = "BEE_GATEWAY_HOOK_TOKEN"
 M.SERVER = "bee"
 M.ENDPOINT = "bee.gateway.env:endpoint_ref"
+M.DOCKER_ENDPOINT = "bee.gateway.env:docker_endpoint_ref"
 type Object = {[string]: unknown}
 type Listener = {address: string, native_key: string?}
 M.valid_address = address_value.valid
 -- Host headers must name this exact listener, including its selected port.
 -- localhost is an alias only for the default loopback address.
 M.host_matches = address_value.host_matches
-function M.configured(): (string?, string?)
-    local reference, reference_error = registry.get(M.ENDPOINT)
+function M.configured(scope: string?): (string?, string?)
+    local ref = scope == "docker" and M.DOCKER_ENDPOINT or M.ENDPOINT
+    local reference, reference_error = registry.get(ref)
     if reference_error or not reference then return nil, "gateway endpoint is not linked by the host" end
     local linked = reference.data
     if type(linked) ~= "table" then return nil, "gateway endpoint is not linked by the host" end
@@ -30,8 +32,9 @@ function M.configured(): (string?, string?)
     if type(address) ~= "string" or not M.valid_address(address, true) then return nil, "gateway endpoint must be a loopback or private IPv4 host and port" end
     return address, nil
 end
-function M.current(): (Listener?, string?)
-    local value, err = funcs.call("bee.gateway.binding:address", {})
+function M.current(scope: string?): (Listener?, string?)
+    local req = scope == "docker" and {scope = "docker"} or {}
+    local value, err = funcs.call("bee.gateway.binding:address", req)
     if err then return nil, tostring(err) end
     if type(value) ~= "table" then return nil, "gateway listener address is unavailable" end
     local data = value
@@ -41,8 +44,8 @@ function M.current(): (Listener?, string?)
     if key ~= nil and (type(key) ~= "string" or #key == 0 or #key > 512) then return nil, "gateway listener execution is invalid" end
     return {address = address, native_key = key}, nil
 end
-function M.endpoint(): (string?, string?)
-    local listener, err = M.current()
+function M.endpoint(scope: string?): (string?, string?)
+    local listener, err = M.current(scope)
     if not listener then return nil, err end
     return listener.address, nil
 end

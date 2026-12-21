@@ -212,7 +212,7 @@ function M.prepare_environment(value: unknown): Reply
         if profile.profile.network == "none" then return succeed({}) end
         local existing, network_error = daemon.inspect("network", profile.profile.network or "")
         if network_error then return fail("UNAVAILABLE", network_error) end
-        local raw = funcs.call("bee.gateway.binding:address", {})
+        local raw = funcs.call("bee.gateway.binding:address", {scope = "docker"})
         local endpoint = bounds.object(raw)
         if existing and endpoint and type(endpoint.address) == "string" and not endpoint.address:match("^127%.") then
             if not environment.recorded() then return succeed({address = endpoint.address}) end

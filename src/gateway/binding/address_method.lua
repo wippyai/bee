@@ -5,12 +5,18 @@ local registry = require("registry")
 local system = require("system")
 local configuration = require("configuration")
 local function handle(value: unknown): (configuration.Listener?, string?)
-    if type(value) ~= "table" or next(value) ~= nil then return nil, "gateway address request must be empty" end
-    local configured, config_error = configuration.configured()
+    if type(value) ~= "table" then return nil, "gateway address request must be empty" end
+    local scope: string? = nil
+    for k, v in pairs(value) do
+        if k == "scope" and v == "docker" then scope = "docker"
+        else return nil, "gateway address request must be empty" end
+    end
+    local configured, config_error = configuration.configured(scope)
     if not configured then return nil, config_error end
     local selected: configuration.Listener = {address = configured}
     if not configured:match(":0$") then return selected, nil end
-    local entry, entry_error = registry.get("bee.gateway.env:listener_ref")
+    local listener_ref = scope == "docker" and "bee.gateway.env:docker_listener_ref" or "bee.gateway.env:listener_ref"
+    local entry, entry_error = registry.get(listener_ref)
     if entry_error or not entry then return nil, "gateway listener is not linked" end
     local data = entry.data
     if type(data) ~= "table" then return nil, "gateway listener is not linked" end

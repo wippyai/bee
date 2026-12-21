@@ -619,6 +619,9 @@ function M.decode_record(raw: unknown, owner_raw: unknown, workspace_raw: unknow
     if not approval_id or not revision or revision < 1 or not stored_digest then
         return nil, "installed capability grant record is malformed"
     end
+    if data.bindings ~= nil then
+        return nil, "installed capability grant record of " .. app .. " binds ns.requirement entries this host no longer reads; uninstall the application and install it again"
+    end
     local caps = bounds.dense_list(data.capabilities, 128, "capabilities")
     local pols = bounds.dense_list(data.policies, 128, "policies")
     local vols = bounds.dense_list(data.volumes or {}, 16, "volumes")

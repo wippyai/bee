@@ -53,15 +53,12 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     resolution: bee.harness.launch:resolution
@@ -227,16 +224,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -411,16 +405,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -561,16 +552,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -702,16 +690,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -872,16 +857,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1149,16 +1131,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1274,16 +1253,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1408,16 +1384,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1539,16 +1512,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1690,16 +1660,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1846,16 +1813,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -1991,10 +1955,8 @@ entries:
   method: attach
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -2008,7 +1970,6 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
@@ -2018,10 +1979,8 @@ entries:
   method: restore
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -2035,7 +1994,6 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
@@ -2103,16 +2061,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
@@ -2140,8 +2095,13 @@ entries:
   kind: library.lua
   source: file://threads_journal.lua
   modules:
-  - registry
   - funcs
+  - security
+  - sql
+  imports:
+    access: bee.threads.service:access
+    database: bee.threads.persist:database
+    work_store: bee.threads.persist:work_store
 - name: locate
   kind: library.lua
   source: file://locate.lua
@@ -2394,16 +2354,13 @@ entries:
   modules:
   - funcs
   - hash
-  - json
   - logger
   - security
   - system
   imports:
     resolution: bee.harness.launch:resolution
-    snapshot: bee.threads.sessions.binding:snapshot
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service

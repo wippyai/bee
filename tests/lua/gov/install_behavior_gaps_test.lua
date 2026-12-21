@@ -731,6 +731,118 @@ local function define_tests()
             assert(cleanup:apply())
             assert(ok, tostring(check_err))
         end)
+
+        test.it("rejects malformed expected_generation on destination_call mutating ops before effects and preserves nil, zero, stale, and valid behavior", function()
+            local id = suffix()
+            local workspace = harness.isolated("genguard-" .. id)
+            local source_node = "node-genguard-" .. id
+            sources[#sources + 1] = source_node
+
+            local name = "geng" .. id:sub(1, 6)
+            local ns = "app." .. name
+            local slot: admission.Slot = {workspace = workspace, name = name}
+
+            local v1 = make_artifact(ns, "1.0.0", "GenGuard v1", source_node)
+            local v2 = make_artifact(ns, "1.0.1", "GenGuard v2", source_node, {code = "return {main = function() return 2 end}"})
+            local v3 = make_artifact(ns, "1.0.2", "GenGuard v3", source_node, {code = "return {main = function() return 3 end}"})
+            assert((share.send(source_node, v3)))
+
+            local installed1 = install_approved(workspace, slot, v1, 0)
+            local installed2 = install_approved(workspace, slot, v2, installed1.install.generation)
+            local base_gen = installed2.install.generation
+            test.is_true(base_gen > 1)
+            test.eq(installed2.install.applied_digest, v2.digest)
+            test.eq(installed2.install.previous_digest, v1.digest)
+            test.is_false(installed2.install.follow)
+
+            local desc3: share.Available? = nil
+            for _, item in ipairs(share.available(workspace)) do
+                if item.origin.node == source_node and item.digest == v3.digest then desc3 = item end
+            end
+            local d3 = assert(desc3, "v3 must be visible in share.available")
+
+            local function assert_slot_intact()
+                local cur = assert((install.get(slot)))
+                test.eq(cur.generation, base_gen)
+                test.eq(cur.applied_digest, v2.digest)
+                test.eq(cur.wanted_digest, v2.digest)
+                test.eq(cur.previous_digest, v1.digest)
+                test.is_false(cur.follow)
+                test.is_nil(cur.approval_id)
+                test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "GenGuard v2")
+            end
+
+            local bad_values: {unknown} = {"1", "bad", -1, 1.5, true, false, bounds.MAX_SAFE_INTEGER + 1}
+            for _, bad in ipairs(bad_values) do
+                for _, req in ipairs({
+                    {operation = "install", slot = name, source_owner = source_node, version_key = d3.version_key, descriptor_digest = d3.descriptor_digest, expected_generation = bad},
+                    {operation = "install_hub", expected_generation = bad},
+                    {operation = "remove", slot = name, expected_generation = bad},
+                    {operation = "back", slot = name, expected_generation = bad},
+                    {operation = "follow", slot = name, enabled = true, expected_generation = bad},
+                } :: {Object}) do
+                    test.eq(fault_code(harness.library(workspace, req)), "INVALID")
+                end
+            end
+            -- None of the malformed writes touched the slot or persisted v3 from the share.
+            assert_slot_intact()
+            local saved_v3 = artifact.load(v3.digest)
+            test.is_nil(saved_v3, "invalid install expected_generation must reject before saving artifact")
+
+            -- Explicit zero and stale generations remain rejected with CONFLICT and leave the slot intact.
+            for _, stale in ipairs({0, base_gen - 1}) do
+                for _, req in ipairs({
+                    {operation = "install", slot = name, source_owner = source_node, version_key = d3.version_key, descriptor_digest = d3.descriptor_digest, expected_generation = stale},
+                    {operation = "remove", slot = name, expected_generation = stale},
+                    {operation = "back", slot = name, expected_generation = stale},
+                    {operation = "follow", slot = name, enabled = true, expected_generation = stale},
+                } :: {Object}) do
+                    test.eq(fault_code(harness.library(workspace, req)), "CONFLICT")
+                end
+            end
+            assert_slot_intact()
+
+            -- Omitted (nil) and explicit valid generations continue to succeed.
+            local followed = harness.value(harness.library(workspace, {operation = "follow", slot = name, enabled = true}))
+            test.is_true(followed.follow == true)
+            test.eq(followed.generation, base_gen + 1)
+
+            local unfollowed = harness.value(harness.library(workspace, {
+                operation = "follow", slot = name, enabled = false, expected_generation = base_gen + 1,
+            }))
+            test.is_false(unfollowed.follow)
+            test.eq(unfollowed.generation, base_gen + 2)
+
+            local reverted = harness.value(harness.library(workspace, {
+                operation = "back", slot = name, expected_generation = base_gen + 2,
+            }))
+            test.eq(reverted.phase, "installed")
+            test.eq(reverted.applied_digest, v1.digest)
+            test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "GenGuard v1")
+
+            local removed = harness.value(harness.library(workspace, {operation = "remove", slot = name}))
+            test.eq(removed.phase, "removed")
+            test.is_nil((registry.get(ns .. ":app")))
+
+            -- Explicit expected_generation = 0 succeeds on a fresh slot.
+            local fresh_name = "genf" .. id:sub(1, 6)
+            local fresh_ns = "app." .. fresh_name
+            local fresh_art = make_artifact(fresh_ns, "1.0.0", "GenGuard Fresh", source_node)
+            assert((share.send(source_node, fresh_art)))
+            local fresh_desc: share.Available? = nil
+            for _, item in ipairs(share.available(workspace)) do
+                if item.origin.node == source_node and item.digest == fresh_art.digest then fresh_desc = item end
+            end
+            local df = assert(fresh_desc, "fresh artifact must be visible in share.available")
+            local proposed = harness.value(harness.library(workspace, {
+                operation = "install", slot = fresh_name,
+                source_owner = source_node, version_key = df.version_key, descriptor_digest = df.descriptor_digest,
+                expected_generation = 0,
+            }))
+            test.eq(proposed.phase, "waiting for you")
+            local cleaned = harness.value(harness.library(workspace, {operation = "remove", slot = fresh_name}))
+            test.eq(cleaned.phase, "removed")
+        end)
     end)
 end
 

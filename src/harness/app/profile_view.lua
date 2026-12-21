@@ -142,7 +142,6 @@ local function fields(state: State): {Field}
         (state.form.permission_transport and "" or " · host transport unavailable")}
     if state.form.draft._allowed.instructions then result[#result + 1] = {kind = "guidance", name = "", label = "System prompt"} end
     if state.form.draft._allowed.workdir then result[#result + 1] = {kind = "workdir", name = "", label = folder_label(state)} end
-    result[#result + 1] = {kind = "worktree", name = "", label = "Worktree: " .. (state.form.draft.worktree == "dedicated" and "Dedicated git worktree" or "Workspace folder")}
     if #(state.form.draft._allowed.placements or {}) > 1 then result[#result + 1] = {kind = "placement", name = "", label = "Run in: " .. ((state.form.placement_names or {})[editor.placement_ref(state.form.draft) or "bee.placement.profiles:native"] or editor.placement_ref(state.form.draft) or "Definition default")} end
     local options = editor.options(state.form.draft)
     local option_errors, diagnostic_error = forms.option_errors(state.form)
@@ -200,6 +199,7 @@ local function fields(state: State): {Field}
             result[#result + 1] = {kind = "info", name = "", label = "Original: " .. (canonical.encode(state.form.migration_diagnostic.source) or "Unavailable")}
         end
         if state.form.draft._allowed.thread then result[#result + 1] = {kind = "thread", name = "", label = thread_label(state)} end
+        result[#result + 1] = {kind = "worktree", name = "", label = "Worktree: " .. (state.form.draft.worktree == "dedicated" and "Dedicated git worktree" or "Workspace folder")}
         for _, tool in ipairs(editor.tools(state.form.draft) or {}) do
             result[#result + 1] = {kind = "tool", name = tool.name,
                 label = (tool.selected and "[x] " or "[ ] ") .. tool.title .. (tool.needs and (" · unavailable until " .. trait_title(state, tool.needs) .. " is on") or "")}

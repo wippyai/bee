@@ -86,6 +86,17 @@ local function define_tests()
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
             test.is_nil(s.form.draft.placement)
         end)
+        test.it("toggles dedicated git worktree in Advanced view", function()
+            local s = state()
+            s.advanced = true
+            select_field(s, "Worktree")
+            view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
+            test.eq(s.form.draft.worktree, "dedicated")
+            test.contains(plain(s), "Worktree: Dedicated git worktree")
+            view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
+            test.is_nil(s.form.draft.worktree)
+            test.contains(plain(s), "Worktree: Workspace folder")
+        end)
         test.it("reviews container bypass and its reach before saving the profile", function()
             local draft = assert(editor.new({schema_revision = "bee.agent-profile@3", name = "Container Codex",
                 definition_ref = "bee.driver.codex.profiles:research_batch", driver_binding_ref = "bee.drivers.codex.binding:binding",

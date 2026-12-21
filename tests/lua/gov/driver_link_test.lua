@@ -2,6 +2,7 @@
 -- Approved driver host selection: only a live installed driver slot exposes
 -- its harness binding and machine login through driver_bindings / driver_logins.
 local test = require("test")
+local fixtures = require("fixtures")
 local registry = require("registry")
 local bounds = require("bounds")
 local system = require("system")
@@ -15,6 +16,7 @@ local WS = string.rep("d", 32)
 
 local function define_tests()
     test.describe("Approved driver host selection", function()
+        test.after_all(fixtures.registry_cleanup(true))
         test.it("exposes a driver's harness binding and login only while the driver slot is installed", function()
             local node = assert(system.node.id())
             local tag = "drv" .. assert(uuid.v4()):gsub("-", ""):sub(1, 6)

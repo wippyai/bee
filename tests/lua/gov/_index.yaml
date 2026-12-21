@@ -199,6 +199,7 @@ entries:
     - bee.tests.gov:plan_test_policy
   imports:
     test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
     artifact: bee.gov:artifact
     admission: bee.gov:admission
     install: bee.gov:install
@@ -269,6 +270,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
     approval: bee.gov:approval
     admission: bee.gov:admission
     artifact: bee.gov:artifact
@@ -280,6 +282,7 @@ entries:
   meta: {type: test_support}
   imports:
     replicas: bee.sync.persist:replicas
+    fixtures: bee.tests.support:fixtures
 - name: hive_delivery_test
   kind: function.lua
   source: file://hive_delivery_test.lua
@@ -474,6 +477,7 @@ entries:
     - bee.tests.gov:plan_test_policy
   imports:
     test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
     bounds: bee.drivers.values:bounds
     artifact: bee.gov:artifact
     admission: bee.gov:admission

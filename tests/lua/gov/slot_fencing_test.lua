@@ -117,7 +117,9 @@ end
 
 local function define_tests()
     test.describe("Gov slot fencing, crash recovery, authority, and approval exchange", function()
-        test.after_all(fixtures.registry_cleanup(true))
+        local cleanup = fixtures.registry_cleanup(true)
+        test.after_each(cleanup)
+        test.after_all(cleanup)
 
         test.it("serializes all slot mutations through durable SQLite leases with crash recovery", function()
             local id = suffix()

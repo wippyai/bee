@@ -126,7 +126,9 @@ end
 
 local function define_tests()
     test.describe("Governance authorization, migration isolation, rollback, failure, and follow", function()
-        test.after_all(fixtures.registry_cleanup(true))
+        local cleanup = fixtures.registry_cleanup(true)
+        test.after_each(cleanup)
+        test.after_all(cleanup)
 
         test.it("enforces per-operation actions and workspace boundaries on destination, delivery, and publish facades", function()
             local id = suffix()

@@ -58,6 +58,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
+    resources: bee.resources.env:resources
     sources: bee.credentials.binding:sources
     formats: bee.drivers.credentials:format
     canonical: bee.drivers.values:canonical
@@ -172,6 +173,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
+    resources: bee.resources.env:resources
     sources: bee.credentials.binding:sources
     formats: bee.drivers.credentials:format
     canonical: bee.drivers.values:canonical

@@ -1359,6 +1359,16 @@ entries:
     - bee.harness.setup
     resources: '*'
     effect: allow
+- name: launch_cwd_policy
+  kind: security.policy
+  meta:
+    type: test_support
+  policy:
+    actions:
+    - system.read
+    resources:
+    - cwd
+    effect: allow
 - name: setup_call_only_policy
   kind: security.policy
   meta:
@@ -2838,6 +2848,7 @@ entries:
   imports:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
+    definition: bee.harness.launch:definitions
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
 - name: launch_recovery_test
@@ -2937,6 +2948,7 @@ entries:
     machine: bee.harness.carrier:machine
     checkpoint: bee.harness.carrier:checkpoint
     bounds: bee.drivers.values:bounds
+    resources: bee.resources.env:resources
     node_client: bee.node:client
     shared_fixtures: bee.tests.support:fixtures
 

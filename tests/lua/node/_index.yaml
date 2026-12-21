@@ -713,3 +713,30 @@ entries:
     context: bee.gateway.catalog:context
     workspace_core: bee.node.binding:workspace_core
     workspace_remote: bee.node.binding:workspace_remote
+- name: session_window_test
+  kind: function.lua
+  source: file://session_window_test.lua
+  method: run
+  modules: [json, system, uuid, channel, time, sql, registry, process, tty, funcs, security]
+  meta: {type: test, suite: bee, timeout: 240s}
+  security:
+    policies:
+    - bee.tests.node:remote_workspace_test_policy
+    - bee.tests.support:approval_effect_policy
+    - bee.tests.support.principals:application_scope_policy
+    - bee.tests.gateway:external_test_policy
+    - bee.gateway.security:access_call_policy
+    - bee.gateway.security:access_reference_policy
+    - bee.gateway.security:access_policy_read_policy
+    - bee.threads.security:sessions_owner
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    client: bee.node:client
+    desktops: bee.tests.support:desktops
+    harness: bee.tests.gov:delivery_harness
+    thread_harness: bee.tests.threads:harness
+    stock_session: bee.tests.gov:stock_session
+    external: bee.gateway.binding:external
+    context: bee.gateway.catalog:context
+    workspace_remote: bee.node.binding:workspace_remote

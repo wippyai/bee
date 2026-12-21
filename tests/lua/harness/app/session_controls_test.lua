@@ -390,10 +390,12 @@ local function define_tests()
             swap(function()
                 local events = assert(process.listen(client.EVENTS, {message = true}))
                 local state = assert(client.state(call("watch", {})))
-                local doomed = tostring(call("open", {app = "bee.harness.app:app", desktop = state.desktop, args = {arguments = {"--session", owner.DOOMED}}}).id)
-                local kept = tostring(call("open", {app = "bee.harness.app:app", desktop = state.desktop, args = {arguments = {"--session", owner.KEPT}}}).id)
+                local doomed_ref = "bs:" .. assert(system.node.id()) .. ":" .. state.home .. ":doomed"
+                local kept_ref = "bs:" .. assert(system.node.id()) .. ":" .. state.home .. ":kept"
+                local doomed = tostring(call("open", {app = "bee.harness.app:app", desktop = state.desktop, args = {arguments = {"--session", doomed_ref}}}).id)
+                local kept = tostring(call("open", {app = "bee.harness.app:app", desktop = state.desktop, args = {arguments = {"--session", kept_ref}}}).id)
                 local ok, failure = pcall(function()
-                    local raw, err = funcs.call("bee.harness.binding:forget_session_windows", {session = owner.DOOMED, thread_id = "thread-doomed", owner_id = "bee.test.owner"})
+                    local raw, err = funcs.call("bee.harness.binding:forget_session_windows", {session = doomed_ref, thread_id = "thread-doomed", owner_id = "bee.test.owner"})
                     if err then error(tostring(err)) end
                     local reply = assert(bounds.object(raw))
                     test.is_true(reply.ok == true)

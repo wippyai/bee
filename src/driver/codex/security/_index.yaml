@@ -47,9 +47,7 @@ entries:
       provider.options.model_providers:
         kind: declared
       provider.effort:
-      - low
-      - medium
-      - high
+        kind: declared
       provider.options.config_profile:
         kind: text
         max_bytes: 64
@@ -101,9 +99,7 @@ entries:
       provider.options.model_providers:
         kind: declared
       provider.effort:
-      - low
-      - medium
-      - high
+        kind: declared
       provider.options.config_profile:
         kind: text
         max_bytes: 64
@@ -158,9 +154,7 @@ entries:
       provider.options.model_providers:
         kind: declared
       provider.effort:
-      - low
-      - medium
-      - high
+        kind: declared
       provider.options.config_profile:
         kind: text
         max_bytes: 64

@@ -8,7 +8,7 @@ const usage = `Bee: a persistent workspace your coding agents extend.
 
 Usage:
   bee                   open this folder's desktop
-  bee NAME              open an app by its command name, such as bee claude
+  bee NAME [--resume ID]  open an app by its command name (e.g. bee codex --resume UUID)
   bee client [--node NAME] [--desktop ID]  display a running node's desktops (strictly ID when given)
   bee node              run this folder's node without a display
   bee hive init         join every bee on this machine into one hive

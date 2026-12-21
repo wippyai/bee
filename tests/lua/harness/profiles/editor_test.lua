@@ -57,6 +57,11 @@ local function define_tests()
             test.is_nil(assert(editor.result(draft)).role)
             test.eq(assert(protocol.overrides({name = "fin2", role = " "})).role, nil)
             test.eq(assert(protocol.overrides({role = " Inspect "})).role, "Inspect")
+            test.eq(assert(protocol.overrides({resume_ref = "01a2957e-30d6-7851-99c5-44174a70f1c7"})).resume_ref, "01a2957e-30d6-7851-99c5-44174a70f1c7")
+            for _, bad in ipairs({"", "-flag", "has space", "../escape", string.rep("a", 129)}) do
+                local decoded = protocol.overrides({resume_ref = bad})
+                test.is_nil(decoded)
+            end
         end)
         test.it("requires host authority for machine home and preserves native selection", function()
             local host = allowed()

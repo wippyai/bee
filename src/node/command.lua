@@ -61,11 +61,11 @@ end
 function M.resolve(name: string, tail: {string}, installed: {[string]: boolean}): (Launch?, string?)
     if not command_name(name) then return nil, "Invalid Bee command" end
     local selected: Launch? = nil
-    local function select(definition_id: string, prefix: {string}, fullscreen: boolean): string?
+    local function select(definition_id: string, prefix: {string}, fullscreen: boolean, extra: {string}?): string?
         if selected then return "Ambiguous Bee command: " .. name end
         local values: {string} = {}
         for _, value in ipairs(prefix) do values[#values + 1] = value end
-        for _, value in ipairs(tail) do values[#values + 1] = value end
+        for _, value in ipairs(extra or tail) do values[#values + 1] = value end
         local decoded = arguments.decode(values)
         if not decoded then return "Too many or oversized application arguments" end
         selected = {definition_id = definition_id, arguments = decoded, fullscreen = fullscreen}
@@ -95,10 +95,17 @@ function M.resolve(name: string, tail: {string}, installed: {[string]: boolean})
         local declared = M.decode_command(raw)
         if not declared then return nil, "Invalid application command: " .. tostring(raw.id) end
         if declared.name == name and installed[declared.definition_id] then
+            local forwarded = tail
             if declared.definition_id == "bee.harness.app:app" and #tail > 0 then
-                return nil, "Managed Bee command does not accept raw arguments: " .. name
+                if #tail == 2 and (tail[1] == "--resume" or tail[1] == "-r")
+                    and type(tail[2]) == "string" and #tail[2] >= 1 and #tail[2] <= 128
+                    and tail[2]:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then
+                    forwarded = {"--resume", tail[2]}
+                else
+                    return nil, "Managed Bee command does not accept raw arguments: " .. name
+                end
             end
-            local problem = select(declared.definition_id, declared.arguments, declared.fullscreen)
+            local problem = select(declared.definition_id, declared.arguments, declared.fullscreen, forwarded)
             if problem then return nil, problem end
         end
     end

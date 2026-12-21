@@ -291,6 +291,14 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
             prepare_target = dispatch
         end
     end
+    if not resume_ref and request.resume_ref ~= nil then
+        if profile.mode ~= "window" then return nil, "initial resume_ref requires a window profile" end
+        local ref = bounds.id(request.resume_ref)
+        if not ref or #ref > 128 or not ref:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then
+            return nil, "resume_ref must be a bounded conversation identifier"
+        end
+        resume_ref = ref
+    end
     local configuration_context = profile.mode == "window" and "window" or (resume_ref and "resume" or "first_turn")
     configuration.context = configuration_context
     local configuration_digest, configuration_error = configuration_protocol.digest(request.binding_ref, configuration, assert(binding.methods.configure),
@@ -453,7 +461,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
     if measurement then executable_content = {revision = measurement.revision, kind = measurement.kind, digest = measurement.digest} end
     local plan_digest, digest_error = digest_of({executable = executable_content, policy = launch_policy.digest, binding = binding.binding_digest.entry, profile = binding.profile_digest.entry,
         placement_binding_ref = placement_binding.binding_id, placement_binding_digest = placement_binding.binding_digest, placement_methods = placement_binding.methods,
-        launch = launch, session_ref = request.session_ref, previous_attempt_id = request.previous_attempt_id, reauthorize = request.reauthorize,
+        launch = launch, session_ref = request.session_ref, resume_ref = resume_ref, previous_attempt_id = request.previous_attempt_id, reauthorize = request.reauthorize,
         environment = environment, permission = measured_exchange, configuration = configuration_digest, gateway = gateway})
     if not plan_digest then return nil, digest_error end
     local placement_request: placement_types.LaunchRequest = {

@@ -31,20 +31,22 @@ local function setup(call: Call, request: {[string]: unknown}): ({[string]: unkn
 end
 
 function M.run(workspace_id: string, definition_ref: string, thread_id: string?,
-    origin_view: {view_id: string, instance_id: string}?, phase: ((string) -> ())?, brief: string?): (admission.Admitted?, string?)
+    origin_view: {view_id: string, instance_id: string}?, phase: ((string) -> ())?, brief: string?, resume_ref: string?): (admission.Admitted?, string?)
     if phase then phase("Checking installed driver") end
-    local plan, refused = resolution.resolve(definition_ref, nil, workspace_id)
+    local overrides = resume_ref and {resume_ref = resume_ref} or nil
+    local plan, refused = resolution.resolve(definition_ref, nil, workspace_id, nil, nil, nil, nil, nil, nil, overrides)
     if not plan then return nil, fault(refused) end
     if phase then phase("Preparing agent resources") end
     local prepared, setup_error = setup(call_function, {workspace_id = workspace_id, definition_ref = definition_ref,
-        expected_plan_digest = plan.plan_digest})
+        expected_plan_digest = plan.plan_digest, overrides = overrides})
     if not prepared then return nil, setup_error end
     local request_id, request_error = uuid.v7()
     if not request_id then return nil, "Agent request identity: " .. tostring(request_error) end
     if phase then phase("Creating session and thread") end
     local admitted, admission_error = admission.admit_request({request_id = request_id,
         definition_ref = definition_ref, expected_plan_digest = plan.plan_digest,
-        workspace_id = workspace_id, thread_id = thread_id, brief = brief or "", mode = plan.mode, workdir = prepared.workdir, origin_view = origin_view})
+        workspace_id = workspace_id, thread_id = thread_id, brief = brief or "", mode = plan.mode, workdir = prepared.workdir,
+        overrides = overrides, origin_view = origin_view})
     if not admitted then return nil, fault(admission_error) end
     return admitted, nil
 end

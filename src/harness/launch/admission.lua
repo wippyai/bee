@@ -126,6 +126,10 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         if not prepared then return nil, prepare_error end
     end
     local ids = M.identities(request.request_id)
+    local initial_resume = request.overrides and request.overrides.resume_ref or nil
+    if initial_resume and plan.mode ~= "window" then
+        return nil, resolution.fail("INVALID", "resuming an existing conversation requires a window profile")
+    end
     local previous = request.continuation
     if previous and (#request.workspace_id ~= 32 or request.workspace_id:find("[^0-9a-f]")) then
         return nil, resolution.fail("CONFLICT", "saved windows belong to their canonical home workspace")
@@ -289,7 +293,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         preferences = preferences or resolution.preference_value(selected),
         binding_ref = plan.binding_ref, profile_id = plan.profile_id, brief = request.brief, policy_ref = plan.policy_ref,
         placement_profile_ref = plan.placement_profile_ref, placement_profile_digest = plan.placement_profile_digest, placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.placement_binding_digest, placement_methods = plan.placement_methods, resources = resources, environment = {},
-        working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref,
+        working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, resume_ref = initial_resume,
         previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, reauthorize = previous and not first_start and previous.reauthorize or nil, origin_view = request.origin_view,
         options = launch.options}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,

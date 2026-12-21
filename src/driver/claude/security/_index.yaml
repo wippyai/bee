@@ -94,8 +94,6 @@ entries:
       provider.permission_mode:
         kind: declared
       provider.effort:
-      - low
-      - medium
-      - high
+        kind: declared
       provider.options.folder_trust:
         kind: declared

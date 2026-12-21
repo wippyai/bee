@@ -410,6 +410,19 @@ local function define_tests()
             test.contains(tostring(unknown), "Unknown Bee command: nothing-here")
             local sessions = call("command", {name = "claude", arguments = {}})
             test.eq(sessions.app, "bee.harness.app:app")
+            local resumed = call("command", {name = "claude", arguments = {"--resume", "01a2957e-30d6-7851-99c5-44174a70f1c7"}})
+            test.eq(resumed.app, "bee.harness.app:app")
+            local resumed_args = resumed.arguments :: {string}
+            test.eq(resumed_args[2], "--resume")
+            test.eq(resumed_args[3], "01a2957e-30d6-7851-99c5-44174a70f1c7")
+            local short_resumed = call("command", {name = "claude", arguments = {"-r", "conv_123"}})
+            local short_args = short_resumed.arguments :: {string}
+            test.eq(short_args[2], "--resume")
+            test.eq(short_args[3], "conv_123")
+            for _, bad in ipairs({{"--model", "x"}, {"--resume", "--flag"}, {"--resume", "bad space"}, {"--resume"}}) do
+                local _, refused = client.call(node(), "command", {name = "claude", arguments = bad})
+                test.contains(tostring(refused), "Managed Bee command does not accept raw arguments: claude")
+            end
         end)
 
         test.it("reports its runtime numbers and running apps for the hive view", function()

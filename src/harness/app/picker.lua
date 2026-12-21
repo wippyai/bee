@@ -53,7 +53,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
     local spawning: spawn_form.State? = nil
     local spawning_frame: frame.View? = nil
-    local launch_options: {name: string?, role: string?, workdir: sessions_protocol.Workdir?}? = nil
+    local launch_options: {name: string?, role: string?, workdir: sessions_protocol.Workdir?, resume_ref: string?}? = nil
     local running = true
     local load_serial = 0
     local loads = channel.new(1)

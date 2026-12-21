@@ -22,6 +22,7 @@ type Request = {
     resources: {placement_types.ResourceGrant},
     environment: {[string]: string},
     session_ref: string?,
+    resume_ref: string?,
     previous_attempt_id: string?,
     reauthorize: boolean?,
     working_directory: string?,

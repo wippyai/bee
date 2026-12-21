@@ -121,7 +121,7 @@ function M.workdir(value: unknown): Workdir?
     if not item or not root or not path or bounds.fields(item, {"root_ref", "path"}) then return nil end
     return {root_ref = root, path = path}
 end
-type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, workspace: string?, input: unknown}
+type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, workspace: string?, input: unknown, resume_ref: string?}
 -- role is the trimmed role, absent when it is blank.
 function M.role(value: unknown): (string?, string?)
     local role = bounds.text(value, 256)
@@ -131,10 +131,16 @@ function M.role(value: unknown): (string?, string?)
     return trimmed, nil
 end
 
+function M.resume_ref(value: unknown): string?
+    local ref = bounds.id(value)
+    if not ref or #ref > 128 or not ref:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then return nil end
+    return ref
+end
+
 function M.overrides(value: unknown): (Overrides?, string?)
     if value == nil then return {}, nil end
     local raw = bounds.object(value)
-    if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "workspace", "input"}) then return nil, "invalid spawn overrides" end
+    if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "workspace", "input", "resume_ref"}) then return nil, "invalid spawn overrides" end
     local result: Overrides = {}
     if raw.name ~= nil then
         local name = M.name(raw.name)
@@ -172,6 +178,11 @@ function M.overrides(value: unknown): (Overrides?, string?)
             if not input or bounds.fields(input, {"schema", "value"}) or not bounds.id(input.schema) or not canonical.encode(input.value, 65536, 16) then return nil, "input must be bounded text or {schema, value}" end
             result.input = input
         end
+    end
+    if raw.resume_ref ~= nil then
+        local ref = M.resume_ref(raw.resume_ref)
+        if not ref then return nil, "resume_ref must be a bounded conversation identifier" end
+        result.resume_ref = ref
     end
     return result, nil
 end

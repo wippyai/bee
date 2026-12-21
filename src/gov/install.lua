@@ -219,17 +219,18 @@ type HubAdmitted = {
     review: admission.Review?, refusal: Refusal?, workspace_folder: Object?,
 }
 
-local function facade_fail(code: string, message: string, details: Object?): FacadeReply
-    local err: Object = {code = code, message = message}
-    if details then
-        local remedy = bounds.text(details.remedy, 4096)
-        if remedy then err.remedy = remedy end
-    end
-    return {ok = false, error = err, value = details, replayed = false}
+local function fail_reply(ref: Refusal): FacadeReply
+    return transaction.failure(ref.code, ref.message, {target = ref.target, remedy = ref.remedy})
 end
 
-local function fail_reply(ref: Refusal): FacadeReply
-    return facade_fail(ref.code, ref.message, {target = ref.target, remedy = ref.remedy})
+-- Only destination_call returns the owner error envelope expected by gateway subject_call.call.
+local function owner_reply(reply: FacadeReply): FacadeReply
+    if reply.ok or reply.error or not reply.code or not reply.message then return reply end
+    local err: Object = {code = reply.code, message = reply.message}
+    local details = bounds.object(reply.value)
+    local remedy = details and bounds.text(details.remedy, 4096) or nil
+    if remedy then err.remedy = remedy end
+    return {ok = false, error = err, value = reply.value, replayed = reply.replayed}
 end
 
 local function install_summary(row: Install): Object
@@ -256,26 +257,26 @@ end
 
 local function authorize_workspace(req_ws: unknown, action: string, required: boolean): (string?, FacadeReply?)
     local actor = security.actor()
-    if not actor then return nil, facade_fail("DENIED", "delivery operation is not authorized") end
+    if not actor then return nil, transaction.failure("DENIED", "delivery operation is not authorized") end
     local meta = bounds.object(actor:meta())
     local actor_ws: string? = nil
     if meta and meta.workspace_id ~= nil then
         actor_ws = bounds.id(meta.workspace_id)
-        if not actor_ws then return nil, facade_fail("DENIED", "delivery operation is not authorized") end
+        if not actor_ws then return nil, transaction.failure("DENIED", "delivery operation is not authorized") end
     end
     local workspace: string? = nil
     if req_ws ~= nil then
         workspace = bounds.id(req_ws)
-        if not workspace then return nil, facade_fail("INVALID", "workspace_id is invalid") end
+        if not workspace then return nil, transaction.failure("INVALID", "workspace_id is invalid") end
         if actor_ws and workspace ~= actor_ws then
-            return nil, facade_fail("DENIED", "delivery operation is not authorized")
+            return nil, transaction.failure("DENIED", "delivery operation is not authorized")
         end
     else
-        if required then return nil, facade_fail("INVALID", "operation and workspace_id are required") end
+        if required then return nil, transaction.failure("INVALID", "operation and workspace_id are required") end
         workspace = actor_ws
     end
     if not workspace or not security.can(action, workspace) then
-        return nil, facade_fail("DENIED", "delivery operation is not authorized")
+        return nil, transaction.failure("DENIED", "delivery operation is not authorized")
     end
     return workspace, nil
 end
@@ -291,19 +292,19 @@ local function admit_hub(workspace: string, node_id: string, req: Object): (HubA
     local comp = bounds.text(req.component, 160)
     local ver = bounds.id(req.version)
     if not comp or comp == "" or not ver then
-        return nil, facade_fail("INVALID", "component and version are required")
+        return nil, transaction.failure("INVALID", "component and version are required")
     end
     local expected_digest: string? = nil
     if req.artifact_digest ~= nil then
         expected_digest = bounds.digest_hex(req.artifact_digest)
-        if not expected_digest then return nil, facade_fail("INVALID", "artifact_digest must be a 64-character hex digest") end
+        if not expected_digest then return nil, transaction.failure("INVALID", "artifact_digest must be a 64-character hex digest") end
     end
     local slot_name = "hub:" .. comp
     local expanded, herr = admission.read_hub({component = comp, version = ver, parameters = (req.parameters :: {any}) or {}}, node_id)
-    if not expanded then return nil, facade_fail("BLOCKED", herr or "cannot resolve Hub package") end
+    if not expanded then return nil, transaction.failure("BLOCKED", herr or "cannot resolve Hub package") end
     local art = expanded.artifact
     if expected_digest and art.digest ~= expected_digest then
-        return nil, facade_fail("CONFLICT",
+        return nil, transaction.failure("CONFLICT",
             "Hub package artifact changed since review (expected " .. expected_digest .. ", found " .. art.digest .. ")",
             {target = slot_name, remedy = "review the package again before confirming"})
     end
@@ -317,7 +318,7 @@ end
 local function parse_expected_generation(raw: unknown): (integer?, FacadeReply?)
     if raw == nil then return nil, nil end
     local value = bounds.count(raw)
-    if value == nil then return nil, facade_fail("INVALID", "expected_generation must be a nonnegative integer") end
+    if value == nil then return nil, transaction.failure("INVALID", "expected_generation must be a nonnegative integer") end
     return value, nil
 end
 
@@ -329,19 +330,19 @@ local function resolve_expected_generation(slot: admission.Slot, supplied: integ
 end
 
 -- Destination facade (Library app & Gateway Hub installation).
-function M.destination_call(raw: unknown): FacadeReply
+local function destination_impl(raw: unknown): FacadeReply
     local req = bounds.object(raw)
     local op = req and bounds.id(req.operation) or nil
-    if not req or not op then return facade_fail("INVALID", "operation and workspace_id are required") end
+    if not req or not op then return transaction.failure("INVALID", "operation and workspace_id are required") end
     local read_ops: {[string]: boolean} = {list = true, get = true, available = true, status = true, preflight = true, preview_hub = true}
     local action = read_ops[op] and "bee.gov.delivery.read" or (op == "follow" and "bee.gov.delivery.follow" or "bee.gov.delivery.activate")
     local workspace, auth_err = authorize_workspace(req.workspace_id, action, true)
     if not workspace then return assert(auth_err) end
     local node_id = bounds.id(system.node.id())
-    if not node_id then return facade_fail("UNAVAILABLE", "local node identity is unavailable") end
+    if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
     local gen_ops: {[string]: boolean} = {install = true, install_hub = true, remove = true, back = true, follow = true}
     if (op == "install" or op == "install_hub") and req.follow == true and not security.can("bee.gov.delivery.follow", workspace) then
-        return facade_fail("DENIED", "delivery operation is not authorized")
+        return transaction.failure("DENIED", "delivery operation is not authorized")
     end
     local supplied_gen: integer? = nil
     if gen_ops[op] then
@@ -360,13 +361,13 @@ function M.destination_call(raw: unknown): FacadeReply
         return transaction.success({owner_node = node_id, workspace_id = workspace, installs = items}, false)
     elseif op == "get" or op == "status" then
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name then return facade_fail("INVALID", "slot is required") end
+        if not slot_name then return transaction.failure("INVALID", "slot is required") end
         local row, err = M.get({workspace = workspace, name = slot_name})
         if not row then return fail_reply(assert(err)) end
         return transaction.success(install_summary(row), false)
     elseif op == "preview_hub" then
         local extra = bounds.fields(req, {"operation", "workspace_id", "component", "version", "parameters", "artifact_digest"})
-        if extra then return facade_fail("INVALID", extra) end
+        if extra then return transaction.failure("INVALID", extra) end
         local admitted, aerr = admit_hub(workspace, node_id, req)
         if not admitted then return assert(aerr) end
         local rev, ref = admitted.review, admitted.refusal
@@ -441,9 +442,9 @@ function M.destination_call(raw: unknown): FacadeReply
         return transaction.success(install_summary(row), false)
     elseif op == "remove" or op == "back" then
         local extra = bounds.fields(req, {"operation", "workspace_id", "slot", "source_workspace", "expected_generation"})
-        if extra then return facade_fail("INVALID", extra) end
+        if extra then return transaction.failure("INVALID", extra) end
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name then return facade_fail("INVALID", "slot is required") end
+        if not slot_name then return transaction.failure("INVALID", "slot is required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
         local expected, gerr = resolve_expected_generation(slot, supplied_gen)
         if expected == nil then return assert(gerr) end
@@ -453,13 +454,13 @@ function M.destination_call(raw: unknown): FacadeReply
         return transaction.success(install_summary(out.install), false)
     elseif op == "recover" then
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name then return facade_fail("INVALID", "slot is required") end
+        if not slot_name then return transaction.failure("INVALID", "slot is required") end
         local out, err = reconcile.reconcile({workspace = workspace, name = slot_name})
         if not out then return fail_reply(assert(err)) end
         return transaction.success(install_summary(out.install), false)
     elseif op == "follow" then
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name or type(req.enabled) ~= "boolean" then return facade_fail("INVALID", "slot and boolean enabled are required") end
+        if not slot_name or type(req.enabled) ~= "boolean" then return transaction.failure("INVALID", "slot and boolean enabled are required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
         local expected, gerr = resolve_expected_generation(slot, supplied_gen)
         if expected == nil then return assert(gerr) end
@@ -467,7 +468,11 @@ function M.destination_call(raw: unknown): FacadeReply
         if not updated then return fail_reply(assert(err)) end
         return transaction.success(install_summary(updated), false)
     end
-    return facade_fail("INVALID", "unknown destination operation " .. op)
+    return transaction.failure("INVALID", "unknown destination operation " .. op)
+end
+
+function M.destination_call(raw: unknown): FacadeReply
+    return owner_reply(destination_impl(raw))
 end
 
 -- Delivery & Publish MCP tool facade (keeps MCP tool names delivery & publish).
@@ -478,30 +483,21 @@ local DELIVERY_ACTIONS: {[string]: string} = {
     publish = "bee.gov.delivery.publish",
 }
 
-local function as_transaction(reply: FacadeReply): FacadeReply
-    if reply.ok or not reply.error then return reply end
-    local err = reply.error
-    return transaction.failure(
-        type(err.code) == "string" and (err.code :: string) or "FAILED",
-        type(err.message) == "string" and (err.message :: string) or "operation failed",
-        reply.value)
-end
-
-local function delivery_impl(raw: unknown): FacadeReply
+function M.delivery_call(raw: unknown): FacadeReply
     local req = bounds.object(raw)
-    if not req then return facade_fail("INVALID", "delivery request must be an object") end
+    if not req then return transaction.failure("INVALID", "delivery request must be an object") end
     local op = bounds.id(req.operation)
     local action = op and DELIVERY_ACTIONS[op] or nil
-    if not op or not action then return facade_fail("INVALID", "operation must be preflight, request, status or publish") end
+    if not op or not action then return transaction.failure("INVALID", "operation must be preflight, request, status or publish") end
     local workspace, auth_err = authorize_workspace(req.workspace_id, action, false)
     if not workspace then return assert(auth_err) end
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta()) or nil
     local slot_name = bounds.id(req.source_overlay_id) or bounds.id(req.slot)
     local version = bounds.id(req.version)
-    if not slot_name or not version then return facade_fail("INVALID", "source_overlay_id and version are required") end
+    if not slot_name or not version then return transaction.failure("INVALID", "source_overlay_id and version are required") end
     local node_id = bounds.id(system.node.id())
-    if not node_id then return facade_fail("UNAVAILABLE", "local node identity is unavailable") end
+    if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
     local slot: admission.Slot = {workspace = workspace, name = slot_name}
 
     if op == "status" then
@@ -513,12 +509,12 @@ local function delivery_impl(raw: unknown): FacadeReply
     if op == "publish" then
         local row, err = M.get(slot)
         if not row or not row.applied_digest then
-            return facade_fail("BLOCKED", "only a locally installed version can be shared with the hive")
+            return transaction.failure("BLOCKED", "only a locally installed version can be shared with the hive")
         end
         local art, aerr = artifact.load(row.applied_digest)
         if not art then return fail_reply(assert(aerr)) end
         if art.origin.version ~= version then
-            return facade_fail("BLOCKED", "installed version is " .. art.origin.version .. ", not " .. version)
+            return transaction.failure("BLOCKED", "installed version is " .. art.origin.version .. ", not " .. version)
         end
         local dig, serr = share.send(node_id, art)
         if not dig then return fail_reply(assert(serr)) end
@@ -527,7 +523,7 @@ local function delivery_impl(raw: unknown): FacadeReply
 
     -- preflight or request: load frozen snapshot from caller's overlay staging.
     local snap_digest = bounds.digest_hex(req.snapshot_digest)
-    if not snap_digest then return facade_fail("INVALID", "snapshot_digest is required") end
+    if not snap_digest then return transaction.failure("INVALID", "snapshot_digest is required") end
     local art, aerr = author.load_snapshot(workspace, actor:id(), slot_name, snap_digest, node_id, version)
     if not art then return fail_reply(assert(aerr)) end
     local ws_folder = reconcile.workspace_folder(workspace)
@@ -563,10 +559,6 @@ local function delivery_impl(raw: unknown): FacadeReply
     return transaction.success(base, false)
 end
 
-function M.delivery_call(raw: unknown): FacadeReply
-    return as_transaction(delivery_impl(raw))
-end
-
 function M.publish_call(raw: unknown): FacadeReply
     local req = bounds.object(raw) or {}
     local copy: Object = {operation = "publish"}
@@ -583,12 +575,12 @@ end
 function M.kernel_area(raw: unknown): FacadeReply
     local req = bounds.object(raw)
     local ns = req and bounds.id(req.namespace) or nil
-    if not ns then return facade_fail("INVALID", "namespace is required") end
+    if not ns then return transaction.failure("INVALID", "namespace is required") end
     local snap = registry.snapshot()
     local state = snap and snap:state() or nil
-    if not state then return facade_fail("UNAVAILABLE", "registry unavailable") end
+    if not state then return transaction.failure("UNAVAILABLE", "registry unavailable") end
     local manifest, _, err = admission.protected_kernel_build(state.entries)
-    if not manifest then return facade_fail("UNAVAILABLE", tostring(err or "protected kernel manifest unavailable")) end
+    if not manifest then return transaction.failure("UNAVAILABLE", tostring(err or "protected kernel manifest unavailable")) end
     return transaction.success({area = admission.protected_kernel_area(manifest, ns) or "open",
         opened = admission.protected_kernel_opened_areas(manifest)}, false)
 end

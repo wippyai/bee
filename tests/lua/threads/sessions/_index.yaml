@@ -383,6 +383,22 @@ entries:
   modules: [process, sql]
   security:
     policies: [bee.tests.threads.sessions:resume_probe_policy]
+- name: resume_started_probe
+  kind: function.lua
+  source: file://resume_probe.lua
+  method: handle_started
+  meta: {type: test_support}
+  modules: [process, sql]
+  security:
+    policies: [bee.tests.threads.sessions:resume_probe_policy]
+- name: resume_already_running_probe
+  kind: function.lua
+  source: file://resume_probe.lua
+  method: handle_already_running
+  meta: {type: test_support}
+  modules: [process, sql]
+  security:
+    policies: [bee.tests.threads.sessions:resume_probe_policy]
 - name: type_probe
   kind: function.lua
   source: file://resume_probe.lua

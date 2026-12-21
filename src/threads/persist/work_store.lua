@@ -157,7 +157,7 @@ local function plan_delivery_tx(tx: sql.Transaction, session: Session, route: Ro
     if not attempt then return {kind = "resume"}, nil end
     local ended, ended_error = journal.attempt_turn_ended(tx, session.session_ref, attempt)
     if ended == nil then return nil, transaction.storage_failure(ended_error or "read attempt turns") end
-    if ended ~= true then return {kind = "resume"}, nil end
+    if ended ~= true then return {kind = "resume", await_turn = true}, nil end
     local epoch, epoch_error = current_epoch(tx)
     if not epoch then return {kind = "warn", message = epoch_error or "owner epoch is unavailable"}, nil end
     local deliver_key = derived_key("deliver:send:", operation_key)

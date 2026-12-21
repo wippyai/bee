@@ -107,7 +107,13 @@ local function execute_delivery(session: string, plan: Object, key_seed: string,
     if kind == "resume" then
         local resumed, err = funcs.call(RESUME, {session = session})
         local reply = object(resumed)
-        if not err and reply and reply.ok == true then return nil end
+        if not err and reply and reply.ok == true then
+            local value = object(reply.value)
+            if value and value.started == false and plan.await_turn == true then
+                return "the session's terminal is already running with no completed turn; the message waits for its first turn to end or a restart"
+            end
+            return nil
+        end
         local fault = reply and object(reply.error)
         return tostring(err or (fault and fault.message) or "the session's terminal could not resume")
     end
@@ -238,12 +244,21 @@ function M.launch_prompt(raw_request: unknown): Reply
     local input: Object? = nil
     if active then
         if active.phase ~= "reserved" then return succeed({}) end
-        local _, pulled, err = claimed_and_pulled(active, "launch-recover:" .. tostring(route.native_attempt_id))
+        local pulled: Object? = nil
+        local err: string? = nil
+        local current_claim = bounds.text(active.claim, 128)
+        if current_claim then
+            pulled, err = pull_turn(tostring(active.turn), current_claim)
+        end
+        if not pulled then
+            local recover_key = derived_key("launch-recover:", tostring(active.turn) .. ":" .. tostring(route.native_attempt_id) .. ":" .. tostring(active.owner_epoch))
+            _, pulled, err = claimed_and_pulled(active, recover_key)
+        end
         if not pulled then return unavailable(err or "the waiting message is unreadable", nil) end
         turn, input = tostring(active.turn), pulled
     else
         local reserved_turn, _, pulled, err = reserve_and_pull(session,
-            "launch:" .. tostring(route.native_attempt_id) .. ":" .. tostring(stored.head_sequence), nil)
+            derived_key("launch:", tostring(route.native_attempt_id) .. ":" .. tostring(stored.head_sequence)), nil)
         if not pulled then return unavailable(err or "the waiting message is unreadable", nil) end
         if not reserved_turn then return succeed({}) end
         turn, input = reserved_turn, pulled
@@ -282,7 +297,7 @@ local function deliver_next(session: string, key_seed: string): string?
     local route = stored and object(stored.route)
     if read_error or not stored or not route then return read_error or "the session is unavailable" end
     if route.delivery ~= "hook" or stored.state ~= "active" or stored.active_turn ~= nil then return nil end
-    if stored.attempt_turn_ended ~= true then return execute_delivery(session, {kind = "resume"}, key_seed, nil) end
+    if stored.attempt_turn_ended ~= true then return execute_delivery(session, {kind = "resume", await_turn = true}, key_seed, nil) end
     local turn, claim, input, err = reserve_and_pull(session, derived_key("deliver:", key_seed), nil)
     if not input then return err end
     if not turn or not claim then

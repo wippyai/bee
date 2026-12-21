@@ -631,6 +631,16 @@ entries:
     policies: [bee.gov:service_policy]
   imports:
     reconcile: bee.gov:reconcile
+- name: workspace_folder_probe
+  kind: function.lua
+  source: file://boot_recovery_probe.lua
+  method: folder
+  modules: [registry]
+  meta: {type: test_support}
+  security:
+    policies: [bee.gov:service_policy]
+  imports:
+    reconcile: bee.gov:reconcile
 - name: delivery_harness
   kind: library.lua
   source: file://delivery_harness.lua

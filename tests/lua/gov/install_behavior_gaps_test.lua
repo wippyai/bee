@@ -618,6 +618,117 @@ local function define_tests()
             test.eq(after_follow.wanted_digest, v2.digest)
             test.eq(after_follow.applied_digest, v2.digest)
         end)
+
+        test.it("preserves caller principal and validates workspace_folder binding ref, workspace equality, root, and subpath", function()
+            local id = suffix()
+            local ws_a, path_a = harness.isolated("wsf-a-" .. id, "/tmp")
+            local ws_b = harness.isolated("wsf-b-" .. id, "/tmp")
+            local expected_subpath = path_a:sub(2)
+
+            local actor_a = assert(security.new_actor("bee.tests.wsf_a_" .. id, {workspace_id = ws_a}))
+            local actor_unbound = assert(security.new_actor("bee.tests.wsf_none_" .. id, {}))
+            local actor_activation = assert(security.new_actor("bee.gov.activation", {}))
+            local actor_recovery = assert(security.new_actor("bee.gov.recovery", {}))
+            local pol_wsf_a_id = "bee.tests.gov:wsf_a_pol_" .. id
+            local pol_wsf_none_id = "bee.tests.gov:wsf_none_pol_" .. id
+            register_policy(pol_wsf_a_id, {"funcs.call", "bee.gov.delivery.read"}, {"bee.tests.gov:workspace_folder_probe", ws_a})
+            register_policy(pol_wsf_none_id, {"funcs.call"}, {"bee.tests.gov:workspace_folder_probe"})
+            local pol_wsf_a = assert(security.policy(pol_wsf_a_id))
+            local pol_wsf_none = assert(security.policy(pol_wsf_none_id))
+            local service_pol = assert(security.policy("bee.gov:service_policy"))
+            local recovery_pol = assert(security.policy("bee.gov:recovery_command_policy"))
+
+            local function probe(actor: security.Actor, policies: {security.Policy}, ws: string): Object?
+                local raw, err = funcs.new():with_actor(actor):with_scope(security.new_scope(policies)):call(
+                    "bee.tests.gov:workspace_folder_probe", {workspace_id = ws})
+                test.is_nil(err, tostring(err))
+                return bounds.object(raw)
+            end
+
+            local probe_ok, probe_err = pcall(function()
+                -- Bound caller can resolve its own workspace's exact folder, never another workspace.
+                local own = assert(probe(actor_a, {pol_wsf_a}, ws_a))
+                test.eq(own.root_ref, "bee.node:machine")
+                test.eq(own.directory, "/")
+                test.is_nil(own.base)
+                test.eq(own.subpath, expected_subpath)
+                test.is_nil(probe(actor_a, {pol_wsf_a}, ws_b))
+                test.is_nil(probe(actor_a, {pol_wsf_a}, "not-a-hex-workspace-id"))
+                test.is_nil(probe(actor_a, {pol_wsf_none}, ws_a))
+
+                -- Unbound caller without grant is denied; host service principals resolve the exact folder.
+                test.is_nil(probe(actor_unbound, {pol_wsf_none}, ws_a))
+                local by_activation = assert(probe(actor_activation, {service_pol}, ws_a))
+                test.eq(by_activation.subpath, expected_subpath)
+                local by_recovery = assert(probe(actor_recovery, {recovery_pol}, ws_a))
+                test.eq(by_recovery.subpath, expected_subpath)
+            end)
+            local pol_cleanup = assert(registry.snapshot():changes())
+            pol_cleanup:delete(pol_wsf_a_id)
+            pol_cleanup:delete(pol_wsf_none_id)
+            assert(pol_cleanup:apply())
+            assert(probe_ok, tostring(probe_err))
+
+            -- Validate actual binding ref, workspace_id equality, root kind, and subpath safety.
+            local ref_id = "bee.gov:workspace_folder_read_ref"
+            local orig_ref = assert(registry.get(ref_id))
+            local stub_id = "bee.tests.gov:wsf_stub_" .. id
+            local bad_root_id = "bee.tests.gov:wsf_badroot_" .. id
+            local stub_source = table.concat({
+                "local mode = ...; ",
+                "return {read = function(req) ",
+                "  local r = require('registry').get('" .. stub_id .. "_mode'); ",
+                "  local m = r and r.data and r.data.mode or 'ok'; ",
+                "  if m == 'mismatch' then return {ok = true, value = {workspace = {workspace_id = '" .. ws_b .. "', root_ref = 'bee.node:machine', subpath = '" .. expected_subpath .. "'}}} end ",
+                "  if m == 'traversal' then return {ok = true, value = {workspace = {workspace_id = req.workspace_id, root_ref = 'bee.node:machine', subpath = '../escape'}}} end ",
+                "  if m == 'private' then return {ok = true, value = {workspace = {workspace_id = req.workspace_id, root_ref = 'bee.node:machine', subpath = '.wippy/state'}}} end ",
+                "  if m == 'badroot' then return {ok = true, value = {workspace = {workspace_id = req.workspace_id, root_ref = '" .. bad_root_id .. "', subpath = 'ok'}}} end ",
+                "  return {ok = true, value = {workspace = {workspace_id = req.workspace_id, root_ref = 'bee.node:machine', subpath = '" .. expected_subpath .. "'}}} ",
+                "end}",
+            })
+            local mode_id = stub_id .. "_mode"
+            local setup = assert(registry.snapshot():changes())
+            setup:create({id = stub_id, kind = "function.lua", meta = {type = "test_support"},
+                data = {source = stub_source, method = "read", modules = {"registry"}}})
+            setup:create({id = bad_root_id, kind = "registry.entry", meta = {type = "test_support"},
+                data = {directory = "/tmp"}})
+            setup:create({id = mode_id, kind = "registry.entry", meta = {type = "test_support"},
+                data = {mode = "mismatch"}})
+            local ref_data = orig_ref.data and bounds.object(orig_ref.data) or nil
+            local updated_ref: Object = {id = orig_ref.id, kind = orig_ref.kind, meta = orig_ref.meta}
+            if ref_data then
+                local copy: Object = {}
+                for k, v in pairs(ref_data) do copy[k] = v end
+                copy.resource_ref = stub_id
+                updated_ref.data = copy
+            end
+            updated_ref.resource_ref = stub_id
+            setup:update(updated_ref)
+            assert(setup:apply())
+
+            local ok, check_err = pcall(function()
+                for _, bad_mode in ipairs({"mismatch", "traversal", "private", "badroot"}) do
+                    local mc = assert(registry.snapshot():changes())
+                    mc:update({id = mode_id, kind = "registry.entry", meta = {type = "test_support"}, data = {mode = bad_mode}})
+                    assert(mc:apply())
+                    test.is_nil(probe(actor_activation, {service_pol}, ws_a), "expected nil for stub mode " .. bad_mode)
+                end
+                local mc = assert(registry.snapshot():changes())
+                mc:update({id = mode_id, kind = "registry.entry", meta = {type = "test_support"}, data = {mode = "ok"}})
+                assert(mc:apply())
+                local via_ref = assert(probe(actor_activation, {service_pol}, ws_a))
+                test.eq(via_ref.root_ref, "bee.node:machine")
+                test.eq(via_ref.subpath, expected_subpath)
+            end)
+
+            local cleanup = assert(registry.snapshot():changes())
+            cleanup:update(orig_ref)
+            cleanup:delete(stub_id)
+            cleanup:delete(bad_root_id)
+            cleanup:delete(mode_id)
+            assert(cleanup:apply())
+            assert(ok, tostring(check_err))
+        end)
     end)
 end
 

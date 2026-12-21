@@ -27,6 +27,11 @@ M.MAX_FILES = 256
 M.MAX_PATH_BYTES = 240
 
 local SNAPSHOT_SCHEMA = "bee.governance-workspace@1"
+local FOLDER_READ_REF = "bee.gov:workspace_folder_read_ref"
+local DEFAULT_FOLDER_READ = "bee.node.binding:read"
+local BOUND_READ_POLICY = "bee.gov:workspace_folder_bound_read_policy"
+local CATALOG_READ_POLICY = "bee.node.security:workspace_folder_read_policy"
+local PRIVATE_ROOT = ".wippy"
 
 type Object = {[string]: unknown}
 type Refusal = {code: string, target: string?, message: string, remedy: string}
@@ -493,6 +498,123 @@ local function actor_workspace(): (string?, boolean)
     return nil, false
 end
 
+local function valid_workspace_id(value: unknown): string?
+    if type(value) ~= "string" or #value ~= 32 or value:find("[^0-9a-f]") then return nil end
+    return value
+end
+
+local function valid_subpath(value: unknown): string?
+    if value == "" then return "" end
+    if type(value) ~= "string" or #value > 512 or value:find("%c") or value:find("\\", 1, true) then
+        return nil
+    end
+    local normalized = bounds.subpath(value, 512)
+    if not normalized or normalized ~= value then return nil end
+    for seg in normalized:gmatch("[^/]+") do
+        if seg == PRIVATE_ROOT or seg == "." or seg == ".." then return nil end
+    end
+    return normalized
+end
+
+local function valid_root_directory(value: unknown): string?
+    if type(value) ~= "string" or #value == 0 or #value > 512 or value:find("%c")
+        or value:find("${", 1, true) or value:find("\\", 1, true) then
+        return nil
+    end
+    for seg in value:gmatch("[^/]+") do
+        if seg == ".." or seg == PRIVATE_ROOT then return nil end
+    end
+    return value
+end
+
+local function folder_read_target(): string?
+    local ref = registry.get(FOLDER_READ_REF)
+    if not ref then return DEFAULT_FOLDER_READ end
+    local obj = bounds.object(ref)
+    if not obj then return nil end
+    local data = obj.data ~= nil and bounds.object(obj.data) or nil
+    if obj.data ~= nil and not data then return nil end
+    local direct = obj.resource_ref ~= nil and bounds.id(obj.resource_ref) or nil
+    local nested = data and data.resource_ref ~= nil and bounds.id(data.resource_ref) or nil
+    if obj.resource_ref ~= nil and not direct then return nil end
+    if data and data.resource_ref ~= nil and not nested then return nil end
+    if direct and nested and direct ~= nested then return nil end
+    return direct or nested
+end
+
+local function has_workspace_grant(workspace_id: string): boolean
+    return security.can("bee.node.workspace.read", workspace_id)
+        or security.can("bee.gov.delivery.read", workspace_id)
+        or security.can("bee.gov.delivery.manage", workspace_id)
+        or security.can("bee.gov.delivery.activate", workspace_id)
+        or security.can("bee.gov.overlay.source", workspace_id)
+end
+
+-- Resolve a workspace's admitted folder from the node catalog while preserving
+-- the verified current principal. Never mints an actor or allows cross-workspace reads.
+function M.resolve_workspace_folder(workspace_id: string): (Object?, string?, string?)
+    local ws = valid_workspace_id(workspace_id)
+    if not ws then return nil, "INVALID", "workspace_id must be 32 lowercase hex digits" end
+    local actor = security.actor()
+    if not actor then return nil, "DENIED", "workspace folder access requires an authenticated principal" end
+    local actor_ws, bad_ws = actor_workspace()
+    if bad_ws then return nil, "DENIED", "authenticated workspace identity is invalid" end
+    if actor_ws ~= nil then
+        if valid_workspace_id(actor_ws) ~= ws then
+            return nil, "DENIED", "workspace folder belongs to another workspace"
+        end
+        if not has_workspace_grant(ws) then
+            return nil, "DENIED", "caller is not authorized to read this workspace folder"
+        end
+    else
+        local actor_id = actor:id()
+        if not has_workspace_grant(ws) and actor_id ~= "bee.gov.activation" and actor_id ~= "bee.gov.recovery" then
+            return nil, "DENIED", "caller is not authorized to read this workspace folder"
+        end
+    end
+    local target = folder_read_target()
+    if not target then return nil, "UNAVAILABLE", "workspace folder read reference is invalid" end
+    local raw: unknown, cerr: unknown
+    if target == DEFAULT_FOLDER_READ and not security.can("bee.node.workspace.read", ws) then
+        local policy_id = actor_ws ~= nil and BOUND_READ_POLICY or CATALOG_READ_POLICY
+        local policy = security.policy(policy_id)
+        if not policy then return nil, "UNAVAILABLE", "workspace folder read policy unavailable" end
+        local scope = security.new_scope({policy})
+        local executor, exec_err = funcs.new():with_scope(scope)
+        if not executor then return nil, "UNAVAILABLE", tostring(exec_err or "workspace folder read executor unavailable") end
+        raw, cerr = executor:call(target, {workspace_id = ws})
+    else
+        raw, cerr = funcs.call(target, {workspace_id = ws})
+    end
+    if cerr then return nil, "UNAVAILABLE", tostring(cerr) end
+    local rep = bounds.object(raw)
+    if not rep or rep.ok ~= true then
+        return nil, "DENIED", "workspace is unknown or unavailable"
+    end
+    local val = bounds.object(rep.value)
+    local row = val and bounds.object(val.workspace) or nil
+    local returned_ws = row and valid_workspace_id(row.workspace_id) or nil
+    local root_ref = row and bounds.id(row.root_ref) or nil
+    local subpath = row and valid_subpath(row.subpath) or nil
+    if not returned_ws or returned_ws ~= ws or not root_ref or #root_ref > 160
+        or not root_ref:match("^[a-z][a-z0-9_.]*:[A-Za-z0-9_.-]+$") or subpath == nil then
+        return nil, "UNAVAILABLE", "workspace catalog returned an invalid folder"
+    end
+    local root = registry.get(root_ref)
+    local root_data = root and bounds.object(root.data) or nil
+    local directory = root_data and valid_root_directory(root_data.directory) or nil
+    local base = root_data and root_data.base or nil
+    if not root or root.kind ~= "fs.directory" or not directory or (base ~= nil and base ~= "project") then
+        return nil, "UNAVAILABLE", "workspace folder root is invalid"
+    end
+    return {root_ref = root_ref, directory = directory, base = base, subpath = subpath}, nil, nil
+end
+
+function M.workspace_folder(workspace_id: string): Object?
+    local folder = M.resolve_workspace_folder(workspace_id)
+    return folder
+end
+
 -- Public contract: author.freeze(workspace, overlay, revision) -> Artifact | Refusal.
 function M.freeze(workspace: string, overlay: string, revision: integer, opts: {owner_id: string?, node: string?, version: string?}?): (artifact.Artifact?, Refusal?)
     local cfg = opts or {}
@@ -577,16 +699,11 @@ function M.execute(workspace: string, owner_id: string, req: Request): transacti
         if not bounds.id(workspace) then
             return transaction.failure("DENIED", "source requires an authenticated workspace")
         end
-        local ref = registry.get("bee.gov:workspace_folder_read_ref")
-        local target = ref and type((ref :: Object).resource_ref) == "string" and ((ref :: Object).resource_ref :: string) or "bee.node.binding:read"
-        local raw, cerr = funcs.call(target, {workspace_id = workspace})
-        if cerr then return transaction.failure("UNAVAILABLE", tostring(cerr)) end
-        local rep = bounds.object(raw)
-        if not rep or rep.ok ~= true then
-            return transaction.failure("DENIED", "workspace is unknown or unavailable")
+        local folder, code, message = M.resolve_workspace_folder(workspace)
+        if not folder then
+            return transaction.failure(code or "DENIED", message or "workspace is unknown or unavailable")
         end
-        local val = bounds.object(rep.value)
-        return M.source_read(val and val.folder or nil, req)
+        return M.source_read(folder, req)
     end
     local db, derr = store.open()
     if not db then return transaction.failure("UNAVAILABLE", derr and derr.message or "database unavailable") end

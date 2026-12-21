@@ -22,4 +22,8 @@ local function restart(request: Request): {string}
     return refused or {}
 end
 
-return {restart = restart}
+local function folder(request: {workspace_id: string}): {[string]: unknown}?
+    return reconcile.workspace_folder(request.workspace_id)
+end
+
+return {restart = restart, folder = folder}

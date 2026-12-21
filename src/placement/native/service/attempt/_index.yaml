@@ -25,6 +25,8 @@ entries:
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
     homes: bee.placement.native.service:homes
+    accounts: bee.placement.native.service:accounts
+    resources: bee.placement.native.env:resources
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
     part_preparation: bee.placement.native.service:preparation

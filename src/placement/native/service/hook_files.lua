@@ -9,6 +9,7 @@ local env = require("env")
 local bounds = require("bounds")
 local store = require("store")
 local homes = require("homes")
+local accounts = require("accounts")
 local resolver = require("resolver")
 local descriptors = require("descriptors")
 local M = {}
@@ -98,13 +99,21 @@ function M.read(raw: unknown): Reply
     if not home then return fail("DENIED", tostring(home_error)) end
     local relative, outside = admitted(path, home, directories)
     if not relative then return fail("DENIED", tostring(outside)) end
+    local volume = home.volume
     local target = home.base .. "/" .. relative
-    local info = home.volume:stat(target)
+    local account_ref = accounts.validate_name(request.account_ref)
+    if account_ref and relative:sub(1, #accounts.AGY_CLI_DIR + 1) == accounts.AGY_CLI_DIR .. "/" then
+        local account_vol, account_error = fs.get(accounts.ACCOUNT_HOMES)
+        if not account_vol then return fail("UNAVAILABLE", tostring(account_error)) end
+        volume = account_vol
+        target = "/agy/" .. account_ref .. "/" .. relative
+    end
+    local info = volume:stat(target)
     if not info or info.type ~= "file" then return fail("NOT_FOUND", "hook file is not a regular file") end
     local size = math.floor(tonumber(info.size) or 0)
     if length == 0 then return {ok = true, value = {size = size, data = ""}} end
     if offset > size then return fail("INVALID", "offset is past the end of the file") end
-    local file, file_error = home.volume:open(target, "r")
+    local file, file_error = volume:open(target, "r")
     if not file then return fail("NOT_FOUND", tostring(file_error)) end
     local _, seek_error = file:seek("set", offset)
     local wanted = math.min(length, size - offset)

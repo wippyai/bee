@@ -36,6 +36,8 @@ entries:
     - hosts
     - bee.placement.native.env:placement_admitted_roots
     - bee.placement.native.env:root
+    - bee.placement.native.env:account_homes
+    - bee.env:machine_login_source
     - bee.placement.native.env:placement_host_files
     - bee.placement.native.env:placement_executor
     - cwd
@@ -141,8 +143,8 @@ entries:
 - name: hook_file_policy
   kind: security.policy
   meta:
-    comment: A hook file read reaches the placement root and a machine HOME through its read-only volume
+    comment: A hook file read reaches the placement root, isolated account homes, and a machine HOME through read-only volumes
   policy:
     actions: [fs.get, env.get]
-    resources: [bee.placement.native.env:machine_home_files, bee.env:machine_home, bee.placement.native.env:root_path]
+    resources: [bee.placement.native.env:machine_home_files, bee.placement.native.env:account_homes, bee.env:machine_home, bee.placement.native.env:root_path]
     effect: allow

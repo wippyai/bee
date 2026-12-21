@@ -24,7 +24,7 @@ type Workspace = access.Workspace
 type Bee = access.Bee
 type Placement = {kind: "native", home: "private" | "machine"} | {kind: "docker", profile_ref: string, overrides: Object?}
 type Profile = {schema_revision: string, definition_ref: string, driver_binding_ref: string, name: string,
-    provider: Provider, bee: Bee, placement: Placement?, active_traits: {string}?, requestable: {string}?, role: string?, context: Context?,
+    provider: Provider, bee: Bee, placement: Placement?, account: string?, active_traits: {string}?, requestable: {string}?, role: string?, context: Context?,
     workdir: Workdir?, thread: Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?}
 type Request = {operation: string, workspace_id: string, profile_id: string, profile: Profile?, expected_revision: integer,
     idempotency_key: string, approval_id: string?, after_key: string, expected_cursor: integer?, limit: integer, definition_ref: string?, query: string?, sort: string?}
@@ -121,7 +121,7 @@ function M.workdir(value: unknown): Workdir?
     if not item or not root or not path or bounds.fields(item, {"root_ref", "path"}) then return nil end
     return {root_ref = root, path = path}
 end
-type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, workspace: string?, input: unknown, resume_ref: string?}
+type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, workspace: string?, input: unknown, resume_ref: string?, account: string?}
 -- role is the trimmed role, absent when it is blank.
 function M.role(value: unknown): (string?, string?)
     local role = bounds.text(value, 256)
@@ -137,10 +137,16 @@ function M.resume_ref(value: unknown): string?
     return ref
 end
 
+function M.account(value: unknown): string?
+    local name = bounds.id(value)
+    if not name or name == "default" or #name > 32 or not name:match("^[a-z0-9][a-z0-9._-]*$") then return nil end
+    return name
+end
+
 function M.overrides(value: unknown): (Overrides?, string?)
     if value == nil then return {}, nil end
     local raw = bounds.object(value)
-    if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "workspace", "input", "resume_ref"}) then return nil, "invalid spawn overrides" end
+    if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "workspace", "input", "resume_ref", "account"}) then return nil, "invalid spawn overrides" end
     local result: Overrides = {}
     if raw.name ~= nil then
         local name = M.name(raw.name)
@@ -183,6 +189,11 @@ function M.overrides(value: unknown): (Overrides?, string?)
         local ref = M.resume_ref(raw.resume_ref)
         if not ref then return nil, "resume_ref must be a bounded conversation identifier" end
         result.resume_ref = ref
+    end
+    if raw.account ~= nil then
+        local account = M.account(raw.account)
+        if not account then return nil, "account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')" end
+        result.account = account
     end
     return result, nil
 end
@@ -277,7 +288,7 @@ end
 function M.profile(value: unknown): (Profile?, string?)
     local raw = bounds.object(value)
     if not raw then return nil, "profile must be an object" end
-    local extra = bounds.fields(raw, {"schema_revision", "definition_ref", "driver_binding_ref", "name", "provider", "bee", "placement", "workdir", "thread", "agent_ref", "owner_component_revision", "spec_digest", "active_traits", "requestable", "role", "context"})
+    local extra = bounds.fields(raw, {"schema_revision", "definition_ref", "driver_binding_ref", "name", "provider", "bee", "placement", "account", "workdir", "thread", "agent_ref", "owner_component_revision", "spec_digest", "active_traits", "requestable", "role", "context"})
     if extra then return nil, extra end
     if raw.schema_revision ~= M.SCHEMA then return nil, "profile.schema_revision must be " .. M.SCHEMA end
     local definition, driver, name = bounds.id(raw.definition_ref), bounds.id(raw.driver_binding_ref), M.name(raw.name)
@@ -317,6 +328,11 @@ function M.profile(value: unknown): (Profile?, string?)
     local placement, placement_error = M.placement(raw.placement)
     if placement_error then return nil, placement_error end
     result.placement = placement
+    if raw.account ~= nil then
+        local account = M.account(raw.account)
+        if not account then return nil, "profile.account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')" end
+        result.account = account
+    end
     if raw.workdir ~= nil then
         local workdir = M.workdir(raw.workdir)
         if not workdir then return nil, "invalid profile.workdir" end

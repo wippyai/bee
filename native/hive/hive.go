@@ -220,6 +220,19 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 	if launch.Op == app.OpRun && isHelp(launch.Args) {
 		return app.Plan{Run: func(context.Context) error { Help(os.Stdout); return nil }}, nil
 	}
+	accountsRoot, err := AccountsDir()
+	if err != nil {
+		return app.Plan{}, err
+	}
+	if os.Getenv(accountsRootEnv) == "" {
+		_ = os.Setenv(accountsRootEnv, accountsRoot)
+	}
+	if launch.Op == app.OpRun && len(launch.Args) > 0 && launch.Args[0] == "account" {
+		args := append([]string(nil), launch.Args[1:]...)
+		return app.Plan{Run: func(ctx context.Context) error {
+			return RunAccountCommand(ctx, accountsRoot, args, os.Stdin, os.Stdout, os.Stderr)
+		}}, nil
+	}
 	dir, err := Dir()
 	if err != nil {
 		return app.Plan{}, err

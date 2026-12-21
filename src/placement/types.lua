@@ -75,6 +75,8 @@ type LaunchRequest = {
     environment_refs: {[string]: string},
     projections: {string},
     session_ref: string?,
+    account_ref: string?,
+    resume_ref: string?,
     required_cleanup: Capability,
     required_exit_observation: ExitObservation,
     timeouts: Timeouts,

@@ -150,3 +150,11 @@ entries:
   directory: ${env:bee.env:machine_home}
   auto_init: false
   readonly: true
+- name: account_homes
+  kind: fs.directory
+  meta:
+    comment: Machine-level isolated official provider account homes (0700), separate from per-session config
+  directory: ${env:bee.env:accounts_root}
+  base: project
+  mode: '0700'
+  auto_init: true

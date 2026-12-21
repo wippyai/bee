@@ -461,7 +461,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
     if measurement then executable_content = {revision = measurement.revision, kind = measurement.kind, digest = measurement.digest} end
     local plan_digest, digest_error = digest_of({executable = executable_content, policy = launch_policy.digest, binding = binding.binding_digest.entry, profile = binding.profile_digest.entry,
         placement_binding_ref = placement_binding.binding_id, placement_binding_digest = placement_binding.binding_digest, placement_methods = placement_binding.methods,
-        launch = launch, session_ref = request.session_ref, resume_ref = resume_ref, previous_attempt_id = request.previous_attempt_id, reauthorize = request.reauthorize,
+        launch = launch, session_ref = request.session_ref, account_ref = request.account_ref, resume_ref = resume_ref, previous_attempt_id = request.previous_attempt_id, reauthorize = request.reauthorize,
         environment = environment, permission = measured_exchange, configuration = configuration_digest, gateway = gateway})
     if not plan_digest then return nil, digest_error end
     local placement_request: placement_types.LaunchRequest = {
@@ -470,7 +470,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
         idempotency_key = "placement:" .. request.attempt_id, owner_id = request.owner_id, owner_incarnation = request.owner_incarnation,
         action_id = request.action_id, attempt_id = request.attempt_id, binding_ref = binding.binding_id, policy_ref = launch_policy.ref, profile_id = profile.id,
         binding_digest = binding.binding_digest.entry, profile_digest = binding.profile_digest.entry, placement_profile_ref = request.placement_profile_ref, placement_profile_digest = request.placement_profile_digest, placement_binding_ref = placement_binding.binding_id, placement_binding_digest = placement_binding.binding_digest, launch = launch, configuration_context = configuration_context, configuration_digest = configuration_digest, executable = measurement, gateway = gateway, resources = request.resources,
-        environment = environment, environment_refs = {}, projections = request.projections or {}, session_ref = request.session_ref, required_cleanup = launch_policy.required_cleanup,
+        environment = environment, environment_refs = {}, projections = request.projections or {}, session_ref = request.session_ref, account_ref = request.account_ref, resume_ref = request.resume_ref, required_cleanup = launch_policy.required_cleanup,
         required_exit_observation = launch_policy.required_exit_observation, timeouts = {stop_grace_ms = launch_policy.stop_grace_ms, drain_ms = launch_policy.runner_drain_ms, retain_ms = launch_policy.retain_ms},
         options = request.options,
     }

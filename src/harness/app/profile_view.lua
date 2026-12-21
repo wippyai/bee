@@ -25,7 +25,7 @@ type Field = {control: option_controls.Row?, kind: string, name: string, label: 
 type ThreadRow = {thread_id: string?, title: string}
 type Threads = {items: {ThreadRow}, selected: integer, error: string?}
 type Driver = {definition_ref: string, title: string}
-type State = {structured: {[string]: unknown}, structured_text: {[string]: string}, structured_errors: {[string]: string}, role: string, context_rows: {{key: string, value: string}},drivers: {Driver}?, driver_choice: Driver?, settings: {[string]: string}, form: forms.Form, title: string, guidance: string, option_text: {[string]: string}, selected: integer,
+type State = {structured: {[string]: unknown}, structured_text: {[string]: string}, structured_errors: {[string]: string}, role: string, account: string, context_rows: {{key: string, value: string}},drivers: {Driver}?, driver_choice: Driver?, settings: {[string]: string}, form: forms.Form, title: string, guidance: string, option_text: {[string]: string}, selected: integer,
     credential_text: {[string]: string},
     status: string, confirmation: confirmation.State, ask: Ask, browsing: folder_picker.Picker?, threads: Threads?,
     thread_titles: {[string]: string}, list_offset: integer, advanced: boolean}
@@ -51,7 +51,7 @@ function M.new(form: forms.Form, ask: Ask, drivers: {Driver}?, origin: {[string]
             option_text[name] = nil
         end
     end
-    local state: State = {structured = structured, structured_text = {}, structured_errors = {}, role = form.draft.role or "", context_rows = {}, drivers = drivers, settings = settings.read(form.draft), form = form, title = form.draft.name, guidance = (form.draft.provider.system_prompt_append or ""),
+    local state: State = {structured = structured, structured_text = {}, structured_errors = {}, role = form.draft.role or "", account = form.draft.account or "", context_rows = {}, drivers = drivers, settings = settings.read(form.draft), form = form, title = form.draft.name, guidance = (form.draft.provider.system_prompt_append or ""),
         option_text = option_text, credential_text = {}, selected = 1, status = form.migration_diagnostic and "Migration needs repair before launch. Original values are retained." or form.driver_note or "", confirmation = confirmation.new({workspace_id = form.workspace_id, origin = origin or {app_id = "bee.harness.app:app", instance_id = form.profile_id}}, ask), ask = ask,
         browsing = nil, threads = nil, thread_titles = {}, list_offset = 0, advanced = false}
     local keys: {string} = {}
@@ -122,6 +122,9 @@ local function fields(state: State): {Field}
         end
     end
     result[#result + 1] = {kind = "role", name = "", label = "Role"}
+    if state.form.draft.driver_binding_ref == "bee.drivers.agy.binding:binding" then
+        result[#result + 1] = {kind = "account", name = "", label = "Account (optional)"}
+    end
     for _, trait in ipairs(state.form.traits or {}) do
         local selection = bounds.member(trait.id, state.form.draft.active_traits or {}) and "active"
             or bounds.member(trait.id, state.form.draft.requestable or {}) and "requestable" or "off"
@@ -259,6 +262,10 @@ function M.commit(state: State): string?
     if not named then return name_error or "Invalid name" end
     local assigned, role_error = editor.set_role(state.form.draft, state.role)
     if not assigned then return role_error or "Invalid role" end
+    if state.form.draft.driver_binding_ref == "bee.drivers.agy.binding:binding" then
+        local account_ok, account_error = editor.set_account(state.form.draft, state.account)
+        if not account_ok then return account_error or "Invalid account" end
+    end
     local contextual, context_error = editor.set_context(state.form.draft, state.context_rows)
     if not contextual then return context_error or "Invalid context" end
     if state.form.draft._allowed.instructions then
@@ -619,7 +626,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
     end
     local context_index = math.floor(tonumber(field.name) or 0)
     local context_row = state.context_rows[context_index]
-    local value = field.kind == "role" and state.role or field.kind == "context_key" and context_row.key
+    local value = field.kind == "role" and state.role or field.kind == "account" and state.account or field.kind == "context_key" and context_row.key
         or field.kind == "context_value" and context_row.value or field.kind == "credential_value" and (state.credential_text[field.name] or "") or (field.kind == "settings" or field.kind == "scope") and (state.settings[field.name] or "") or field.kind == "repair" and (state.form.repair_json or "") or field.kind == "title" and state.title
         or (field.kind == "option" and (state.option_text[field.name] or "") or state.guidance)
     if field.kind == "scope" and state.settings[field.name] == nil then
@@ -627,7 +634,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
             if "mcp." .. item.tool == field.name then value = canonical.encode(item.scope) or "{}" end
         end
     end
-    local limit = field.kind == "role" and 256 or field.kind == "context_key" and 128 or field.kind == "context_value" and 8192 or field.kind == "credential_value" and 65536 or field.kind == "scope" and 8192 or field.kind == "settings" and 32 or field.kind == "repair" and 65536 or field.kind == "title" and protocol.MAX_NAME_BYTES
+    local limit = field.kind == "role" and 256 or field.kind == "account" and 32 or field.kind == "context_key" and 128 or field.kind == "context_value" and 8192 or field.kind == "credential_value" and 65536 or field.kind == "scope" and 8192 or field.kind == "settings" and 32 or field.kind == "repair" and 65536 or field.kind == "title" and protocol.MAX_NAME_BYTES
         or (field.kind == "option" and (field.max_bytes or editor.MAX_INSTRUCTIONS_BYTES) or editor.MAX_INSTRUCTIONS_BYTES)
     if event.type == "paste" then value = value .. event.text
     elseif event.type == "key" and event.action == "press" then
@@ -643,6 +650,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
     elseif field.kind == "settings" or field.kind == "scope" then state.settings[field.name] = value
     elseif field.kind == "repair" then state.form.repair_json = value
     elseif field.kind == "role" then state.role = value
+    elseif field.kind == "account" then state.account = value
     elseif field.kind == "context_key" then context_row.key = value
     elseif field.kind == "context_value" then context_row.value = value
     elseif field.kind == "title" then state.title = value
@@ -714,6 +722,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if not field then break end
         local label = field.label
         if field.kind == "role" then label = label .. ": " .. state.role
+        elseif field.kind == "account" then label = label .. ": " .. (state.account ~= "" and state.account or "default (machine login)")
         elseif field.kind == "title" then label = label .. ": " .. state.title
         elseif field.kind == "structured" and field.control and (field.control.kind == "text" or field.control.kind == "key") then
             label = field.control.label .. ": " .. (state.structured_text[field.name] or (field.control.value == nil and "" or tostring(field.control.value)))

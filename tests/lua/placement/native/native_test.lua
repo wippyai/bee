@@ -18,6 +18,8 @@ local request_codec = require("request_codec")
 local protocol = require("protocol")
 local output_buffer = require("output_buffer")
 local homes = require("homes")
+local accounts = require("accounts")
+local fs = require("fs")
 local quote = require("quote")
 local types = require("types")
 local native_fixture = require("native_fixture")
@@ -392,6 +394,87 @@ local function home_tests()
             test.is_nil(duplicate)
             test.eq(collision, "attempt home collision")
             test.is_nil(homes.remove_attempt(key))
+        end)
+        test.it("manages isolated agy accounts, unified login detection, attach/detach, and idempotent conversation adoption", function()
+            test.eq(accounts.validate_name("a"), "a")
+            test.eq(accounts.validate_name("c"), "c")
+            test.eq(accounts.validate_name("work-1.team_2"), "work-1.team_2")
+            test.is_nil(accounts.validate_name("default"))
+            test.is_nil(accounts.validate_name("Upper"))
+            test.is_nil(accounts.validate_name("../escape"))
+            test.eq(accounts.validate_resume_id("bd66d927-5852-4324-b408-ee900653a5db"), "bd66d927-5852-4324-b408-ee900653a5db")
+            test.is_nil(accounts.validate_resume_id("../secret"))
+            test.is_nil(accounts.validate_resume_id("a/b"))
+
+            local account_vol = assert(fs.get(accounts.ACCOUNT_HOMES))
+            local acct_a = "test-a-" .. native_fixture.fresh("a"):sub(1, 8)
+            local acct_c = "test-c-" .. native_fixture.fresh("c"):sub(1, 8)
+            local acct_empty = "test-e-" .. native_fixture.fresh("e"):sub(1, 8)
+            local function ensure_dir(vol: fs.FS, path: string)
+                local cur = ""
+                for seg in path:gmatch("[^/]+") do
+                    cur = cur .. "/" .. seg
+                    assert(homes.ensure(vol, cur) == nil)
+                end
+            end
+            ensure_dir(account_vol, "/agy/" .. acct_a .. "/.gemini/antigravity-cli")
+            assert(account_vol:writefile("/agy/" .. acct_a .. "/.gemini/antigravity-cli/antigravity-oauth-token", "std"))
+            ensure_dir(account_vol, "/agy/" .. acct_c .. "/.gemini/antigravity-cli")
+            assert(account_vol:writefile("/agy/" .. acct_c .. "/.gemini/antigravity-cli/antigravity-oauth-token-unified", "uni"))
+            ensure_dir(account_vol, "/agy/" .. acct_empty .. "/.gemini/antigravity-cli")
+
+            test.is_true(accounts.signed_in("agy", acct_a))
+            test.is_true(accounts.signed_in("agy", acct_c))
+            test.is_false(accounts.signed_in("agy", acct_empty))
+
+            local listed = accounts.list("agy")
+            local by_name: {[string]: boolean} = {}
+            for _, item in ipairs(listed) do by_name[item.name] = item.signed_in end
+            test.is_true(by_name[acct_a] == true)
+            test.is_true(by_name[acct_c] == true)
+            test.is_true(by_name[acct_empty] == false)
+
+            -- Attach and detach symlink on a session home without touching the account directory.
+            local skey = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("acct-session")))
+            local spath = assert(homes.ensure_session(skey))
+            local shome_os = assert(homes.os_path(spath .. "/home"))
+            local executor = assert(resources.executor())
+            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor))
+            -- Re-attaching the same account is idempotent; attaching a different one is refused.
+            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor))
+            local conflict = accounts.attach("agy", acct_a, shome_os, executor)
+            test.is_true(type(conflict) == "string" and conflict:find("different account", 1, true) ~= nil)
+            test.is_nil(accounts.detach(shome_os, executor))
+            -- Account files remain untouched after detach.
+            test.is_true(accounts.signed_in("agy", acct_c))
+
+            -- prepare_login_notice uses unified/standard account check and names `bee account login agy <name>`.
+            local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
+            raw.profile_id = "window"
+            raw.account_ref = acct_empty
+            local spec = assert(bounds.object(raw.launch))
+            spec.login = {provider = "agy", command = "agy", files = {{variable = "HOME", path = ".gemini/antigravity-cli/antigravity-oauth-token"}}}
+            local decoded_empty = assert(request_codec.decode(raw))
+            local notice = launch_checks.prepare_login_notice(decoded_empty, "/private-home", nil)
+            test.eq(notice and notice.code, "LOGIN_REQUIRED")
+            test.eq(notice and notice.command, "bee account login agy " .. acct_empty)
+            raw.account_ref = acct_c
+            local decoded_c = assert(request_codec.decode(raw))
+            test.is_nil(launch_checks.prepare_login_notice(decoded_c, "/private-home", nil))
+
+            -- Idempotent conversation retention when target DB already exists in the account home.
+            local conv_id = "bd66d927-5852-4324-b408-ee900653a5db"
+            ensure_dir(account_vol, "/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations")
+            assert(account_vol:writefile("/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations/" .. conv_id .. ".db", "bee-evolved-db"))
+            local retained = assert(accounts.adopt_conversation("agy", acct_c, spath, conv_id))
+            test.is_false(retained.adopted)
+            test.is_true(retained.retained)
+            test.eq(account_vol:readfile("/agy/" .. acct_c .. "/.gemini/antigravity-cli/conversations/" .. conv_id .. ".db"), "bee-evolved-db")
+
+            -- Cleanup test account fixtures.
+            homes.remove_tree(account_vol, "/agy/" .. acct_a)
+            homes.remove_tree(account_vol, "/agy/" .. acct_c)
+            homes.remove_tree(account_vol, "/agy/" .. acct_empty)
         end)
         test.it("treats a concurrently removed attempt tree as cleaned and retains real read errors", function()
             local gone = {readdir = function(_self: unknown, _path: string): (unknown, string) return nil, "removed" end,

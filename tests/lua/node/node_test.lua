@@ -419,9 +419,27 @@ local function define_tests()
             local short_args = short_resumed.arguments :: {string}
             test.eq(short_args[2], "--resume")
             test.eq(short_args[3], "conv_123")
-            for _, bad in ipairs({{"--model", "x"}, {"--resume", "--flag"}, {"--resume", "bad space"}, {"--resume"}}) do
+            local acct_resumed = call("command", {name = "claude", arguments = {"--account", "c", "--resume", "bd66d927-5852-4324-b408-ee900653a5db"}})
+            local acct_args = acct_resumed.arguments :: {string}
+            test.eq(acct_args[2], "--account")
+            test.eq(acct_args[3], "c")
+            test.eq(acct_args[4], "--resume")
+            test.eq(acct_args[5], "bd66d927-5852-4324-b408-ee900653a5db")
+            local equals_acct = call("command", {name = "claude", arguments = {"--account=b", "-r", "conv_456"}})
+            local eq_args = equals_acct.arguments :: {string}
+            test.eq(eq_args[2], "--account")
+            test.eq(eq_args[3], "b")
+            test.eq(eq_args[4], "--resume")
+            test.eq(eq_args[5], "conv_456")
+            local _, raw_refused = client.call(node(), "command", {name = "claude", arguments = {"--model", "x"}})
+            test.contains(tostring(raw_refused), "Managed Bee command does not accept raw arguments: claude")
+            for _, bad in ipairs({{"--resume", "--flag"}, {"--resume", "bad space"}, {"--resume"}}) do
                 local _, refused = client.call(node(), "command", {name = "claude", arguments = bad})
-                test.contains(tostring(refused), "Managed Bee command does not accept raw arguments: claude")
+                test.contains(tostring(refused), "invalid --resume")
+            end
+            for _, bad in ipairs({{"--account", "default"}, {"--account", "Upper"}, {"--account", "../escape"}, {"--account"}}) do
+                local _, refused = client.call(node(), "command", {name = "claude", arguments = bad})
+                test.contains(tostring(refused), "invalid --account")
             end
         end)
 

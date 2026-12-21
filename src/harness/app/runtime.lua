@@ -254,8 +254,20 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     end
     local restoring = launch.resume_state ~= ""
     local selected = not restoring and (#launch.arguments == 0 or launch.arguments[1] == "--session")
-    local direct_resume = #launch.arguments == 3 and launch.arguments[2] == "--resume"
-    local direct = not restoring and ((#launch.arguments == 1 or #launch.arguments == 2) or direct_resume) and launch.arguments[1]:sub(1, 1) ~= "{"
+    local direct_flags = false
+    local direct_resume_ref: string? = nil
+    local direct_account: string? = nil
+    if not restoring and #launch.arguments >= 3 and #launch.arguments % 2 == 1 and launch.arguments[1]:sub(1, 1) ~= "{" then
+        local ok = true
+        for index = 2, #launch.arguments, 2 do
+            local flag, value = launch.arguments[index], launch.arguments[index + 1]
+            if flag == "--resume" and not direct_resume_ref then direct_resume_ref = value
+            elseif flag == "--account" and not direct_account then direct_account = value
+            else ok = false; break end
+        end
+        if ok and (direct_resume_ref or direct_account) then direct_flags = true end
+    end
+    local direct = not restoring and ((#launch.arguments == 1 or #launch.arguments == 2) or direct_flags) and launch.arguments[1]:sub(1, 1) ~= "{"
     local saved: recovery.Saved? = nil
     local admitted: admission.Admitted? = nil
     local ready_announced = false
@@ -716,10 +728,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         end
         admitted = supplied
     elseif direct then
-        local direct_brief = direct_resume and "" or launch.arguments[2]
-        local direct_resume_ref = direct_resume and launch.arguments[3] or nil
+        local direct_brief = direct_flags and "" or launch.arguments[2]
         local choice, direct_error = direct_launch.run(launch.workspace_id, launch.arguments[1], launch.thread_id,
-            {view_id = launch.view_id, instance_id = launch.instance_id}, phase, direct_brief, direct_resume_ref)
+            {view_id = launch.view_id, instance_id = launch.instance_id}, phase, direct_brief, direct_resume_ref, direct_account)
         if not choice then
             show_failure("Managed window admission: " .. tostring(direct_error))
             tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)

@@ -2,6 +2,7 @@
 local env = require("env")
 local fs = require("fs")
 local resources = require("resources")
+local accounts = require("accounts")
 local types = require("types")
 local M = {}
 -- A launch may declare a host file it needs before it starts, named by the
@@ -74,6 +75,10 @@ end
 function M.prepare_login_notice(request: types.LaunchRequest, private_home: string,
     projected_login_path: string?): types.LoginNotice?
     if request.profile_id ~= "window" or not request.launch.login then return nil end
+    if request.account_ref and request.launch.login.provider == "agy" then
+        if accounts.signed_in("agy", request.account_ref) then return nil end
+        return {code = "LOGIN_REQUIRED", provider = "agy", command = "bee account login agy " .. request.account_ref}
+    end
     local selected_home = private_home
     if request.environment_refs.HOME == "bee.env:machine_home" then
         local resolved, err = env.get("bee.env:machine_home")

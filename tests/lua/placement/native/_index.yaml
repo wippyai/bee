@@ -530,6 +530,7 @@ entries:
   - time
   - registry
   - exec
+  - fs
   - json
   security:
     policies:
@@ -555,6 +556,7 @@ entries:
     request_codec: bee.placement:request
     protocol: bee.placement.native:protocol
     homes: bee.placement.native.service:homes
+    accounts: bee.placement.native.service:accounts
     output_buffer: bee.placement.native.service:output_buffer
     quote: bee.drivers.binding:quote
     types: bee.placement:types

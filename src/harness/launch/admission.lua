@@ -130,6 +130,18 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     if initial_resume and plan.mode ~= "window" then
         return nil, resolution.fail("INVALID", "resuming an existing conversation requires a window profile")
     end
+    local account_ref = (request.overrides and request.overrides.account) or (selected and selected.profile.account) or nil
+    if account_ref then
+        if plan.mode ~= "window" then
+            return nil, resolution.fail("INVALID", "named accounts require a window profile")
+        end
+        if plan.placement_kind ~= "native" then
+            return nil, resolution.fail("INVALID", "named accounts are supported on native placement only")
+        end
+        if plan.binding_ref ~= "bee.drivers.agy.binding:binding" then
+            return nil, resolution.fail("INVALID", "named accounts are currently supported for Antigravity (agy) only")
+        end
+    end
     local previous = request.continuation
     if previous and (#request.workspace_id ~= 32 or request.workspace_id:find("[^0-9a-f]")) then
         return nil, resolution.fail("CONFLICT", "saved windows belong to their canonical home workspace")
@@ -274,6 +286,9 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     local credentials = launch.credentials
     local selected_keys = selected ~= nil and selected.profile.bee.credential_refs ~= nil
     for index, credential in ipairs(credentials) do
+        -- Named agy accounts authenticate directly via official `bee account login agy NAME`
+        -- in their isolated account home, never by cloning host agy_login tokens.
+        if account_ref and credential == "agy_login" then goto continue_credential end
         local issued, issue_refused = call(M.CREDENTIALS .. ":issue_projection", {workspace_id = request.workspace_id, name = credential, audience = requester, attempt_id = ids.attempt_id,
             profile_id = plan.profile_id, profile_digest = plan.profile_digest, binding_digest = plan.binding_digest, launch_policy_digest = plan.policy_digest,
             idempotency_key = "launch:" .. request.request_id .. ":credential:" .. tostring(index), require_value = selected_keys})
@@ -287,13 +302,14 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
                 end
             end
         end
-        projections[index] = tostring(issued.projection_id)
+        projections[#projections + 1] = tostring(issued.projection_id)
+        ::continue_credential::
     end
     local carrier_request: carrier.Request = {profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id,
         preferences = preferences or resolution.preference_value(selected),
         binding_ref = plan.binding_ref, profile_id = plan.profile_id, brief = request.brief, policy_ref = plan.policy_ref,
         placement_profile_ref = plan.placement_profile_ref, placement_profile_digest = plan.placement_profile_digest, placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.placement_binding_digest, placement_methods = plan.placement_methods, resources = resources, environment = {},
-        working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, resume_ref = initial_resume,
+        working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
         previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, reauthorize = previous and not first_start and previous.reauthorize or nil, origin_view = request.origin_view,
         options = launch.options}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,

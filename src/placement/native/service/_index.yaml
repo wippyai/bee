@@ -50,6 +50,17 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     resources: bee.placement.native.env:resources
+- name: accounts
+  kind: library.lua
+  source: file://accounts.lua
+  modules:
+  - fs
+  - exec
+  imports:
+    bounds: bee.drivers.values:bounds
+    homes: bee.placement.native.service:homes
+    resources: bee.placement.native.env:resources
+    quote: bee.drivers.binding:quote
 - name: workdir_preparers
   kind: library.lua
   source: file://workdir_preparers.lua
@@ -120,6 +131,7 @@ entries:
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     homes: bee.placement.native.service:homes
+    accounts: bee.placement.native.service:accounts
     bounds: bee.drivers.values:bounds
     configuration: bee.placement.native.env:configuration
     provider_projection: bee.placement.native.service:provider_projection
@@ -424,5 +436,6 @@ entries:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
+    accounts: bee.placement.native.service:accounts
     resolver: bee.drivers.binding:resolver
     descriptors: bee.drivers.descriptor:descriptor

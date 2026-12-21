@@ -31,9 +31,14 @@ local function setup(call: Call, request: {[string]: unknown}): ({[string]: unkn
 end
 
 function M.run(workspace_id: string, definition_ref: string, thread_id: string?,
-    origin_view: {view_id: string, instance_id: string}?, phase: ((string) -> ())?, brief: string?, resume_ref: string?): (admission.Admitted?, string?)
+    origin_view: {view_id: string, instance_id: string}?, phase: ((string) -> ())?, brief: string?, resume_ref: string?, account: string?): (admission.Admitted?, string?)
     if phase then phase("Checking installed driver") end
-    local overrides = resume_ref and {resume_ref = resume_ref} or nil
+    local overrides: {[string]: unknown}? = nil
+    if resume_ref or account then
+        overrides = {}
+        if resume_ref then overrides.resume_ref = resume_ref end
+        if account then overrides.account = account end
+    end
     local plan, refused = resolution.resolve(definition_ref, nil, workspace_id, nil, nil, nil, nil, nil, nil, overrides)
     if not plan then return nil, fault(refused) end
     if phase then phase("Preparing agent resources") end

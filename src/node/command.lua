@@ -97,13 +97,41 @@ function M.resolve(name: string, tail: {string}, installed: {[string]: boolean})
         if declared.name == name and installed[declared.definition_id] then
             local forwarded = tail
             if declared.definition_id == "bee.harness.app:app" and #tail > 0 then
-                if #tail == 2 and (tail[1] == "--resume" or tail[1] == "-r")
-                    and type(tail[2]) == "string" and #tail[2] >= 1 and #tail[2] <= 128
-                    and tail[2]:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then
-                    forwarded = {"--resume", tail[2]}
-                else
-                    return nil, "Managed Bee command does not accept raw arguments: " .. name
+                local parsed: {string} = {}
+                local seen_resume, seen_account = false, false
+                local index = 1
+                while index <= #tail do
+                    local arg = tail[index]
+                    local flag: string? = nil
+                    local val: string? = nil
+                    if arg == "--resume" or arg == "-r" then
+                        flag, val, index = "--resume", tail[index + 1], index + 2
+                    elseif arg:sub(1, 9) == "--resume=" then
+                        flag, val, index = "--resume", arg:sub(10), index + 1
+                    elseif arg == "--account" or arg == "-a" then
+                        flag, val, index = "--account", tail[index + 1], index + 2
+                    elseif arg:sub(1, 10) == "--account=" then
+                        flag, val, index = "--account", arg:sub(11), index + 1
+                    else
+                        return nil, "Managed Bee command does not accept raw arguments: " .. name
+                    end
+                    if flag == "--resume" then
+                        if seen_resume or type(val) ~= "string" or #val < 1 or #val > 128 or not val:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then
+                            return nil, "Managed Bee command received an invalid --resume identifier: " .. name
+                        end
+                        seen_resume = true
+                        parsed[#parsed + 1] = "--resume"
+                        parsed[#parsed + 1] = val
+                    elseif flag == "--account" then
+                        if seen_account or type(val) ~= "string" or val == "default" or #val < 1 or #val > 32 or not val:match("^[a-z0-9][a-z0-9._-]*$") then
+                            return nil, "Managed Bee command received an invalid --account name: " .. name
+                        end
+                        seen_account = true
+                        parsed[#parsed + 1] = "--account"
+                        parsed[#parsed + 1] = val
+                    end
                 end
+                forwarded = parsed
             end
             local problem = select(declared.definition_id, declared.arguments, declared.fullscreen, forwarded)
             if problem then return nil, problem end

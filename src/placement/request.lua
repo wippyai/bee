@@ -357,7 +357,7 @@ function M.decode(value: unknown): (types.LaunchRequest?, string?)
     local object = bounds.object(value)
     if not object then return nil, "launch request must be an object" end
     local unknown_field = bounds.fields(object, {"workspace_id", "idempotency_key", "owner_id", "owner_incarnation", "action_id", "attempt_id", "binding_ref", "policy_ref", "profile_id", "placement_binding_ref", "placement_binding_digest", "placement_profile_ref", "placement_profile_digest",
-        "binding_digest", "profile_digest", "launch", "configuration_context", "configuration_digest", "preferences", "executable", "gateway", "resources", "environment", "environment_refs", "projections", "session_ref", "required_cleanup", "required_exit_observation", "timeouts", "options"})
+        "binding_digest", "profile_digest", "launch", "configuration_context", "configuration_digest", "preferences", "executable", "gateway", "resources", "environment", "environment_refs", "projections", "session_ref", "account_ref", "resume_ref", "required_cleanup", "required_exit_observation", "timeouts", "options"})
     if unknown_field then return nil, unknown_field end
     local key = bounds.id(object.idempotency_key)
     if not key then return nil, "idempotency_key is not an identifier" end
@@ -502,6 +502,20 @@ function M.decode(value: unknown): (types.LaunchRequest?, string?)
         session_ref = bounds.id(object.session_ref)
         if not session_ref then return nil, "session_ref is not an identifier" end
     end
+    local account_ref: string? = nil
+    if object.account_ref ~= nil then
+        account_ref = bounds.id(object.account_ref)
+        if not account_ref or account_ref == "default" or #account_ref > 32 or not account_ref:match("^[a-z0-9][a-z0-9._-]*$") then
+            return nil, "account_ref must be a bounded lowercase account name"
+        end
+    end
+    local resume_ref: string? = nil
+    if object.resume_ref ~= nil then
+        resume_ref = bounds.id(object.resume_ref)
+        if not resume_ref or #resume_ref > 128 or not resume_ref:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then
+            return nil, "resume_ref must be a bounded conversation identifier"
+        end
+    end
     local required = object.required_cleanup
     local required_cleanup: types.Capability? = nil
     if required == "direct_process" then required_cleanup = "direct_process"
@@ -520,7 +534,7 @@ function M.decode(value: unknown): (types.LaunchRequest?, string?)
     local decoded: types.LaunchRequest = {workspace_id = workspace_id, idempotency_key = key, owner_id = owner_id, owner_incarnation = incarnation, action_id = action_id, attempt_id = attempt_id,
         preferences = selected,
         binding_ref = binding_ref, policy_ref = policy_ref, profile_id = profile_id, placement_profile_ref = placement_profile_ref, placement_profile_digest = placement_profile_digest, placement_binding_ref = placement_binding_ref, placement_binding_digest = placement_binding_digest, binding_digest = binding_digest, profile_digest = profile_digest, launch = launch, configuration_context = configuration_context, configuration_digest = configuration_digest, executable = executable, gateway = gateway,
-        resources = resources, environment = environment, environment_refs = refs, projections = projections, session_ref = session_ref,
+        resources = resources, environment = environment, environment_refs = refs, projections = projections, session_ref = session_ref, account_ref = account_ref, resume_ref = resume_ref,
         required_cleanup = required_cleanup, required_exit_observation = required_observation, timeouts = timeouts, options = options}
     return decoded, nil
 end

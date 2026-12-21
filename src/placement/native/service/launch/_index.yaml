@@ -9,6 +9,7 @@ entries:
   - fs
   imports:
     resources: bee.placement.native.env:resources
+    accounts: bee.placement.native.service:accounts
     types: bee.placement:types
 - name: environment
   kind: library.lua

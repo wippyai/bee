@@ -60,6 +60,7 @@ entries:
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     homes: bee.tests.placement.native.service:homes
+    accounts: bee.placement.native.service:accounts
     workdir_preparers: bee.placement.native.service:workdir_preparers
     writable_roots: bee.drivers.descriptor:writable_roots
     bounds: bee.drivers.values:bounds

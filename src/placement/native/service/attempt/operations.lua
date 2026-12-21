@@ -11,6 +11,8 @@ local transitions = require("transitions")
 local store = require("store")
 local executable = require("executable")
 local homes = require("homes")
+local accounts = require("accounts")
+local resources = require("resources")
 local protocol = require("protocol")
 local materialization = require("materialization")
 local part_preparation = require("part_preparation")
@@ -79,6 +81,11 @@ function M.forget_session(value: unknown): Reply
         if remove_error then db:release(); return fail("STORAGE", remove_error) end
         local forget_error = store.forget_session_file(db, owner_id, session_ref, path)
         if forget_error then db:release(); return fail("STORAGE", forget_error) end
+    end
+    local session_home_os = homes.os_path("/" .. homes.SESSIONS .. "/" .. session_key .. "/home")
+    local executor = resources.executor()
+    if session_home_os and executor then
+        accounts.detach(session_home_os, executor)
     end
     db:release()
     return succeed({session = session_ref, files = #paths})

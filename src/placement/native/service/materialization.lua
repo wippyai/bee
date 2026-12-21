@@ -12,6 +12,7 @@ local bounds = require("bounds")
 local store = require("store")
 local resources = require("resources")
 local homes = require("homes")
+local accounts = require("accounts")
 local types = require("types")
 local paths = require("paths")
 local gateway_protocol = require("gateway_protocol")
@@ -650,6 +651,33 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
             local clear_error = trust_lifetime.finish(db, attempt_id)
             return refused(clear_error or "Folder trust consent ended during materialization")
         end
+    end
+    local provider_home = request.launch.provider_home
+    if retained_home and not guest_home and provider_home and provider_home.private and provider_home.provider == "agy" then
+        if request.account_ref then
+            local executor, executor_error = resources.executor()
+            if not executor then return refused(executor_error or "placement executor unavailable for account attachment") end
+            local attach_error = accounts.attach("agy", request.account_ref, home_os, executor)
+            if attach_error then
+                evidence(db, attempt_id, "session.account_failed", attach_error)
+                return refused(attach_error)
+            end
+            evidence(db, attempt_id, "session.account_attached", "agy account " .. request.account_ref)
+        end
+        if request.resume_ref then
+            local adopted, adopt_error = accounts.adopt_conversation("agy", request.account_ref, selected_home_path, request.resume_ref)
+            if not adopted then
+                evidence(db, attempt_id, "session.conversation_failed", adopt_error or "conversation adoption failed")
+                return refused(adopt_error or "conversation adoption failed")
+            end
+            if adopted.adopted then
+                evidence(db, attempt_id, "session.conversation_adopted", "agy conversation " .. request.resume_ref .. " (" .. tostring(adopted.files) .. " files)")
+            elseif adopted.retained then
+                evidence(db, attempt_id, "session.conversation_retained", "agy conversation " .. request.resume_ref)
+            end
+        end
+    elseif request.account_ref then
+        return refused("named accounts are supported only for native isolated agy sessions")
     end
     for _, argument in ipairs(sandbox_arguments) do arguments[#arguments + 1] = argument end
     for _, argument in ipairs(request.launch.argv) do arguments[#arguments + 1] = argument end

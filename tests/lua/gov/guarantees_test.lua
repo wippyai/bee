@@ -108,11 +108,11 @@ local function define_tests()
             local name = "g1app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art1 = make_artifact(ns, "1.0.0", "G1 First", node)
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
             local out1, err1 = install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1})
             test.is_nil(err1, err1 and err1.message or "")
             local first = assert(out1)
@@ -120,8 +120,8 @@ local function define_tests()
             local approval1 = assert(first.install.approval_id)
 
             local art2 = make_artifact(ns, "2.0.0", "G1 Second", node, {code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
 
             -- Proposing with stale generation 0 is refused with CONFLICT.
             local stale_out, stale_err = install.propose({slot = slot, expected_generation = 0, artifact = art2.digest, review = rev2})
@@ -129,7 +129,7 @@ local function define_tests()
             test.eq(assert(stale_err).code, "CONFLICT")
 
             -- Advance to generation 2 with v2, superseding pending v1 approval in production.
-            local out2 = assert(install.propose({slot = slot, expected_generation = gen1, artifact = art2.digest, review = rev2}))
+            local out2 = assert((install.propose({slot = slot, expected_generation = gen1, artifact = art2.digest, review = rev2})))
             local approval2 = assert(out2.install.approval_id)
             local installed2 = approve_outcome(workspace, out2)
             test.eq(installed2.phase, "installed")
@@ -143,7 +143,6 @@ local function define_tests()
             test.is_nil(view1.consumed_effect)
             test.not_nil(view1.effect_completed_at)
 
-            -- Person cannot approve the superseded v1 request.
             local person = harness.person(workspace)
             local dec_raw = person:call("bee.approvals.binding:decide", {
                 approval_id = approval1, decision = "approved", expected_revision = view1.revision,
@@ -161,7 +160,7 @@ local function define_tests()
             test.is_true(reconcile.drain())
             assert_no_activation_leak({[approval1] = true, [approval2] = true})
 
-            local after = assert(install.get(slot))
+            local after = assert((install.get(slot)))
             test.eq(after.generation, gen2)
             test.eq(after.applied_digest, art2.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G1 Second")
@@ -174,7 +173,7 @@ local function define_tests()
             local name = "g2app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "G2 App", node, {
                 extra = {{
@@ -182,9 +181,9 @@ local function define_tests()
                     data = {source = "local j = require('json') return {ok = function() return j.encode({}) end}", modules = {"json"}},
                 }},
             })
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
-            local out = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             harness.approve(workspace, assert(out.install.approval_id))
 
             -- Narrow host ceiling in bee.gov:activation_profiles to drop json module before reconcile runs.
@@ -205,11 +204,11 @@ local function define_tests()
             assert(changes:apply())
 
             local ok_run, run_err = pcall(function()
-                local reconciled = assert(reconcile.reconcile(slot))
+                local reconciled = assert((reconcile.reconcile(slot)))
                 test.eq(reconciled.phase, "left out")
                 test.not_nil(reconciled.install.problem)
                 test.eq(assert(reconciled.install.problem).code, "MODULE_DENIED")
-                test.is_nil(registry.get(ns .. ":app"))
+                test.is_nil((registry.get(ns .. ":app")))
             end)
 
             local restore = assert(registry.snapshot():changes())
@@ -225,36 +224,36 @@ local function define_tests()
             local name = "g3app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art1 = make_artifact(ns, "1.0.0", "G3 App", node)
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
-            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
+            local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1})))
             -- Before approval, nothing is materialized in the registry.
             test.eq(out1.phase, "waiting for you")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             local installed1 = approve_outcome(workspace, out1)
             test.eq(installed1.phase, "installed")
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
 
             -- Enable follow=true (boolean only; origin lives on artifact.Origin).
-            local followed = assert(install.set_follow(slot, true, installed1.install.generation))
+            local followed = assert((install.set_follow(slot, true, installed1.install.generation)))
             test.is_true(followed.follow)
 
             -- Deliver a newer version from the same origin: must raise a normal approval request, never auto-apply.
             local art2 = make_artifact(ns, "2.0.0", "G3 App v2", node, {code = "return {main = function() return 'v2' end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
-            local out2 = assert(install.propose({slot = slot, expected_generation = followed.generation, artifact = art2.digest, review = rev2}))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
+            local out2 = assert((install.propose({slot = slot, expected_generation = followed.generation, artifact = art2.digest, review = rev2})))
             test.eq(out2.phase, "waiting for you")
             test.not_nil(out2.install.approval_id)
             -- v1 remains running until person approves v2.
             test.eq(out2.install.applied_digest, art1.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G3 App")
             harness.answer(workspace, assert(out2.install.approval_id), "denied")
-            assert(reconcile.reconcile(slot))
+            assert((reconcile.reconcile(slot)))
         end)
 
         test.it("G4: previous_digest/review advance only on successful replacement; back refuses unknown migrations", function()
@@ -264,12 +263,12 @@ local function define_tests()
             local name = "g4app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local db_cap = {{capability = "app.database", parameters = {name = "notes"}, reason = "Store notes"}}
             local art1 = make_artifact(ns, "1.0.0", "G4 v1", node, {caps = db_cap})
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
             local out1 = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1})))
             test.eq(out1.phase, "installed")
             -- First install has no previous successful version.
@@ -283,14 +282,14 @@ local function define_tests()
 
             -- Upgrade to v2 without new migrations -> back succeeds and restores v1.
             local art2 = make_artifact(ns, "2.0.0", "G4 v2", node, {caps = db_cap, code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
             local out2 = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2})))
             test.eq(out2.phase, "installed")
             test.eq(out2.install.previous_digest, art1.digest)
             test.not_nil(out2.install.previous_review)
 
-            local backed = assert(install.choose({slot = slot, expected_generation = out2.install.generation, operation = "back"}))
+            local backed = assert((install.choose({slot = slot, expected_generation = out2.install.generation, operation = "back"})))
             test.eq(backed.phase, "installed")
             test.eq(backed.install.applied_digest, art1.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "G4 v1")
@@ -313,8 +312,8 @@ end)
                 data = {source = mig_src, method = "run", imports = {migration = "wippy.migration:migration"}},
             }
             local art3 = make_artifact(ns, "3.0.0", "G4 v3", node, {caps = db_cap, extra = {mig_entry}})
-            assert(artifact.save(art3))
-            local rev3 = assert(admission.admission(art3, profile))
+            assert((artifact.save(art3)))
+            local rev3 = assert((admission.admission(art3, profile)))
             test.eq(#rev3.migrations, 1)
             local out3 = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = backed.install.generation, artifact = art3.digest, review = rev3})))
             test.eq(out3.phase, "installed")
@@ -333,7 +332,7 @@ end)
             local name = "g5app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local db_cap = {{capability = "app.database", parameters = {name = "items"}, reason = "Store items"}}
             local mig_src = [[
 local mig = require("migration")
@@ -355,22 +354,22 @@ end)
                 data = {source = mig_src, method = "run", imports = {migration = "wippy.migration:migration"}},
             }
             local art = make_artifact(ns, "1.0.0", "G5 App", node, {caps = db_cap, extra = {mig_entry}})
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
             local installed = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             test.eq(installed.phase, "installed")
             local db_id = rev.databases[1].id
 
             -- Remove app: overlay vanishes, tombstone keeps generation, database row and data stay.
-            local removed = assert(install.choose({slot = slot, expected_generation = installed.install.generation, operation = "remove"}))
+            local removed = assert((install.choose({slot = slot, expected_generation = installed.install.generation, operation = "remove"})))
             test.eq(removed.phase, "removed")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
             local dbs = store.get_databases(slot)
             test.eq(#dbs, 1)
             test.eq(dbs[1].id, db_id)
 
             -- Reinstall: same database ID and retained row!
-            local rev_again = assert(admission.admission(art, profile))
+            local rev_again = assert((admission.admission(art, profile)))
             test.eq(rev_again.databases[1].id, db_id)
             local reinstalled = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = removed.install.generation, artifact = art.digest, review = rev_again})))
             test.eq(reinstalled.phase, "installed")
@@ -389,14 +388,14 @@ end)
             local name = "g6app" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "G6 App", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
             local installed = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             test.eq(installed.phase, "installed")
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
 
             -- Simulate restart (clear in-memory overlay) and recover: converges back to installed.
             assert(registry.overlay(profile.owner))
@@ -404,11 +403,11 @@ end)
             local clear_changes = assert(clear_snap:changes())
             for _, row in ipairs(assert(clear_snap:entries())) do clear_changes:delete(row.id) end
             assert(clear_changes:apply())
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             local ok_boot, boot_err = reconcile.recover_all()
             test.is_true(ok_boot, tostring(boot_err))
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
         end)
 
         test.it("migration scoping: app migration cannot access bee:db or host functions", function()
@@ -418,7 +417,7 @@ end)
             local name = "scopeapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local db_cap = {{capability = "app.database", parameters = {name = "own"}, reason = "Own DB"}}
             local hostile_mig = [[
 local sql = require("sql")
@@ -435,15 +434,15 @@ return {run = run}
                 data = {source = hostile_mig, method = "run", modules = {"sql"}},
             }
             local art = make_artifact(ns, "1.0.0", "Hostile Mig", node, {caps = db_cap, extra = {mig_entry}})
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
-            local out = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             harness.approve(workspace, assert(out.install.approval_id))
-            local settled = assert(reconcile.reconcile(slot))
+            local settled = assert((reconcile.reconcile(slot)))
             test.eq(settled.phase, "left out")
             test.not_nil(settled.install.problem)
             test.is_true(assert(settled.install.problem).message:find("blocked:", 1, true) ~= nil, assert(settled.install.problem).message)
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
         end)
 
         test.it("old database baseline gate refuses pre-refactor gov schema once with start-fresh message", function()

@@ -126,12 +126,12 @@ local function define_tests()
             local name = "lockapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local clock, advance = make_clock(100000)
 
             local art = make_artifact(ns, "1.0.0", "Lock App", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
 
             -- Hold durable lease as an independent writer.
             local lease1, lerr1 = store.acquire_slot(slot, "other_worker", {now_ms = clock, ttl_ms = 5000})
@@ -168,13 +168,13 @@ local function define_tests()
             test.is_true(next_held.recovered)
 
             -- Stale holder releasing its expired lease cannot drop the newer holder's lease.
-            assert(store.release_slot(held, {now_ms = clock}))
+            assert((store.release_slot(held, {now_ms = clock})))
             local ok_f, ferr = store.prove_slot_fence(next_held, nil, {now_ms = clock})
             test.is_true(ok_f, ferr and ferr.message or "")
-            assert(store.release_slot(next_held, {now_ms = clock}))
+            assert((store.release_slot(next_held, {now_ms = clock})))
 
             -- Boot recovery clears abandoned unexpired leases and bumps their fence token.
-            local abandoned = assert(store.acquire_slot(slot, "crashed_boot", {ttl_ms = 60000}))
+            local abandoned = assert((store.acquire_slot(slot, "crashed_boot", {ttl_ms = 60000})))
             local ok_boot, boot_err = reconcile.recover_all()
             test.is_true(ok_boot, tostring(boot_err))
             local ok_stale, stale_err = store.prove_slot_fence(abandoned)
@@ -189,7 +189,7 @@ local function define_tests()
             local name = "stalemig" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local clock, advance = make_clock(200000)
 
             local db_cap = {{capability = "app.database", parameters = {name = "data"}, reason = "Store data"}}
@@ -210,14 +210,14 @@ end)
                 data = {source = mig_src, method = "run", imports = {migration = "wippy.migration:migration"}},
             }
             local art1 = make_artifact(ns, "1.0.0", "Stale v1", node, {caps = db_cap, extra = {mig_entry}})
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
-            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock}))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
+            local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock})))
             harness.approve(workspace, assert(out1.install.approval_id))
 
             local art2 = make_artifact(ns, "2.0.0", "Winner v2", node, {caps = db_cap, code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
 
             -- Pause v1 reconcile right before migrate; let v2 supersede after lease expiry.
             local superseded = false
@@ -227,7 +227,7 @@ end)
                     if stage == "migrate" and not superseded then
                         superseded = true
                         advance(2000)
-                        local out2 = assert(install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2}, {now_ms = clock}))
+                        local out2 = assert((install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2}, {now_ms = clock})))
                         local installed2 = approve_outcome(workspace, out2, {now_ms = clock})
                         test.eq(installed2.phase, "installed")
                     end
@@ -238,10 +238,10 @@ end)
 
             -- Verify v1 migration did not run and v2 overlay stayed intact.
             local db_id = rev2.databases[1].id
-            local applied = assert(migrate.applied_ids(db_id))
+            local applied = assert((migrate.applied_ids(db_id)))
             test.eq(#applied, 0)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v2")
-            local cur = assert(install.get(slot))
+            local cur = assert((install.get(slot)))
             test.eq(cur.applied_digest, art2.digest)
             local aid1 = assert(out1.install.approval_id)
             local v1_view = read_approval(aid1)
@@ -258,18 +258,18 @@ end)
             local name = "caskeep" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local clock, advance = make_clock(300000)
 
             local art1 = make_artifact(ns, "1.0.0", "Old v1", node)
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
-            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock}))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
+            local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock})))
             harness.approve(workspace, assert(out1.install.approval_id))
 
             local art2 = make_artifact(ns, "2.0.0", "Newer v2", node, {code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
 
             -- Case 1: pause right before final commit so CAS hits CONFLICT; v2 overlay must stay live.
             local replaced = false
@@ -279,14 +279,14 @@ end)
                     if stage == "commit" and not replaced then
                         replaced = true
                         advance(2000)
-                        local out2 = assert(install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2}, {now_ms = clock}))
+                        local out2 = assert((install.propose({slot = slot, expected_generation = out1.install.generation, artifact = art2.digest, review = rev2}, {now_ms = clock})))
                         approve_outcome(workspace, out2, {now_ms = clock})
                     end
                 end,
             })
             test.is_nil(stale_out)
             test.eq(assert(stale_err).code, "CONFLICT")
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Newer v2")
             local aid1 = assert(out1.install.approval_id)
             test.eq(assert(bounds.object(read_approval(aid1).effect)).state, "canceled")
@@ -294,15 +294,15 @@ end)
 
             -- Case 2: pause right before fail_slot clear when v3 fails apply after v4 replaces it.
             local art3 = make_artifact(ns, "3.0.0", "Failing v3", node, {code = "return {main = function() return 3 end}"})
-            assert(artifact.save(art3))
-            local rev3 = assert(admission.admission(art3, profile))
-            local cur = assert(install.get(slot))
-            local out3 = assert(install.propose({slot = slot, expected_generation = cur.generation, artifact = art3.digest, review = rev3}, {now_ms = clock}))
+            assert((artifact.save(art3)))
+            local rev3 = assert((admission.admission(art3, profile)))
+            local cur = assert((install.get(slot)))
+            local out3 = assert((install.propose({slot = slot, expected_generation = cur.generation, artifact = art3.digest, review = rev3}, {now_ms = clock})))
             harness.approve(workspace, assert(out3.install.approval_id))
 
             local art4 = make_artifact(ns, "4.0.0", "Winner v4", node, {code = "return {main = function() return 4 end}"})
-            assert(artifact.save(art4))
-            local rev4 = assert(admission.admission(art4, profile))
+            assert((artifact.save(art4)))
+            local rev4 = assert((admission.admission(art4, profile)))
 
             local replaced2 = false
             local fail_out, fail_err = reconcile.reconcile(slot, {
@@ -314,14 +314,14 @@ end)
                     if stage == "fail_clear" and not replaced2 then
                         replaced2 = true
                         advance(2000)
-                        local out4 = assert(install.propose({slot = slot, expected_generation = out3.install.generation, artifact = art4.digest, review = rev4}, {now_ms = clock}))
+                        local out4 = assert((install.propose({slot = slot, expected_generation = out3.install.generation, artifact = art4.digest, review = rev4}, {now_ms = clock})))
                         approve_outcome(workspace, out4, {now_ms = clock})
                     end
                 end,
             })
             test.is_nil(fail_out)
             test.eq(assert(fail_err).code, "CONFLICT")
-            test.not_nil(registry.get(ns .. ":app"))
+            test.not_nil((registry.get(ns .. ":app")))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Winner v4")
             local aid3 = assert(out3.install.approval_id)
             test.eq(assert(bounds.object(read_approval(aid3).effect)).state, "canceled")
@@ -337,11 +337,11 @@ end)
             local name = "clrapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "Clear App", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
             local installed = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             test.eq(installed.phase, "installed")
 
@@ -355,7 +355,7 @@ end)
                 {clear_overlay = failing_clear})
             test.is_nil(rm_out)
             test.eq(assert(rm_err).code, "APPLY_FAILED")
-            local stuck = assert(install.get(slot))
+            local stuck = assert((install.get(slot)))
             test.is_nil(stuck.wanted_digest)
             test.eq(stuck.applied_digest, art.digest)
             test.not_nil(stuck.problem)
@@ -363,11 +363,11 @@ end)
 
             -- Drain retries and converges cleanly once overlay clear succeeds.
             test.is_true(reconcile.drain())
-            local cleaned = assert(install.get(slot))
+            local cleaned = assert((install.get(slot)))
             test.is_nil(cleaned.wanted_digest)
             test.is_nil(cleaned.applied_digest)
             test.is_nil(cleaned.problem)
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             -- Migration staging cleanup failure must fail closed.
             local db_cap = {{capability = "app.database", parameters = {name = "mclear"}, reason = "Store"}}
@@ -390,7 +390,7 @@ end)
                     data = {source = mig_src, method = "run", imports = {migration = "wippy.migration:migration"}},
                 }},
             })
-            local mig_rev = assert(admission.admission(mig_art, profile))
+            local mig_rev = assert((admission.admission(mig_art, profile)))
             local ok_m, merr = migrate.run(mig_art, mig_rev, {clear_stage = failing_clear})
             materialize.clear(profile.owner .. ".migrations")
             test.is_false(ok_m)
@@ -404,47 +404,47 @@ end)
             local name = "revapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "Review App", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
             local installed = approve_outcome(workspace, assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             test.eq(installed.phase, "installed")
 
             -- Corrupt persisted review to NULL: reconcile must refuse and clear overlay rather than bypassing review.
-            local db = assert(store.open())
+            local db = assert((store.open()))
             assert(db:execute("UPDATE gov_install SET review = NULL WHERE workspace = ? AND slot = ?", {workspace, name}))
             db:release()
-            local missing_out = assert(reconcile.reconcile(slot))
+            local missing_out = assert((reconcile.reconcile(slot)))
             test.eq(missing_out.phase, "left out")
             test.eq(assert(missing_out.install.problem).code, "REVIEW_MISSING")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             -- Corrupt persisted review to invalid JSON: fail closed with INVALID.
-            db = assert(store.open())
+            db = assert((store.open()))
             assert(db:execute("UPDATE gov_install SET review = '{not-json' WHERE workspace = ? AND slot = ?", {workspace, name}))
             db:release()
-            local bad_json_out = assert(reconcile.reconcile(slot))
+            local bad_json_out = assert((reconcile.reconcile(slot)))
             test.eq(bad_json_out.phase, "left out")
             test.eq(assert(bad_json_out.install.problem).code, "INVALID")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             -- Mismatched artifact digest in review: fail closed with INVALID.
             local other = make_artifact(ns, "2.0.0", "Other App", node, {code = "return {main = function() return 9 end}"})
-            assert(artifact.save(other))
-            local other_rev = assert(admission.admission(other, profile))
-            local cur = assert(install.get(slot))
-            assert(store.cas_install(slot, cur.generation, {
+            assert((artifact.save(other)))
+            local other_rev = assert((admission.admission(other, profile)))
+            local cur = assert((install.get(slot)))
+            assert((store.cas_install(slot, cur.generation, {
                 wanted_digest = art.digest, set_wanted = true,
                 review = other_rev, set_review = true,
                 approval_id = nil, set_approval = true,
                 problem = nil, set_problem = true,
-            }))
-            local mismatch_out = assert(reconcile.reconcile(slot))
+            })))
+            local mismatch_out = assert((reconcile.reconcile(slot)))
             test.eq(mismatch_out.phase, "left out")
             test.eq(assert(mismatch_out.install.problem).code, "INVALID")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
         end)
 
         test.it("fails closed on malformed host activation authority and malformed approval authority", function()
@@ -454,12 +454,12 @@ end)
             local name = "authapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "Auth App", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
-            local proposed = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local proposed = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             local aid = assert(proposed.install.approval_id)
             local gen = proposed.install.generation
 
@@ -492,7 +492,7 @@ end)
                 test.is_nil(out)
                 test.not_nil(err)
                 test.is_true(assert(err).code == "INVALID" or assert(err).code == "CONFLICT", assert(err).code)
-                test.is_nil(registry.get(ns .. ":app"))
+                test.is_nil((registry.get(ns .. ":app")))
             end
 
             -- Malformed host activation_profiles authority must fail closed.
@@ -515,11 +515,11 @@ end)
             assert(restore:apply())
             assert(ok_check, tostring(check_err))
 
-            local still = assert(install.get(slot))
+            local still = assert((install.get(slot)))
             test.eq(still.generation, gen)
             test.eq(still.approval_id, aid)
             harness.answer(workspace, aid, "denied")
-            assert(reconcile.reconcile(slot))
+            assert((reconcile.reconcile(slot)))
         end)
 
         test.it("matches approval effect_key generation and handles pending rejection without breaking applied version", function()
@@ -529,14 +529,14 @@ end)
             local name = "rejapp" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             -- Install v1 and verify approval effect_key matches target generation (1) and completed cleanly.
             local art1 = make_artifact(ns, "1.0.0", "Live v1", node)
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
             local _, rev1_digest = admission.encode_review(rev1)
-            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}))
+            local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1})))
             local aid1 = assert(out1.install.approval_id)
             local installed1 = approve_outcome(workspace, out1)
             test.eq(installed1.phase, "installed")
@@ -551,22 +551,22 @@ end)
 
             -- Propose v2 on top of live v1, then deny v2.
             local art2 = make_artifact(ns, "2.0.0", "Denied v2", node, {code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
-            local out2 = assert(install.propose({slot = slot, expected_generation = installed1.install.generation, artifact = art2.digest, review = rev2}))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
+            local out2 = assert((install.propose({slot = slot, expected_generation = installed1.install.generation, artifact = art2.digest, review = rev2})))
             local aid2 = assert(out2.install.approval_id)
             local gen2 = out2.install.generation
             harness.answer(workspace, aid2, "denied")
 
             -- Reconcile settles denial: restores wanted_digest and review to v1, bumps generation, keeps v1 live.
-            local rejected = assert(reconcile.reconcile(slot))
+            local rejected = assert((reconcile.reconcile(slot)))
             test.eq(rejected.phase, "left out")
             test.eq(rejected.install.generation, gen2 + 1)
             test.eq(rejected.install.wanted_digest, art1.digest)
             test.eq(rejected.install.applied_digest, art1.digest)
             test.is_nil(rejected.install.approval_id)
             test.eq(assert(rejected.install.problem).code, "DENIED")
-            local restored_rev = assert(admission.decode_review(rejected.install.review))
+            local restored_rev = assert((admission.decode_review(rejected.install.review)))
             test.is_true(admission.review_equal(restored_rev, rev1))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Live v1")
 
@@ -575,7 +575,7 @@ end)
             local ch = assert(snap:changes())
             for _, row in ipairs(assert(snap:entries())) do ch:delete(row.id) end
             assert(ch:apply())
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
             local ok_boot, boot_err = reconcile.recover_all()
             test.is_true(ok_boot, tostring(boot_err))
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Live v1")
@@ -584,13 +584,13 @@ end)
             local name_fresh = "freshrej" .. id
             local ns_fresh = "app." .. name_fresh
             local fresh_slot: admission.Slot = {workspace = workspace, name = name_fresh}
-            local fresh_prof = assert(admission.profile_for(workspace, name_fresh, node))
+            local fresh_prof = assert((admission.profile_for(workspace, name_fresh, node)))
             local art_f = make_artifact(ns_fresh, "1.0.0", "Fresh Denied", node)
-            assert(artifact.save(art_f))
-            local rev_f = assert(admission.admission(art_f, fresh_prof))
-            local out_f = assert(install.propose({slot = fresh_slot, expected_generation = 0, artifact = art_f.digest, review = rev_f}))
+            assert((artifact.save(art_f)))
+            local rev_f = assert((admission.admission(art_f, fresh_prof)))
+            local out_f = assert((install.propose({slot = fresh_slot, expected_generation = 0, artifact = art_f.digest, review = rev_f})))
             harness.answer(workspace, assert(out_f.install.approval_id), "denied")
-            local fresh_rej = assert(reconcile.reconcile(fresh_slot))
+            local fresh_rej = assert((reconcile.reconcile(fresh_slot)))
             test.eq(fresh_rej.phase, "left out")
             test.is_nil(fresh_rej.install.wanted_digest)
             test.is_nil(fresh_rej.install.review)
@@ -598,7 +598,7 @@ end)
             test.eq(assert(fresh_rej.install.problem).code, "DENIED")
             local fresh_gen = fresh_rej.install.generation
             test.is_true(reconcile.drain())
-            local after_drain = assert(install.get(fresh_slot))
+            local after_drain = assert((install.get(fresh_slot)))
             test.eq(after_drain.generation, fresh_gen)
             test.is_nil(after_drain.wanted_digest)
         end)
@@ -611,19 +611,19 @@ end)
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
             local other_slot: admission.Slot = {workspace = workspace, name = "other" .. id}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
             local clock, advance = make_clock(400000)
 
             local art1 = make_artifact(ns, "1.0.0", "Slow v1", node)
-            assert(artifact.save(art1))
-            local rev1 = assert(admission.admission(art1, profile))
-            local out1 = assert(install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock, ttl_ms = 1000}))
+            assert((artifact.save(art1)))
+            local rev1 = assert((admission.admission(art1, profile)))
+            local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1}, {now_ms = clock, ttl_ms = 1000})))
             local aid1 = assert(out1.install.approval_id)
             harness.approve(workspace, aid1)
 
             local art2 = make_artifact(ns, "2.0.0", "Competing v2", node, {code = "return {main = function() return 2 end}"})
-            assert(artifact.save(art2))
-            local rev2 = assert(admission.admission(art2, profile))
+            assert((artifact.save(art2)))
+            local rev2 = assert((admission.admission(art2, profile)))
 
             local checked_during_effect = false
             local installed1, rerr = reconcile.reconcile(slot, {
@@ -660,7 +660,7 @@ end)
 
             -- Crash mid-effect: expired lease with effect_active=1 resists time-based takeover
             -- until exclusive startup recovery (recover_all) clears it and bumps the fence.
-            local crashed = assert(store.acquire_slot(slot, "crashed_effect", {now_ms = clock, ttl_ms = 1000}))
+            local crashed = assert((store.acquire_slot(slot, "crashed_effect", {now_ms = clock, ttl_ms = 1000})))
             local ok_pin, pin_err = store.prove_slot_fence(crashed, nil, {now_ms = clock, ttl_ms = 1000, effect_active = true})
             test.is_true(ok_pin, pin_err and pin_err.message or "")
             advance(60000)
@@ -672,9 +672,9 @@ end)
             local ok_stale, stale_err = store.prove_slot_fence(crashed, nil, {now_ms = clock, ttl_ms = 1000})
             test.is_false(ok_stale)
             test.eq(assert(stale_err).code, "CONFLICT")
-            local recovered = assert(store.acquire_slot(slot, "after_boot", {now_ms = clock, ttl_ms = 1000}))
+            local recovered = assert((store.acquire_slot(slot, "after_boot", {now_ms = clock, ttl_ms = 1000})))
             test.is_true(recovered.fence > crashed.fence)
-            assert(store.release_slot(recovered, {now_ms = clock}))
+            assert((store.release_slot(recovered, {now_ms = clock})))
         end)
 
         test.it("settles approved-then-canceled effect and replays drain safely with zero leaks", function()
@@ -684,12 +684,12 @@ end)
             local name = "canceff" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
-            local profile = assert(admission.profile_for(workspace, name, node))
+            local profile = assert((admission.profile_for(workspace, name, node)))
 
             local art = make_artifact(ns, "1.0.0", "Canceled Effect", node)
-            assert(artifact.save(art))
-            local rev = assert(admission.admission(art, profile))
-            local out = assert(install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}))
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             local aid = assert(out.install.approval_id)
             harness.approve(workspace, aid)
 
@@ -703,11 +703,11 @@ end)
             })
             test.is_true(assert(bounds.object(r_raw)).ok == true)
 
-            local settled = assert(reconcile.reconcile(slot))
+            local settled = assert((reconcile.reconcile(slot)))
             test.eq(settled.phase, "left out")
             test.is_nil(settled.install.approval_id)
             test.eq(assert(settled.install.problem).code, "DENIED")
-            test.is_nil(registry.get(ns .. ":app"))
+            test.is_nil((registry.get(ns .. ":app")))
 
             local view = read_approval(aid)
             test.eq(assert(bounds.object(view.effect)).state, "canceled")

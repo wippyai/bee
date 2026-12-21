@@ -105,7 +105,7 @@ end}]]
     for _, e in ipairs(entries) do complete[#complete + 1] = e end
     for _, p in ipairs(proposal.policies) do complete[#complete + 1] = p end
     complete[#complete + 1] = record
-    assert(materializer.reconcile_entries(OWNER, complete))
+    assert((materializer.reconcile_entries(OWNER, complete)))
     local changes = assert(registry.snapshot()):changes()
     changes:create({id = ADMISSION, kind = "registry.entry", meta = {type = "bee.node.application_admission"},
         data = {bindings = {{definition_id = APP, policies = (function(): {string}

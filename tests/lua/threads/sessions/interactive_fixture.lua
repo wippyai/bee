@@ -58,6 +58,19 @@ function M.with_window_probes(body: (resumed: process.Listener, typed: process.L
     end)
 end
 
+-- with_resume_probe runs body with present_restore replaced by the named test
+-- probe, then restores it.
+function M.with_resume_probe(probe_name: string, body: (resumed: process.Listener) -> ())
+    with_swapped_facades({present_restore = probe_name}, function()
+        local resumed = assert(process.listen("bee.test.resumed", {message = true}))
+        assert(process.registry.register("bee.test.resume_probe"))
+        local ok, failure = pcall(body, resumed)
+        process.registry.unregister("bee.test.resume_probe", process.registry.LOCAL)
+        process.unlisten(resumed)
+        if not ok then error(tostring(failure)) end
+    end)
+end
+
 -- with_type_probe runs body with present_type replaced by the named test probe,
 -- then restores it.
 function M.with_type_probe(probe_name: string, body: (typed: process.Listener) -> ())

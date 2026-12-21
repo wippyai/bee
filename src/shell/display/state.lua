@@ -24,7 +24,7 @@ type Launch = part_handover.Launch
 type SavedWindow = part_handover.SavedWindow
 type Saved = part_handover.Saved
 type Jobs = {attach_job: (string, string) -> Result, call_job: (string, {[string]: unknown}) -> Result,
-    watch_job: (string, string, integer) -> Result}
+    watch_job: (string, string, integer, boolean?) -> Result}
 type DesktopReview = {id: string, approval_id: string, node: string}
 type Served = {check: membership.Check, serving: boolean}
 -- themed is set once the display knows its node's appearance; until then it
@@ -52,12 +52,14 @@ type Served = {check: membership.Check, serving: boolean}
 -- once however many reasons it has to.
 -- origin is the node the display started on; another node's desktops carry
 -- its machine on the bar; machines names each node's machine.
+-- strict_desktop enforces the initial explicit --desktop selection until the
+-- first watch snapshot matches it; later reconnects use normal watch semantics.
 type State = {
     target: string, origin: string, surface: tty.Surface, width: integer, height: integer,
     preferences: appearance.Preferences, themed: boolean,
     catalog: {menu.Descriptor}, catalog_problem: string?,
     workspaces: {client.Workspace}, desktops: {client.Desktop}, running: {client.Instance},
-    machines: {[string]: string}, owner: string?, supervisor: string?, desktop: string,
+    machines: {[string]: string}, owner: string?, supervisor: string?, desktop: string, strict_desktop: boolean,
     scenes: {[string]: model.Scene}, orders: {[string]: {string}},
     views: {[string]: tty.Viewport}, updates: {[string]: channel.Channel}, contents: {[string]: render.Content},
     revisions: {[string]: integer}, presented_revisions: {[string]: integer}, presented_focus: string,
@@ -77,7 +79,7 @@ M.APP_DIALOG = "app:"
 
 -- new is the state of a display of target on surface; saved is the handover
 -- of an upgraded predecessor, whose windows' viewports it reattaches.
-function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surface, width: integer, height: integer): State
+function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surface, width: integer, height: integer, requested_desktop: string?): State
     local results: channel.Channel<Result> = channel.new(16)
     local served: channel.Channel<Served> = channel.new(16)
     local state: State
@@ -87,7 +89,8 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
         preferences = saved and saved.appearance or appearance.defaults(), themed = saved ~= nil and saved.appearance ~= nil,
         catalog = {}, workspaces = {}, desktops = {}, running = {}, machines = {},
         owner = saved and saved.owner or nil, supervisor = saved and saved.supervisor or nil,
-        desktop = saved and saved.desktop or "",
+        desktop = saved and saved.desktop or requested_desktop or "",
+        strict_desktop = saved == nil and requested_desktop ~= nil and requested_desktop ~= "",
         scenes = saved and saved.scenes or {}, orders = saved and saved.orders or {},
         views = {}, updates = {}, contents = {}, revisions = {}, presented_revisions = {}, presented_focus = "",
         sizes = {}, attaching = {}, status = "Connecting to " .. target .. "…", pending_launch = launch, full = {},

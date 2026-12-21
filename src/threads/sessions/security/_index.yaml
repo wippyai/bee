@@ -16,8 +16,6 @@ entries:
     - bee.harness.permission.external.binding:answer_hook
     - bs:*
     - bee.threads.sessions.binding:open
-    - bee.threads.sessions.env:threads_journal_ref
-    - bee.threads.binding:journal_local
     - bee.threads.binding:session_create
     - bee.threads.binding:session_attach
     - bee.threads.binding:session_describe

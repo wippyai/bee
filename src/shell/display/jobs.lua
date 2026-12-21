@@ -51,23 +51,33 @@ function M.new(current_target: () -> string, results: channel.Channel<Result>)
 
     -- watch_job watches target once its owner serves. A node without a
     -- serving owner reports "away", and the display waits for it again.
-    local function watch_job(node: string, requested: string, stamp: integer): Result
+    -- When strict is true, the node must show the exact requested desktop.
+    local function watch_job(node: string, requested: string, stamp: integer, strict: boolean?): Result
         local holder = process.registry.lookup(client.DIRECTORY .. node, process.registry.EVENTUAL, {timeout = client.TIMEOUT})
         if not holder then seam.call("bee.shell.jobs.away"); return {kind = "away", desktop = requested} end
         local bound: channel.Channel<Binding> = channel.new(1)
         results:send({kind = "following", following = tostring(holder), bound = bound, generation = stamp})
         local binding = assert((bound:receive()))
-        if binding.problem then return {kind = "failed", problem = binding.problem} end
+        if binding.problem then return {kind = strict and "unlaunched" or "failed", problem = binding.problem} end
         if not binding.ok then return {kind = "away", desktop = requested} end
         local args: {[string]: unknown} = {}
         if requested ~= "" then args.desktop = requested end
+        if strict then args.strict = true end
         local value, watch_error = client.call(node, "watch", args)
         if not value then
             if not client.serving(node) then return {kind = "away", desktop = requested} end
+            if strict then return {kind = "unlaunched", problem = tostring(watch_error)} end
             return {kind = "failed", problem = "Cannot reach " .. (machines.read()[node] or "another bee") .. ": " .. tostring(watch_error)}
         end
         local decoded = client.state(value)
-        if not decoded then return {kind = "failed", problem = "malformed state from " .. (machines.read()[node] or "another bee")} end
+        if not decoded then
+            local problem = "malformed state from " .. (machines.read()[node] or "another bee")
+            return {kind = strict and "unlaunched" or "failed", problem = problem}
+        end
+        if strict and decoded.desktop ~= requested then
+            client.call(node, "leave", {})
+            return {kind = "unlaunched", problem = "node did not show requested desktop"}
+        end
         return {kind = "watched", state = decoded}
     end
 

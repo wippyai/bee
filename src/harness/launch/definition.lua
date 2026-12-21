@@ -48,6 +48,11 @@ type Definition = {
     unconfined: boolean,
     options: placement_types.WorkdirOptions?,
 }
+function M.resource_name(value: unknown): string?
+    local id = bounds.id(value)
+    if not id or id:find("[/\\]") or id == "." or id == ".." then return nil end
+    return id
+end
 local function decode_workdir(value: unknown): (WorkdirPolicy?, string?)
     local object = bounds.object(value == nil and {kind = "caller_workspace"} or value)
     if not object then return nil, "workdir_policy must be an object" end
@@ -57,7 +62,7 @@ local function decode_workdir(value: unknown): (WorkdirPolicy?, string?)
     if kind ~= "caller_workspace" and kind ~= "declared_resource" and kind ~= "required" then return nil, "workdir_policy.kind is not caller_workspace, declared_resource or required" end
     local resource_ref: string? = nil
     if object.resource_ref ~= nil then
-        resource_ref = bounds.id(object.resource_ref)
+        resource_ref = M.resource_name(object.resource_ref)
         if not resource_ref then return nil, "workdir_policy.resource_ref is not an identifier" end
     end
     if kind == "declared_resource" and not resource_ref then return nil, "workdir_policy.declared_resource names a resource_ref" end
@@ -187,5 +192,81 @@ end
 function M.policy_admits(allowed_overrides: unknown, override: string): boolean
     if allowed_overrides == nil then return true end
     return bounds.member(override, bounds.ids(allowed_overrides, true) or {}) ~= nil
+end
+local function normalize_path(path: string): string
+    local separator = path:find("\\", 1, true) and not path:find("/", 1, true) and "\\" or "/"
+    local prefix = ""
+    local rest = path
+    if path:match("^%a:[/\\]") then prefix, rest = path:sub(1, 2), path:sub(3)
+    elseif path:sub(1, 2) == "\\\\" then prefix, rest = "\\\\", path:sub(3) end
+    local parts: {string} = {}
+    for part in rest:gmatch("[^/\\]+") do
+        if part == ".." then
+            if #parts > 0 then table.remove(parts) end
+        elseif part ~= "." then
+            parts[#parts + 1] = part
+        end
+    end
+    if prefix == "\\\\" then return prefix .. table.concat(parts, separator) end
+    return prefix .. separator .. table.concat(parts, separator)
+end
+local function path_inside(base: string, target: string): string?
+    local root, path = normalize_path(base), normalize_path(target)
+    if path == root then return "" end
+    local prefix = root:sub(-1) == "/" and root or root .. "/"
+    if path:sub(1, #prefix) ~= prefix then return nil end
+    return path:sub(#prefix + 1)
+end
+function M.join_subpath(base: string, subpath: string): string
+    local root = normalize_path(base)
+    if subpath == "" then return root end
+    return root:sub(-1) == "/" and (root .. subpath) or (root .. "/" .. subpath)
+end
+function M.contains_path(base: string, target: string): boolean
+    return path_inside(base, target) ~= nil
+end
+-- Resolve a workspace's authoritative registered directory via the node
+-- workspace catalog owner. Missing or unauthorized workspaces fail closed.
+function M.workspace_folder(workspace_id: string,
+    read_workspace: (string) -> (unknown, string?),
+    directory_of: (string) -> (string?, string?)): (string?, string?)
+    local raw, read_error = read_workspace(workspace_id)
+    local reply = bounds.object(raw)
+    if read_error or not reply then
+        return nil, "workspace folder unavailable: " .. tostring(read_error or "invalid reply")
+    end
+    if reply.ok ~= true then
+        local fault = bounds.object(reply.error)
+        return nil, "workspace folder unavailable: " .. tostring(fault and fault.message or "workspace lookup refused")
+    end
+    local value = bounds.object(reply.value)
+    local row = value and bounds.object(value.workspace)
+    if not row or row.workspace_id ~= workspace_id then
+        return nil, "workspace folder unavailable: owner returned the wrong workspace"
+    end
+    local root_ref = bounds.id(row.root_ref)
+    local subpath, subpath_error = bounds.subpath(row.subpath)
+    if not root_ref or not subpath then
+        return nil, "workspace folder unavailable: " .. tostring(subpath_error or "invalid workspace location")
+    end
+    local root_dir, dir_error = directory_of(root_ref)
+    if not root_dir or root_dir:sub(1, 1) ~= "/" then
+        return nil, "workspace folder unavailable: " .. tostring(dir_error or "root directory is not absolute")
+    end
+    return M.join_subpath(root_dir, subpath), nil
+end
+function M.workspace_subpath(workspace_dir: string, root_ref: string,
+    directory_of: (string) -> (string?, string?)): (string?, string?)
+    local base_dir, base_error = directory_of(root_ref)
+    if not base_dir or base_dir:sub(1, 1) ~= "/" then
+        return nil, "project root " .. root_ref .. " unavailable: " .. tostring(base_error or "directory is not absolute")
+    end
+    local subpath = path_inside(base_dir, workspace_dir)
+    if not subpath then
+        return nil, "workspace folder " .. workspace_dir .. " is outside host project root " .. root_ref
+    end
+    local checked, subpath_error = bounds.subpath(subpath)
+    if not checked then return nil, "workspace subpath invalid: " .. tostring(subpath_error) end
+    return checked, nil
 end
 return M

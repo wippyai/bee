@@ -1,12 +1,10 @@
 -- MIT. Sessions owns admission and the public session operations; Threads
 -- remains the only durable store.
 local bounds = require("bounds")
-local json = require("json")
 local journal = require("journal")
 local resolution = require("resolution")
 local catalog_service = require("catalog_service")
 local hash = require("hash")
-local canonical = require("canonical")
 local profile_values = require("profile_values")
 local security = require("security")
 local funcs = require("funcs")
@@ -37,8 +35,6 @@ local internal_key = part_observation.internal_key
 local cancel_settle_key = part_observation.cancel_settle_key
 M.join = part_observation.join
 M.history = part_observation.history
-
-local snapshot = require("snapshot").decode
 
 function M.source_identity(raw: unknown): Reply
     local asked = bounds.object(raw)

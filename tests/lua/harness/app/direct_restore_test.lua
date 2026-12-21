@@ -54,5 +54,29 @@ return test.run_cases(function()
             test.is_false(admitted)
             test.eq(refused and refused.error and refused.error.message, "host setup has no root for session")
         end)
+        test.it("forwards a prepared workdir override into the resumed admission request and rejects invalid workdir ids", function()
+            local forwarded: admission.Request? = nil
+            local function call_with_workdir(target: string, input: unknown): (unknown, string?)
+                return {ok = true, resources = {"project", "session"}, credentials = {}, workdir = "folder-0123456789abcdef"}, nil
+            end
+            local function admit(candidate: admission.Request, operation_key: string?): (admission.Admitted?, resolution.Reply?)
+                forwarded = candidate
+                return nil, {ok = false, error = {code = "CONFLICT", message = "stop after check"}, value = nil}
+            end
+            local _, refused = direct.restore(request(), "window-session:origin", call_with_workdir, admit)
+            test.eq(refused and refused.error and refused.error.message, "stop after check")
+            test.eq(forwarded and forwarded.workdir, "folder-0123456789abcdef")
+
+            local bad_admitted = false
+            local function call_with_abs(target: string, input: unknown): (unknown, string?)
+                return {ok = true, resources = {"project"}, credentials = {}, workdir = "/etc/passwd"}, nil
+            end
+            local _, bad_refused = direct.restore(request(), nil, call_with_abs, function(): (admission.Admitted?, resolution.Reply?)
+                bad_admitted = true
+                return nil, nil
+            end)
+            test.is_false(bad_admitted)
+            test.eq(bad_refused and bad_refused.error and bad_refused.error.code, "UNAVAILABLE")
+        end)
     end)
 end)

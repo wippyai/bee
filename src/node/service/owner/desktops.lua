@@ -41,10 +41,28 @@ end
 
 -- watch starts sending node events to caller and chooses the desktop it
 -- shows: the one it asks for unless another display shows that, else a
--- free one.
-function M.watch(state: State, caller: string, desktop: unknown): protocol.Reply
+-- free one. When strict is true, desktop must exist and not be shown elsewhere.
+function M.watch(state: State, caller: string, desktop: unknown, strict: unknown): protocol.Reply
+    if strict ~= nil and type(strict) ~= "boolean" then
+        return protocol.fail("watch strict must be a boolean")
+    end
     local chosen: string? = nil
-    if type(desktop) == "string" and workspaces.desktop(desktop) and not node_state.shown_elsewhere(state, desktop, caller) then
+    if strict == true then
+        if type(desktop) ~= "string" or desktop == "" or #desktop > 160 or desktop:find("%c") then
+            return protocol.fail("watch needs a desktop identifier")
+        end
+        local found, lookup_err = workspaces.desktop(desktop)
+        if not found then
+            if lookup_err and lookup_err ~= "no desktop " .. desktop then
+                return protocol.fail("check desktop: " .. lookup_err)
+            end
+            return protocol.fail("no such desktop")
+        end
+        if node_state.shown_elsewhere(state, desktop, caller) then
+            return protocol.fail("that desktop is shown on another display")
+        end
+        chosen = desktop
+    elseif type(desktop) == "string" and workspaces.desktop(desktop) and not node_state.shown_elsewhere(state, desktop, caller) then
         chosen = desktop
     end
     if not chosen then

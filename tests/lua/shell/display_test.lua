@@ -928,6 +928,146 @@ local function define_recovery_tests()
             test.eq(process.registry.lookup("bee.hive.supervisor", process.registry.LOCAL), hive)
             exits(lifecycle, {pid})
         end)
+
+        display_case("shows the exact desktop requested with --desktop", function(fixture: Fixture)
+            local lifecycle = assert(process.events())
+            local node = assert(system.node.id())
+            local before = node_state()
+            local created = assert(client.call(node, "desktop_create", {workspace = before.home, title = "Exact Target"}))
+            local target_id = tostring(created.desktop)
+            local count = #node_state().desktops
+            local view = fixture:viewport()
+            local pid = tostring(assert(process.with_options({terminal = assert(view:grant())})
+                :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
+            expect(view, "the display shows the requested desktop", "Exact Target", true)
+            local after = node_state()
+            test.eq(#after.desktops, count)
+            local found = false
+            for _, item in ipairs(after.desktops) do
+                if item.id == target_id then
+                    found = true
+                    test.is_true(item.shown)
+                end
+            end
+            test.is_true(found)
+            exits(lifecycle, {pid})
+        end)
+
+        display_case("rejects missing and busy --desktop without stealing or creating desktops", function(fixture: Fixture)
+            local lifecycle = assert(process.events())
+            local node = assert(system.node.id())
+            local function wait_exit_code(target_pid: string): unknown
+                while true do
+                    local event = assert((lifecycle:receive()))
+                    if event.kind == process.event.EXIT and tostring(event.from) == target_pid then
+                        local result = event.result and bounds.object(event.result)
+                        return result and result.value
+                    end
+                end
+            end
+            local before = node_state()
+            local created = assert(client.call(node, "desktop_create", {workspace = before.home, title = "Busy Target"}))
+            local target_id = tostring(created.desktop)
+            local missing_id = "missing-" .. tostring(uuid.v7())
+            local count = #node_state().desktops
+
+            -- Direct strict watch checks: no desktop created, no PID leaked.
+            local missing_reply, missing_err = client.call(node, "watch", {desktop = missing_id, strict = true})
+            test.is_nil(missing_reply)
+            test.eq(missing_err, "no such desktop")
+            local empty_reply, empty_err = client.call(node, "watch", {desktop = "", strict = true})
+            test.is_nil(empty_reply)
+            test.eq(empty_err, "watch needs a desktop identifier")
+            local bad_strict, bad_strict_err = client.call(node, "watch", {desktop = target_id, strict = "yes"})
+            test.is_nil(bad_strict)
+            test.eq(bad_strict_err, "watch strict must be a boolean")
+            test.eq(#node_state().desktops, count)
+
+            -- Missing desktop via client CLI exits 1 without creating a desktop.
+            local missing_view = fixture:viewport()
+            local missing_pid = tostring(assert(process.with_options({terminal = assert(missing_view:grant())})
+                :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", missing_id)))
+            test.eq(wait_exit_code(missing_pid), 1)
+            test.eq(#node_state().desktops, count)
+
+            -- First display claims target_id; second strict display exits 1 without stealing it.
+            local owner_view = fixture:viewport()
+            local owner_pid = tostring(assert(process.with_options({terminal = assert(owner_view:grant())})
+                :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
+            expect(owner_view, "the first display shows the target desktop", "Busy Target", true)
+
+            local busy_reply, busy_err = client.call(node, "watch", {desktop = target_id, strict = true})
+            test.is_nil(busy_reply)
+            test.eq(busy_err, "that desktop is shown on another display")
+            test.eq(#node_state().desktops, count)
+
+            local busy_view = fixture:viewport()
+            local busy_pid = tostring(assert(process.with_options({terminal = assert(busy_view:grant())})
+                :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
+            test.eq(wait_exit_code(busy_pid), 1)
+            test.eq(#node_state().desktops, count)
+            key(owner_view, "f1")
+            expect(owner_view, "the existing display keeps its desktop", "Bees", true)
+            key(owner_view, "esc")
+            expect(owner_view, "the existing display still shows its desktop title", "Busy Target", true)
+
+            -- Non-strict watch keeps its existing fallback behavior.
+            local fallback = assert(client.state(assert(client.call(node, "watch", {desktop = target_id}))))
+            test.neq(fallback.desktop, target_id)
+            assert(client.call(node, "leave", {}))
+            exits(lifecycle, {owner_pid})
+        end)
+
+        display_case("rejects malformed and duplicate client flags", function(fixture: Fixture)
+            local lifecycle = assert(process.events())
+            local node = assert(system.node.id())
+            local id = "0198f1c2-0000-7000-8000-0000000000aa"
+            local cases: {{unknown}} = {
+                {node, "--desktop"},
+                {node, "--desktop", ""},
+                {node, "--desktop", id, "--desktop", id},
+                {node, "--desktop", id, "extra"},
+                {node, "--unknown"},
+                {"--desktop", id},
+            }
+            for _, args in ipairs(cases) do
+                local view = fixture:viewport()
+                local pid = tostring(assert(process.with_options({terminal = assert(view:grant())})
+                    :spawn_monitored(DISPLAY, "bee:workers", table.unpack(args))))
+                while true do
+                    local event = assert((lifecycle:receive()))
+                    if event.kind == process.event.EXIT and tostring(event.from) == pid then
+                        local result = event.result and bounds.object(event.result)
+                        test.eq(result and result.value, 2)
+                        break
+                    end
+                end
+            end
+        end)
+
+        display_case("retains normal reconnect semantics after explicit --desktop startup", function(fixture: Fixture)
+            local lifecycle = assert(process.events())
+            local node = assert(system.node.id())
+            local before = node_state()
+            local created = assert(client.call(node, "desktop_create", {workspace = before.home, title = "Reconnect Target"}))
+            local target_id = tostring(created.desktop)
+            local view = fixture:viewport()
+            local pid = tostring(assert(process.with_options({terminal = assert(view:grant())})
+                :spawn_monitored(DISPLAY, "bee:workers", node, "--desktop", target_id)))
+            expect(view, "the explicit desktop opens", "Reconnect Target", true)
+            open_probe(view)
+            local running_before = node_state()
+            local probe = running_before.running[1].id
+            assert(process.terminate(running_before.owner))
+            expect(view, "the failed owner takes its app with it", "label ", false)
+            expect(view, "the display reconnects and shows the reopened probe", "label ", true)
+            local running_after = node_state()
+            test.neq(running_after.owner, running_before.owner)
+            test.eq(running_after.running[1].id, probe)
+            key(view, "w", {ctrl = true})
+            expect(view, "Ctrl+W closes the reopened probe", "label ", false)
+            exits(lifecycle, {pid})
+        end)
     end)
 end
 

@@ -255,7 +255,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 			return app.Plan{}, err
 		}
 	}
-	explicit := len(launch.Args) == 1 && launch.Args[0] == clientCommand
+	explicit := len(launch.Args) > 0 && launch.Args[0] == clientCommand
 	headless := len(launch.Args) == 1 && launch.Args[0] == nodeCommand
 	owned := false
 	if launch.Op == app.OpRun {
@@ -276,7 +276,7 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 		if hive == nil {
 			return app.Plan{}, errors.New("bee mcp connect: this folder's node is in no hive; run bee hive init, restart the node and connect again")
 		}
-		plan, err := h.clientPlan(dir, launch.State, hive, owned, nil)
+		plan, err := h.clientPlan(dir, launch.State, hive, owned, clientOptions{}, nil)
 		if err != nil {
 			return app.Plan{}, err
 		}
@@ -298,11 +298,17 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 	// A bee started while this folder's node runs is a display of that
 	// node; an app command it was given (bee claude) opens there.
 	if explicit || owned {
+		var options clientOptions
 		var command []string
-		if !explicit {
+		if explicit {
+			options, err = parseClientArgs(launch.Args)
+			if err != nil {
+				return app.Plan{}, err
+			}
+		} else {
 			command = launch.Args
 		}
-		return h.clientPlan(dir, launch.State, hive, owned, command)
+		return h.clientPlan(dir, launch.State, hive, owned, options, command)
 	}
 	if hive == nil && launch.Op != app.OpRun {
 		return app.Plan{}, nil
@@ -356,10 +362,10 @@ func (h *Host) finish() error {
 }
 
 // clientPlan runs an in-memory client node of the machine's hive. It displays
-// the node running in this folder when there is one, opening the app command
-// given, else a node of the hive; the display moves to any other node from its
-// workspace menu.
-func (h *Host) clientPlan(dir, state string, hive *Hive, owned bool, command []string) (app.Plan, error) {
+// the explicit node when --node is given, else the node running in this folder
+// when there is one (opening the app command given), else a node of the hive;
+// with --desktop it asks that node for that exact desktop without fallback.
+func (h *Host) clientPlan(dir, state string, hive *Hive, owned bool, options clientOptions, command []string) (app.Plan, error) {
 	if hive == nil {
 		if owned {
 			return app.Plan{}, errors.New("bee is already running in this folder and is not in a hive; run bee hive init and restart it")
@@ -367,12 +373,25 @@ func (h *Host) clientPlan(dir, state string, hive *Hive, owned bool, command []s
 		return app.Plan{}, errors.New("bee client: this machine is in no hive; run bee hive init")
 	}
 	args := []string{}
-	if owned {
+	switch {
+	case options.node != "":
+		if hive.Advertise == "" {
+			if _, ok := peerKey(dir, options.node); !ok {
+				return app.Plan{}, fmt.Errorf("bee client: node %s is not a trusted node in this hive", options.node)
+			}
+		}
+		args = []string{options.node}
+	case owned:
 		target, err := folderNode(state)
 		if err != nil {
 			return app.Plan{}, err
 		}
 		args = append([]string{target}, command...)
+	case options.desktop != "":
+		return app.Plan{}, errors.New("bee client: this folder needs a running node; run bee node first or pass --node NAME")
+	}
+	if options.desktop != "" {
+		args = append(args, "--desktop", options.desktop)
 	}
 	return app.Plan{
 		Transient: true,

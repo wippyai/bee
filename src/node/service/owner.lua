@@ -123,7 +123,7 @@ local function main(saved: unknown)
         local scope_workspace, scope_ok = scope_of(args)
         if not scope_ok then return protocol.fail("invalid workspace scope") end
         if op == "list" then return protocol.ok(node_state.snapshot(state, request.caller, scope_workspace)) end
-        if op == "watch" then return desktops.watch(state, request.caller, args.desktop) end
+        if op == "watch" then return desktops.watch(state, request.caller, args.desktop, args.strict) end
         if op == "show" then return desktops.show(state, request.caller, args.desktop) end
         if op == "leave" then return desktops.leave(state, request.caller) end
         if op == "open" then return apps.open(state, args.app, args.desktop, args.args, false, agent_request(args), scope_workspace) end

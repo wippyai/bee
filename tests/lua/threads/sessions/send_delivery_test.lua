@@ -12,6 +12,7 @@ local work_store = require("work_store")
 
 local WORKSPACE = fixture.WORKSPACE
 local with_window_probes = fixture.with_window_probes
+local with_resume_probe = fixture.with_resume_probe
 local with_type_probe = fixture.with_type_probe
 local received = fixture.received
 local owner_caller = fixture.owner_caller
@@ -66,6 +67,20 @@ function M.probe(raw_request: unknown): Object
             return step and type(step.refusal) == "string" and step.refusal or nil
         end)
         return {reply = reply, problem = problem, calls = calls, seen = seen}
+    end
+    if mode == "send_result" then
+        local session = assert(bounds.id(request.session))
+        local operation_key = tostring(request.operation_key)
+        local reply, problem = delivery.send(session, operation_key, request.input, nil)
+        return {reply = reply, problem = problem}
+    end
+    if mode == "bump_epoch" then
+        local db, open_err = database.open()
+        if not db then error(tostring(open_err)) end
+        local _, exec_err = db:execute("UPDATE bee_thread_owner SET incarnation = incarnation + 1 WHERE singleton = 1")
+        db:release()
+        if exec_err then error(tostring(exec_err)) end
+        return {ok = true}
     end
     if mode == "fail_undelivered" then
         local db, open_err = database.open()
@@ -324,6 +339,100 @@ local function define_tests()
                 input_digest = pulled.input_digest, attempt_id = "fail-replay-1", key_seed = "send:" .. harness.key(), reason = "terminal gone"})
             test.eq(second_seed_fail.ok, false)
             test.eq(second_seed_fail.code, "CONFLICT")
+        end)
+
+        test.it("reports already-running unprimed windows, recovers long-attempt launch prompts across owner restarts, and does not treat agy SessionStart as idle readiness", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(),
+                route = {delivery = "hook", provider = "agy", definition = "interactive-fixture"}}))
+            local long_attempt = "attempt-agy-" .. string.rep("a", 148)
+            test.eq(#long_attempt, 160)
+            harness.value(journal:call("session_attach", {session = opened.session, attempt_id = long_attempt, operation_key = harness.key()}))
+
+            -- 1. First send on an already-running unprimed window (started = false) keeps work queued
+            -- and reports an explicit deferral problem instead of silently returning nil.
+            local first_work: unknown = nil
+            with_resume_probe("resume_already_running_probe", function(resumed: process.Listener)
+                local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
+                    input = "first agy message"})
+                local reply = assert(bounds.object(outcome.reply))
+                test.eq(reply.ok, true)
+                first_work = assert(bounds.object(reply.value)).work
+                local report = assert(received(resumed), "expected resume probe call")
+                test.eq(report.session, opened.session)
+                test.eq(report.started, false)
+                test.contains(tostring(outcome.problem), "already running with no completed turn")
+                test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "queued")
+                test.is_nil(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)
+            end)
+
+            -- 2. A fresh executor start (started = true) returns no warning.
+            with_resume_probe("resume_started_probe", function(resumed: process.Listener)
+                local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
+                    input = "second agy message"})
+                local reply = assert(bounds.object(outcome.reply))
+                test.eq(reply.ok, true)
+                local report = assert(received(resumed), "expected resume probe call")
+                test.eq(report.started, true)
+                test.is_nil(outcome.problem)
+            end)
+
+            -- 3. launch_prompt handles a 160-byte attempt_id and reserves the first queued work once;
+            -- repeated calls across two owner epoch bumps recover the same turn without STALE or duplicates.
+            local function launch_prompt(): {[string]: unknown}
+                local actor = assert(security.new_actor("window", {workspace_id = WORKSPACE}))
+                local window = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
+                local raw, err = window:call("bee.threads.sessions.binding:launch_prompt", {session = opened.session})
+                if err then error(tostring(err)) end
+                local reply = assert(bounds.object(raw))
+                if reply.ok ~= true then error("launch_prompt: " .. tostring((assert(bounds.object(reply.error))).message)) end
+                return assert(bounds.object(reply.value))
+            end
+
+            local first_prompt = launch_prompt().prompt
+            test.contains(tostring(first_prompt), "first agy message")
+            local first_turn = assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn
+            test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "reserved")
+
+            -- Sending another message while the first turn is already reserved does not emit the unprimed warning.
+            with_resume_probe("resume_already_running_probe", function(resumed: process.Listener)
+                local outcome = call_probe({mode = "send_result", session = opened.session, operation_key = harness.key(),
+                    input = "queued behind reserved"})
+                test.eq(assert(bounds.object(outcome.reply)).ok, true)
+                test.eq(assert(received(resumed)).started, false)
+                test.is_nil(outcome.problem)
+            end)
+
+            -- Owner epoch bumps twice; launch_prompt recovers the exact same reserved turn both times.
+            test.eq(call_probe({mode = "bump_epoch"}).ok, true)
+            test.eq(launch_prompt().prompt, first_prompt)
+            test.eq(assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn, first_turn)
+            test.eq(call_probe({mode = "bump_epoch"}).ok, true)
+            test.eq(launch_prompt().prompt, first_prompt)
+            test.eq(assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn, first_turn)
+
+            -- 4. agy-shaped SessionStart (no source, with lastUserInput) does not accept or settle the reserved turn
+            -- or type queued work. UserPromptSubmit + Stop accepts and settles turn 1, then types turn 2.
+            local hook = hook_boundary(opened.session, long_attempt)
+            hook("SessionStart", nil, nil)
+            test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "reserved")
+            hook("UserPromptSubmit", tostring(first_prompt))
+            test.eq(harness.value(journal:call("work_describe", {work = first_work})).phase, "accepted")
+            with_type_probe("type_probe", function(typed: process.Listener)
+                hook("Stop", nil, "first reply")
+                local delivered = assert(received(typed), "expected second message to be typed after Stop")
+                test.contains(tostring(delivered.text), "second agy message")
+                local settled = harness.value(journal:call("work_describe", {work = first_work}))
+                test.eq(settled.phase, "settled")
+                test.eq(assert(bounds.object(assert(bounds.object(settled.result)).value)).text, "first reply")
+                -- Second reserved turn on the same 160-byte attempt also works cleanly in launch_prompt recovery
+                -- (no operation-key CONFLICT with turn 1's launch-recover key).
+                local second_turn = assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn
+                test.neq(second_turn, first_turn)
+                test.eq(call_probe({mode = "bump_epoch"}).ok, true)
+                test.contains(tostring(launch_prompt().prompt), "second agy message")
+                test.eq(assert(bounds.object(harness.value(journal:call("session_describe", {session = opened.session})).active_turn)).turn, second_turn)
+            end)
         end)
     end)
 end

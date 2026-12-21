@@ -15,6 +15,7 @@ local resolution = require("resolution")
 local machine = require("machine")
 local checkpoint = require("checkpoint")
 local bounds = require("bounds")
+local resources = require("resources")
 local system = require("system")
 local node_client = require("node_client")
 local M = {}
@@ -44,7 +45,8 @@ local function workspace_id(prefix: string): string
 end
 local scope_names = {"bee.tests.harness:saved_profile_test_policy", "bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_recovery_runtime_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
     "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
-    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy", "bee.harness.security:interactive_session_policy", "bee.tests.harness:setup_client_policy"}
+    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy", "bee.harness.security:interactive_session_policy", "bee.tests.harness:setup_client_policy",
+    "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
 local function scope(extra: {string}?): security.Scope
     local policies: {security.Policy} = {}
     for index, name in ipairs(scope_names) do
@@ -207,7 +209,23 @@ local function fixture_paths(): (string, string)
     if bin_error or type(bin) ~= "string" or streams_error or type(streams) ~= "string" then error("fixture paths are not set for the test runtime") end
     return bin, streams
 end
-local function prepare_host(workspace: string)
+local function add_workspace(prefix: string): (string, string)
+    local root_dir = assert(resources.directory(ROOT))
+    local folder = fresh(prefix)
+    local path = root_dir:gsub("/+$", "") .. "/" .. folder
+    shell("mkdir -p " .. path)
+    local added, add_error = node_client.call(assert(system.node.id()), "workspace_add", {path = path, label = folder})
+    if not added then error(tostring(add_error)) end
+    return tostring(added.workspace), folder
+end
+local function add_outside_workspace(prefix: string): string
+    local home = assert(env.get("bee.env:machine_home"))
+    local folder = fresh(prefix)
+    local added, add_error = node_client.call(assert(system.node.id()), "workspace_add", {path = home .. "/" .. folder, label = folder})
+    if not added then error(tostring(add_error)) end
+    return tostring(added.workspace)
+end
+local function prepare_host(workspace: string, subpath: string)
     local bin, streams = fixture_paths()
     local policy_entry = registry.get(POLICY)
     if not policy_entry then error("fixture policy") end
@@ -260,7 +278,7 @@ local function prepare_host(workspace: string)
     sources[#sources + 1] = {ref = ALTERNATE_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     sources[#sources + 1] = {ref = ENTERED_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     apply(sources_entry)
-    value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = "", allowed_access = "write"}))
+    value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"}))
     value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
     value(call("bee.credentials.binding:define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = SOURCE}}))
 end
@@ -390,13 +408,12 @@ function M.prepare(): string
             roots_entry.data.roots[#roots_entry.data.roots + 1] = {root_ref = ROOT, access = "write"}
             apply(roots_entry)
         end
-        local home = assert(env.get("bee.env:machine_home"))
-        local added, add_error = node_client.call(assert(system.node.id()), "workspace_add", {path = home .. "/" .. fresh("launch-home"), label = fresh("launch")})
-        if not added then error(tostring(add_error)) end
-        local workspace = tostring(added.workspace)
-        prepare_host(workspace)
+        local workspace, subpath = add_workspace("launch-home")
+        prepare_host(workspace, subpath)
         return workspace
 end
+M.add_workspace = add_workspace
+M.add_outside_workspace = add_outside_workspace
 M.AGENT_DEFINITION = AGENT_DEFINITION
 M.AGENT_POLICY = AGENT_POLICY
 M.AGENT_REVIEWER = AGENT_REVIEWER

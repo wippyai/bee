@@ -120,8 +120,8 @@ local function define_tests()
             if not applied then error("apply host HOME fixture: " .. tostring(apply_error)) end
 
             local ok, failure = pcall(function()
-                local workspace_id = fresh("claude-host-home")
-                setup(workspace_id, SHIPPED_SHAPE_DEFINITION)
+                local workspace_id = fixture.add_workspace("claude-host-home")
+                test.is_true(setup(workspace_id, SHIPPED_SHAPE_DEFINITION).ok == true)
                 local selected = value(call("bee.tests.harness.launch:resolve", {definition_ref = SHIPPED_SHAPE_DEFINITION}))
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("claude-host-home-admit"),
                     definition_ref = SHIPPED_SHAPE_DEFINITION, workspace_id = workspace_id, brief = "host config fixture",

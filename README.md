@@ -93,7 +93,7 @@ maximizes, **Ctrl+W** closes the focused app, **Ctrl+Q** leaves the desktop.
 | --- | --- |
 | `bee` | Open this folder's desktop |
 | `bee NAME` | Open an app by its command name, such as `bee claude` |
-| `bee client` | Display a running node's desktops |
+| `bee client [--node NAME] [--desktop ID]` | Display a running node's desktops (with `--desktop`, attach strictly to that desktop id; with `--node`, target that trusted Hive node) |
 | `bee node` | Run this folder's node without a display |
 | `bee hive init` | Join every Bee node on this machine into one hive |
 | `bee hive invite` | Print a token that joins another machine to this hive; it is single use and valid ten minutes to join, and a joined machine stays in the hive. Keep it running until the other machine joins |

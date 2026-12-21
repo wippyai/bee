@@ -3,6 +3,7 @@ local test = require("test")
 local principals = require("principals")
 local funcs = require("funcs")
 local bounds = require("bounds")
+local definition = require("definition")
 local fixture = require("fixture")
 local REQUESTER = fixture.REQUESTER
 local DEFINITION = fixture.DEFINITION
@@ -221,6 +222,81 @@ local function define_tests()
                 test.eq(subpath_of(call_setup({workspace_id = workspace, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest,
                     saved_profile_id = saved_id, saved_profile_revision = 1, workdir = {root_ref = ROOT, path = "chosen"}})), "chosen")
             end)
+        end)
+        test.it("isolates default workdir to each registered workspace folder, narrows stale root associations, and refuses missing or outside workspaces", function()
+            test.is_false(definition.contains_path("/node/project", "/node/project2"))
+            test.is_false(definition.contains_path("/node/project", "/node"))
+            test.is_true(definition.contains_path("/node/project", "/node/project"))
+            test.is_true(definition.contains_path("/node/project", "/node/project/sub"))
+            test.eq(definition.join_subpath("/node/.", "workspace"), "/node/workspace")
+
+            local project_a, subpath_a = fixture.add_workspace("project-a")
+            local project_b, subpath_b = fixture.add_workspace("project-b")
+            test.neq(subpath_a, subpath_b)
+            local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
+
+            local setup_a = call_setup({workspace_id = project_a, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+            local setup_b = call_setup({workspace_id = project_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+            test.eq(setup_a.ok, true, tostring(setup_a.error))
+            test.eq(setup_b.ok, true, tostring(setup_b.error))
+
+            local function project_assoc(ws: string): {[string]: unknown}
+                for _, item in ipairs(associations(ws)) do
+                    if item.name == "project" then return item end
+                end
+                error("project association missing for " .. ws)
+            end
+            test.eq(project_assoc(project_a).subpath, subpath_a)
+            test.eq(project_assoc(project_b).subpath, subpath_b)
+
+            local admitted_a = value(call("bee.tests.harness.launch:admit", {request_id = fresh("admit-a"),
+                definition_ref = DEFINITION, workspace_id = project_a, brief = "ping"}))
+            local admitted_b = value(call("bee.tests.harness.launch:admit", {request_id = fresh("admit-b"),
+                definition_ref = DEFINITION, workspace_id = project_b, brief = "ping"}))
+            local res_a = principals.objects((assert(bounds.object(admitted_a.request))).resources)
+            local res_b = principals.objects((assert(bounds.object(admitted_b.request))).resources)
+            test.eq(res_a[1].subpath, subpath_a)
+            test.eq(res_b[1].subpath, subpath_b)
+
+            -- A stale root-wide association (subpath "") must be refused by
+            -- admission directly and narrowed by setup with a new revision.
+            local stale_ws, stale_subpath = fixture.add_workspace("stale-root")
+            local seeded = value(call("bee.resources.binding:associate", {workspace_id = stale_ws, name = "project",
+                root_ref = ROOT, subpath = "", allowed_access = "write", expected_revision = 0}))
+            test.eq(seeded.subpath, "")
+            local refused_stale = call("bee.tests.harness.launch:admit", {request_id = fresh("stale-admit"),
+                definition_ref = DEFINITION, workspace_id = stale_ws, brief = "ping"})
+            test.eq(code(refused_stale), "CONFLICT")
+            test.eq(call_setup({workspace_id = stale_ws, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest}).ok, true)
+            local narrowed = project_assoc(stale_ws)
+            test.eq(narrowed.subpath, stale_subpath)
+            test.eq(narrowed.revision, 2)
+            local admitted_stale = value(call("bee.tests.harness.launch:admit", {request_id = fresh("narrowed-admit"),
+                definition_ref = DEFINITION, workspace_id = stale_ws, brief = "ping"}))
+            test.eq(principals.objects((assert(bounds.object(admitted_stale.request))).resources)[1].subpath, stale_subpath)
+
+            -- Missing or outside-root workspaces must fail closed with no
+            -- association created and no fallback to the root directory.
+            local missing = workspace_id("missing-project")
+            local missing_reply = call_setup({workspace_id = missing, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+            test.eq(missing_reply.ok, false)
+            test.eq(#associations(missing), 0)
+            local outside = fixture.add_outside_workspace("outside-project")
+            local outside_reply = call_setup({workspace_id = outside, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+            test.eq(outside_reply.ok, false)
+            test.eq(#associations(outside), 0)
+            local missing_admit = call("bee.tests.harness.launch:admit", {request_id = fresh("missing-admit"),
+                definition_ref = DEFINITION, workspace_id = missing, brief = "ping"})
+            test.eq(code(missing_admit), "NOT_FOUND")
+
+            -- Client-supplied absolute path bypasses are rejected.
+            local abs_admit = call("bee.tests.harness.launch:admit", {request_id = fresh("abs-admit"),
+                definition_ref = DEFINITION, workspace_id = project_a, brief = "ping", workdir = "/etc/passwd"})
+            test.eq(code(abs_admit), "INVALID")
+            local cross_actor, cross_err = funcs.new():with_actor(principals.actor(REQUESTER, project_a)):with_scope(scope())
+                :call("bee.harness.binding:setup", {workspace_id = project_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+            test.is_nil(cross_err)
+            test.eq((assert(bounds.object(cross_actor))).ok, false)
         end)
         fixture.restore_host()
     end)

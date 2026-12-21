@@ -122,6 +122,7 @@ local function watched(state: State, result: Result, node_state: client.State)
         if not monitored then state.status = "Cannot follow " .. display_state.node_name(state, state.target) .. ": " .. tostring(monitor_error); return end
         state.supervisor = node_state.supervisor
     end
+    if result.kind == "watched" then state.strict_desktop = false end
     state.revision = node_state.revision
     state.preferences = node_state.appearance
     state.themed = true

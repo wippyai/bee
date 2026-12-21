@@ -82,7 +82,7 @@ function M.decode_request(value: unknown): (Request?, string?)
     end
     local workdir: string? = nil
     if object.workdir ~= nil then
-        workdir = bounds.id(object.workdir)
+        workdir = definition.resource_name(object.workdir)
         if not workdir then return nil, "workdir is not an identifier" end
     end
     local thread_id: string? = nil

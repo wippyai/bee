@@ -25,6 +25,7 @@ entries:
     canonical: bee.drivers.values:canonical
     catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
+    resources_env: bee.resources.env:resources
     carrier: bee.harness:request
     placement_types: bee.placement:types
     continuation: bee.harness.carrier:continuation
@@ -136,13 +137,18 @@ entries:
   - harness_setup_execution_scope
   policy:
     expression: (action == "funcs.call" && (resource == "bee.resources.binding:associate" || resource == "bee.resources.binding:list"
+      || resource == "bee.node.binding:read"
       || resource == "bee.credentials.binding:define" || resource == "bee.credentials.binding:list" || resource == "bee.credentials.binding:capabilities"
-      || resource == "bee.credentials.binding:set_value")) || ((action == "bee.resources.manage" || action == "bee.credentials.manage")
-      && resource != "" && resource == actor.meta.workspace_id) || action == "registry.get" || action == "registry.find"
+      || resource == "bee.credentials.binding:set_value")) || ((action == "bee.resources.manage" || action == "bee.credentials.manage"
+      || action == "bee.node.workspace.read")
+      && resource != "" && resource == actor.meta.workspace_id) || (action == "system.read" && resource == "cwd")
+      || action == "registry.get" || action == "registry.find"
     actions:
     - funcs.call
     - bee.resources.manage
     - bee.credentials.manage
+    - bee.node.workspace.read
+    - system.read
     - registry.get
     - registry.find
     resources: '*'

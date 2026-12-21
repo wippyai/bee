@@ -26,17 +26,31 @@ def manifest():
     return os.environ.get('MANIFEST', 'wippy.build.json')
 
 
+def resolve_caches():
+    """Separate worktree-local mutable release staging from the shared Lua cache."""
+    release = os.environ.get('RELEASE_LUA_CACHE')
+    cache = Path(release).resolve() if release else (ROOT / '.wippy/release-lua-cache').resolve()
+    shared_env = os.environ.get('LUA_CACHE')
+    shared = Path(shared_env).resolve() if shared_env else None
+    if shared == cache:
+        shared = None
+    return cache, shared
+
+
 def make(*targets):
-    subprocess.run(['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity', *targets], check=True)
+    subprocess.run(['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity', *targets], cwd=ROOT, check=True)
 
 
-def check_profile(name, command, cores=None):
+def check_profile(name, command, cores=None, cache=None):
     stats = ROOT / '.wippy' / ('prepare-' + name + '.json')
+    stats.parent.mkdir(parents=True, exist_ok=True)
     stats.unlink(missing_ok=True)
     started = time.monotonic()
     environment = dict(os.environ, GOMAXPROCS=str(cores or min(4, os.cpu_count() or 1)),
                        GOGC='400', GOMEMLIMIT='3GiB', WIPPY_LUA_LINT_CACHE_STATS_FILE=str(stats))
-    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
+    if cache is not None:
+        environment['LUA_CACHE'] = str(cache)
+    with subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
         for line in process.stdout:
             print(f'[{name}] {line}', end='', flush=True)
         if process.wait():
@@ -85,15 +99,18 @@ def selections(fixtures=False):
 def commands(cache):
     command = [str(ROOT / '.wippy/bin/wippy'), 'lint', '--memory-limit', '1G',
                '--set', 'lua.cache.dir=' + str(cache), '--set', 'lua.cache.max_bytes=4294967296']
-    return {'strict': ['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity', 'release-pack'],
+    return {'strict': ['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity',
+                       'LUA_CACHE=' + str(cache), 'release-pack'],
             'nonstrict': command + ['--set', 'lua.type_system.enabled=true', '--set', 'lua.type_system.strict=false'],
-            'fixtures': ['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity', 'fixture-lint'],
+            'fixtures': ['make', '--no-print-directory', '-o', 'tools', '-o', 'binary-identity',
+                         '-o', 'fixture-install', 'LUA_CACHE=' + str(cache), 'fixture-lint'],
             'default': command}
 
 
 def export_profile(profile, cache, fingerprint):
     lua_seed.retain_current(cache, selections(profile == 'fixtures'))
     record = ROOT / '.wippy/profile.json'
+    record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({'profile': profile, 'source_fingerprint': fingerprint}))
     with tarfile.open(ROOT / ('.wippy/' + profile + '.tar'), 'w') as archive:
         archive.add(record, arcname='.wippy/profile.json')
@@ -110,10 +127,10 @@ def assemble(cache, fixtures):
     seed = ROOT / '.wippy/application-seed'
     lua_seed.export_seed(cache, seed, *selected[0])
     lua_seed.retain_current(cache, selected)
-    subprocess.run(['python3', 'build/release_builder.py'], check=True)
+    subprocess.run(['python3', 'build/release_builder.py'], cwd=ROOT, check=True)
     environment = dict(os.environ, BEE_RELEASE_LUA_CACHE=str(seed), BEE_RELEASE_EXPORT=str(source))
     subprocess.run([str(ROOT / '.wippy/bin/bee-release-builder'), 'build', manifest(),
-                    '-o', 'dist/bee'], env=environment, check=True)
+                    '-o', 'dist/bee'], cwd=ROOT, env=environment, check=True)
 
 
 def main():
@@ -123,28 +140,32 @@ def main():
     parser.add_argument('--profile', choices=PROFILES)
     parser.add_argument('--assemble', action='store_true')
     args = parser.parse_args()
-    cache = Path(os.environ['LUA_CACHE']).resolve()
+    cache, shared = resolve_caches()
+    cache.mkdir(parents=True, exist_ok=True)
     fingerprint = ci.application_key()
     (ROOT / '.wippy/cache/application.tar').unlink(missing_ok=True)
     with cache_config(cache):
         subprocess.run(['make', '--no-print-directory', 'binary-identity'] +
-                       (['REVISION=' + args.revision] if args.revision else []), check=True)
-        subprocess.run([str(ROOT / '.wippy/bin/wippy'), 'install'], check=True)
+                       (['REVISION=' + args.revision] if args.revision else []), cwd=ROOT, check=True)
+        subprocess.run([str(ROOT / '.wippy/bin/wippy'), 'install'], cwd=ROOT, check=True)
+        needs_fixtures = args.fixtures or args.profile == 'fixtures'
+        if needs_fixtures:
+            make('fixture-install')
+        if shared is not None and (shared / 'v1/entries').is_dir():
+            hydrated = lua_seed.hydrate_cache(shared, cache, selections(needs_fixtures))
+            print(f'Hydrated release Lua cache {cache.name}: {hydrated} entries from {shared.name}', flush=True)
         checks = commands(cache)
         if args.profile:
-            check_profile(args.profile, checks[args.profile])
+            check_profile(args.profile, checks[args.profile], cache=cache)
             export_profile(args.profile, cache, fingerprint)
             return
-        if args.assemble:
-            if args.fixtures:
-                make('fixture-install')
-        else:
+        if not args.assemble:
             profiles = ['strict', 'nonstrict'] + (['fixtures'] if args.fixtures else [])
             with ThreadPoolExecutor(max_workers=len(profiles)) as executor:
-                futures = [executor.submit(check_profile, name, checks[name], 2 if name == 'fixtures' else 1) for name in profiles]
+                futures = [executor.submit(check_profile, name, checks[name], 2 if name == 'fixtures' else 1, cache) for name in profiles]
                 for future in futures:
                     future.result()
-        check_profile('default', checks['default'])
+        check_profile('default', checks['default'], cache=cache)
         assemble(cache, args.fixtures)
 
 

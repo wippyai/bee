@@ -198,12 +198,14 @@ function M.prepare(value: unknown): Reply
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)
-    if not input or bounds.fields(input, {"placement_profile_ref", "workspace_id", "progress_recipient", "revoke", "wait_ms"}) then return fail("INVALID", "invalid Docker environment request") end
+    if not input or bounds.fields(input, {"placement_profile_ref", "workspace_id", "progress_recipient", "revoke", "wait_ms", "requester_session"}) then return fail("INVALID", "invalid Docker environment request") end
     local ref, workspace = bounds.id(input.placement_profile_ref), bounds.id(input.workspace_id)
     if not ref or not workspace then return fail("INVALID", "Docker environment requires a host profile and workspace") end
     if input.revoke ~= nil and type(input.revoke) ~= "boolean" then return fail("INVALID", "revoke must be boolean") end
     local wait_ms = input.wait_ms == nil and nil or bounds.integer(input.wait_ms)
     if input.wait_ms ~= nil and (not wait_ms or wait_ms < 1 or wait_ms > 60000) then return fail("INVALID", "wait_ms must be between 1 and 60000") end
+    local requester_session = input.requester_session == nil and nil or bounds.id(input.requester_session)
+    if input.requester_session ~= nil and not requester_session then return fail("INVALID", "requester_session is invalid") end
     if input.revoke == true and not security.can("bee.placement.environment.revoke", ref) then return fail("DENIED", "only the person may revoke Docker environment admission") end
     local pinned = registry.snapshot()
     local profile = pinned and profiles.resolve(pinned, ref)
@@ -220,7 +222,7 @@ function M.prepare_environment(value: unknown): Reply
     end
     local recipient = input.progress_recipient == nil and tostring(process.pid()) or bounds.line(input.progress_recipient,512)
     if not recipient then return fail("INVALID", "invalid environment progress recipient") end
-    local address, _, error = image_service.resolve(profile, recipient, input.revoke == true and "revoke" or "environment", workspace, wait_ms)
+    local address, _, error = image_service.resolve(profile, recipient, input.revoke == true and "revoke" or "environment", workspace, wait_ms, requester_session)
     if error then return fail("UNAVAILABLE", error) end
     return succeed({address = address})
 end

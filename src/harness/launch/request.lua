@@ -28,11 +28,12 @@ type Request = {overrides: profiles.Overrides?,
     continuation: Continuation?,
     parent_action_id: string?,
     origin_view: OriginView?,
+    requester_session: string?,
 }
 function M.decode_request(value: unknown): (Request?, string?)
     local object = bounds.object(value)
     if not object then return nil, "request must be an object" end
-    local unknown_field = bounds.fields(object, {"request_id", "definition_ref", "workspace_id", "brief", "overrides", "mode", "workdir", "thread_id", "thread_title", "placement", "placement_override", "expected_plan_digest", "continuation", "saved_profile_id", "saved_profile_revision", "parent_action_id", "origin_view", "agent_ref", "owner_component_revision", "spec_digest"})
+    local unknown_field = bounds.fields(object, {"request_id", "definition_ref", "workspace_id", "brief", "overrides", "mode", "workdir", "thread_id", "thread_title", "placement", "placement_override", "expected_plan_digest", "continuation", "saved_profile_id", "saved_profile_revision", "parent_action_id", "origin_view", "agent_ref", "owner_component_revision", "spec_digest", "requester_session"})
     if unknown_field then return nil, unknown_field end
     local spawn_overrides, override_error = profiles.overrides(object.overrides)
     if not spawn_overrides then return nil, override_error end
@@ -118,6 +119,11 @@ function M.decode_request(value: unknown): (Request?, string?)
         end
         expected_plan_digest = digest
     end
+    local requester_session: string? = nil
+    if object.requester_session ~= nil then
+        requester_session = bounds.id(object.requester_session)
+        if not requester_session or not requester_session:match("^bs:") then return nil, "requester_session is not a session identifier" end
+    end
     local previous: Continuation? = nil
     if object.continuation ~= nil then
         local source = bounds.object(object.continuation)
@@ -137,6 +143,6 @@ function M.decode_request(value: unknown): (Request?, string?)
     return {request_id = request_id, definition_ref = definition_ref, workspace_id = workspace_id, brief = brief, mode = mode, workdir = workdir, thread_id = thread_id,
         overrides = object.overrides ~= nil and spawn_overrides or nil, thread_title = thread_title, placement = placement, saved_profile_id = saved_id, saved_profile_revision = saved_revision,
         expected_plan_digest = expected_plan_digest, placement_override = placement_override, continuation = previous, parent_action_id = parent_action_id, origin_view = origin_view,
-        agent_ref = agent_ref, owner_component_revision = owner_component_revision, spec_digest = spec_digest}, nil
+        agent_ref = agent_ref, owner_component_revision = owner_component_revision, spec_digest = spec_digest, requester_session = requester_session}, nil
 end
 return M

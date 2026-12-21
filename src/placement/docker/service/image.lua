@@ -260,7 +260,7 @@ function M.decode_result(value: unknown, operation: string?): (string?, string?,
     if not bounds.id(result.route) then return nil, nil, "image owner returned no interactive route" end
     return bounds.line(result.image, 512), bounds.id(result.route), nil
 end
-function M.resolve(profile: profiles.Resolved, progress_recipient: string?, operation: string?, workspace: string?, wait_ms: integer?): (string?, string?, string?)
+function M.resolve(profile: profiles.Resolved, progress_recipient: string?, operation: string?, workspace: string?, wait_ms: integer?, requester_session: string?): (string?, string?, string?)
     if not operation and not profile.profile.image_recipe_ref then return profile.profile.image_ref, profile.profile.interactive_route_ref, nil end
     if not security.can("bee.placement.image", profile.ref) then return nil, nil, "runtime image preparation is not authorized" end
     local owner: string? = nil
@@ -275,7 +275,7 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
     local id = uuid.v7()
     local path = parent .. "/" .. id .. ".json"
     local encoded = json.encode({version = 1, request_id = id, profile_ref = profile.ref, profile_digest = profile.digest,
-        sender = tostring(process.pid()), progress_recipient = progress_recipient, operation = operation, workspace = workspace, wait_ms = wait_ms})
+        sender = tostring(process.pid()), progress_recipient = progress_recipient, operation = operation, workspace = workspace, wait_ms = wait_ms, requester_session = requester_session})
     if not encoded then return nil, nil, "image request encoding failed" end
     local written, write_error = volume:writefile(path, encoded, {atomic = true})
     if not written then return nil, nil, tostring(write_error) end
@@ -321,7 +321,7 @@ function M.resolve(profile: profiles.Resolved, progress_recipient: string?, oper
     if not result then return nil, nil, (failure or "image preparation has no acknowledgement") .. "; preparation outcome is unknown" end
     return M.decode_result(result, operation)
 end
-function M.authorized_request(id: string, sender: string): (profiles.Resolved?, string?, string?, string?, string?, integer?)
+function M.authorized_request(id: string, sender: string): (profiles.Resolved?, string?, string?, string?, string?, integer?, string?)
     local root_ref = resources.root()
     local volume = root_ref and fs.get(root_ref) or nil
     if not volume then return nil, "image request root unavailable" end
@@ -329,7 +329,7 @@ function M.authorized_request(id: string, sender: string): (profiles.Resolved?, 
     if not content or #content > 4096 then return nil, "image request is not recorded" end
     local decoded = json.decode(content)
     local request = bounds.object(decoded)
-    if not request or bounds.fields(request, {"version", "request_id", "profile_ref", "profile_digest", "sender", "progress_recipient", "operation", "workspace", "wait_ms"})
+    if not request or bounds.fields(request, {"version", "request_id", "profile_ref", "profile_digest", "sender", "progress_recipient", "operation", "workspace", "wait_ms", "requester_session"})
         or request.version ~= 1 or request.request_id ~= id or request.sender ~= sender then return nil, "image request belongs to another sender" end
     local ref = bounds.id(request.profile_ref)
     if not ref then return nil, "image request profile is invalid" end
@@ -342,7 +342,9 @@ function M.authorized_request(id: string, sender: string): (profiles.Resolved?, 
     local workspace = request.workspace == nil and nil or bounds.id(request.workspace)
     local wait_ms = request.wait_ms == nil and nil or bounds.integer(request.wait_ms)
     if request.wait_ms ~= nil and (not wait_ms or wait_ms < 1 or wait_ms > 60000) then return nil, "environment wait_ms is invalid" end
+    local requester_session = request.requester_session == nil and nil or bounds.id(request.requester_session)
+    if request.requester_session ~= nil and not requester_session then return nil, "environment requester_session is invalid" end
     if request.operation ~= nil and (not operation or not workspace) then return nil, "environment request is invalid" end
-    return profile, nil, recipient, operation, workspace, wait_ms
+    return profile, nil, recipient, operation, workspace, wait_ms, requester_session
 end
 return M

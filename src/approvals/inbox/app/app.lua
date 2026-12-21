@@ -475,7 +475,8 @@ local function main(value: unknown)
     local function ask(kind: string, gesture: string?)
         if dialog or state.pending or action_busy then return end
         local selected_list = model.selected_row(state)
-        local quick = not state.detail and not state.technical and not state.grants_view and not list_needs_focus
+        local quick = not state.detail and not state.technical and not state.grants_view
+            and (gesture == "click" or not list_needs_focus)
             and (kind == "approve" or kind == "deny")
             and same_confirmation(list_armed, list_confirmation(selected_list))
         if quick and selected_list then
@@ -583,9 +584,10 @@ local function main(value: unknown)
                 assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
             else
                 seam.hold("bee.approvals.inbox.app.draw", {detail = state.detail ~= nil})
-                local list_ready = not state.detail and not state.technical and not state.grants_view and not list_needs_focus
+                local list_decidable = not state.detail and not state.technical and not state.grants_view
                     and view.quick_decidable(model.selected_row(state), state.displays)
-                local drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, list_ready)
+                local quick_mode: boolean | string = list_decidable and (not list_needs_focus and true or "click") or false
+                local drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, quick_mode)
                 frame.render(drawn, menu, preferences)
                 hits = drawn.hits
                 offset = drawn.offset
@@ -615,7 +617,7 @@ local function main(value: unknown)
                     elseif leases.is_review(state.detail) and slice.review_complete then shown_review = current end
                 else
                     review_progress = nil; review_end = 0
-                    if list_ready then
+                    if list_decidable then
                         local candidate = list_confirmation(model.selected_row(state))
                         if candidate and row_visible(drawn.hits, candidate.approval_id) then list_armed = candidate end
                     end

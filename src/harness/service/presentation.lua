@@ -69,10 +69,11 @@ function M.open(value: unknown): Object
     if not plan then return refused or fail("window plan unavailable") end
     local prepared = setup.run(plan, workspace, spec.workdir)
     if prepared.ok ~= true then return fail(tostring(prepared.error or "window setup failed")) end
+    local requester_session = actor:id():match("^bs:") and actor:id() or nil
     local request, request_error = admission.decode_request({request_id = digest, definition_ref = plan.definition_ref,
         workspace_id = workspace, brief = "", mode = "window", workdir = prepared.workdir,
         saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
-        expected_plan_digest = plan.plan_digest, overrides = spec.overrides})
+        expected_plan_digest = plan.plan_digest, overrides = spec.overrides, requester_session = requester_session})
     if not request then return fail(request_error or "window admission request invalid") end
     local name = OWNER .. digest
     local owner = process.registry.lookup(name)

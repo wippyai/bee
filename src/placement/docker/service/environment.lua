@@ -85,7 +85,7 @@ function M.consume(approval: environment.Approval, digest: string): string?
     if not consumed then return error or "Docker environment approval is not consumable" end
     return nil
 end
-function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?, wait_ms: integer?): (string?, string?)
+function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?, wait_ms: integer?, requester_session: string?): (string?, string?)
     local config, config_error = configuration()
     if not config then return nil, config_error end
     if network ~= config.network then return nil, "Docker profile network is outside the host-selected provisioning policy" end
@@ -115,7 +115,13 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
     end
     local function listener_action(kind: string, expected: string): string?
         local initial, initial_error = system.supervisor.state(tostring(config.listener))
-        if not initial_error and initial and initial.status == expected then return nil end
+        if kind == "stop" then
+            if initial_error or not initial or (initial.status ~= "running" and initial.status ~= "starting" and initial.status ~= "stopping") then
+                return nil
+            end
+        elseif not initial_error and initial and initial.status == expected then
+            return nil
+        end
         local updates, subscribe_error = events.subscribe("supervisor", "service.update")
         if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
         local sent, send_error = events.send("supervisor", "service." .. kind, tostring(config.listener))
@@ -123,14 +129,30 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             updates:close()
             return tostring(send_error or "gateway listener lifecycle request refused")
         end
+        local deadline = time.timer("10s")
         local result: string? = nil
         while true do
             local current, read_error = system.supervisor.state(tostring(config.listener))
             if read_error or not current then result = tostring(read_error or "gateway listener state unavailable"); break end
             if current.status == expected then break end
-            local _, open = updates:channel():receive()
-            if not open then result = "gateway listener state observation was interrupted"; break end
+            if kind == "start" and current.status == "failed" then
+                result = "gateway listener failed to start: " .. tostring(current.details or "failed")
+                break
+            end
+            local cases = {updates:channel():case_receive()}
+            if deadline then cases[#cases + 1] = deadline:channel():case_receive() end
+            if cancel then cases[#cases + 1] = cancel:case_receive() end
+            local ev = channel.select(cases)
+            if not ev.ok or (cancel and ev.channel == cancel) then
+                result = "gateway listener state observation was interrupted"
+                break
+            end
+            if deadline and ev.channel == deadline:channel() then
+                result = "gateway listener did not reach " .. expected .. " (status: " .. tostring(current.status) .. ")"
+                break
+            end
         end
+        if deadline then deadline:stop() end
         updates:close()
         return result
     end
@@ -151,11 +173,13 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             if recipient then process.send(recipient, image.TOPIC, {version = 1, detail = text, profile_ref = profile_ref}) end
         end,
         request = function(selected: environment.Selection): (environment.Approval?, string?)
-            local filed, error = approval_call("request", {workspace_id = selected.workspace, idempotency_key = "docker-environment:" .. selected.digest,
+            local req: Object = {workspace_id = selected.workspace, idempotency_key = "docker-environment:" .. selected.digest,
                 request_kind = "permission", policy = selected.policy,
                 proposal = {kind = "operation", ref = "bee.placement.docker.binding:prepare_environment", revision = selected.digest,
                     input_digest = selected.digest, payload = {network = selected.network, endpoint = config.endpoint, listener = config.listener, profile = selected.profile}},
-                prompt = {text = "Allow Bee to create the " .. selected.network .. " Docker network and bind the restricted agent gateway to its host bridge? This network and gateway admission lasts until revoked from Needs you > Grants."}})
+                prompt = {text = "Allow Bee to create the " .. selected.network .. " Docker network and bind the restricted agent gateway to its host bridge? This network and gateway admission lasts until revoked from Needs you > Grants."}}
+            if requester_session then req.origin = {session_id = requester_session} end
+            local filed, error = approval_call("request", req)
             local decoded = filed and receipt({state = "pending", selection_digest = selected.digest, approval_id = filed.approval_id,
                 proposal_digest = filed.proposal_digest, owner_incarnation = filed.owner_incarnation})
             if not decoded then return nil, error or "approval owner returned an invalid Docker environment approval" end
@@ -245,7 +269,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                 if stopped then return stopped end
                 local changes = overlay:changes()
                 changes:update({id = tostring(config.endpoint), kind = "registry.entry", meta = endpoint.meta, data = {address = recorded.address}})
-                changes:update({id = tostring(config.listener), kind = "http.service", data = {addr = recorded.address, lifecycle = {auto_start = true}}})
+                changes:update({id = tostring(config.listener), kind = "http.service", meta = listener.meta, data = {addr = recorded.address, lifecycle = {auto_start = true, stop_timeout = "2s"}}})
                 local bridge_host = recorded.address:match("^([^:]+):")
                 if not bridge_host then return "Docker gateway address is malformed" end
                 changes:update({id = tostring(config.readiness_policy), kind = "security.policy.expr", data = {policy = {
@@ -258,14 +282,29 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             end
             local updates, subscribe_error = events.subscribe("supervisor", "service.update")
             if not updates then return tostring(subscribe_error or "supervisor updates are unavailable") end
+            local deadline = time.timer("10s")
             local result: string? = nil
+            local last_err: string? = nil
             while true do
-                local address = funcs.call("bee.gateway.binding:address", {scope = "docker"})
+                local address, addr_err = funcs.call("bee.gateway.binding:address", {scope = "docker"})
+                if addr_err then last_err = tostring(addr_err) end
                 local chosen = bounds.object(address)
                 if chosen and type(chosen.address) == "string" and chosen.address:match("^([^:]+):") == recorded.address:match("^([^:]+):") then break end
-                local _, open = updates:channel():receive()
-                if not open then result = "approved Docker gateway readiness observation was interrupted"; break end
+                local retry = time.after("100ms")
+                local cases = {updates:channel():case_receive(), retry:case_receive()}
+                if deadline then cases[#cases + 1] = deadline:channel():case_receive() end
+                if cancel then cases[#cases + 1] = cancel:case_receive() end
+                local ev = channel.select(cases)
+                if not ev.ok or (cancel and ev.channel == cancel) then
+                    result = "approved Docker gateway readiness observation was interrupted"
+                    break
+                end
+                if deadline and ev.channel == deadline:channel() then
+                    result = "approved Docker gateway did not report its address" .. (last_err and (": " .. last_err) or "")
+                    break
+                end
             end
+            if deadline then deadline:stop() end
             updates:close()
             return result
         end,

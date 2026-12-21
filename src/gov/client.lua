@@ -26,10 +26,20 @@ type InstallItem = {
     application: string?, problem: {code: string, target: string?, message: string, remedy: string}?,
     follow: boolean,
 }
+type ReviewLine = {text: string, heading: boolean, summary: string?}
+type HubDiagnostic = {code: string, target: string, message: string, remedy: string}
+type HubMigration = {id: string, database: string, ordinal: integer}
+type HubReview = {
+    workspace: string, slot: string, component: string, version: string,
+    title: string, artifact_digest: string, ready: boolean,
+    diagnostics: {HubDiagnostic}, migrations: {HubMigration},
+    pending_migrations: integer, capabilities: {string}, applications: {string},
+}
 type State = {
     workspace_id: string, owner_node: string?,
     available: {Available}, installs: {InstallItem},
     selected_slot: string?, selected_available_key: string?,
+    hub_review: HubReview?, hub_review_ready: boolean,
     technical: boolean, notice: string, fault: string,
 }
 
@@ -38,6 +48,7 @@ function M.new(workspace_id: string): State
         workspace_id = workspace_id, owner_node = nil,
         available = {}, installs = {},
         selected_slot = nil, selected_available_key = nil,
+        hub_review = nil, hub_review_ready = false,
         technical = false, notice = "", fault = "",
     }
 end
@@ -81,10 +92,19 @@ function M.install_request(state: State, item: Available, follow: boolean?): Obj
     }
 end
 
-function M.install_hub_request(state: State, component: string, version: string, parameters: {Object}?): Object
+function M.preview_hub_request(state: State, component: string, version: string, parameters: {Object}?, artifact_digest: string?): Object
+    return {
+        operation = "preview_hub", workspace_id = state.workspace_id,
+        component = component, version = version, parameters = parameters or {},
+        artifact_digest = artifact_digest,
+    }
+end
+
+function M.install_hub_request(state: State, component: string, version: string, parameters: {Object}?, artifact_digest: string?): Object
     return {
         operation = "install_hub", workspace_id = state.workspace_id,
         component = component, version = version, parameters = parameters or {},
+        artifact_digest = artifact_digest,
     }
 end
 
@@ -170,6 +190,124 @@ function M.apply_list(state: State, rep: Reply?): boolean
     state.installs = out
     state.notice = ""
     return true
+end
+
+function M.clear_hub_review(state: State)
+    state.hub_review = nil
+    state.hub_review_ready = false
+end
+
+function M.set_hub_review(state: State, rep: Reply?): boolean
+    if not rep then
+        M.clear_hub_review(state)
+        state.notice = "No answer from Library"
+        return false
+    end
+    if not rep.ok then
+        M.clear_hub_review(state)
+        state.fault = rep.error.code .. ": " .. rep.error.message
+        state.notice = state.fault
+        return false
+    end
+    local val = bounds.object(rep.value)
+    local slot = val and bounds.id(val.slot) or nil
+    local component = val and bounds.text(val.component, 160) or nil
+    local version = val and bounds.id(val.version) or nil
+    local digest = val and bounds.digest_hex(val.artifact_digest) or nil
+    if not val or not slot or not component or component == "" or not version or not digest or type(val.ready) ~= "boolean" then
+        M.clear_hub_review(state)
+        state.notice = "Malformed Hub review reply"
+        state.fault = state.notice
+        return false
+    end
+    local diagnostics: {HubDiagnostic} = {}
+    for _, raw in ipairs(bounds.array(val.diagnostics, 64) or {}) do
+        local item = bounds.object(raw)
+        if item then
+            diagnostics[#diagnostics + 1] = {
+                code = bounds.id(item.code) or "BLOCKED",
+                target = bounds.text(item.target, 200) or slot,
+                message = bounds.text(item.message, 2048) or "refused",
+                remedy = bounds.text(item.remedy, 2048) or "",
+            }
+        end
+    end
+    local migrations: {HubMigration} = {}
+    for _, raw in ipairs(bounds.array(val.migrations, 128) or {}) do
+        local item = bounds.object(raw)
+        if item and bounds.text(item.id, 200) and bounds.text(item.database, 160) then
+            migrations[#migrations + 1] = {
+                id = tostring(item.id), database = tostring(item.database),
+                ordinal = bounds.integer(item.ordinal) or 0,
+            }
+        end
+    end
+    local capabilities: {string} = {}
+    for _, raw in ipairs(bounds.array(val.capabilities, 64) or {}) do
+        local text = bounds.text(raw, 512)
+        if text and text ~= "" then capabilities[#capabilities + 1] = text end
+    end
+    local applications: {string} = {}
+    for _, raw in ipairs(bounds.array(val.applications, 32) or {}) do
+        local id = bounds.id(raw)
+        if id then applications[#applications + 1] = id end
+    end
+    local pending = bounds.integer(val.pending_migrations)
+    if not pending or pending < 0 then pending = #migrations end
+    local ready = val.ready == true
+    state.hub_review = {
+        workspace = bounds.id(val.workspace) or state.workspace_id,
+        slot = slot, component = component, version = version,
+        title = bounds.text(val.title, 160) or component,
+        artifact_digest = digest, ready = ready,
+        diagnostics = diagnostics, migrations = migrations,
+        pending_migrations = pending, capabilities = capabilities,
+        applications = applications,
+    }
+    state.hub_review_ready = ready
+    state.notice = ""
+    if ready then
+        state.fault = ""
+    elseif #diagnostics > 0 then
+        state.fault = diagnostics[1].code .. ": " .. diagnostics[1].message
+    end
+    return true
+end
+
+function M.review_rows(state: State): {ReviewLine}?
+    local item = state.hub_review
+    if not item then return nil end
+    local rows: {ReviewLine} = {}
+    local function put(text: string, heading: boolean, summary: string?)
+        rows[#rows + 1] = {text = text, heading = heading, summary = summary}
+    end
+    put("Review", true, item.slot .. " · version " .. item.version)
+    if item.ready then
+        put("Verdict ready; the destination's preflight found nothing that blocks activation", false)
+    else
+        put("Verdict blocked; the destination's preflight refuses this plan", false)
+    end
+    put("Diagnostics", true, tostring(#item.diagnostics) .. " · pending migrations " .. tostring(item.pending_migrations))
+    for _, diagnostic in ipairs(item.diagnostics) do
+        put(diagnostic.code .. "  " .. diagnostic.target, false)
+        put("    " .. diagnostic.message, false)
+        if diagnostic.remedy ~= "" then put("    Next step: " .. diagnostic.remedy, false) end
+    end
+    for _, migration in ipairs(item.migrations) do
+        put("PENDING_MIGRATION  " .. migration.id .. " on " .. migration.database, false)
+    end
+    if #item.diagnostics == 0 and item.pending_migrations == 0 then
+        put("No diagnostics and no pending migrations", false)
+    end
+    if #item.capabilities > 0 then
+        put("Capabilities", true, tostring(#item.capabilities))
+        for _, line in ipairs(item.capabilities) do put("  " .. line, false) end
+    end
+    if state.technical then
+        put("Changes", true)
+        put("Artifact " .. item.artifact_digest, false)
+    end
+    return rows
 end
 
 function M.find_install(state: State, slot: string): InstallItem?

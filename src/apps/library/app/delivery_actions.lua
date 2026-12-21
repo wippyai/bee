@@ -17,7 +17,7 @@ end
 
 type Object = {[string]: unknown}
 type Gesture = "enter" | "space" | "click" | "shortcut"
-type Callbacks = {running: () -> boolean, gesture: () -> Gesture}
+type Callbacks = {running: () -> boolean, gesture: () -> Gesture, call: ((string, unknown) -> (unknown?, unknown?))?}
 type Actions = {
     invoke: (unknown) -> governed.Reply?,
     refresh_activations: () -> (),
@@ -35,8 +35,12 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
     local pending_hub: Object? = nil
     local pending_digest: string? = nil
 
+    local call_fn = callbacks.call or function(target: string, request: unknown): (unknown?, unknown?)
+        return funcs.new():call(target, request)
+    end
+
     local function invoke(request: unknown): governed.Reply?
-        local raw, err = funcs.new():call(governed.CALL, request)
+        local raw, err = call_fn(governed.CALL, request)
         if err then return governed.reply({ok = false, value = nil, error = {code = "UNAVAILABLE", message = tostring(err)}}) end
         return governed.reply(raw)
     end
@@ -60,7 +64,7 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
 
     local function remove_now(removal: model.Removal)
         local current = governed.find_install(gov, removal.app)
-        local gen = current and current.generation or nil
+        local gen = removal.generation or (current and current.generation or nil)
         local req = removal.kind == "back" and governed.back_request(gov, removal.app, gen)
             or governed.remove_request(gov, removal.app, gen)
         local answer = invoke(req)
@@ -81,7 +85,7 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
         if not model.can_share(row) or not row.app then
             state.notice = "Only an application made on this bee can be shared from here"; return
         end
-        local raw, err = funcs.new():call(governed.SHARE, governed.share_request(gov, row.app, row.version))
+        local raw, err = call_fn(governed.SHARE, governed.share_request(gov, row.app, row.version))
         local answer = not err and governed.reply(raw) or nil
         if not answer then state.notice = "No answer yet; try again"; gov.fault = tostring(err or "no reply"); return end
         if answer.ok then state.notice = row.name .. " " .. row.version .. " is shared with your hive"; return end
@@ -111,12 +115,25 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
             operation = "preview_hub", workspace_id = request.workspace_id,
             component = request.component, version = request.version,
             parameters = request.parameters,
+            artifact_digest = request.artifact_digest,
         }
         local answer = invoke(preview_req)
         if governed.set_hub_review(gov, answer) and answer and answer.ok then
-            local val = type(answer.value) == "table" and (answer.value :: Object) or nil
-            pending_hub = request
-            pending_digest = val and type(val.artifact_digest) == "string" and (val.artifact_digest :: string) or nil
+            local rev = gov.hub_review
+            local expected = type(request.artifact_digest) == "string" and (request.artifact_digest :: string) or nil
+            if rev and expected and rev.artifact_digest ~= expected then
+                pending_hub, pending_digest = nil, nil
+                governed.clear_hub_review(gov)
+                gov.fault = "CONFLICT: Hub package artifact changed during preview"
+                hubs.notice = gov.fault
+                return
+            end
+            if rev and gov.hub_review_ready then
+                pending_hub = request
+                pending_digest = rev.artifact_digest
+            else
+                pending_hub, pending_digest = nil, nil
+            end
             hubs.notice = ""
         else
             pending_hub, pending_digest = nil, nil
@@ -125,17 +142,26 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
     end
 
     local function confirm_hub_now()
-        if not pending_hub then hubs.notice = "Choose a package version first"; return end
+        local rev = gov.hub_review
+        if not pending_hub or not pending_digest or not rev or not gov.hub_review_ready
+            or rev.artifact_digest ~= pending_digest
+            or (hubs.selected ~= nil and pending_hub.component ~= hubs.selected)
+            or (hubs.selected_version ~= nil and pending_hub.version ~= hubs.selected_version) then
+            hubs.notice = "Review this package version first"; return
+        end
         local target: Object = {
             component = pending_hub.component, version = pending_hub.version,
-            digest = pending_digest or "",
+            digest = pending_digest,
         }
         local opened, oerr = confirmation.open(review, "hub.install", target, "inline",
             "Confirm application install", "Request approval for this application version")
         if not opened then hubs.notice = oerr or "Confirmation is unavailable"; return end
         local accepted, aerr = confirmation.accept(review, target, callbacks.gesture())
         if not accepted then hubs.notice = aerr or "Confirmation failed"; return end
-        local answer = invoke(pending_hub)
+        local install_req: Object = {}
+        for k, v in pairs(pending_hub) do install_req[k] = v end
+        install_req.artifact_digest = pending_digest
+        local answer = invoke(install_req)
         if not answer then hubs.notice = "No answer yet; try again"; return end
         if answer.ok then
             pending_hub, pending_digest = nil, nil
@@ -147,7 +173,11 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
             state.notice = "Approval waits in Needs you"
         else
             gov.fault = answer.error.code .. ": " .. answer.error.message
-            hubs.notice = answer.error.message
+            hubs.notice = answer.error.code == "CONFLICT" and gov.fault or answer.error.message
+            if answer.error.code == "CONFLICT" then
+                pending_hub, pending_digest = nil, nil
+                governed.clear_hub_review(gov)
+            end
         end
     end
 

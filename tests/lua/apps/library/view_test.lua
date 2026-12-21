@@ -383,6 +383,18 @@ local function define_tests()
             local rows = plain(view.draw(100, 24, appearance.defaults(), state, ui()).rows)
             test.is_true(rows[1]:find("LIBRARY  PACKAGE", 1, true) ~= nil)
             test.is_true(rows[2]:find("Installed", 1, true) ~= nil)
+            hub.begin_plan(state.hub)
+            test.is_true(governed.set_hub_review(state.governed, reply({
+                workspace = WORKSPACE, slot = "hub:bee/example", component = "bee/example", version = "1.0.0",
+                title = "Example", artifact_digest = DIGEST, ready = true, diagnostics = {},
+                migrations = {{id = "app.example:m1", database = "example", ordinal = 1}},
+                pending_migrations = 1, capabilities = {}, applications = {"app.example:app"},
+            })))
+            local review_frame = view.draw(100, 24, appearance.defaults(), state, ui())
+            local review_text = table.concat(plain(review_frame.rows), "\n")
+            test.is_true(review_text:find("Verdict ready", 1, true) ~= nil)
+            test.is_true(review_text:find("pending migrations 1", 1, true) ~= nil)
+            test.is_true(kinds(review_frame.hits).install_governed)
         end)
     end)
 end

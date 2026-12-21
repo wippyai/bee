@@ -85,6 +85,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         end
         hub.begin_plan(hubs)
         governed.clear_hub_review(gov)
+        gov.fault = ""
         gov.selected_slot = nil
         ui.status = "Reading changes…"
         ui.offset = 0

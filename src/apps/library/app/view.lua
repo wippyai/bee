@@ -362,9 +362,13 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local screen = M.screen(state)
     local base: Frame
     if screen == "package" then
+        local rev = state.governed.hub_review
+        local matches = rev ~= nil and state.hub.phase == "plan"
+            and rev.component == state.hub.selected and rev.version == state.hub.selected_version
         base = hub_view.draw(width, height, preferences, state.hub, ui.offset, ui.editor and "" or ui.status, ui.reading, nil, ui.content,
             {tabs = TABS, active = "tab_" .. state.tab, technical = state.governed.technical,
-                review = governed.review_rows(state.governed), ready = state.governed.hub_review_ready, fault = state.governed.fault})
+                review = matches and governed.review_rows(state.governed) or nil,
+                ready = matches and state.governed.hub_review_ready or false, fault = state.governed.fault})
     elseif screen == "version" then base = draw_version(width, height, preferences, state, ui)
     elseif screen == "platform" then base = draw_platform(width, height, preferences, state, ui)
     else base = draw_list(width, height, preferences, state, ui) end

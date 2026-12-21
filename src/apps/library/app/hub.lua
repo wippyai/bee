@@ -416,7 +416,7 @@ function M.governed_request(state: State, reply: Reply, workspace_id: string, ke
     local parameters: {Object} = {}
     for _, parameter in ipairs(state.parameters) do parameters[#parameters + 1] = {name = parameter.name, value = parameter.value} end
     return {operation = "install_hub", workspace_id = workspace_id, component = value.component,
-        version = value.version, parameters = parameters}, nil
+        version = value.version, parameters = parameters, artifact_digest = measured}, nil
 end
 
 function M.confirm_intent(state: State): (Intent?, string?)

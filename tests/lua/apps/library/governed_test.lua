@@ -44,7 +44,12 @@ local function define_tests()
             test.eq(model.back_request(state, "notes", 2).operation, "back")
             test.eq(model.follow_request(state, "notes", true, 2).operation, "follow")
             test.eq(model.share_request(state, "notes", "1.0.0").operation, "publish")
-            test.eq(model.install_hub_request(state, "bee/progress", "1.0.0").operation, "install_hub")
+            local preview = model.preview_hub_request(state, "bee/progress", "1.0.0", {}, DIGEST)
+            test.eq(preview.operation, "preview_hub")
+            test.eq(preview.artifact_digest, DIGEST)
+            local install_hub = model.install_hub_request(state, "bee/progress", "1.0.0", {}, DIGEST)
+            test.eq(install_hub.operation, "install_hub")
+            test.eq(install_hub.artifact_digest, DIGEST)
         end)
 
         test.it("decodes available versions and builds explicit install requests", function()
@@ -103,6 +108,44 @@ local function define_tests()
             test.eq(state.fault, "BLOCKED: no activation profile")
             test.is_false(model.apply_available(state, nil))
             test.contains(state.notice, "No answer")
+        end)
+
+        test.it("decodes Hub preview reviews and projects rows without crashing when absent", function()
+            local state = model.new("workspace-destination")
+            test.is_nil(model.review_rows(state))
+            test.is_true(model.set_hub_review(state, reply({
+                workspace = "workspace-destination", slot = "hub:bee/progress",
+                component = "bee/progress", version = "1.0.0", title = "Progress",
+                artifact_digest = DIGEST, ready = true, diagnostics = {},
+                migrations = {
+                    {id = "app.progress:m1", database = "progress", ordinal = 1},
+                    {id = "app.progress:m2", database = "progress", ordinal = 2},
+                },
+                pending_migrations = 2, capabilities = {"Database progress"}, applications = {"app.progress:app"},
+            })))
+            test.is_true(state.hub_review_ready)
+            state.technical = true
+            local rows = assert(model.review_rows(state))
+            local joined = {}
+            for _, row in ipairs(rows) do joined[#joined + 1] = row.text .. " " .. tostring(row.summary or "") end
+            local body = table.concat(joined, "\n")
+            test.contains(body, "Verdict ready")
+            test.contains(body, "pending migrations 2")
+            test.contains(body, DIGEST)
+            test.is_true(model.set_hub_review(state, reply({
+                workspace = "workspace-destination", slot = "hub:bee/progress",
+                component = "bee/progress", version = "1.0.0", title = "Progress",
+                artifact_digest = DIGEST, ready = false,
+                diagnostics = {{code = "DENIED", target = "hub:bee/progress", message = "refused by ceiling", remedy = "adjust profile"}},
+                migrations = {}, pending_migrations = 0, capabilities = {}, applications = {},
+            })))
+            test.is_false(state.hub_review_ready)
+            local blocked = assert(model.review_rows(state))
+            test.contains(blocked[2].text, "Verdict blocked")
+            test.is_false(model.set_hub_review(state, assert(model.reply({ok = false, error = {code = "CONFLICT", message = "artifact changed"}}))))
+            test.is_nil(state.hub_review)
+            test.is_nil(model.review_rows(state))
+            test.contains(state.fault, "CONFLICT")
         end)
     end)
 end

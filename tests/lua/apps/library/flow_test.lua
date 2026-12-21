@@ -96,6 +96,87 @@ local function define_tests()
             test.eq(#applies.applies, 1)
             test.eq(applies.applies[1].expected_digest, DIGEST)
         end)
+
+        test.it("binds Hub preview digest through confirmation and fails closed on changed artifact", function()
+            local recorded: Recorded = {methods = {}, gestures = {}}
+            local ctx = context(recorded)
+            local base = session.new(ctx)
+            local calls: {Object} = {}
+            local conflict = false
+            local actions = delivery_actions.new(ctx.state, ctx.review, base.wake, {
+                running = function(): boolean return true end,
+                gesture = function(): "enter" return "enter" end,
+                call = function(_target: string, req: unknown): (unknown?, unknown?)
+                    local obj = req :: Object
+                    calls[#calls + 1] = obj
+                    if obj.operation == "preview_hub" then
+                        return {ok = true, value = {
+                            workspace = "workspace-1", slot = "hub:bee/progress",
+                            component = "bee/progress", version = "1.0.0", title = "Progress",
+                            artifact_digest = DIGEST, ready = true, diagnostics = {},
+                            migrations = {}, pending_migrations = 0, capabilities = {}, applications = {},
+                        }}, nil
+                    end
+                    if obj.operation == "install_hub" and conflict then
+                        return {ok = false, error = {code = "CONFLICT", message = "Hub package artifact changed since review"}}, nil
+                    end
+                    if obj.operation == "install_hub" then
+                        return {ok = true, value = {workspace = "workspace-1", slot = "hub:bee/progress", phase = "waiting for you"}}, nil
+                    end
+                    return {ok = true, value = {owner_node = "node-1", installs = {}, versions = {}}}, nil
+                end,
+            })
+            hub.select(ctx.hubs, "bee/progress")
+            hub.select_version(ctx.hubs, "1.0.0")
+            local req = assert(hub.governed_request(ctx.hubs, {ok = true, replayed = false,
+                value = {route = "governed", component = "bee/progress", version = "1.0.0", artifact_digest = DIGEST}},
+                "workspace-1", "key-1"))
+            test.eq(req.artifact_digest, DIGEST)
+            actions.review_hub_now(req)
+            test.eq(calls[1].operation, "preview_hub")
+            test.eq(calls[1].artifact_digest, DIGEST)
+            test.is_true(ctx.gov.hub_review_ready)
+
+            conflict = true
+            actions.confirm_hub_now()
+            test.eq(calls[2].operation, "install_hub")
+            test.eq(calls[2].artifact_digest, DIGEST)
+            test.is_nil(ctx.gov.hub_review)
+            test.is_false(ctx.gov.hub_review_ready)
+            test.contains(ctx.gov.fault, "CONFLICT")
+        end)
+
+        test.it("pins Library removal to the confirmed expected generation", function()
+            local recorded: Recorded = {methods = {}, gestures = {}}
+            local ctx = context(recorded)
+            local base = session.new(ctx)
+            local removed_req: Object? = nil
+            local actions = delivery_actions.new(ctx.state, ctx.review, base.wake, {
+                running = function(): boolean return true end,
+                gesture = function(): "enter" return "enter" end,
+                call = function(_target: string, req: unknown): (unknown?, unknown?)
+                    local obj = req :: Object
+                    if obj.operation == "remove" then
+                        removed_req = obj
+                        return {ok = true, value = {workspace = "workspace-1", slot = "notes", phase = "removed"}}, nil
+                    end
+                    return {ok = true, value = {owner_node = "node-1", installs = {}, versions = {}}}, nil
+                end,
+            })
+            ctx.gov.installs = {{
+                workspace = "workspace-1", slot = "notes", generation = 5, phase = "installed",
+                title = "Notes", version = "1.0.0", source_node = "node-1", component = "app.notes",
+                maker = "", follow = false,
+            }}
+            local row = assert(model.rows(ctx.state, "installed")[1])
+            test.is_true(model.ask_remove(ctx.state, row, "remove"))
+            local removal = assert(ctx.state.removal)
+            test.eq(removal.generation, 5)
+            ctx.gov.installs[1].generation = 6
+            actions.remove_now(removal)
+            test.eq(assert(removed_req).operation, "remove")
+            test.eq(assert(removed_req).expected_generation, 5)
+        end)
     end)
 end
 

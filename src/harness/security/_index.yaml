@@ -7,6 +7,14 @@ entries:
     actions: [funcs.call]
     resources: [bee.approvals.binding:waiting, bee.threads.binding:get]
     effect: allow
+- name: waiting_attention_policy
+  kind: security.policy
+  meta:
+    comment: The foreground Agents app hears approval attention events for the waiting review it displays
+  policy:
+    actions: [events.subscribe]
+    resources: [bee.attention]
+    effect: allow
 - name: launch_spawn_policy
   kind: security.policy
   meta:

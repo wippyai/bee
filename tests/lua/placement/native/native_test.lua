@@ -355,6 +355,44 @@ local function home_tests()
             test.eq(replay.notice and replay.notice.code, "LOGIN_REQUIRED")
             native_fixture.value(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = prepared.attempt_id}))
         end)
+        test.it("treats a concurrently created parent directory as ready while preserving failures and attempt collisions", function()
+            local raced_dir = {
+                exists = function(_self: unknown, _path: string): boolean return false end,
+                mkdir = function(_self: unknown, _path: string): (boolean, string)
+                    return false, "mkdir attempts: mkdirat attempts: file exists"
+                end,
+                isdir = function(_self: unknown, path: string): boolean return path == "/attempts" end,
+            }
+            test.is_nil(homes.ensure((raced_dir), "/attempts"))
+            local raced_file = {
+                exists = function(_self: unknown, _path: string): boolean return false end,
+                mkdir = function(_self: unknown, _path: string): (boolean, string)
+                    return false, "mkdir attempts: mkdirat attempts: file exists"
+                end,
+                isdir = function(_self: unknown, _path: string): boolean return false end,
+            }
+            test.eq(homes.ensure((raced_file), "/attempts"), "create /attempts: mkdir attempts: mkdirat attempts: file exists")
+            local denied = {
+                exists = function(_self: unknown, _path: string): boolean return false end,
+                mkdir = function(_self: unknown, _path: string): (boolean, string)
+                    return false, "permission denied"
+                end,
+                isdir = function(_self: unknown, _path: string): boolean return false end,
+            }
+            test.eq(homes.ensure((denied), "/attempts"), "create /attempts: permission denied")
+            local existing_file = {
+                exists = function(_self: unknown, _path: string): boolean return true end,
+                isdir = function(_self: unknown, _path: string): boolean return false end,
+            }
+            test.eq(homes.ensure((existing_file), "/attempts"), "/attempts is not a directory")
+            local key = assert(homes.attempt_key(native_fixture.OWNER, native_fixture.fresh("attempt-collision")))
+            local created = assert(homes.create_attempt(key))
+            test.eq(created, "/attempts/" .. key)
+            local duplicate, collision = homes.create_attempt(key)
+            test.is_nil(duplicate)
+            test.eq(collision, "attempt home collision")
+            test.is_nil(homes.remove_attempt(key))
+        end)
         test.it("treats a concurrently removed attempt tree as cleaned and retains real read errors", function()
             local gone = {readdir = function(_self: unknown, _path: string): (unknown, string) return nil, "removed" end,
                 exists = function(_self: unknown, _path: string): boolean return false end}

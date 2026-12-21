@@ -55,14 +55,20 @@ function M.check_private_root(): string?
     if not vol then return vol_error or "placement root unavailable" end
     return private_root(vol)
 end
-local function ensure(vol: fs.FS, path: string): string?
+-- Two concurrent launches may race after both see a missing parent directory.
+-- A directory already created by the other launch is ready, while a
+-- non-directory or I/O failure retains its error.
+function M.ensure(vol: fs.FS, path: string): string?
     local exists = vol:exists(path)
     if exists then
         if not vol:isdir(path) then return path .. " is not a directory" end
         return nil
     end
     local made, err = vol:mkdir(path)
-    if not made then return "create " .. path .. ": " .. tostring(err) end
+    if not made then
+        if vol:isdir(path) then return nil end
+        return "create " .. path .. ": " .. tostring(err)
+    end
     return nil
 end
 -- Creates the attempt home; an existing directory under the derived key
@@ -70,13 +76,13 @@ end
 function M.create_attempt(home_key: string): (string?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end
-    local parent_error = ensure(vol, "/" .. M.ATTEMPTS)
+    local parent_error = M.ensure(vol, "/" .. M.ATTEMPTS)
     if parent_error then return nil, parent_error end
     local path = "/" .. M.ATTEMPTS .. "/" .. home_key
     if vol:exists(path) then return nil, "attempt home collision" end
     local made, err = vol:mkdir(path)
     if not made then return nil, "create attempt home: " .. tostring(err) end
-    local home_error = ensure(vol, path .. "/home")
+    local home_error = M.ensure(vol, path .. "/home")
     if home_error then return nil, home_error end
     return path, nil
 end
@@ -84,12 +90,12 @@ end
 function M.ensure_session(session_key: string): (string?, string?)
     local vol, vol_error = volume()
     if not vol then return nil, vol_error end
-    local parent_error = ensure(vol, "/" .. M.SESSIONS)
+    local parent_error = M.ensure(vol, "/" .. M.SESSIONS)
     if parent_error then return nil, parent_error end
     local path = "/" .. M.SESSIONS .. "/" .. session_key
-    local session_error = ensure(vol, path)
+    local session_error = M.ensure(vol, path)
     if session_error then return nil, session_error end
-    local home_error = ensure(vol, path .. "/home")
+    local home_error = M.ensure(vol, path .. "/home")
     if home_error then return nil, home_error end
     return path, nil
 end

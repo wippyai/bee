@@ -197,6 +197,7 @@ local function main(saved: unknown)
             if event.kind == process.event.CANCEL then
                 for _, instance in pairs(instances) do
                     apps.retire(instance.alias)
+                    apps.stop(state, instance)
                     instance.view:close()
                 end
                 return

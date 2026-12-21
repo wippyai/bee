@@ -255,6 +255,7 @@ entries:
   lifecycle:
     auto_start: true
     requires:
+    - bee:gateway_listener
     - bee.hive.service:supervisor_service
     - bee.placement.docker.service:image_owner_service
     security:

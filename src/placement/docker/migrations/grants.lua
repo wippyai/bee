@@ -22,8 +22,9 @@ return require("migration").define(function()
                 local entries = assert(registry.find({["meta.type"] = "bee.docker_environment"}))
                 assert(#entries == 1,"Docker provisioning configuration is ambiguous")
                 local configuration = assert(bounds.object(entries[1].data))
+                local config_value = bounds.object(configuration.value) or configuration
                 local node = assert(system.node.id())
-                local record, err = legacy.import(db,node,receipt,source,assert(bounds.id(configuration.network)))
+                local record, err = legacy.import(db,node,receipt,source,assert(bounds.id(config_value.network)))
                 if not record then error(err) end
             end)
         end)

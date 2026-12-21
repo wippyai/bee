@@ -36,6 +36,7 @@ entries:
   lifecycle:
     auto_start: true
     requires:
+    - bee:gateway_listener
     - bee.gov.service:recovery_service
     - bee.hive.service:supervisor_service
     security:

@@ -67,6 +67,7 @@ entries:
   addr: 127.0.0.1:0
   lifecycle:
     auto_start: true
+    stop_timeout: 2s
 - name: gateway_router
   kind: http.router
   meta:
@@ -79,6 +80,7 @@ entries:
   addr: 127.0.0.1:0
   lifecycle:
     auto_start: false
+    stop_timeout: 2s
 - name: docker_gateway_router
   kind: http.router
   meta:

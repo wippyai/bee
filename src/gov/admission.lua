@@ -53,7 +53,7 @@ type Database = {name: string, id: string, path: string}
 type Policy = {id: string, actions: {string}, resources: {string}, effect: string, expression: string?, groups: {string}}
 type Binding = {entry: string, contract: string, methods: {string}, policies: {string}}
 type Requirement = {id: string, entry: string, path: string, value: unknown, kind: string?, configuration: boolean?}
-type Migration = {id: string, database: string, ordinal: integer, checksum: string, source: string, dependencies: {string}}
+type Migration = {id: string, database: string, database_id: string?, ordinal: integer, checksum: string, source: string, dependencies: {string}}
 type Dependency = {component: string, version: string, digest: string}
 type Folder = {id: string, root: string, subpath: string, access: "read" | "write" | "watch"}
 type CapabilitySummary = {
@@ -964,7 +964,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 "migration targets database '" .. mig.database .. "', which is not an admitted dedicated app.database",
                 "declare capability app.database with parameters {name: " .. mig.database .. "} on the application")
         end
-        mig.database = db_rec.id
+        mig.database = db_rec.name
+        mig.database_id = db_rec.id
     end
 
     -- Driver-specific admission rules.
@@ -1048,17 +1049,25 @@ function M.decode_review(raw: unknown): (Review?, Refusal?)
             return nil, M.refusal("INVALID", nil, "review field " .. key .. " is malformed")
         end
     end
+    local db_ids_by_name: {[string]: string} = {}
     for _, raw_db in ipairs(obj.databases :: {unknown}) do
         local db = bounds.object(raw_db)
         if not db or not bounds.id(db.name) or not bounds.id(db.id) or type(db.path) ~= "string" then
             return nil, M.refusal("INVALID", nil, "review database entry is malformed")
         end
+        db_ids_by_name[db.name :: string] = db.id :: string
     end
     for _, raw_mig in ipairs(obj.migrations :: {unknown}) do
         local mig = bounds.object(raw_mig)
         local ord = mig and bounds.integer(mig.ordinal) or nil
         if not mig or not bounds.id(mig.id) or not bounds.id(mig.database) or not ord or ord < 1 or type(mig.checksum) ~= "string" then
             return nil, M.refusal("INVALID", nil, "review migration entry is malformed")
+        end
+        if mig.database_id ~= nil then
+            local resolved_id = bounds.id(mig.database_id)
+            if not resolved_id or db_ids_by_name[mig.database :: string] ~= resolved_id then
+                return nil, M.refusal("INVALID", nil, "review migration database identity does not match admitted database")
+            end
         end
     end
     return obj :: Review, nil

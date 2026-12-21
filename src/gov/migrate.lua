@@ -89,22 +89,29 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local bindings: {[string]: {database_id: string}} = {}
 
     for _, mig in ipairs(review.migrations) do
-        if not allowed_dbs[mig.database] then
+        local target_id = mig.database_id
+        local db_rec = target_id and allowed_dbs[target_id] or nil
+        if not db_rec or db_rec.name ~= mig.database then
             return false, admission.refusal("DATABASE_DENIED", mig.id,
-                "migration target " .. mig.database .. " is outside the app's dedicated databases",
+                "migration target " .. tostring(target_id or mig.database) .. " is outside the app's dedicated databases",
                 "target only an admitted app.database")
         end
         local def = mig_by_id[mig.id]
         if not def then
             return false, admission.refusal("INVALID", mig.id, "migration entry missing from artifact")
         end
+        local meta_target = (bounds.object(def.meta) or {}).target_db
+        if type(meta_target) ~= "string" or meta_target ~= db_rec.name then
+            return false, admission.refusal("DATABASE_DENIED", mig.id,
+                "migration entry target_db " .. tostring(meta_target) .. " does not match admitted database " .. db_rec.name,
+                "target only an admitted app.database")
+        end
         staged_entries[#staged_entries + 1] = def
         mig_ids[#mig_ids + 1] = mig.id
-        local raw_target = tostring((bounds.object(def.meta) or {}).target_db or mig.database)
-        bindings[raw_target] = {database_id = mig.database}
+        bindings[db_rec.name] = {database_id = db_rec.id}
         runner_entries[#runner_entries + 1] = {
             id = mig.id,
-            meta = {type = "migration", target_db = raw_target, timestamp = string.format("%016d", mig.ordinal)},
+            meta = {type = "migration", target_db = db_rec.name, timestamp = string.format("%016d", mig.ordinal)},
             registry = {owner = review.origin.component},
         }
     end

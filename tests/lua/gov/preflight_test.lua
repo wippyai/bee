@@ -97,6 +97,8 @@ local function define_tests()
             test.not_nil(rev2, tostring(err2 and err2.message))
             test.eq(#assert(rev2).migrations, 1)
             test.eq(assert(rev2).migrations[1].database, "notes")
+            test.eq(assert(rev2).migrations[1].database_id, assert(rev2).databases[1].id)
+            test.neq(assert(rev2).migrations[1].database_id, "notes")
         end)
     end)
 end

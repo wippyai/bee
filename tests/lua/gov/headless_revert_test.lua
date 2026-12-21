@@ -57,33 +57,48 @@ local function define_tests()
             local r3 = assert((admission.admission(v3, profile)))
 
             -- Apply v1 then v2 (same migration set): back succeeds.
-            assert((materialize.provide_databases(profile.owner, r1.databases)))
-            assert((migrate.run(v1, r1)))
-            assert((materialize.apply(v1, r1, 1, "appr-1")))
-            assert((store.cas_install(slot, 0, {
-                wanted_digest = v1.digest, review = r1, applied_digest = v1.digest, applied_review = r1,
-            })))
-            assert((materialize.apply(v2, r2, 2, "appr-2")))
-            assert((store.cas_install(slot, 1, {
-                wanted_digest = v2.digest, review = r2, applied_digest = v2.digest, applied_review = r2,
-                previous_digest = v1.digest, previous_review = r1,
-            })))
-            local back_ok, berr = install.choose({slot = slot, expected_generation = 2, operation = "back"})
-            test.not_nil(back_ok, tostring(berr and berr.message))
-            test.eq(assert(back_ok).install.applied_digest, v1.digest)
+            local ok_run, run_err = pcall(function()
+                assert((materialize.provide_databases(profile.owner, r1.databases)))
+                assert((store.save_databases(slot, r1.databases)))
+                assert((migrate.run(v1, r1)))
+                assert((materialize.apply(v1, r1, 1, "appr-1")))
+                assert((store.cas_install(slot, 0, {
+                    wanted_digest = v1.digest, set_wanted = true,
+                    review = r1, set_review = true,
+                    applied_digest = v1.digest, set_applied = true,
+                    applied_review = r1, set_applied_review = true,
+                })))
+                assert((materialize.apply(v2, r2, 2, "appr-2")))
+                assert((store.cas_install(slot, 1, {
+                    wanted_digest = v2.digest, set_wanted = true,
+                    review = r2, set_review = true,
+                    applied_digest = v2.digest, set_applied = true,
+                    applied_review = r2, set_applied_review = true,
+                    previous_digest = v1.digest, set_previous = true,
+                    previous_review = r1, set_previous_review = true,
+                })))
+                local back_ok, berr = install.choose({slot = slot, expected_generation = 2, operation = "back"})
+                test.not_nil(back_ok, tostring(berr and berr.message))
+                test.eq(assert(back_ok).install.applied_digest, v1.digest)
 
-            -- Apply v3 (adds m2): going back to v1 must be refused plainly.
-            assert((migrate.run(v3, r3)))
-            assert((materialize.apply(v3, r3, 4, "appr-3")))
-            assert((store.cas_install(slot, 3, {
-                wanted_digest = v3.digest, review = r3, applied_digest = v3.digest, applied_review = r3,
-                previous_digest = v1.digest, previous_review = r1,
-            })))
-            local refused, rerr = install.choose({slot = slot, expected_generation = 4, operation = "back"})
-            test.is_nil(refused)
-            test.eq(assert(rerr).code, "BLOCKED")
-            test.contains(assert(rerr).message, "m2")
+                -- Apply v3 (adds m2): going back to v1 must be refused plainly.
+                assert((migrate.run(v3, r3)))
+                assert((materialize.apply(v3, r3, 4, "appr-3")))
+                assert((store.cas_install(slot, 3, {
+                    wanted_digest = v3.digest, set_wanted = true,
+                    review = r3, set_review = true,
+                    applied_digest = v3.digest, set_applied = true,
+                    applied_review = r3, set_applied_review = true,
+                    previous_digest = v1.digest, set_previous = true,
+                    previous_review = r1, set_previous_review = true,
+                })))
+                local refused, rerr = install.choose({slot = slot, expected_generation = 4, operation = "back"})
+                test.is_nil(refused)
+                test.eq(assert(rerr).code, "BLOCKED")
+                test.contains(assert(rerr).message, "m2")
+            end)
             assert((materialize.clear(profile.owner)))
+            assert(ok_run, tostring(run_err))
         end)
     end)
 end

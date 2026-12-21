@@ -6,6 +6,8 @@ local registry = require("registry")
 local funcs = require("funcs")
 local env = require("env")
 local security = require("security")
+local system = require("system")
+local uuid = require("uuid")
 local sessions = require("sessions")
 local agents = require("agents")
 local session_tools = require("session_tools")
@@ -13,8 +15,23 @@ local protocol = require("protocol")
 local form = require("form")
 local direct = require("direct")
 local resolution = require("resolution")
+local definition = require("definition")
+local resources = require("resources")
+local node_client = require("node_client")
+local shared_authority = require("shared_authority")
 local M = {}
 type Object = {[string]: unknown}
+local PROBE_POLICIES = {
+    "bee.harness.security:harness_setup_policy",
+    "bee.harness.security:carrier_environment_policy",
+    "bee.harness.security:profile_workspace_policy",
+    "bee.harness.security:interactive_session_policy",
+    "bee.resources.security:resource_grant_policy",
+    "bee.threads.security:create",
+    "bee.node.security:application_catalog_reader",
+    "bee.node.security:application_catalog_node",
+    "bee.tests.threads.sessions:catalog_consumers_probe_policy",
+}
 
 function M.probe(path: string): Object
     local actor = assert(security.actor())
@@ -54,7 +71,7 @@ function M.probe(path: string): Object
             driver_binding_ref = "bee.drivers.claude.binding:binding", provider = {},
             bee = {permission_answers = "provider"}, placement = {kind = "native", home = "machine"}},
     }))))
-    assert(saved.ok == true, "save catalog consumer profile")
+    assert(saved.ok == true, "save catalog consumer profile: " .. tostring(saved.code) .. ": " .. tostring(saved.message))
     if path == "ui" then
         local listing, failure = agents.list(sessions.client(), true)
         return {listing = listing, error = failure}
@@ -69,6 +86,23 @@ function M.probe(path: string): Object
     return {reply = reply, error = failure}
 end
 
+local function register_workspace(): (string, () -> ())
+    local setup = assert(registry.get("bee.harness.launch:harness_setup"))
+    local roots = assert(bounds.object(assert(bounds.object(setup.data)).roots))
+    local root_ref = assert(bounds.id(roots.project))
+    local root_dir = assert(resources.directory(root_ref))
+    local label = "catalog-consumers-" .. assert(uuid.v7())
+    local path = definition.join_subpath(root_dir, label)
+    local node = assert(system.node.id())
+    local added, add_error = node_client.call(node, "workspace_add", {path = path, label = label})
+    if not added then error("workspace_add: " .. tostring(add_error)) end
+    local workspace = assert(bounds.id(added.workspace))
+    return workspace, function()
+        local _, remove_error = node_client.call(node, "workspace_remove", {id = workspace})
+        assert(not remove_error, "workspace_remove: " .. tostring(remove_error))
+    end
+end
+
 local function through_production_catalog(path: string): Object
     local original = assert(registry.get("bee.tests.threads.sessions:fake_catalog_owner"))
     local binding = assert(registry.get("bee.tests.threads.sessions:fake_catalog_owner"))
@@ -79,17 +113,28 @@ local function through_production_catalog(path: string): Object
     local changes = assert(registry.snapshot()):changes()
     changes:update(binding)
     assert(changes:apply())
+    local cleanup: (() -> ())? = nil
     local ok, result = pcall(function(): Object
-        local workspace = path == "modes" and string.rep("d", 32) or "catalog-consumer-" .. path
-        local actor = security.new_actor("catalog-consumer", {workspace_id = workspace})
-        local reply, failure = funcs.new():with_actor(actor):call("bee.tests.threads.sessions:catalog_consumers_probe", path)
+        local workspace: string
+        if path == "modes" then
+            workspace, cleanup = register_workspace()
+        else
+            workspace = "catalog-consumer-" .. path
+        end
+        local actor = assert(security.new_actor("catalog-consumer", {workspace_id = workspace}))
+        local scope = shared_authority.scope(PROBE_POLICIES)
+        local reply, failure = funcs.new():with_actor(actor):with_context({["bee.workspace_id"] = workspace}):with_scope(scope)
+            :call("bee.tests.threads.sessions:catalog_consumers_probe", path)
         assert(not failure, tostring(failure))
         return assert(bounds.object(reply))
     end)
+    local cleanup_ok, cleanup_error = true, nil
+    if cleanup then cleanup_ok, cleanup_error = pcall(cleanup) end
     local restore = assert(registry.snapshot()):changes()
     restore:update(original)
     assert(restore:apply())
     if not ok then error(tostring(result)) end
+    if not cleanup_ok then error(tostring(cleanup_error)) end
     return result
 end
 

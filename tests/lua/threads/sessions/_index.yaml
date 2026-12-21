@@ -105,18 +105,48 @@ entries:
   imports:
     test: wippy.test:test
     catalog: bee.threads.sessions.binding:catalog_service
+- name: catalog_consumers_probe_policy
+  kind: security.policy.expr
+  meta: {type: test_support}
+  policy:
+    actions: [contract.open, funcs.call, bee.approvals.decide]
+    resources: '*'
+    effect: allow
+    expression: >-
+      (action == "contract.open" && resource == "bee.tests.threads.sessions:fake_catalog_owner") ||
+      (action == "bee.approvals.decide" && resource != "" && resource == actor.meta.workspace_id) ||
+      (action == "funcs.call" && resource in [
+        "bee.harness.binding:call",
+        "bee.harness.binding:locate_probe",
+        "bee.placement.profiles:context",
+        "bee.threads.sessions.binding:catalog",
+        "bee.threads.sessions.binding:attach",
+        "bee.resources.binding:grant",
+        "bee.threads.binding:create",
+        "bee.approvals.binding:runtime_lease"
+      ])
 - name: catalog_consumers_test
   kind: function.lua
   source: file://catalog_consumers_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: '120s'}
-  modules: [registry, funcs, security, env]
+  modules: &catalog_consumers_modules [registry, funcs, security, env, system, uuid]
   security:
-    policies: [bee.tests.threads.sessions:catalog_service_test_policy]
-  imports:
+    policies:
+    - bee.tests.threads.sessions:catalog_service_test_policy
+    - bee.node.security:identity
+    - bee.tests.harness:launch_cwd_policy
+    - bee.node.security:display_operations
+    - bee.hive.security:caller
+    - bee.hive.security:messaging
+  imports: &catalog_consumers_imports
     form: bee.harness.app:profile_form
     direct: bee.harness.app:direct
     resolution: bee.harness.launch:resolution
+    definition: bee.harness.launch:definitions
+    resources: bee.resources.env:resources
+    node_client: bee.node:client
+    shared_authority: bee.tests.support:authority
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     sessions: bee.threads.sessions.client:sessions
@@ -128,18 +158,8 @@ entries:
   source: file://catalog_consumers_test.lua
   method: probe
   meta: {type: test_support}
-  modules: [registry, funcs, security, env]
-  policy: {actions: ['*'], resources: '*', effect: allow}
-  imports:
-    resolution: bee.harness.launch:resolution
-    form: bee.harness.app:profile_form
-    direct: bee.harness.app:direct
-    test: wippy.test:test
-    bounds: bee.drivers.values:bounds
-    sessions: bee.threads.sessions.client:sessions
-    agents: bee.harness.app:agents
-    session_tools: bee.gateway.catalog:session_tools
-    protocol: bee.threads.sessions.types:protocol
+  modules: *catalog_consumers_modules
+  imports: *catalog_consumers_imports
 - name: fake_owner
   kind: contract.binding
   meta: {type: test_support}

@@ -287,7 +287,7 @@ local function define_tests()
             test.eq(rev_b.migrations[1].database_id, db_b_id)
 
             -- Tampered migration database_id is rejected by decode_review and migrate.run.
-            local tampered_rev = assert(admission.decode_review(rev_b))
+            local tampered_rev = assert((admission.decode_review(rev_b)))
             tampered_rev.migrations[1].database_id = db_a_id
             local bad_dec, bad_dec_err = admission.decode_review(tampered_rev)
             test.is_nil(bad_dec)

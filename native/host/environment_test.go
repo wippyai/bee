@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"testing"
 
@@ -150,5 +152,78 @@ func TestHostEnvironmentOmitsAnUnreadableBoot(t *testing.T) {
 		require.NoError(t, err, name)
 		_, err = storage.Get(context.Background(), "boot_id")
 		require.ErrorIs(t, err, envapi.ErrVariableNotFound, name)
+	}
+}
+
+func TestHostEnvironmentDefaultsProjectRootToCwd(t *testing.T) {
+	for name, lookup := range map[string]func() (string, bool){
+		"nil":   nil,
+		"unset": func() (string, bool) { return "", false },
+		"empty": func() (string, bool) { return "", true },
+	} {
+		r := resolver()
+		r.projectRoot = lookup
+		storage, err := newHostEnvironment(r)
+		require.NoError(t, err, name)
+		got, err := storage.Get(context.Background(), "project_root")
+		require.NoError(t, err, name)
+		require.Equal(t, "/work/person/project", got, name)
+	}
+}
+
+func TestHostEnvironmentAcceptsCanonicalProjectRootDirectory(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	dir := filepath.Join(base, "projects")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+
+	for name, value := range map[string]string{
+		"exact":    dir,
+		"trailing": dir + string(os.PathSeparator),
+	} {
+		r := resolver()
+		r.projectRoot = func() (string, bool) { return value, true }
+		storage, err := newHostEnvironment(r)
+		require.NoError(t, err, name)
+		got, err := storage.Get(context.Background(), "project_root")
+		require.NoError(t, err, name)
+		require.Equal(t, dir, got, name)
+		require.Error(t, storage.Set(context.Background(), "project_root", "/tmp/other"))
+		require.Error(t, storage.Delete(context.Background(), "project_root"))
+	}
+}
+
+func TestHostEnvironmentRefusesInvalidProjectRoot(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	realDir := filepath.Join(base, "real")
+	require.NoError(t, os.Mkdir(realDir, 0o700))
+	nestedDir := filepath.Join(realDir, "child")
+	require.NoError(t, os.Mkdir(nestedDir, 0o700))
+	file := filepath.Join(base, "file")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
+	linkDir := filepath.Join(base, "link")
+	require.NoError(t, os.Symlink(realDir, linkDir))
+
+	cases := map[string]string{
+		"relative":       "projects",
+		"whitespace":     " " + realDir + " ",
+		"spaces-only":    "   ",
+		"nul":            realDir + "\x00bad",
+		"newline":        realDir + "\nbad",
+		"root":           string(os.PathSeparator),
+		"traversal-up":   nestedDir + "/..",
+		"traversal-raw":  realDir + "/../real",
+		"traversal-dot":  realDir + "/./child",
+		"missing":        filepath.Join(base, "missing"),
+		"file":           file,
+		"symlink-leaf":   linkDir,
+		"symlink-parent": filepath.Join(linkDir, "child"),
+	}
+	for name, value := range cases {
+		r := resolver()
+		r.projectRoot = func() (string, bool) { return value, true }
+		_, err := newHostEnvironment(r)
+		require.Error(t, err, name)
 	}
 }

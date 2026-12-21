@@ -15,6 +15,17 @@ entries:
   directory: .
   base: project
   auto_init: false
+- name: project_root_path
+  kind: env.variable
+  storage: bee.harness.host:environment
+  variable: project_root
+  default: .
+  readonly: true
+- name: project_root
+  kind: fs.directory
+  directory: ${env:bee.env:project_root_path}
+  base: project
+  auto_init: false
 - name: machine_home
   kind: env.variable
   storage: bee.env:workspace_environment

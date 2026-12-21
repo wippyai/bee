@@ -33,11 +33,14 @@ import (
 // StorageID is the environment storage the host facts are read through.
 const StorageID = "bee.harness.host:environment"
 
+const projectRootEnv = "BEE_PROJECT_ROOT"
+
 type hostResolver struct {
 	lookPath         func(string) (string, error)
 	homeDir          func() (string, error)
 	getwd            func() (string, error)
 	executable       func() (string, error)
+	projectRoot      func() (string, bool)
 	environmentNames func() []string
 	buildInfo        func() (*debug.BuildInfo, bool)
 	bootID           func() (string, error)
@@ -49,6 +52,7 @@ func systemHostResolver() hostResolver {
 		homeDir:          os.UserHomeDir,
 		getwd:            os.Getwd,
 		executable:       os.Executable,
+		projectRoot:      func() (string, bool) { return os.LookupEnv(projectRootEnv) },
 		environmentNames: systemEnvironmentNames,
 		buildInfo:        debug.ReadBuildInfo,
 		bootID:           systemBootID,
@@ -93,6 +97,10 @@ func newHostEnvironment(resolver hostResolver) (*hostEnvironment, error) {
 			return nil, errors.New("host " + name + " must be an absolute path")
 		}
 	}
+	projectRoot, err := resolveProjectRoot(cwd, resolver.projectRoot)
+	if err != nil {
+		return nil, err
+	}
 	names := []string{}
 	if resolver.environmentNames != nil {
 		names = resolver.environmentNames()
@@ -101,7 +109,7 @@ func newHostEnvironment(resolver hostResolver) (*hostEnvironment, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode host environment names: %w", err)
 	}
-	facts := map[string]string{"home": home, "cwd": cwd, "self": self, "environment_names": string(encodedNames)}
+	facts := map[string]string{"home": home, "cwd": cwd, "self": self, "project_root": projectRoot, "environment_names": string(encodedNames)}
 	if identity := resolvedBinaryIdentity(resolver.buildInfo); identity != "" {
 		facts["binary_identity"] = identity
 	}
@@ -111,6 +119,52 @@ func newHostEnvironment(resolver hostResolver) (*hostEnvironment, error) {
 		}
 	}
 	return &hostEnvironment{resolver: resolver, facts: facts}, nil
+}
+
+func resolveProjectRoot(cwd string, lookup func() (string, bool)) (string, error) {
+	if lookup == nil {
+		return cwd, nil
+	}
+	raw, set := lookup()
+	if !set || raw == "" {
+		return cwd, nil
+	}
+	if strings.TrimSpace(raw) != raw || strings.ContainsAny(raw, "\x00\r\n") {
+		return "", errors.New("host project_root must be a clean absolute directory path")
+	}
+	if !filepath.IsAbs(raw) {
+		return "", errors.New("host project_root must be an absolute path")
+	}
+	for _, part := range strings.Split(filepath.ToSlash(raw), "/") {
+		if part == "." || part == ".." {
+			return "", errors.New("host project_root must not contain traversal segments")
+		}
+	}
+	cleaned := filepath.Clean(raw)
+	if cleaned == filepath.Dir(cleaned) {
+		return "", errors.New("host project_root must not be a filesystem root")
+	}
+	info, err := os.Lstat(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("resolve host project_root: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("host project_root must not be a symlink")
+	}
+	if !info.IsDir() {
+		return "", errors.New("host project_root must be a directory")
+	}
+	canonical, err := filepath.EvalSymlinks(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("canonicalize host project_root: %w", err)
+	}
+	if canonical != cleaned {
+		return "", errors.New("host project_root must not traverse symlinks")
+	}
+	if !filepath.IsAbs(canonical) || canonical == filepath.Dir(canonical) {
+		return "", errors.New("host project_root must be a non-root canonical absolute directory")
+	}
+	return canonical, nil
 }
 
 func resolvedBinaryIdentity(read func() (*debug.BuildInfo, bool)) string {

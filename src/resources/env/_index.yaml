@@ -29,5 +29,7 @@ entries:
     roots:
     - root_ref: bee.env:workspace_root
       access: write
+    - root_ref: bee.env:project_root
+      access: write
     - root_ref: bee.placement.native.env:root
       access: write

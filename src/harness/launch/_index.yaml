@@ -142,6 +142,7 @@ entries:
       || resource == "bee.credentials.binding:set_value")) || ((action == "bee.resources.manage" || action == "bee.credentials.manage"
       || action == "bee.node.workspace.read")
       && resource != "" && resource == actor.meta.workspace_id) || (action == "system.read" && resource == "cwd")
+      || (action == "env.get" && resource == "bee.env:project_root_path")
       || action == "registry.get" || action == "registry.find"
     actions:
     - funcs.call
@@ -149,6 +150,7 @@ entries:
     - bee.credentials.manage
     - bee.node.workspace.read
     - system.read
+    - env.get
     - registry.get
     - registry.find
     resources: '*'

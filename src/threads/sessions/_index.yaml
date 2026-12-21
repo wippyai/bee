@@ -23,13 +23,30 @@ entries:
     type: bee.approvals.owner-actor
     actor_id: bee.sessions.allowance.owner
     comment: The Sessions allowance owner records the person's answer to a peer question as its decision
+- name: resume_display
+  kind: registry.entry
+  meta:
+    type: bee.approvals.display
+    operation_ref: bee.threads.sessions:resume
+    comment: How Needs you words an agent's request to resume an existing host conversation
+  data:
+    requester: Agent session
+    duration: One conversation resume
+    subject: Existing conversation
+    consequence: Approving opens this exact conversation ID in the selected agent window. It does not approve other conversations.
+- name: resume_owner
+  kind: registry.entry
+  meta:
+    type: bee.approvals.owner-actor
+    actor_id: bee.sessions.resume.owner
+    comment: The Sessions resume owner records and consumes one-time person consent to resume an existing conversation over MCP
 - name: contract
   kind: contract.definition
   methods:
   - name: open
     description: Open a reusable managed session
     input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","additionalProperties":false,"required":["spec","operation_key"],"properties":{"spec":{"type":"object","additionalProperties":false,"required":["definition"],"properties":{"definition":{"type":"string","minLength":1,"maxLength":256},"profile":{"type":"object","additionalProperties":false,"required":["id","revision"],"properties":{"id":{"type":"string","minLength":1,"maxLength":256},"revision":{"type":"integer","minimum":1}}},"workdir":{"type":"object","additionalProperties":false,"description":"The working folder: a folder under an admitted node root. The stock root bee.node:machine is the machine root /, so path is the folder's absolute path without its leading slash.","properties":{"root_ref":{"type":"string","minLength":1,"maxLength":256},"path":{"type":"string","maxLength":4096}},"required":["root_ref","path"]},"workspace":{"type":"string","pattern":"^[0-9a-f]{32}$"}}},"operation_key":{"type":"string","minLength":1,"maxLength":128}},"description":"Open a reusable managed session"}}
+    - {format: application/schema+json, definition: {"type":"object","additionalProperties":false,"required":["spec","operation_key"],"properties":{"spec":{"type":"object","additionalProperties":false,"required":["definition"],"properties":{"definition":{"type":"string","minLength":1,"maxLength":256},"profile":{"type":"object","additionalProperties":false,"required":["id","revision"],"properties":{"id":{"type":"string","minLength":1,"maxLength":256},"revision":{"type":"integer","minimum":1}}},"workdir":{"type":"object","additionalProperties":false,"description":"The working folder: a folder under an admitted node root. The stock root bee.node:machine is the machine root /, so path is the folder's absolute path without its leading slash.","properties":{"root_ref":{"type":"string","minLength":1,"maxLength":256},"path":{"type":"string","maxLength":4096}},"required":["root_ref","path"]},"workspace":{"type":"string","pattern":"^[0-9a-f]{32}$"},"overrides":{"type":"object"}}},"approval_id":{"type":"string","minLength":1,"maxLength":256},"operation_key":{"type":"string","minLength":1,"maxLength":128}},"description":"Open a reusable managed session"}}
     output_schemas:
     - {format: application/schema+json, definition: {"oneOf":[{"type":"object","additionalProperties":false,"required":["ok","value"],"properties":{"ok":{"const":true},"value":{"type":"object"}}},{"type":"object","additionalProperties":false,"required":["ok","error"],"properties":{"ok":{"const":false},"error":{"type":"object","additionalProperties":false,"required":["code","message","retry"],"properties":{"code":{"type":"string","minLength":1,"maxLength":128},"message":{"type":"string","maxLength":16384},"retry":{"enum":["never","same_key","refresh","reconcile"]},"operation_key":{"type":"string","minLength":1,"maxLength":128},"operation":{"allOf":[{"type":"string","minLength":1,"maxLength":256},{"pattern":"^bo:[^:]+:[^:]+:[^:]+$"}]},"current_revision":{"type":"integer","minimum":1},"evidence":{"type":"object","additionalProperties":false,"required":["summary","artifacts"],"properties":{"summary":{"type":"string","maxLength":16384},"artifacts":{"type":"array","maxItems":64,"items":{"type":"string","minLength":1,"maxLength":256}}}},"retry_after_ms":{"type":"integer","minimum":0}}}}}]}}
   - name: run

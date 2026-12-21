@@ -5,6 +5,8 @@ local test = require("test")
 local principals = require("principals")
 local bounds = require("bounds")
 local mcp = require("mcp")
+local session_tools = require("session_tools")
+local json_schema = require("json_schema")
 local tool_arguments = require("tool_arguments")
 local gateway = require("gateway")
 local registry = require("registry")
@@ -721,6 +723,40 @@ local function define_tests()
             binding.revoked = true
             local _, revoked = gateway.valid(binding, {epoch = 9, restarts = 0})
             test.eq(revoked, "binding is revoked")
+        end)
+        test.it("accepts overrides.resume_ref, overrides.account, approval_id, and ResumeApprovalRequired on session_open", function()
+            local decoded, err = session_tools.decode("session_open", {arguments = {
+                spec = {
+                    definition = "bee.driver.codex.profiles:default_window",
+                    overrides = {resume_ref = "01a2957e-30d6-7851-99c5-44174a70f1c7", account = "c"},
+                },
+                approval_id = "appr-123",
+                operation_key = "open-astra-1",
+            }})
+            test.is_nil(err)
+            test.eq(decoded and decoded.approval_id, "appr-123")
+            local _, bad_ref = session_tools.decode("session_open", {arguments = {
+                spec = {definition = "bee.driver.codex.profiles:default_window", overrides = {resume_ref = "../bad"}},
+                operation_key = "open-bad-1",
+            }})
+            test.not_nil(bad_ref)
+            local _, bad_acct = session_tools.decode("session_open", {arguments = {
+                spec = {definition = "bee.driver.agy.profiles:default_window", overrides = {account = "Upper"}},
+                operation_key = "open-bad-2",
+            }})
+            test.not_nil(bad_acct)
+            local validated, output_err = session_tools.result("session_open", {
+                ok = true,
+                value = {
+                    status = "approval_required",
+                    approval_id = "appr-123",
+                    definition = "bee.driver.codex.profiles:default_window",
+                    resume_ref = "01a2957e-30d6-7851-99c5-44174a70f1c7",
+                    summary = "Resume existing conversation?",
+                },
+            })
+            test.is_nil(output_err)
+            test.eq(validated and validated.ok, true)
         end)
     end)
 end

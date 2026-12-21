@@ -93,6 +93,8 @@ entries:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     mcp: bee.gateway.api:mcp
+    session_tools: bee.gateway.catalog:session_tools
+    json_schema: bee.gateway.catalog:json_schema
     tool_arguments: bee.gateway.api:arguments
     gateway: bee.gateway.binding:gateway
 - name: mcp_test_policy

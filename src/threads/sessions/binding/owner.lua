@@ -17,6 +17,7 @@ local M = {}
 local part_observation = require("part_observation")
 local replies = require("replies")
 local delivery = require("delivery")
+local resume_proposal = require("resume_proposal")
 type Object = replies.Object
 type Reply = replies.Reply
 local object = replies.object
@@ -104,10 +105,24 @@ function M.open(raw_request: unknown): Reply
     if not security.can("bee.harness.launch", definition) then
         return fail("DENIED", "opening " .. definition .. " requires a launch grant for that definition", operation_key)
     end
+    local approval_id: string? = nil
+    if request.approval_id ~= nil then
+        approval_id = bounds.id(request.approval_id)
+        if not approval_id then return fail("INVALID", "approval_id is not an identifier", operation_key) end
+    end
+    local overrides_obj = object(spec.overrides)
+    local resume_ref = overrides_obj and bounds.id(overrides_obj.resume_ref) or nil
+    local caller_actor = security.actor()
+    local caller_meta = caller_actor and caller_actor:meta()
+    local person_app = owner_id:match("^bee%.application:[0-9a-f]+:") ~= nil
+        and type(caller_meta) == "table" and caller_meta.definition_id == "bee.harness.app:app"
     if spec.workspace ~= nil then
         local target_workspace = bounds.id(spec.workspace)
         if not target_workspace or #target_workspace ~= 32 or target_workspace:find("[^0-9a-f]") then return fail("INVALID", "workspace must be a canonical workspace ID", operation_key) end
         if target_workspace ~= workspace then
+            if resume_ref and not person_app then
+                return fail("DENIED", "resuming an existing conversation over MCP is limited to the caller's own workspace", operation_key)
+            end
             if not security.can("bee.sessions.workspace.open", target_workspace) then return fail("DENIED", "opening in another workspace requires its host grant", operation_key) end
             local actor, actor_error = security.new_actor(owner_id, {workspace_id = target_workspace})
             if not actor then return unavailable(tostring(actor_error), operation_key) end
@@ -124,6 +139,24 @@ function M.open(raw_request: unknown): Reply
     local prior = object(prior_raw)
     if prior_error or not prior then return unavailable(prior_error or "open operation lookup unavailable", operation_key) end
     if prior.found == true and prior.operation ~= "session_create" then return fail("CONFLICT", "open key belongs to another operation", operation_key) end
+    if resume_ref and not person_app and prior.found ~= true then
+        local target = {
+            workspace_id = workspace,
+            requester = owner_id,
+            definition = definition,
+            resume_ref = resume_ref,
+            account = overrides_obj and bounds.id(overrides_obj.account) or nil,
+            profile = profile,
+            workdir = workdir,
+        }
+        if not approval_id then
+            local proposal, proposal_code, proposal_err = resume_proposal.propose(target)
+            if not proposal then return fail(proposal_code or "UNAVAILABLE", proposal_err or "resume approval request unavailable", operation_key) end
+            return succeed(proposal)
+        end
+        local ok, consume_code, consume_err = resume_proposal.consume(target, approval_id, operation_key)
+        if not ok then return fail(consume_code or "DENIED", consume_err or "conversation resume approval refused", operation_key) end
+    end
     local raw, call_error = funcs.call("bee.harness.binding:present", {spec = {definition = definition, profile = profile, workdir = workdir, overrides = spec.overrides}, operation_key = operation_key})
     local reply = object(raw)
     if call_error or not reply or reply.ok ~= true then
@@ -518,6 +551,10 @@ function M.run(raw_request: unknown): Reply
     if not digest then return unavailable("cannot derive the run session key: " .. tostring(hash_error), operation_key) end
     local spec, first_input, spec_error = normalize_spec(input.spec, input.input)
     if not spec then return fail("INVALID", spec_error or "invalid spawn specification", operation_key) end
+    local run_overrides = object(spec.overrides)
+    if run_overrides and run_overrides.resume_ref ~= nil then
+        return fail("INVALID", "resuming an existing conversation must use session_open (with Needs you approval) before sending work with session_send", operation_key)
+    end
     if first_input == nil then return fail("INVALID", "run requires input", operation_key) end
     local opened = M.open({spec = spec, operation_key = "run-session:" .. digest})
     if not opened.ok then return opened end

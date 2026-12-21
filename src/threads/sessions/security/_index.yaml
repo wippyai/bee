@@ -214,3 +214,21 @@ entries:
     resources: '*'
     expression: action == "funcs.call" || (action == "env.get" && resource in ["bee.env:machine_home", "bee.gateway.env:hook_executable"])
     effect: allow
+- name: resume_approval_policy
+  kind: security.policy.expr
+  meta:
+    comment: Session open submits and consumes one-time Needs-you approvals when an autonomous caller asks to resume an existing conversation
+  policy:
+    actions:
+    - security.actor.create
+    - funcs.security
+    - funcs.call
+    - bee.approvals.request
+    - bee.approvals.read
+    - bee.approvals.consume
+    - bee.approvals.revalidate
+    resources: '*'
+    expression: (action == "security.actor.create" && resource == "bee.sessions.resume.owner")
+      || action in ["funcs.security", "bee.approvals.request", "bee.approvals.read", "bee.approvals.consume", "bee.approvals.revalidate"]
+      || (action == "funcs.call" && resource in ["bee.approvals.binding:request", "bee.approvals.binding:read", "bee.approvals.binding:consume", "bee.approvals.binding:revalidate"])
+    effect: allow

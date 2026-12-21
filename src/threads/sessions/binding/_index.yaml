@@ -46,6 +46,16 @@ entries:
     work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
     replies: bee.threads.sessions.binding:replies
+- name: resume_proposal
+  kind: library.lua
+  source: file://resume_proposal.lua
+  modules:
+  - funcs
+  - hash
+  - security
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
 - name: open
   kind: function.lua
   source: file://owner.lua
@@ -67,6 +77,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: &send_policies
@@ -80,6 +91,7 @@ entries:
     - bee.threads.sessions.security:owner_workspace_identity_policy
     - bee.harness.security:profile_workspace_policy
     - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.sessions.security:resume_approval_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -138,6 +150,12 @@ entries:
               workspace:
                 type: string
                 pattern: ^[0-9a-f]{32}$
+              overrides:
+                type: object
+          approval_id:
+            type: string
+            minLength: 1
+            maxLength: 256
           operation_key:
             type: string
             minLength: 1
@@ -238,6 +256,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *send_policies
@@ -419,6 +438,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *send_policies
@@ -566,6 +586,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: &id002
@@ -704,6 +725,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: &id001
@@ -871,6 +893,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies:
@@ -1145,6 +1168,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id001
@@ -1267,6 +1291,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id002
@@ -1398,6 +1423,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id002
@@ -1526,6 +1552,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id002
@@ -1674,6 +1701,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id002
@@ -1827,6 +1855,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies:
@@ -1964,6 +1993,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id001
@@ -1988,6 +2018,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id001
@@ -2075,6 +2106,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies: *id001
@@ -2368,6 +2400,7 @@ entries:
     part_observation: bee.threads.sessions.binding:observation
     replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
     remote: bee.threads.sessions.binding:remote
   security:
     policies:

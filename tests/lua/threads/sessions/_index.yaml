@@ -11,9 +11,12 @@ entries:
   modules:
   - funcs
   - registry
+  - security
+  - uuid
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
   security:
     policies:
     - bee.tests.threads.sessions:probe_policy

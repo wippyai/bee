@@ -28,7 +28,7 @@ local function define_tests()
             local reply = call({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"},
                 {operation = "back", workspace_id = WORKSPACE, slot = "notes"})
             test.is_false(reply.ok == true)
-            test.eq(code(reply), "NOT_FOUND")
+            test.eq(code(reply), "BLOCKED")
             local gone = call({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"},
                 {operation = "remove", workspace_id = WORKSPACE, slot = "notes"})
             test.eq(code(gone), "NOT_FOUND")

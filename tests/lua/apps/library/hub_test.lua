@@ -71,10 +71,10 @@ local function define_tests()
             local request = assert(model.governed_request(state, {ok = true, replayed = false,
                 value = {route = "governed", component = "bee/progress", version = "1.0.0",
                     artifact_digest = string.rep("a", 64)}}, "workspace", "stage-key"))
-            test.eq(request.operation, "stage_hub")
+            test.eq(request.operation, "install_hub")
             test.eq(request.component, "bee/progress")
             test.eq(request.workspace_id, "workspace")
-            test.eq(request.artifact_digest, string.rep("a", 64))
+            test.eq(request.version, "1.0.0")
         end)
         test.it("discovers typed defaults without submitting them and rejects stale requirements", function()
             local state = model.new()

@@ -30,9 +30,10 @@ type Actions = {
     open_version_now: (model.Row) -> (),
 }
 
-function M.new(state: model.State, _review: confirmation.State, _wake: () -> (), _callbacks: Callbacks): Actions
+function M.new(state: model.State, review: confirmation.State, _wake: () -> (), callbacks: Callbacks): Actions
     local gov, hubs = state.governed, state.hub
     local pending_hub: Object? = nil
+    local pending_digest: string? = nil
 
     local function invoke(request: unknown): governed.Reply?
         local raw, err = funcs.new():call(governed.CALL, request)
@@ -106,16 +107,39 @@ function M.new(state: model.State, _review: confirmation.State, _wake: () -> (),
     end
 
     local function review_hub_now(request: Object)
-        pending_hub = request
-        hubs.notice = "Review these changes; Enter asks for approval in Needs you"
+        local preview_req: Object = {
+            operation = "preview_hub", workspace_id = request.workspace_id,
+            component = request.component, version = request.version,
+            parameters = request.parameters,
+        }
+        local answer = invoke(preview_req)
+        if governed.set_hub_review(gov, answer) and answer and answer.ok then
+            local val = type(answer.value) == "table" and (answer.value :: Object) or nil
+            pending_hub = request
+            pending_digest = val and type(val.artifact_digest) == "string" and (val.artifact_digest :: string) or nil
+            hubs.notice = ""
+        else
+            pending_hub, pending_digest = nil, nil
+            hubs.notice = gov.notice ~= "" and gov.notice or "Changes could not be read"
+        end
     end
 
     local function confirm_hub_now()
         if not pending_hub then hubs.notice = "Choose a package version first"; return end
+        local target: Object = {
+            component = pending_hub.component, version = pending_hub.version,
+            digest = pending_digest or "",
+        }
+        local opened, oerr = confirmation.open(review, "hub.install", target, "inline",
+            "Confirm application install", "Request approval for this application version")
+        if not opened then hubs.notice = oerr or "Confirmation is unavailable"; return end
+        local accepted, aerr = confirmation.accept(review, target, callbacks.gesture())
+        if not accepted then hubs.notice = aerr or "Confirmation failed"; return end
         local answer = invoke(pending_hub)
         if not answer then hubs.notice = "No answer yet; try again"; return end
         if answer.ok then
-            pending_hub = nil
+            pending_hub, pending_digest = nil, nil
+            governed.clear_hub_review(gov)
             refresh_governed()
             hub.show(hubs, "catalog")
             model.show_tab(state, "installed")

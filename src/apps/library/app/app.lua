@@ -210,7 +210,7 @@ local function main(options: unknown)
                                 elseif key == "enter" then
                                     if phase == "details" and hubs.requirements_open then edit_requirement()
                                     elseif phase == "plan" then
-                                        if hubs.selected then package_hit("install_governed", "")
+                                        if gov.hub_review ~= nil then package_hit("install_governed", "")
                                         else package_hit("review", "") end
                                     elseif phase == "confirm" then confirm() end
                                 elseif key == "delete" and phase == "details" and hubs.requirements_open then package_hit("reset_requirement", "")

@@ -25,9 +25,117 @@ function M.strings(raw: unknown, maximum: integer?): {string}
     end
     return strings
 end
+type GovSlot = {workspace: string, slot: string}
+type GovDatabase = {workspace: string, slot: string, name: string}
+type GovSnapshot = {
+    installs: {[string]: boolean},
+    databases: {[string]: boolean},
+    locks: {[string]: boolean},
+}
+
+local function table_exists(db: sql.DB, name: string): boolean
+    local present = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", {name}))
+    return #present > 0
+end
+
+local function governed_owner(ws: string, slot: string): string
+    if slot:sub(1, 4) == "hub:" then
+        return "bee.packages:" .. ws .. "." .. slot:sub(5):gsub("/", ".")
+    elseif slot:sub(1, 7) == "driver." then
+        return "bee.gov.drivers:" .. ws .. "." .. slot:sub(8)
+    end
+    return "bee.gov.apps:" .. ws .. "." .. slot
+end
+
+local function slot_key(ws: string, slot: string): string
+    return ws .. "\0" .. slot
+end
+
+local function database_key(ws: string, slot: string, name: string): string
+    return ws .. "\0" .. slot .. "\0" .. name
+end
+
+local function snapshot_gov(): GovSnapshot
+    local snap: GovSnapshot = {installs = {}, databases = {}, locks = {}}
+    local db = assert(sql.get("bee:db"))
+    if table_exists(db, "gov_install") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_install"))) do
+            local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+            if ws and slot then snap.installs[slot_key(ws, slot)] = true end
+        end
+    end
+    if table_exists(db, "gov_database") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot, name FROM gov_database"))) do
+            local ws, slot, name = bounds.id(row.workspace), bounds.id(row.slot), bounds.id(row.name)
+            if ws and slot and name then snap.databases[database_key(ws, slot, name)] = true end
+        end
+    end
+    if table_exists(db, "gov_slot_lock") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_slot_lock"))) do
+            local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+            if ws and slot then snap.locks[slot_key(ws, slot)] = true end
+        end
+    end
+    db:release()
+    return snap
+end
+
+local function cleanup_gov_rows(before: GovSnapshot)
+    local db = assert(sql.get("bee:db"))
+    local installs: {GovSlot} = {}
+    local databases: {GovDatabase} = {}
+    local locks: {GovSlot} = {}
+    if table_exists(db, "gov_install") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_install"))) do
+            local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+            if ws and slot and not before.installs[slot_key(ws, slot)] then
+                installs[#installs + 1] = {workspace = ws, slot = slot}
+            end
+        end
+    end
+    if table_exists(db, "gov_database") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot, name FROM gov_database"))) do
+            local ws, slot, name = bounds.id(row.workspace), bounds.id(row.slot), bounds.id(row.name)
+            if ws and slot and name and not before.databases[database_key(ws, slot, name)] then
+                databases[#databases + 1] = {workspace = ws, slot = slot, name = name}
+            end
+        end
+    end
+    if table_exists(db, "gov_slot_lock") then
+        for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_slot_lock"))) do
+            local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+            if ws and slot and not before.locks[slot_key(ws, slot)] then
+                locks[#locks + 1] = {workspace = ws, slot = slot}
+            end
+        end
+    end
+    if #installs > 0 or #databases > 0 or #locks > 0 then
+        local tx = assert(db:begin())
+        for _, row in ipairs(installs) do
+            assert(tx:execute("DELETE FROM gov_install WHERE workspace = ? AND slot = ?", {row.workspace, row.slot}))
+        end
+        for _, row in ipairs(databases) do
+            assert(tx:execute("DELETE FROM gov_database WHERE workspace = ? AND slot = ? AND name = ?", {row.workspace, row.slot, row.name}))
+        end
+        for _, row in ipairs(locks) do
+            assert(tx:execute("DELETE FROM gov_slot_lock WHERE workspace = ? AND slot = ?", {row.workspace, row.slot}))
+        end
+        assert(tx:commit())
+    end
+    db:release()
+end
+
+function M.gov_cleanup(): () -> ()
+    local before = snapshot_gov()
+    return function()
+        cleanup_gov_rows(before)
+    end
+end
+
 function M.registry_cleanup(governed: boolean?): () -> ()
     local before: {[string]: boolean} = {}
     for _, entry in ipairs(assert(registry.snapshot():state()).entries) do before[entry.id] = true end
+    local before_gov = governed and snapshot_gov() or nil
     return function()
         local owners: {[string]: boolean} = {}
         local state = assert(registry.snapshot():state())
@@ -38,15 +146,15 @@ function M.registry_cleanup(governed: boolean?): () -> ()
         end
         if governed then
             local db = assert(sql.get("bee:db"))
-            local present = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'gov_install'"))
-            if #present > 0 then
-                for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM gov_install"))) do
-                    local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
-                    if ws and slot then
-                        owners["bee.gov.apps:" .. ws .. "." .. slot] = true
-                        owners["bee.gov.apps:" .. ws .. "." .. slot .. ".migrations"] = true
-                        owners["bee.gov.drivers:" .. ws .. "." .. slot] = true
-                        owners["bee.gov.hub:" .. ws .. "." .. slot] = true
+            for _, table_name in ipairs({"gov_install", "gov_database"}) do
+                if table_exists(db, table_name) then
+                    for _, row in ipairs(assert(db:query("SELECT workspace, slot FROM " .. table_name))) do
+                        local ws, slot = bounds.id(row.workspace), bounds.id(row.slot)
+                        if ws and slot then
+                            local owner = governed_owner(ws, slot)
+                            owners[owner] = true
+                            owners[owner .. ".migrations"] = true
+                        end
                     end
                 end
             end
@@ -70,6 +178,7 @@ function M.registry_cleanup(governed: boolean?): () -> ()
             for _, id in ipairs(durable) do changes:delete(id) end
             assert(changes:apply())
         end
+        if before_gov then cleanup_gov_rows(before_gov) end
     end
 end
 type RegistryInput = {id: string, kind: string, meta: {[string]: unknown}, data: unknown, dependency_root: boolean}

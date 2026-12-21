@@ -3,6 +3,7 @@
 -- applied migrations; refuses plainly when newer version ran migrations the
 -- older artifact does not know.
 local test = require("test")
+local fixtures = require("fixtures")
 local uuid = require("uuid")
 local artifact = require("artifact")
 local admission = require("admission")
@@ -42,6 +43,7 @@ end
 
 local function define_tests()
     test.describe("Back and headless revert migration guard", function()
+        test.after_all(fixtures.registry_cleanup(true))
         test.it("goes back when older version covers every applied migration and refuses when newer added one", function()
             local slot_name = "hrev" .. assert(uuid.v4()):gsub("-", ""):sub(1, 8)
             local slot: admission.Slot = {workspace = WS, name = slot_name}

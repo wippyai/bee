@@ -3,6 +3,7 @@
 -- and driver executables/logins), exchanges with Approvals, and enforces the
 -- generation fence before applying wanted intent.
 local test = require("test")
+local fixtures = require("fixtures")
 local bounds = require("bounds")
 local approval = require("approval")
 local admission = require("admission")
@@ -29,6 +30,7 @@ end
 
 local function define_tests()
     test.describe("Governance approval.exchange bridge", function()
+        test.after_all(fixtures.gov_cleanup())
         test.it("raises an approval naming the title, version, and migrations, and fences generation on exchange", function()
             local migs: {admission.Migration} = {{id = "app.apprdemo:create_notes", database = "notes", ordinal = 1, checksum = string.rep("a", 64), source = "return true", dependencies = {}}}
             local art, review = sample_review(migs)

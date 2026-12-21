@@ -290,6 +290,22 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
             if cur_gen ~= exp_gen then
                 return nil, admission.refusal("CONFLICT", proposal.slot.name, "install generation changed before filing approval")
             end
+            if current and current.approval_id and current.wanted_digest == proposal.artifact
+                and current.review and not current.review_malformed then
+                local stored_rev = admission.decode_review(current.review)
+                if stored_rev and admission.review_equal(stored_rev, rev) then
+                    local live_key = M.effect_key(proposal.slot, cur_gen, review_digest)
+                    local view = call_read(exec, current.approval_id)
+                    if view and not validate_view(view, current.approval_id, proposal, rev, review_digest, live_key, cur_gen) then
+                        local eff = bounds.object(view.effect)
+                        local eff_state = eff and type(eff.state) == "string" and (eff.state :: string) or nil
+                        if view.state == "pending" or (view.state == "decided" and view.decision == "approved" and eff_state ~= "canceled") then
+                            effect_key_out = live_key
+                            return {install = current, phase = "waiting for you"}, nil
+                        end
+                    end
+                end
+            end
             local prev_approval = current and current.approval_id or nil
             local target_gen = exp_gen + 1
             local effect_key = M.effect_key(proposal.slot, target_gen, review_digest)

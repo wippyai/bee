@@ -63,6 +63,12 @@ entries:
     path: .imports.seam
   - entry: bee.gov.service:recovery
     path: .imports.seam
+  - entry: bee.gov.service:recovery_cli
+    path: .imports.seam
+  - entry: bee.gov.service:activation_worker
+    path: .imports.seam
+  - entry: bee.gov:reconcile
+    path: .imports.seam
   - entry: bee.threads.hooks:supervisor
     path: .imports.seam
   - entry: bee.node.service:tests

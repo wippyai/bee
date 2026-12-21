@@ -15,6 +15,7 @@ local admission = require("admission")
 local install = require("install")
 local reconcile = require("reconcile")
 local approval = require("approval")
+local migrate = require("migrate")
 local share = require("share")
 local harness = require("harness")
 local replica_fixture = require("replica_fixture")
@@ -241,6 +242,8 @@ local function define_tests()
             local installed_a, rev_a = install_approved(workspace, slot_a, art_a, 0)
             test.eq(installed_a.phase, "installed", installed_a.install.problem and (installed_a.install.problem.code .. ": " .. installed_a.install.problem.message) or "")
             local db_a_id = rev_a.databases[1].id
+            test.eq(rev_a.migrations[1].database, "notes")
+            test.eq(rev_a.migrations[1].database_id, db_a_id)
 
             -- Admission refuses App B targeting App A's database ID directly.
             local name_b = "isob" .. id:sub(1, 6)
@@ -251,7 +254,7 @@ local function define_tests()
             local art_cross = make_artifact(ns_b, "1.0.0", "Cross Target", node, {caps = db_cap, extra = {cross_mig}})
             local rev_cross, err_cross = admission.admission(art_cross, prof_b)
             test.is_nil(rev_cross)
-            test.eq(assert(err_cross).code, "DATABASE_DENIED")
+            test.eq(assert(err_cross).code, "MIGRATION_TARGET_DENIED")
 
             -- App B declares its own database named "notes": gets a distinct ID and its migration cannot reach App A's DB, App A's function, bee:db, or fs.
             local probe_body = string.format([[
@@ -280,6 +283,23 @@ local function define_tests()
             local db_b_id = rev_b.databases[1].id
             test.neq(db_b_id, db_a_id)
             test.neq(rev_b.databases[1].path, rev_a.databases[1].path)
+            test.eq(rev_b.migrations[1].database, "notes")
+            test.eq(rev_b.migrations[1].database_id, db_b_id)
+
+            -- Tampered migration database_id is rejected by decode_review and migrate.run.
+            local tampered_rev = assert(admission.decode_review(rev_b))
+            tampered_rev.migrations[1].database_id = db_a_id
+            local bad_dec, bad_dec_err = admission.decode_review(tampered_rev)
+            test.is_nil(bad_dec)
+            test.eq(assert(bad_dec_err).code, "INVALID")
+            local ok_tampered, tampered_err = migrate.run(art_b, tampered_rev)
+            test.is_false(ok_tampered)
+            test.eq(assert(tampered_err).code, "DATABASE_DENIED")
+            tampered_rev.migrations[1].database_id = nil
+            local ok_missing_id, missing_id_err = migrate.run(art_b, tampered_rev)
+            test.is_false(ok_missing_id)
+            test.eq(assert(missing_id_err).code, "DATABASE_DENIED")
+            tampered_rev.migrations[1].database_id = db_b_id
 
             -- Verify every cross-boundary probe inside App B's migration was blocked.
             local db_b = assert(sql.get(db_b_id))

@@ -186,6 +186,9 @@ function M.provide_databases(owner: string, databases: {admission.Database}): (b
         local db_entry, derr = capabilities.database(owner, db_rec.name)
         if not db_entry then return false, refuse("INVALID", derr or "invalid database entry", db_rec.id) end
         local id = tostring(db_entry.id)
+        if id ~= db_rec.id then
+            return false, refuse("INVALID", "database identity does not match owner database", db_rec.id)
+        end
         if not current[id] then
             local ok, cerr = changes:create(db_entry :: any)
             if not ok then return false, refuse("APPLY_FAILED", tostring(cerr), id) end

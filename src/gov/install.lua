@@ -229,7 +229,14 @@ end
 
 -- Public facade replies.
 local function fail_reply(ref: Refusal): transaction.Result
-    return transaction.failure(ref.code, ref.message, {target = ref.target, remedy = ref.remedy})
+    local reply: Object = {
+        ok = false,
+        code = ref.code,
+        message = ref.message,
+        error = {code = ref.code, message = ref.message, target = ref.target, remedy = ref.remedy},
+        replayed = false,
+    }
+    return reply :: transaction.Result
 end
 
 local function install_summary(row: Install): Object

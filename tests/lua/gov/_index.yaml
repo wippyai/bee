@@ -49,6 +49,7 @@ entries:
     install: bee.gov:install
     reconcile: bee.gov:reconcile
     approval: bee.gov:approval
+    migrate: bee.gov:migrate
     share: bee.gov:share
     harness: bee.tests.gov:delivery_harness
     replica_fixture: bee.tests.gov:replica_fixture

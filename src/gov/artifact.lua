@@ -103,7 +103,8 @@ function M.decode_origin(raw: unknown): (Origin?, Refusal?)
     local node = bounds.id(value.node)
     local component = bounds.text(value.component, 160)
     local version = bounds.id(value.version)
-    local maker = bounds.line(value.maker or "", 160)
+    local raw_maker = value.maker == nil and "" or value.maker
+    local maker = raw_maker == "" and "" or bounds.line(raw_maker, 160)
     if not node or not component or component == "" or not version or not maker then
         return nil, refuse("INVALID", "artifact origin fields are invalid")
     end

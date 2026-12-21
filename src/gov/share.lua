@@ -36,7 +36,8 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
         author = art.origin.maker,
         title = art.title,
     }
-    local descriptor, desc_err = sync_version.create(node, M.FEED, art.digest, art.origin.component,
+    local slot = assert(hash.sha256(node .. "\0" .. art.origin.component .. "\0" .. art.origin.version))
+    local descriptor, desc_err = sync_version.create(node, M.FEED, slot, art.origin.component,
         art.origin.version, art.digest, M.CONTENT_KIND, #art.bytes, manifest)
     if not descriptor then return nil, refuse("INVALID", desc_err or "create version descriptor", art.digest) end
     -- Store bytes durably in replicas before announcing on the Sync feed.
@@ -86,7 +87,6 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     replicas.close(replica_store)
     local handle, oerr = sync_store.open({owner = node})
     if not handle then return nil, refuse("UNAVAILABLE", tostring(oerr or "open sync store"), node) end
-    local slot = assert(hash.sha256(node .. "\0" .. art.origin.component .. "\0" .. art.origin.version))
     local published = sync_store.append(handle, {
         feed = M.FEED,
         event_id = descriptor.digest,

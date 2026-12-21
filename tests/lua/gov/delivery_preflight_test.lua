@@ -204,10 +204,12 @@ local function define_tests()
                     test.is_true(found)
                     local delivered = harness.value(harness.request(author, name, workspace, "1", digest))
                     test.eq(delivered.ready, false)
+                    test.is_nil(json_schema.validate(assert(mcp.OUTPUT_SCHEMAS.delivery), {ok = true, value = delivered}))
                     test.eq(assert(json.encode(delivered.diagnostics)), assert(json.encode(checked.diagnostics)))
-                    local status = harness.value(harness.reply(author:call("bee.gov:delivery_call", {
-                        operation = "status", workspace_id = workspace, source_overlay_id = name, version = "1"})))
-                    test.is_nil(json_schema.validate(assert(mcp.OUTPUT_SCHEMAS.delivery), {ok = true, value = status}))
+                    local status = harness.reply(author:call("bee.gov:delivery_call", {
+                        operation = "status", workspace_id = workspace, source_overlay_id = name, version = "1"}))
+                    test.eq(status.ok, false)
+                    test.eq(status.code, "NOT_FOUND")
                 end
             end
         end)

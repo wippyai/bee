@@ -21,5 +21,5 @@ class TraitToolTests(unittest.TestCase):
                 for ref in meta['mcp']['required_scopes']:
                     self.assertIn(entries[ref]['kind'], ('security.policy', 'security.policy.expr'))
                 self.assertIn(identity, str(entries[meta['mcp']['required_scopes'][0]]['policy']))
-        for ref in ('bee.gov.binding:overlay_call', 'bee.hub.binding:call', 'bee.docs.binding:call'):
+        for ref in ('bee.gov:overlay_call', 'bee.hub.binding:call', 'bee.docs.binding:call'):
             self.assertNotEqual(entries[ref].get('meta', {}).get('type'), 'tool')

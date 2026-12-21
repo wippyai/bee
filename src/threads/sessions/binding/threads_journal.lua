@@ -1,85 +1,75 @@
--- MIT. Resolve the host-selected Threads journal binding once per operation.
--- Sessions never reaches into Threads storage or assumes a concrete table.
-local registry = require("registry")
+-- MIT. Routes Sessions journal calls to work_store when permitted, or to bee.threads.binding.
+local access = require("access")
+local database = require("database")
 local funcs = require("funcs")
+local security = require("security")
+local sql = require("sql")
+local work_store = require("work_store")
 local M = {}
 M.CONTRACT = "bee.threads:journal"
-M.BINDING_REF = "bee.threads.sessions.env:threads_journal_ref"
+M.TARGET_PREFIX = "bee.threads.binding:"
 M.METHODS = {"session_create", "session_attach", "session_describe", "session_scan", "session_transition", "session_remove", "session_rename", "work_send", "work_describe", "work_await",
     "work_history", "turn_reserve", "turn_recover", "turn_pull", "turn_accept", "turn_observation", "work_settle", "work_uncertain", "work_cancel",
     "operation_lookup", "operation_describe"}
 
 type Entry = {[string]: unknown}
-type Targets = {[string]: string}
-type Snapshot = {get: (string) -> (unknown?, string?)}
-
-local function object(value: unknown): Entry?
-    if type(value) ~= "table" then return nil end
-    return value
-end
-
-local function linked_binding(): (string?, string?)
-    local reference, reference_error = registry.get(M.BINDING_REF)
-    if reference_error or not reference then return nil, "Threads journal binding is not selected by the host" end
-    local ref_data = object(reference.data)
-    local ref = ref_data and ref_data.ref
-    if type(ref) ~= "string" or ref == "" then return nil, "Threads journal binding requirement is not linked" end
-    return ref, nil
-end
-
-local function resolve(): (Targets?, string?)
-    local ref, ref_error = linked_binding()
-    if not ref then return nil, ref_error end
-    local pinned, pin_error = registry.snapshot()
-    if pin_error or not pinned then return nil, "Threads journal registry snapshot is unavailable" end
-    local raw, get_error = (pinned):get(ref)
-    local binding = object(raw)
-    if get_error or not binding or binding.kind ~= "contract.binding" then return nil, "selected Threads journal binding is unavailable" end
-    local data = object(binding.data)
-    local contracts = data and data.contracts
-    if type(contracts) ~= "table" then return nil, "selected Threads journal binding has no contracts" end
-    local methods: Entry? = nil
-    for _, raw_contract in ipairs(contracts) do
-        local contract = object(raw_contract)
-        if contract and contract.contract == M.CONTRACT then
-            if methods then return nil, "selected Threads journal binding declares its contract twice" end
-            methods = object(contract.methods)
-        end
-    end
-    if not methods then return nil, "selected binding does not implement " .. M.CONTRACT end
-    local targets: Targets = {}
-    for _, name in ipairs(M.METHODS) do
-        local target = methods[name]
-        if type(target) ~= "string" or target == "" then return nil, "Threads journal binding omits " .. name end
-        local entry, entry_error = (pinned):get(target)
-        local target_entry = object(entry)
-        if entry_error or not target_entry or target_entry.kind ~= "function.lua" then
-            return nil, "Threads journal target " .. name .. " is unavailable"
-        end
-        targets[name] = target
-    end
-    return targets, nil
-end
-
 type Fault = {code: string, message: string}
+type StoreOp = (sql.DB, string, unknown) -> work_store.Result
+
+local DIRECT: {[string]: StoreOp} = {
+    session_create = work_store.session_create,
+    session_attach = work_store.session_attach,
+    session_describe = work_store.session_describe,
+    session_scan = work_store.session_scan,
+    session_transition = work_store.session_transition,
+    session_remove = work_store.session_remove,
+    session_rename = work_store.session_rename,
+    work_send = work_store.work_send,
+    work_describe = work_store.work_describe,
+    work_await = work_store.work_await,
+    work_history = work_store.work_history,
+    turn_reserve = work_store.turn_reserve,
+    turn_recover = work_store.turn_recover,
+    turn_pull = work_store.turn_pull,
+    turn_accept = work_store.turn_accept,
+    turn_observation = work_store.turn_observation,
+    work_settle = work_store.work_settle,
+    work_uncertain = work_store.work_uncertain,
+    work_cancel = work_store.work_cancel,
+    operation_lookup = work_store.operation_lookup,
+    operation_describe = work_store.operation_describe,
+}
+
+local function can_direct(method: string): boolean
+    if not security.can("db.get", database.RESOURCE) or not security.can("system.read", "node") then return false end
+    if method == "work_await" and not security.can("events.subscribe", "bee.threads/*") then return false end
+    return true
+end
+
+local function call_direct(op: StoreOp, request: unknown): (unknown?, Fault?)
+    local actor = access.actor()
+    if not actor then return nil, {code = "DENIED", message = "caller is not authenticated"} end
+    local db, open_error = database.open()
+    if not db then return nil, {code = "UNAVAILABLE", message = open_error or "thread database unavailable"} end
+    local result = op(db, actor, request)
+    db:release()
+    if result.ok then return result.value, nil end
+    return nil, {code = result.code or "INTERNAL", message = result.message or "thread operation failed"}
+end
 
 -- call invokes one journal operation and returns its value, or the code and
 -- message of its refusal.
 function M.call(method: string, request: unknown, executor: funcs.Executor?): (unknown?, Fault?)
-    local allowed = false
-    for _, name in ipairs(M.METHODS) do if name == method then allowed = true; break end end
-    if not allowed then return nil, {code = "UNSUPPORTED", message = "unknown Threads journal operation"} end
-    local targets, resolve_error = resolve()
-    if not targets then return nil, {code = "UNAVAILABLE", message = tostring(resolve_error)} end
-    local target = (targets)[method]
-    if not target then return nil, {code = "UNAVAILABLE", message = "Threads journal binding omits " .. method} end
-    local raw, call_error = (executor or funcs.new()):call(target, request)
+    local op = DIRECT[method]
+    if not op then return nil, {code = "UNSUPPORTED", message = "unknown Threads journal operation"} end
+    if not executor and can_direct(method) then return call_direct(op, request) end
+    local raw, call_error = (executor or funcs.new()):call(M.TARGET_PREFIX .. method, request)
     if call_error then return nil, {code = "UNAVAILABLE", message = tostring(call_error)} end
-    local reply = object(raw)
-    if not reply then return nil, {code = "UNAVAILABLE", message = "Threads journal returned a malformed Reply"} end
+    if type(raw) ~= "table" then return nil, {code = "UNAVAILABLE", message = "Threads journal returned a malformed Reply"} end
+    local reply = raw :: Entry
     if reply.ok == true then return reply.value, nil end
     if reply.ok == false then
-        local fault = object(reply.error)
+        local fault = type(reply.error) == "table" and reply.error :: Entry or nil
         local code = fault and type(fault.code) == "string" and fault.code or "UNAVAILABLE"
         return nil, {code = code, message = fault and tostring(fault.message or fault.code) or "Threads journal refused the operation"}
     end
@@ -96,12 +86,8 @@ function M.invoke(method: string, request: unknown, executor: funcs.Executor?): 
 end
 
 function M.target(method: string): (string?, string?)
-    local allowed = false
-    for _, name in ipairs(M.METHODS) do if name == method then allowed = true; break end end
-    if not allowed then return nil, "UNSUPPORTED: unknown Threads journal operation" end
-    local targets, resolve_error = resolve()
-    if not targets then return nil, resolve_error end
-    return (targets)[method], nil
+    if not DIRECT[method] then return nil, "UNSUPPORTED: unknown Threads journal operation" end
+    return M.TARGET_PREFIX .. method, nil
 end
 
 return M

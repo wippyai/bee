@@ -57,7 +57,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         if row and model.ask_remove(state, row, kind) then
             local removal = assert(state.removal)
             local opened, err = confirmation.open(review, "library." .. removal.kind,
-                {app = removal.app, version = removal.version, baseline = removal.baseline, installed_intent_id = row.intent_id},
+                {app = removal.app, version = removal.version, baseline = removal.baseline, expected_generation = removal.generation},
                 "dialog", removal.kind == "back" and "Go back?" or "Remove application?", table.concat(model.removal_lines(removal), "\n"))
             if not opened then model.cancel_remove(state); state.notice = err or "Confirmation is unavailable" end
             changed(); return
@@ -266,7 +266,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
                 local current: model.Row? = nil
                 for _, row in ipairs(model.rows(state)) do if row.app == removal.app and row.version == removal.version then current = row end end
                 local target = {app = removal.app, version = current and current.version or "", baseline = current and current.baseline,
-                    installed_intent_id = current and current.intent_id}
+                    expected_generation = current and current.generation}
                 local accepted, err = confirmation.accept(review, target, ctx.gesture)
                 if accepted then
                     model.cancel_remove(state)

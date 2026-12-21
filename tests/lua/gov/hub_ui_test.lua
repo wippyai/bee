@@ -190,6 +190,69 @@ local function define_tests()
             close(window)
             if not ok then error(tostring(failure)) end
         end)
+        test.it("previews without writes, enforces workspace authorization, and fails closed on changed artifact", function()
+            local workspace = harness.isolated("hub-preview")
+            local other_workspace = harness.isolated("hub-preview-other")
+            local preview = harness.library(workspace, {
+                operation = "preview_hub", workspace_id = workspace,
+                component = "bee/progress", version = "1.0.0",
+                parameters = {{name = "app.progress:title", value = "Team progress"}},
+            })
+            local value = harness.value(preview)
+            test.eq(value.ready, true)
+            test.eq(value.pending_migrations, 2)
+            local digest = assert(bounds.digest_hex(value.artifact_digest))
+
+            -- Preview must not write install state or file any approval.
+            local absent = harness.library(workspace, {operation = "get", workspace_id = workspace, slot = "hub:bee/progress"})
+            test.eq(absent.ok, false)
+            test.eq(assert(bounds.object(absent.error)).code, "NOT_FOUND")
+            test.eq(#inbox(workspace), 0)
+
+            -- Changed artifact digest is denied on both preview and confirmation install.
+            local wrong_digest = digest == string.rep("a", 64) and string.rep("b", 64) or string.rep("a", 64)
+            local changed_preview = harness.library(workspace, {
+                operation = "preview_hub", workspace_id = workspace,
+                component = "bee/progress", version = "1.0.0",
+                parameters = {{name = "app.progress:title", value = "Team progress"}},
+                artifact_digest = wrong_digest,
+            })
+            test.eq(changed_preview.ok, false)
+            test.eq(assert(bounds.object(changed_preview.error)).code, "CONFLICT")
+
+            local changed_install = harness.library(workspace, {
+                operation = "install_hub", workspace_id = workspace,
+                component = "bee/progress", version = "1.0.0",
+                parameters = {{name = "app.progress:title", value = "Team progress"}},
+                artifact_digest = wrong_digest,
+            })
+            test.eq(changed_install.ok, false)
+            test.eq(assert(bounds.object(changed_install.error)).code, "CONFLICT")
+
+            local bad_digest = harness.library(workspace, {
+                operation = "install_hub", workspace_id = workspace,
+                component = "bee/progress", version = "1.0.0",
+                artifact_digest = "not-a-digest",
+            })
+            test.eq(bad_digest.ok, false)
+            test.eq(assert(bounds.object(bad_digest.error)).code, "INVALID")
+
+            local still_absent = harness.library(workspace, {operation = "get", workspace_id = workspace, slot = "hub:bee/progress"})
+            test.eq(still_absent.ok, false)
+            test.eq(assert(bounds.object(still_absent.error)).code, "NOT_FOUND")
+            test.eq(#inbox(workspace), 0)
+
+            -- Cross-workspace preview is denied by authorize_workspace.
+            local definition = assert(application.definition("bee.apps.library.app:app"))
+            local actor = assert(application.actor(workspace, "hub-preview-cross", definition, 1))
+            local scope = assert(application.scope(definition, workspace))
+            local cross_ws = harness.reply(funcs.new():with_actor(actor):with_scope(scope):call("bee.gov:destination_call", {
+                operation = "preview_hub", workspace_id = other_workspace,
+                component = "bee/progress", version = "1.0.0",
+            }))
+            test.eq(cross_ws.ok, false)
+            test.eq(assert(bounds.object(cross_ws.error)).code, "DENIED")
+        end)
     end)
 end
 return test.run_cases(define_tests)

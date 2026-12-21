@@ -24,12 +24,12 @@ type RowKind = "app" | "driver" | "package" | "platform" | "section"
 -- row gave way to; held_back says a Left out row waits for a missing folder.
 type Row = {key: string, origin: Origin, kind: RowKind, name: string, version: string, status: Status, update: string?,
     replaced_by: string?,
-    source: string, note: string, component: string?, available_key: string?, intent_id: string?,
+    source: string, note: string, component: string?, available_key: string?, intent_id: string?, generation: integer?,
     operation: string?, app: string?, application: string?, baseline: string?, removable: boolean, made_here: boolean?, source_node: string?,
     follow_state: string?, follow_outcome: string?, follow_message: string?, held_back: boolean?}
 -- What a row needs to say; the rest is empty.
 type Spec = {key: string, origin: Origin, kind: RowKind, name: string, version: string, status: Status, source: string,
-    update: string?, replaced_by: string?, note: string?, component: string?, available_key: string?, intent_id: string?,
+    update: string?, replaced_by: string?, note: string?, component: string?, available_key: string?, intent_id: string?, generation: integer?,
     operation: string?, app: string?, application: string?, baseline: string?, removable: boolean?, made_here: boolean?, source_node: string?,
     follow_state: string?, follow_outcome: string?, follow_message: string?}
 type Selection = {installed: string?, shared: string?, history: string?, platform: string?}
@@ -37,7 +37,7 @@ type Screen = "list" | "version" | "platform"
 -- A removal waits for the person's confirmation. Remove takes the application
 -- off this bee; back puts the version before it in its place.
 type RemovalKind = "remove" | "back"
-type Removal = {kind: RemovalKind, app: string, name: string, version: string, baseline: string?, intent_id: string?}
+type Removal = {kind: RemovalKind, app: string, name: string, version: string, baseline: string?, intent_id: string?, generation: integer?}
 type State = {workspace_id: string, tab: Tab, screen: Screen, selected: Selection, governed: governed.State, hub: hub.State,
     notice: string, can_open: boolean, removal: Removal?, hub_open: boolean, machines: {[string]: string}}
 
@@ -127,7 +127,7 @@ end
 local function make(spec: Spec): Row
     return {key = spec.key, origin = spec.origin, kind = spec.kind, name = spec.name, version = spec.version,
         status = spec.status, update = spec.update, replaced_by = spec.replaced_by, source = spec.source, note = spec.note or "",
-        component = spec.component, available_key = spec.available_key, intent_id = spec.intent_id,
+        component = spec.component, available_key = spec.available_key, intent_id = spec.intent_id, generation = spec.generation,
         operation = spec.operation, app = spec.app, application = spec.application, baseline = spec.baseline,
         removable = spec.removable == true, made_here = spec.made_here, source_node = spec.source_node,
         follow_state = spec.follow_state, follow_outcome = spec.follow_outcome, follow_message = spec.follow_message}
@@ -190,7 +190,7 @@ local function installed_rows(state: State): {Row}
                 kind = driver_slot(item.slot) and "driver" or "app",
                 name = titled(item, item.slot), version = item.version, status = status,
                 source = M.source(state, item.source_node, item.maker ~= "" and item.maker or M.author(state, item.source_node, item.slot, item.version), item.slot),
-                note = note, intent_id = tostring(item.generation), app = item.slot,
+                note = note, intent_id = tostring(item.generation), generation = item.generation, app = item.slot,
                 application = item.phase == "installed" and item.application or nil,
                 baseline = item.previous_version,
                 made_here = item.source_node == state.governed.owner_node and item.slot:sub(1, 4) ~= "hub:",
@@ -447,7 +447,7 @@ function M.ask_remove(state: State, row: Row?, kind: RemovalKind?): boolean
     if not row or not row.app then return false end
     if asked == "remove" and not M.can_remove(row) then return false end
     if asked == "back" and not M.can_go_back(row) then return false end
-    state.removal = {kind = asked, app = row.app, name = row.name, version = row.version, baseline = row.baseline, intent_id = row.intent_id}
+    state.removal = {kind = asked, app = row.app, name = row.name, version = row.version, baseline = row.baseline, intent_id = row.intent_id, generation = row.generation}
     return true
 end
 

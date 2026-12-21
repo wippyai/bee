@@ -26,28 +26,37 @@ local function define_tests()
     test.describe("Library removal", function()
         test.it("reaches the destination under the Library's delivery operations", function()
             local reply = call({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"},
-                {operation = "back", workspace_id = WORKSPACE, slot = "notes"})
+                {operation = "back", workspace_id = WORKSPACE, slot = "notes", expected_generation = 0})
             test.is_false(reply.ok == true)
             test.eq(code(reply), "BLOCKED")
             local gone = call({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"},
-                {operation = "remove", workspace_id = WORKSPACE, slot = "notes"})
+                {operation = "remove", workspace_id = WORKSPACE, slot = "notes", expected_generation = 0})
             test.eq(code(gone), "NOT_FOUND")
             local malformed = call({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"},
-                {operation = "back", workspace_id = WORKSPACE, slot = "notes", extra = true})
+                {operation = "back", workspace_id = WORKSPACE, slot = "notes", expected_generation = 0, extra = true})
             test.eq(code(malformed), "INVALID")
         end)
 
         test.it("refuses an application that may only read deliveries", function()
             local reply = call({"bee.apps.library:destination_client", "bee.tests.apps.library:read_only"},
-                {operation = "back", workspace_id = WORKSPACE, slot = "notes"})
+                {operation = "back", workspace_id = WORKSPACE, slot = "notes", expected_generation = 0})
             test.is_false(reply.ok == true)
             test.eq(code(reply), "DENIED")
             local removal = call({"bee.apps.library:destination_client", "bee.tests.apps.library:read_only"},
-                {operation = "remove", workspace_id = WORKSPACE, slot = "notes"})
+                {operation = "remove", workspace_id = WORKSPACE, slot = "notes", expected_generation = 0})
             test.eq(code(removal), "DENIED")
             local listing = call({"bee.apps.library:destination_client", "bee.tests.apps.library:read_only"},
                 {operation = "list", workspace_id = WORKSPACE})
             test.is_true(listing.ok == true)
+            local preview_no_read = call({"bee.apps.library:destination_client"},
+                {operation = "preview_hub", workspace_id = WORKSPACE, component = "bee/progress", version = "1.0.0"})
+            test.eq(code(preview_no_read), "DENIED")
+            local preview_cross_ws = call({"bee.apps.library:destination_client", "bee.tests.apps.library:read_only"},
+                {operation = "preview_hub", workspace_id = "fedcba9876543210fedcba9876543210", component = "bee/progress", version = "1.0.0"})
+            test.eq(code(preview_cross_ws), "DENIED")
+            local preview_read = call({"bee.apps.library:destination_client", "bee.tests.apps.library:read_only"},
+                {operation = "preview_hub", workspace_id = WORKSPACE})
+            test.eq(code(preview_read), "INVALID")
         end)
     end)
 end

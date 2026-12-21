@@ -44,13 +44,42 @@ func TestAccountSignedInDetectsStandardAndUnifiedTokens(t *testing.T) {
 	require.True(t, AccountSignedIn(homeC, "agy"))
 	require.False(t, AccountSignedIn(homeEmpty, "agy"))
 
-	items, err := ListAccounts(root, "agy")
+	items, err := ListAccountsWithUserHome(root, "", "agy")
 	require.NoError(t, err)
 	require.Equal(t, []AccountStatus{
-		{Provider: "agy", Name: "a", SignedIn: true},
-		{Provider: "agy", Name: "c", SignedIn: true},
-		{Provider: "agy", Name: "empty", SignedIn: false},
+		{Provider: "agy", Name: "a", SignedIn: true, Source: "bee"},
+		{Provider: "agy", Name: "c", SignedIn: true, Source: "bee"},
+		{Provider: "agy", Name: "empty", SignedIn: false, Source: "bee"},
 	}, items)
+}
+
+func TestListAndResolveDiscoverExistingHostAgyProfilesWithoutReauth(t *testing.T) {
+	root := t.TempDir()
+	userHome := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(userHome, ".gemini", "antigravity-cli"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(userHome, ".gemini", "antigravity-cli", "antigravity-oauth-token"), []byte("a"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(userHome, ".agy-profiles", "b", ".gemini", "antigravity-cli"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(userHome, ".agy-profiles", "b", ".gemini", "antigravity-cli", "antigravity-oauth-token"), []byte("b"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(userHome, ".agy-profiles", "c", ".gemini", "antigravity-cli"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(userHome, ".agy-profiles", "c", ".gemini", "antigravity-cli", "antigravity-oauth-token-unified"), []byte("c"), 0o600))
+
+	items, err := ListAccountsWithUserHome(root, userHome, "agy")
+	require.NoError(t, err)
+	require.Equal(t, []AccountStatus{
+		{Provider: "agy", Name: "a", SignedIn: true, Source: "host:" + userHome},
+		{Provider: "agy", Name: "b", SignedIn: true, Source: "host:" + filepath.Join(userHome, ".agy-profiles", "b")},
+		{Provider: "agy", Name: "c", SignedIn: true, Source: "host:" + filepath.Join(userHome, ".agy-profiles", "c")},
+	}, items)
+
+	homeA, srcA, err := ResolveAgyAccountHome(root, userHome, "a")
+	require.NoError(t, err)
+	require.Equal(t, userHome, homeA)
+	require.Equal(t, "host:"+userHome, srcA)
+
+	homeC, srcC, err := ResolveAgyAccountHome(root, userHome, "c")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(userHome, ".agy-profiles", "c"), homeC)
+	require.Equal(t, "host:"+filepath.Join(userHome, ".agy-profiles", "c"), srcC)
 }
 
 func TestAccountLoginAndLogoutInvokeOfficialCLIInIsolatedHome(t *testing.T) {

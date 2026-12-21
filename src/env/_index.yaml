@@ -37,6 +37,12 @@ entries:
   variable: BEE_ACCOUNTS_ROOT
   default: .wippy/accounts
   readonly: true
+- name: user_home
+  kind: env.variable
+  storage: bee.env:workspace_environment
+  variable: BEE_USER_HOME
+  default: .
+  readonly: true
 - name: machine_login_source
   kind: fs.directory
   link_policy: owner_safe

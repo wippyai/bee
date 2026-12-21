@@ -54,6 +54,7 @@ entries:
   kind: library.lua
   source: file://accounts.lua
   modules:
+  - env
   - fs
   - exec
   imports:

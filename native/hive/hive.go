@@ -227,6 +227,11 @@ func (h *Host) Plan(_ context.Context, launch app.Launch) (app.Plan, error) {
 	if os.Getenv(accountsRootEnv) == "" {
 		_ = os.Setenv(accountsRootEnv, accountsRoot)
 	}
+	if os.Getenv(userHomeEnv) == "" {
+		if userHome := RealUserHome(); userHome != "" {
+			_ = os.Setenv(userHomeEnv, userHome)
+		}
+	}
 	if launch.Op == app.OpRun && len(launch.Args) > 0 && launch.Args[0] == "account" {
 		args := append([]string(nil), launch.Args[1:]...)
 		return app.Plan{Run: func(ctx context.Context) error {

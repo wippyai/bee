@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -17,6 +18,7 @@ import (
 
 const (
 	accountsRootEnv = "BEE_ACCOUNTS_ROOT"
+	userHomeEnv     = "BEE_USER_HOME"
 	accountsDirName = "accounts"
 )
 
@@ -44,6 +46,22 @@ var accountProviders = map[string]accountProvider{
 			filepath.Join(".gemini", "antigravity-cli", "antigravity-oauth-token-unified"),
 		},
 	},
+}
+
+// RealUserHome returns the OS user's real home directory (from BEE_USER_HOME,
+// /etc/passwd via os/user, or HOME fallback), so existing ~/.agy-profiles/*
+// and ~/.gemini/antigravity-cli are found even when invoked from an agyp shell.
+func RealUserHome() string {
+	if override := strings.TrimSpace(os.Getenv(userHomeEnv)); override != "" && filepath.IsAbs(override) {
+		return filepath.Clean(override)
+	}
+	if u, err := user.Current(); err == nil && u != nil && filepath.IsAbs(u.HomeDir) {
+		return filepath.Clean(u.HomeDir)
+	}
+	if home, err := os.UserHomeDir(); err == nil && filepath.IsAbs(home) {
+		return filepath.Clean(home)
+	}
+	return ""
 }
 
 // AccountsDir returns the machine-level directory holding isolated official
@@ -74,7 +92,7 @@ func ValidateAccountName(name string) error {
 	return nil
 }
 
-// AccountHome returns the isolated HOME directory for (provider, name).
+// AccountHome returns the Bee-managed isolated HOME directory for (provider, name).
 func AccountHome(root, provider, name string) (string, error) {
 	if _, ok := accountProviders[provider]; !ok {
 		return "", fmt.Errorf("unsupported account provider %q (supported: agy)", provider)
@@ -90,6 +108,7 @@ type AccountStatus struct {
 	Provider string
 	Name     string
 	SignedIn bool
+	Source   string // "bee" or "host:<path>"
 }
 
 // AccountSignedIn checks whether any official login token file exists for the
@@ -108,9 +127,40 @@ func AccountSignedIn(home, provider string) bool {
 	return false
 }
 
+// ResolveAgyAccountHome returns the existing official account home for name,
+// preferring an already signed-in Bee account, then an existing ~/.agy-profiles/<name>
+// profile, and finally the user's real ~/.gemini/antigravity-cli for "a".
+func ResolveAgyAccountHome(root, userHome, name string) (home string, source string, err error) {
+	beeHome, err := AccountHome(root, "agy", name)
+	if err != nil {
+		return "", "", err
+	}
+	if AccountSignedIn(beeHome, "agy") {
+		return beeHome, "bee", nil
+	}
+	if userHome != "" {
+		profileHome := filepath.Join(userHome, ".agy-profiles", name)
+		if info, statErr := os.Stat(filepath.Join(profileHome, ".gemini", "antigravity-cli")); statErr == nil && info.IsDir() {
+			return profileHome, "host:" + profileHome, nil
+		}
+		if name == "a" {
+			if info, statErr := os.Stat(filepath.Join(userHome, ".gemini", "antigravity-cli")); statErr == nil && info.IsDir() {
+				return userHome, "host:" + userHome, nil
+			}
+		}
+	}
+	return beeHome, "bee", nil
+}
+
 // ListAccounts returns configured accounts for provider (or all supported
-// providers when provider is empty), sorted by provider then name.
+// providers when provider is empty), including existing host ~/.agy-profiles/*
+// and ~/.gemini/antigravity-cli ("a") accounts so users never need to re-auth.
 func ListAccounts(root, provider string) ([]AccountStatus, error) {
+	return ListAccountsWithUserHome(root, RealUserHome(), provider)
+}
+
+// ListAccountsWithUserHome lists Bee-managed and existing host accounts under userHome.
+func ListAccountsWithUserHome(root, userHome, provider string) ([]AccountStatus, error) {
 	var providers []string
 	if provider != "" {
 		if _, ok := accountProviders[provider]; !ok {
@@ -125,23 +175,49 @@ func ListAccounts(root, provider string) ([]AccountStatus, error) {
 	}
 	var out []AccountStatus
 	for _, p := range providers {
-		entries, err := os.ReadDir(filepath.Join(root, p))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+		byName := map[string]AccountStatus{}
+		if p == "agy" && userHome != "" {
+			if AccountSignedIn(userHome, "agy") {
+				byName["a"] = AccountStatus{Provider: "agy", Name: "a", SignedIn: true, Source: "host:" + userHome}
+			}
+			if entries, err := os.ReadDir(filepath.Join(userHome, ".agy-profiles")); err == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() || ValidateAccountName(entry.Name()) != nil {
+						continue
+					}
+					home := filepath.Join(userHome, ".agy-profiles", entry.Name())
+					if info, statErr := os.Stat(filepath.Join(home, ".gemini", "antigravity-cli")); statErr == nil && info.IsDir() {
+						byName[entry.Name()] = AccountStatus{
+							Provider: "agy",
+							Name:     entry.Name(),
+							SignedIn: AccountSignedIn(home, "agy"),
+							Source:   "host:" + home,
+						}
+					}
+				}
+			}
 		}
-		if err != nil {
+		if entries, err := os.ReadDir(filepath.Join(root, p)); err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() || ValidateAccountName(entry.Name()) != nil {
+					continue
+				}
+				home := filepath.Join(root, p, entry.Name())
+				signedIn := AccountSignedIn(home, p)
+				if existing, exists := byName[entry.Name()]; !exists || signedIn || !existing.SignedIn {
+					byName[entry.Name()] = AccountStatus{
+						Provider: p,
+						Name:     entry.Name(),
+						SignedIn: signedIn,
+						Source:   "bee",
+					}
+				}
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		for _, entry := range entries {
-			if !entry.IsDir() || ValidateAccountName(entry.Name()) != nil {
-				continue
-			}
-			home := filepath.Join(root, p, entry.Name())
-			out = append(out, AccountStatus{
-				Provider: p,
-				Name:     entry.Name(),
-				SignedIn: AccountSignedIn(home, p),
-			})
+		for _, status := range byName {
+			out = append(out, status)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -153,7 +229,6 @@ func ListAccounts(root, provider string) ([]AccountStatus, error) {
 	return out, nil
 }
 
-// ensureAccountEnv returns the current environment with HOME replaced by home.
 func accountCommandEnv(home string) []string {
 	env := os.Environ()
 	out := make([]string, 0, len(env)+1)
@@ -212,7 +287,7 @@ func RunAccountCommand(ctx context.Context, root string, args []string, stdin io
 			if item.SignedIn {
 				state = "signed in"
 			}
-			_, _ = fmt.Fprintf(stdout, "%s\t%s\t%s\n", item.Provider, item.Name, state)
+			_, _ = fmt.Fprintf(stdout, "%s\t%s\t%s\t(%s)\n", item.Provider, item.Name, state, item.Source)
 		}
 		return nil
 
@@ -252,7 +327,7 @@ func RunAccountCommand(ctx context.Context, root string, args []string, stdin io
 			return err
 		}
 		if _, err := os.Stat(home); errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("bee account logout: account %s/%s does not exist", provider, name)
+			return fmt.Errorf("bee account logout: Bee-managed account %s/%s does not exist", provider, name)
 		}
 		spec := accountProviders[provider]
 		return runProviderAuth(ctx, home, spec.executable, spec.logoutArgs, stdin, stdout, stderr)

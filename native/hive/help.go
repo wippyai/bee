@@ -9,8 +9,8 @@ const usage = `Bee: a persistent workspace your coding agents extend.
 Usage:
   bee                   open this folder's desktop
   bee NAME [--account NAME] [--resume ID]  open an app by its command name (e.g. bee agy --account c --resume UUID)
-  bee account login agy NAME [--no-browser]  sign in to an official isolated Antigravity account (e.g. a, b, c)
-  bee account list [agy]  list configured Bee accounts and sign-in status
+  bee account list [agy]  list existing host accounts (a, b, c, ...) and Bee accounts
+  bee account login agy NAME [--no-browser]  optional: sign in to an extra isolated Bee account
   bee account logout agy NAME  sign out of an isolated Bee account
   bee client [--node NAME] [--desktop ID]  display a running node's desktops (strictly ID when given)
   bee node              run this folder's node without a display

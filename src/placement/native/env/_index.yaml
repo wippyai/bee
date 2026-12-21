@@ -158,3 +158,12 @@ entries:
   base: project
   mode: '0700'
   auto_init: true
+- name: user_home_files
+  kind: fs.directory
+  meta:
+    comment: The OS user's real home directory, read-only with owner_safe symlinks, for zero-reauth attachment to existing ~/.agy-profiles/* and ~/.gemini/antigravity-cli accounts
+  directory: ${env:bee.env:user_home}
+  base: project
+  auto_init: false
+  readonly: true
+  link_policy: owner_safe

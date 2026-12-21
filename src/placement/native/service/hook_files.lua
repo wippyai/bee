@@ -103,10 +103,12 @@ function M.read(raw: unknown): Reply
     local target = home.base .. "/" .. relative
     local account_ref = accounts.validate_name(request.account_ref)
     if account_ref and relative:sub(1, #accounts.AGY_CLI_DIR + 1) == accounts.AGY_CLI_DIR .. "/" then
-        local account_vol, account_error = fs.get(accounts.ACCOUNT_HOMES)
+        local resolved, resolve_error = accounts.resolve("agy", account_ref)
+        if not resolved then return fail("UNAVAILABLE", tostring(resolve_error)) end
+        local account_vol, account_error = fs.get(resolved.volume_ref)
         if not account_vol then return fail("UNAVAILABLE", tostring(account_error)) end
         volume = account_vol
-        target = "/agy/" .. account_ref .. "/" .. relative
+        target = resolved.cli_rel .. "/" .. relative:sub(#accounts.AGY_CLI_DIR + 2)
     end
     local info = volume:stat(target)
     if not info or info.type ~= "file" then return fail("NOT_FOUND", "hook file is not a regular file") end

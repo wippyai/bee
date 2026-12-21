@@ -1,13 +1,18 @@
 -- MIT. Machine-level official provider account homes and scoped single-conversation
 -- adoption for isolated providers (Antigravity / agy).
 --
--- Each named account lives under bee.placement.native.env:account_homes
--- (~/.config/bee/accounts/<provider>/<name>/, mode 0700) and is signed in
--- through the official CLI (`bee account login agy NAME`). Bee never proxies,
--- pools, rotates, or copies live OAuth refresh tokens out of host homes.
+-- Supports both:
+--   1. Existing official host agy accounts without re-authentication:
+--      - ~/.agy-profiles/<name>/.gemini/antigravity-cli (e.g. b, c, zen)
+--      - ~/.gemini/antigravity-cli (for account "a" when no ~/.agy-profiles/a exists)
+--   2. Bee-managed isolated accounts under ~/.config/bee/accounts/agy/<name>/
+--      signed in via `bee account login agy NAME`.
+--
+-- Bee never proxies, pools, rotates, or copies live OAuth refresh tokens.
 -- Per-session Bee config (.gemini/config/{mcp_config,hooks}.json and
--- .agents/AGENTS.md) stays isolated inside the session home while only
--- .gemini/antigravity-cli attaches to the selected account home.
+-- .agents/AGENTS.md) always stays isolated inside the session home while only
+-- .gemini/antigravity-cli attaches to the selected official account directory.
+local env = require("env")
 local fs = require("fs")
 local exec = require("exec")
 local bounds = require("bounds")
@@ -17,7 +22,10 @@ local quote = require("quote")
 local M = {}
 
 M.ACCOUNT_HOMES = "bee.placement.native.env:account_homes"
+M.USER_HOME_FILES = "bee.placement.native.env:user_home_files"
+M.USER_HOME_ENV = "bee.env:user_home"
 M.HOST_SOURCE = "bee.env:machine_login_source"
+M.MACHINE_HOME_ENV = "bee.env:machine_home"
 M.AGY_CLI_DIR = ".gemini/antigravity-cli"
 M.MAX_ADOPT_FILE_BYTES = 134217728
 M.MAX_ADOPT_TOTAL_BYTES = 268435456
@@ -25,7 +33,8 @@ M.MAX_ADOPT_FILES = 2048
 M.MAX_ADOPT_DEPTH = 8
 M.CHUNK_BYTES = 65536
 
-type AccountInfo = {name: string, signed_in: boolean}
+type AccountInfo = {name: string, signed_in: boolean, source: string?}
+type ResolvedAccount = {kind: "bee" | "host", volume_ref: string, cli_rel: string, os_cli_path: string, signed_in: boolean}
 type AdoptResult = {adopted: boolean, retained: boolean, files: integer, bytes: integer}
 
 function M.validate_name(value: unknown): string?
@@ -46,38 +55,26 @@ local function account_volume(): (fs.FS?, string?)
     return vol, nil
 end
 
+local function host_user_home(): (fs.FS?, string?, string?)
+    local configured = env.get(M.USER_HOME_ENV)
+    if type(configured) == "string" and configured:sub(1, 1) == "/" then
+        local vol = fs.get(M.USER_HOME_FILES)
+        if vol then return vol, M.USER_HOME_FILES, configured:gsub("/+$", "") end
+    end
+    local machine = env.get(M.MACHINE_HOME_ENV)
+    if type(machine) == "string" and machine:sub(1, 1) == "/" then
+        local vol = fs.get(M.HOST_SOURCE)
+        if vol then return vol, M.HOST_SOURCE, machine:gsub("/+$", "") end
+    end
+    return nil, nil, nil
+end
+
 local function agy_token_present(vol: fs.FS, base: string): boolean
     local standard = base .. "/antigravity-oauth-token"
     local unified = base .. "/antigravity-oauth-token-unified"
     if vol:exists(standard) == true and not vol:isdir(standard) then return true end
     if vol:exists(unified) == true and not vol:isdir(unified) then return true end
     return false
-end
-
-function M.signed_in(provider: string, name: string): boolean
-    if provider ~= "agy" or not M.validate_name(name) then return false end
-    local vol = account_volume()
-    if not vol then return false end
-    return agy_token_present(vol, "/agy/" .. name .. "/" .. M.AGY_CLI_DIR)
-end
-
-function M.list(provider: string): ({AccountInfo}, string?)
-    if provider ~= "agy" then return {}, nil end
-    local vol, vol_error = account_volume()
-    if not vol then return {}, vol_error end
-    local dir = "/agy"
-    if vol:exists(dir) ~= true then return {}, nil end
-    local iterator, state, first = vol:readdir(dir)
-    if not iterator then return {}, nil end
-    local items: {AccountInfo} = {}
-    for entry in iterator, state, first do
-        local name = M.validate_name(entry.name)
-        if name and entry.type == "directory" then
-            items[#items + 1] = {name = name, signed_in = agy_token_present(vol, dir .. "/" .. name .. "/" .. M.AGY_CLI_DIR)}
-        end
-    end
-    table.sort(items, function(a: AccountInfo, b: AccountInfo): boolean return a.name < b.name end)
-    return items, nil
 end
 
 local function ensure_parents(vol: fs.FS, path: string): string?
@@ -90,17 +87,100 @@ local function ensure_parents(vol: fs.FS, path: string): string?
     return nil
 end
 
-local function account_cli_os_path(provider: string, name: string): (string?, string?)
+-- Resolve an agy account name without copying tokens:
+-- 1. Already signed-in Bee-managed account (~/.config/bee/accounts/agy/<name>)
+-- 2. Existing host ~/.agy-profiles/<name>/.gemini/antigravity-cli (zero re-auth)
+-- 3. Existing host ~/.gemini/antigravity-cli for "a" (zero re-auth)
+-- 4. Unsigned Bee-managed account directory (prompts `bee account login agy <name>`)
+function M.resolve(provider: string, name: string): (ResolvedAccount?, string?)
     if provider ~= "agy" then return nil, "named accounts are supported for agy only" end
     if not M.validate_name(name) then return nil, "invalid account name" end
+    local acct_vol, acct_err = account_volume()
+    if not acct_vol then return nil, acct_err end
+    local acct_root, root_err = resources.directory(M.ACCOUNT_HOMES)
+    if not acct_root then return nil, root_err or "account homes directory unavailable" end
+    local bee_rel = "/agy/" .. name .. "/" .. M.AGY_CLI_DIR
+    if agy_token_present(acct_vol, bee_rel) then
+        return {kind = "bee", volume_ref = M.ACCOUNT_HOMES, cli_rel = bee_rel, os_cli_path = acct_root .. bee_rel, signed_in = true}, nil
+    end
+    local host_vol, host_ref, host_root = host_user_home()
+    if host_vol and host_ref and host_root then
+        local profile_rel = "/.agy-profiles/" .. name .. "/" .. M.AGY_CLI_DIR
+        if host_vol:exists(profile_rel) == true and host_vol:isdir(profile_rel) and agy_token_present(host_vol, profile_rel) then
+            return {kind = "host", volume_ref = host_ref, cli_rel = profile_rel, os_cli_path = host_root .. profile_rel, signed_in = true}, nil
+        end
+        if name == "a" then
+            local default_rel = "/" .. M.AGY_CLI_DIR
+            if host_vol:exists(default_rel) == true and host_vol:isdir(default_rel) and agy_token_present(host_vol, default_rel) then
+                return {kind = "host", volume_ref = host_ref, cli_rel = default_rel, os_cli_path = host_root .. default_rel, signed_in = true}, nil
+            end
+        end
+    end
+    return {kind = "bee", volume_ref = M.ACCOUNT_HOMES, cli_rel = bee_rel, os_cli_path = acct_root .. bee_rel, signed_in = false}, nil
+end
+
+function M.signed_in(provider: string, name: string): boolean
+    local resolved = M.resolve(provider, name)
+    return resolved ~= nil and resolved.signed_in == true
+end
+
+function M.list(provider: string): ({AccountInfo}, string?)
+    if provider ~= "agy" then return {}, nil end
+    local by_name: {[string]: AccountInfo} = {}
+    local host_vol, _, host_root = host_user_home()
+    if host_vol and host_root then
+        if agy_token_present(host_vol, "/" .. M.AGY_CLI_DIR) then
+            by_name["a"] = {name = "a", signed_in = true, source = "host:" .. host_root}
+        end
+        if host_vol:exists("/.agy-profiles") == true and host_vol:isdir("/.agy-profiles") then
+            local iterator, state, first = host_vol:readdir("/.agy-profiles")
+            if iterator then
+                for entry in iterator, state, first do
+                    local name = M.validate_name(entry.name)
+                    if name and entry.type == "directory" then
+                        local cli_rel = "/.agy-profiles/" .. name .. "/" .. M.AGY_CLI_DIR
+                        if host_vol:exists(cli_rel) == true and host_vol:isdir(cli_rel) then
+                            by_name[name] = {name = name, signed_in = agy_token_present(host_vol, cli_rel), source = "host:" .. host_root .. "/.agy-profiles/" .. name}
+                        end
+                    end
+                end
+            end
+        end
+    end
     local vol, vol_error = account_volume()
-    if not vol then return nil, vol_error end
-    local rel = "/" .. provider .. "/" .. name .. "/" .. M.AGY_CLI_DIR
-    local ensure_error = ensure_parents(vol, rel)
-    if ensure_error then return nil, ensure_error end
-    local root_dir, dir_error = resources.directory(M.ACCOUNT_HOMES)
-    if not root_dir then return nil, dir_error or "account homes directory unavailable" end
-    return root_dir .. rel, nil
+    if vol and vol:exists("/agy") == true then
+        local iterator, state, first = vol:readdir("/agy")
+        if iterator then
+            for entry in iterator, state, first do
+                local name = M.validate_name(entry.name)
+                if name and entry.type == "directory" then
+                    local signed = agy_token_present(vol, "/agy/" .. name .. "/" .. M.AGY_CLI_DIR)
+                    local prior = by_name[name]
+                    if not prior or signed or not prior.signed_in then
+                        by_name[name] = {name = name, signed_in = signed, source = "bee"}
+                    end
+                end
+            end
+        end
+    elseif not vol and next(by_name) == nil then
+        return {}, vol_error
+    end
+    local items: {AccountInfo} = {}
+    for _, item in pairs(by_name) do items[#items + 1] = item end
+    table.sort(items, function(a: AccountInfo, b: AccountInfo): boolean return a.name < b.name end)
+    return items, nil
+end
+
+local function account_cli_os_path(provider: string, name: string): (string?, string?)
+    local resolved, resolve_error = M.resolve(provider, name)
+    if not resolved then return nil, resolve_error end
+    if resolved.kind == "bee" then
+        local vol, vol_error = account_volume()
+        if not vol then return nil, vol_error end
+        local ensure_error = ensure_parents(vol, resolved.cli_rel)
+        if ensure_error then return nil, ensure_error end
+    end
+    return resolved.os_cli_path, nil
 end
 
 local function run_sh(executor_ref: string, script: string, arg1: string, arg2: string?): (boolean, string?)
@@ -124,7 +204,7 @@ local function run_sh(executor_ref: string, script: string, arg1: string, arg2: 
     return true, nil
 end
 
--- Attach <session_home_os>/.gemini/antigravity-cli to the named account's
+-- Attach <session_home_os>/.gemini/antigravity-cli to the resolved account's
 -- .gemini/antigravity-cli directory while leaving .gemini/config per-session.
 function M.attach(provider: string, name: string, session_home_os: string, executor_ref: string): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
@@ -154,7 +234,7 @@ ln -s "$target" "$link"
 end
 
 -- Unlink <session_home_os>/.gemini/antigravity-cli only if it is a symlink so
--- session removal never touches the machine-level account directory.
+-- session removal never touches the account directory.
 function M.detach(session_home_os: string, executor_ref: string): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
     local link_path = session_home_os .. "/" .. M.AGY_CLI_DIR
@@ -241,11 +321,11 @@ local function copy_tree(src_vol: fs.FS, src_dir: string, dst_vol: fs.FS, dst_di
     return nil
 end
 
--- Scoped single-conversation adoption for agy: copies only the requested
--- conversation (<ID>.db, optional -wal/-shm, optional annotations/<ID>.pbtxt,
--- and optional brain/<ID>/) from the host's ~/.gemini/antigravity-cli into the
--- target Bee account home (or session home) once. Never overwrites an existing
--- conversation DB already present in the target home.
+-- Scoped single-conversation adoption for agy:
+-- For host-attached accounts (~/.agy-profiles/<name> or ~/.gemini/antigravity-cli),
+-- conversations are already live in place (zero copy) — just verify the DB exists.
+-- For Bee-managed or isolated session homes, copy only the requested conversation
+-- once from the host ~/.gemini/antigravity-cli without overwriting existing copies.
 function M.adopt_conversation(provider: string, account_ref: string?, session_home_path: string, resume_ref: string): (AdoptResult?, string?)
     if provider ~= "agy" then return {adopted = false, retained = false, files = 0, bytes = 0}, nil end
     local id = M.validate_resume_id(resume_ref)
@@ -253,11 +333,21 @@ function M.adopt_conversation(provider: string, account_ref: string?, session_ho
     local dst_vol: fs.FS? = nil
     local dst_base: string
     if account_ref then
-        if not M.validate_name(account_ref) then return nil, "invalid account name" end
+        local resolved, resolve_error = M.resolve("agy", account_ref)
+        if not resolved then return nil, resolve_error end
+        if resolved.kind == "host" then
+            local host_vol, vol_err = fs.get(resolved.volume_ref)
+            if not host_vol then return nil, "host account home unavailable: " .. tostring(vol_err) end
+            local live_db = resolved.cli_rel .. "/conversations/" .. id .. ".db"
+            if host_vol:exists(live_db) == true then
+                return {adopted = false, retained = true, files = 0, bytes = 0}, nil
+            end
+            return nil, "Antigravity conversation " .. id .. " was not found in " .. resolved.os_cli_path .. "/conversations/"
+        end
         local vol, vol_error = account_volume()
         if not vol then return nil, vol_error end
         dst_vol = vol
-        dst_base = "/agy/" .. account_ref .. "/" .. M.AGY_CLI_DIR
+        dst_base = resolved.cli_rel
     else
         local vol, vol_error = homes.private_volume()
         if not vol then return nil, vol_error end
@@ -269,8 +359,8 @@ function M.adopt_conversation(provider: string, account_ref: string?, session_ho
     if target_vol:exists(target_db) == true then
         return {adopted = false, retained = true, files = 0, bytes = 0}, nil
     end
-    local src_vol, src_error = fs.get(M.HOST_SOURCE)
-    if not src_vol then return nil, "host home unavailable for conversation adoption: " .. tostring(src_error) end
+    local src_vol = host_user_home()
+    if not src_vol then return nil, "host home unavailable for conversation adoption" end
     local src_base = "/" .. M.AGY_CLI_DIR
     local src_db = src_base .. "/conversations/" .. id .. ".db"
     if src_vol:exists(src_db) ~= true then
@@ -294,8 +384,6 @@ function M.adopt_conversation(provider: string, account_ref: string?, session_ho
             if err then return nil, err end
         end
     end
-    -- Copy the main .db file last so an interrupted adoption leaves target_db
-    -- absent and allows a clean retry.
     local db_error = copy_file(src_vol, src_db, target_vol, target_db, budget)
     if db_error then return nil, db_error end
     return {adopted = true, retained = false, files = budget.files, bytes = budget.bytes}, nil

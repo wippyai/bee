@@ -12,6 +12,16 @@ local function handle(request: unknown): {[string]: unknown}
     report("bee.test.resumed", {session = body.session})
     return {ok = true, value = {session = body.session}}
 end
+local function handle_started(request: unknown): {[string]: unknown}
+    local body = request :: {[string]: unknown}
+    report("bee.test.resumed", {session = body.session, started = true})
+    return {ok = true, value = {session = body.session, started = true}}
+end
+local function handle_already_running(request: unknown): {[string]: unknown}
+    local body = request :: {[string]: unknown}
+    report("bee.test.resumed", {session = body.session, started = false})
+    return {ok = true, value = {session = body.session, started = false}}
+end
 local function type_text(request: unknown): {[string]: unknown}
     local body = request :: {[string]: unknown}
     report("bee.test.typed", {session = body.session, text = body.text})
@@ -55,4 +65,5 @@ local function activity(request: unknown): {[string]: unknown}
     report("bee.test.activity", {session = body.session, state = body.state})
     return {ok = true, value = {}}
 end
-return {handle = handle, type_text = type_text, type_write_db = type_write_db, type_fail = type_fail, activity = activity}
+return {handle = handle, handle_started = handle_started, handle_already_running = handle_already_running,
+    type_text = type_text, type_write_db = type_write_db, type_fail = type_fail, activity = activity}

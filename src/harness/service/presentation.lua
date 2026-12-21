@@ -216,7 +216,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         thread_id = saved.thread_id
         local encoded = assert(recovery.encode(saved))
         view, pid = start(workspace, assert(uuid.v7()), {}, encoded, operation_key)
-        reply_to(initial_token, {ok = true, value = {session = session}})
+        reply_to(initial_token, {ok = true, value = {session = session, started = true}})
     else
         local decoded, err = admission.decode_request(value)
         if not decoded or type(name) ~= "string" or name ~= OWNER .. decoded.request_id then error(err or "invalid presentation owner") end
@@ -328,8 +328,9 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
             elseif body.op == "start" then
                 idle = false
                 disarm()
+                local started = view == nil and launch ~= nil
                 ensure_started()
-                reply = {ok = true, value = {}}
+                reply = {ok = true, value = {started = started}}
             elseif body.op == "attach" and recipient and recipient ~= sender then
                 -- A session has one viewer; another window asking for it
                 -- brings the viewing window forward.

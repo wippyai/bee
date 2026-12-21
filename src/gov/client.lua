@@ -72,64 +72,40 @@ function M.reply(raw: unknown): Reply?
 end
 
 -- Request builders (no phases, no receipts, no plan slots, no leases).
-function M.list_request(state: State): Object
-    return {operation = "list", workspace_id = state.workspace_id}
-end
-
-function M.available_request(state: State): Object
-    return {operation = "available", workspace_id = state.workspace_id}
-end
-
-function M.get_request(state: State, slot: string): Object
-    return {operation = "get", workspace_id = state.workspace_id, slot = slot}
-end
-
+function M.list_request(state: State): Object return {operation = "list", workspace_id = state.workspace_id} end
+function M.available_request(state: State): Object return {operation = "available", workspace_id = state.workspace_id} end
+function M.get_request(state: State, slot: string): Object return {operation = "get", workspace_id = state.workspace_id, slot = slot} end
 function M.install_request(state: State, item: Available, follow: boolean?): Object
-    return {
-        operation = "install", workspace_id = state.workspace_id, slot = item.source_workspace,
-        source_owner = item.owner_id, version_key = item.version_key,
-        descriptor_digest = item.descriptor_digest, follow = follow == true,
-    }
+    return {operation = "install", workspace_id = state.workspace_id, slot = item.source_workspace,
+        source_owner = item.owner_id, version_key = item.version_key, descriptor_digest = item.descriptor_digest, follow = follow == true}
 end
-
 function M.preview_hub_request(state: State, component: string, version: string, parameters: {Object}?, artifact_digest: string?): Object
-    return {
-        operation = "preview_hub", workspace_id = state.workspace_id,
-        component = component, version = version, parameters = parameters or {},
-        artifact_digest = artifact_digest,
-    }
+    return {operation = "preview_hub", workspace_id = state.workspace_id, component = component, version = version, parameters = parameters or {}, artifact_digest = artifact_digest}
 end
-
 function M.install_hub_request(state: State, component: string, version: string, parameters: {Object}?, artifact_digest: string?): Object
-    return {
-        operation = "install_hub", workspace_id = state.workspace_id,
-        component = component, version = version, parameters = parameters or {},
-        artifact_digest = artifact_digest,
-    }
+    return {operation = "install_hub", workspace_id = state.workspace_id, component = component, version = version, parameters = parameters or {}, artifact_digest = artifact_digest}
 end
+function M.remove_request(state: State, slot: string, expected_generation: integer?): Object return {operation = "remove", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation} end
+function M.back_request(state: State, slot: string, expected_generation: integer?): Object return {operation = "back", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation} end
+function M.follow_request(state: State, slot: string, enabled: boolean, expected_generation: integer?): Object return {operation = "follow", workspace_id = state.workspace_id, slot = slot, enabled = enabled, expected_generation = expected_generation} end
+function M.share_request(state: State, slot: string, version: string): Object return {operation = "publish", workspace_id = state.workspace_id, source_overlay_id = slot, version = version} end
 
-function M.remove_request(state: State, slot: string, expected_generation: integer?): Object
-    return {operation = "remove", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation}
-end
-
-function M.back_request(state: State, slot: string, expected_generation: integer?): Object
-    return {operation = "back", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation}
-end
-
-function M.follow_request(state: State, slot: string, enabled: boolean, expected_generation: integer?): Object
-    return {operation = "follow", workspace_id = state.workspace_id, slot = slot, enabled = enabled, expected_generation = expected_generation}
-end
-
-function M.share_request(state: State, slot: string, version: string): Object
-    return {operation = "publish", workspace_id = state.workspace_id, source_overlay_id = slot, version = version}
+local function unwrap_reply(state: State, rep: Reply?, malformed: string): Object?
+    if not rep then state.notice = "No answer from Library"; return nil end
+    if not rep.ok then
+        state.fault = rep.error.code .. ": " .. rep.error.message
+        state.notice = rep.error.message
+        return nil
+    end
+    local val = bounds.object(rep.value)
+    if not val then state.notice = malformed; return nil end
+    return val
 end
 
 -- Fold server replies into typed local state.
 function M.apply_available(state: State, rep: Reply?): boolean
-    if not rep then state.notice = "No answer from Library"; return false end
-    if not rep.ok then state.notice = rep.error.message; state.fault = rep.error.code .. ": " .. rep.error.message; return false end
-    local val = bounds.object(rep.value)
-    if not val then state.notice = "Malformed available versions reply"; return false end
+    local val = unwrap_reply(state, rep, "Malformed available versions reply")
+    if not val then return false end
     if bounds.id(val.owner_node) then state.owner_node = bounds.id(val.owner_node) end
     local out: {Available} = {}
     for _, raw in ipairs(bounds.array(val.versions, 512) or {}) do
@@ -177,10 +153,8 @@ local function decode_install(raw: unknown): InstallItem?
 end
 
 function M.apply_list(state: State, rep: Reply?): boolean
-    if not rep then state.notice = "No answer from Library"; return false end
-    if not rep.ok then state.notice = rep.error.message; state.fault = rep.error.code .. ": " .. rep.error.message; return false end
-    local val = bounds.object(rep.value)
-    if not val then state.notice = "Malformed installs reply"; return false end
+    local val = unwrap_reply(state, rep, "Malformed installs reply")
+    if not val then return false end
     if bounds.id(val.owner_node) then state.owner_node = bounds.id(val.owner_node) end
     local out: {InstallItem} = {}
     for _, raw in ipairs(bounds.array(val.installs, 256) or {}) do
@@ -198,23 +172,16 @@ function M.clear_hub_review(state: State)
 end
 
 function M.set_hub_review(state: State, rep: Reply?): boolean
-    if not rep then
+    local val = unwrap_reply(state, rep, "Malformed Hub review reply")
+    if not val then
         M.clear_hub_review(state)
-        state.notice = "No answer from Library"
+        if rep and not rep.ok then state.notice = state.fault
+        elseif rep then state.fault = state.notice end
         return false
     end
-    if not rep.ok then
-        M.clear_hub_review(state)
-        state.fault = rep.error.code .. ": " .. rep.error.message
-        state.notice = state.fault
-        return false
-    end
-    local val = bounds.object(rep.value)
-    local slot = val and bounds.id(val.slot) or nil
-    local component = val and bounds.text(val.component, 160) or nil
-    local version = val and bounds.id(val.version) or nil
-    local digest = val and bounds.digest_hex(val.artifact_digest) or nil
-    if not val or not slot or not component or component == "" or not version or not digest or type(val.ready) ~= "boolean" then
+    local slot, component = bounds.id(val.slot), bounds.text(val.component, 160)
+    local version, digest = bounds.id(val.version), bounds.digest_hex(val.artifact_digest)
+    if not slot or not component or component == "" or not version or not digest or type(val.ready) ~= "boolean" then
         M.clear_hub_review(state)
         state.notice = "Malformed Hub review reply"
         state.fault = state.notice

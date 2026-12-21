@@ -223,10 +223,12 @@ function M.digest(bytes: unknown): (string?, string?)
     return measured, nil
 end
 
-function M.empty_digest(): (string?, string?)
-    local bytes, enc_err = canonical.encode({schema_revision = M.SCHEMA, entries = canonical.empty_like({})}, M.MAX_BYTES)
-    if not bytes then return nil, tostring(enc_err or "measure empty artifact") end
-    return M.digest(bytes)
+local function finalize_artifact(digest: string, bytes: string, copied: {Entry}, origin_raw: Origin?, title_raw: string?): (Artifact?, Refusal?)
+    local origin: Origin = origin_raw or {node = "local", component = "local", version = "0.0.0", maker = ""}
+    local valid_origin, origin_err = M.decode_origin(origin)
+    if not valid_origin then return nil, origin_err end
+    local title = bounds.line(title_raw or M.title_of(copied) or valid_origin.component, M.MAX_TITLE) or valid_origin.component
+    return {digest = digest, bytes = bytes, title = title, origin = valid_origin}, nil
 end
 
 function M.create(entries_raw: unknown, origin_raw: Origin?, title_raw: string?): (Artifact?, Refusal?)
@@ -234,11 +236,7 @@ function M.create(entries_raw: unknown, origin_raw: Origin?, title_raw: string?)
     if not copied or not encoded then return nil, refuse("INVALID", err or "artifact entries are invalid") end
     local measured, dig_err = M.digest(encoded)
     if not measured then return nil, refuse("INVALID", dig_err or "measure artifact") end
-    local origin: Origin = origin_raw or {node = "local", component = "local", version = "0.0.0", maker = ""}
-    local valid_origin, origin_err = M.decode_origin(origin)
-    if not valid_origin then return nil, origin_err end
-    local title = bounds.line(title_raw or M.title_of(copied) or valid_origin.component, M.MAX_TITLE) or valid_origin.component
-    return {digest = measured, bytes = encoded, title = title, origin = valid_origin}, nil
+    return finalize_artifact(measured, encoded, copied, origin_raw, title_raw)
 end
 
 function M.decode(bytes_raw: unknown, expected_raw: unknown?, origin_raw: Origin?, title_raw: string?): (Artifact?, Refusal?)
@@ -262,11 +260,7 @@ function M.decode(bytes_raw: unknown, expected_raw: unknown?, origin_raw: Origin
     local copied, canonical_bytes, err = encode_entries(envelope.entries)
     if not copied or not canonical_bytes then return nil, refuse("INVALID", err or "artifact entries are invalid") end
     if canonical_bytes ~= bytes_raw then return nil, refuse("INVALID", "artifact bytes are not canonical") end
-    local origin: Origin = origin_raw or {node = "local", component = "local", version = "0.0.0", maker = ""}
-    local valid_origin, origin_err = M.decode_origin(origin)
-    if not valid_origin then return nil, origin_err end
-    local title = bounds.line(title_raw or M.title_of(copied) or valid_origin.component, M.MAX_TITLE) or valid_origin.component
-    return {digest = measured, bytes = bytes_raw, title = title, origin = valid_origin}, nil
+    return finalize_artifact(measured, bytes_raw, copied, origin_raw, title_raw)
 end
 
 function M.entries(art: Artifact): ({Entry}?, Refusal?)

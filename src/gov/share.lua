@@ -43,46 +43,34 @@ function M.send(node: string, art: artifact.Artifact): (string?, Refusal?)
     -- Store bytes durably in replicas before announcing on the Sync feed.
     local replica_store, rerr = replicas.open()
     if not replica_store then return nil, refuse("UNAVAILABLE", tostring(rerr or "open replica store"), node) end
-    local held = replicas.slot(replica_store, descriptor.owner_id, descriptor.feed, descriptor.object_id, descriptor.version_id)
-    if not held.ok then
+    local function fail_close(code: string, message: string): (string?, Refusal?)
         replicas.close(replica_store)
-        return nil, refuse(tostring(held.code or "FAILED"), tostring(held.message or "read replica slot"), art.digest)
+        return nil, refuse(code, message, art.digest)
     end
+    local held = replicas.slot(replica_store, descriptor.owner_id, descriptor.feed, descriptor.object_id, descriptor.version_id)
+    if not held.ok then return fail_close(tostring(held.code or "FAILED"), tostring(held.message or "read replica slot")) end
     local slot_val = bounds.object(held.value)
     for _, existing in ipairs(slot_val and bounds.array(slot_val.keys) or {}) do
         if existing ~= descriptor.key then
-            replicas.close(replica_store)
-            return nil, refuse("CONFLICT", descriptor.object_id .. " " .. descriptor.version_id .. " already holds other bytes", art.digest)
+            return fail_close("CONFLICT", descriptor.object_id .. " " .. descriptor.version_id .. " already holds other bytes")
         end
     end
     local key = {source_owner = descriptor.owner_id, feed = descriptor.feed,
         version_key = descriptor.key, descriptor_digest = descriptor.digest}
     local begun = replicas.begin(replica_store, descriptor, 0)
-    if not begun.ok then
-        replicas.close(replica_store)
-        return nil, refuse(tostring(begun.code or "FAILED"), tostring(begun.message or "begin replica transfer"), art.digest)
-    end
+    if not begun.ok then return fail_close(tostring(begun.code or "FAILED"), tostring(begun.message or "begin replica transfer")) end
     local begun_val = bounds.object(begun.value)
     if not begun_val or begun_val.state ~= "available" then
         local offset = begun_val and bounds.count(begun_val.received_bytes, #art.bytes) or 0
-        if offset == nil then
-            replicas.close(replica_store)
-            return nil, refuse("INTERNAL", "replica progress is malformed", art.digest)
-        end
+        if offset == nil then return fail_close("INTERNAL", "replica progress is malformed") end
         while offset < #art.bytes do
             local ending = math.min(#art.bytes, offset + replicas.MAX_CHUNK_BYTES)
             local written = replicas.put(replica_store, key, offset, assert(base64.encode(art.bytes:sub(offset + 1, ending))))
-            if not written.ok then
-                replicas.close(replica_store)
-                return nil, refuse(tostring(written.code or "FAILED"), tostring(written.message or "write replica chunk"), art.digest)
-            end
+            if not written.ok then return fail_close(tostring(written.code or "FAILED"), tostring(written.message or "write replica chunk")) end
             offset = ending
         end
         local finished = replicas.finish(replica_store, key)
-        if not finished.ok then
-            replicas.close(replica_store)
-            return nil, refuse(tostring(finished.code or "FAILED"), tostring(finished.message or "finish replica transfer"), art.digest)
-        end
+        if not finished.ok then return fail_close(tostring(finished.code or "FAILED"), tostring(finished.message or "finish replica transfer")) end
     end
     replicas.close(replica_store)
     local handle, oerr = sync_store.open({owner = node})

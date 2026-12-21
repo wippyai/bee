@@ -141,18 +141,22 @@ function M.folder_id(app_raw: unknown, subpath_raw: unknown): (string?, string?)
     return ns .. ":" .. subpath:gsub("/", "."), nil
 end
 
+local function make_volume(id: string, root: FolderRoot, subpath: string, writable: boolean, comment: string, watch_for: string?): Object
+    local meta: Object = {comment = comment}
+    if watch_for then meta.watch_for = watch_for end
+    return {
+        id = id, kind = "fs.directory", meta = meta,
+        data = {directory = workspace_prefix(root) .. subpath, base = root.base, auto_init = writable, readonly = not writable and not watch_for, mode = writable and "0700" or "0500"},
+    }
+end
+
 function M.volume(app_raw: unknown, folder_raw: unknown, subpath_raw: unknown, writable_raw: unknown): (Object?, string?)
     local id, id_err = M.folder_id(app_raw, subpath_raw)
-    if not id then return nil, id_err end
-    local root, root_err = decode_folder(folder_raw)
-    if not root then return nil, root_err end
+    local root, root_err = id and decode_folder(folder_raw) or nil, nil
+    if not id or not root then return nil, id_err or root_err end
     local subpath = assert(M.verify_subpath(subpath_raw))
     if writable_raw ~= nil and type(writable_raw) ~= "boolean" then return nil, "file grant mode is invalid" end
-    local writable = writable_raw == true
-    return {
-        id = id, kind = "fs.directory", meta = {comment = "Host-created workspace file grant folder"},
-        data = {directory = workspace_prefix(root) .. subpath, base = root.base, auto_init = writable, readonly = not writable, mode = writable and "0700" or "0500"},
-    }, nil
+    return make_volume(id, root, subpath, writable_raw == true, "Host-created workspace file grant folder"), nil
 end
 
 function M.watch_volume_id(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown): (string?, string?)
@@ -169,15 +173,9 @@ end
 
 function M.watch_volume(app_raw: unknown, owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown): (Object?, string?)
     local fid, ferr = M.folder_id(app_raw, subpath_raw)
-    if not fid then return nil, ferr end
-    local id, ierr = M.watch_volume_id(owner_raw, folder_raw, subpath_raw)
-    if not id then return nil, ierr end
-    local root = assert(decode_folder(folder_raw))
-    local subpath = assert(M.verify_subpath(subpath_raw))
-    return {
-        id = id, kind = "fs.directory", meta = {comment = "Host-created workspace watch source", watch_for = fid},
-        data = {directory = workspace_prefix(root) .. subpath, base = root.base, auto_init = false, readonly = false, mode = "0500"},
-    }, nil
+    local id, ierr = fid and M.watch_volume_id(owner_raw, folder_raw, subpath_raw) or nil, nil
+    if not fid or not id then return nil, ferr or ierr end
+    return make_volume(id, assert(decode_folder(folder_raw)), assert(M.verify_subpath(subpath_raw)), false, "Host-created workspace watch source", fid), nil
 end
 
 function M.required_folders(folder_raw: unknown, volumes: {unknown}): ({RequiredFolder}?, string?)
@@ -221,28 +219,29 @@ local function literal_command(raw: unknown): string?
     return raw
 end
 
-function M.executor_id(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown): (string?, string?)
-    if type(owner_raw) ~= "string" or #owner_raw == 0 or #owner_raw > 160 then return nil, "process grant owner is invalid" end
+local function exec_parts(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown): (string?, FolderRoot?, string?, string?)
+    if type(owner_raw) ~= "string" or #owner_raw == 0 or #owner_raw > 160 then return nil, nil, nil, "process grant owner is invalid" end
     local root, rerr = decode_folder(folder_raw)
-    if not root then return nil, rerr end
+    if not root then return nil, nil, nil, rerr end
     local rel, rel_err = process_relative(root, subpath_raw)
     local cmd = literal_command(cmd_raw)
-    if not rel or not cmd then return nil, rel_err or "process grant command is invalid" end
+    if not rel or not cmd then return nil, nil, nil, rel_err or "process grant command is invalid" end
     local suffix, err = hex(owner_raw .. "\n" .. root.root_ref .. "\n" .. rel .. "\n" .. cmd)
-    if not suffix then return nil, err end
-    return M.EXECUTOR_PREFIX .. suffix, nil
+    if not suffix then return nil, nil, nil, err end
+    return M.EXECUTOR_PREFIX .. suffix, root, rel, nil
+end
+
+function M.executor_id(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown): (string?, string?)
+    local id, _, _, err = exec_parts(owner_raw, folder_raw, subpath_raw, cmd_raw)
+    return id, err
 end
 
 function M.executor(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown): (Object?, string?)
-    local id, ierr = M.executor_id(owner_raw, folder_raw, subpath_raw, cmd_raw)
-    if not id then return nil, ierr end
-    local root = assert(decode_folder(folder_raw))
-    local rel = assert(process_relative(root, subpath_raw))
+    local id, root, rel, err = exec_parts(owner_raw, folder_raw, subpath_raw, cmd_raw)
+    if not id or not root or not rel then return nil, err end
     local dir = rel == "" and root.directory or (workspace_prefix({root_ref = root.root_ref, directory = root.directory, base = root.base, subpath = ""}) .. rel)
-    return {
-        id = id, kind = "exec.native", meta = {comment = "Host-created executor for one approved command"},
-        data = {default_work_dir = dir, default_env = {PATH = M.EXEC_PATH}},
-    }, nil
+    return {id = id, kind = "exec.native", meta = {comment = "Host-created executor for one approved command"},
+        data = {default_work_dir = dir, default_env = {PATH = M.EXEC_PATH}}}, nil
 end
 
 function M.database_file(file: unknown): boolean
@@ -256,25 +255,25 @@ local function db_name(raw: unknown): (string?, string?)
     return raw, nil
 end
 
-function M.database_id(owner_raw: unknown, name_raw: unknown): (string?, string?)
-    if type(owner_raw) ~= "string" or #owner_raw == 0 or #owner_raw > 160 then return nil, "database grant owner is invalid" end
+local function db_parts(owner_raw: unknown, name_raw: unknown): (string?, string?, string?)
+    if type(owner_raw) ~= "string" or #owner_raw == 0 or #owner_raw > 160 then return nil, nil, "database grant owner is invalid" end
     local valid, err = db_name(name_raw)
-    if not valid then return nil, err end
+    if not valid then return nil, nil, err end
     local suffix, herr = hex(owner_raw .. "\n" .. valid)
-    if not suffix then return nil, herr end
-    return M.DATABASE_PREFIX .. suffix, nil
+    if not suffix then return nil, nil, herr end
+    return M.DATABASE_PREFIX .. suffix, suffix, nil
+end
+
+function M.database_id(owner_raw: unknown, name_raw: unknown): (string?, string?)
+    local id, _, err = db_parts(owner_raw, name_raw)
+    return id, err
 end
 
 function M.database(owner_raw: unknown, name_raw: unknown): (Object?, string?)
-    local id, ierr = M.database_id(owner_raw, name_raw)
-    local valid, verr = db_name(name_raw)
-    if not id or not valid then return nil, ierr or verr end
-    local suffix, herr = hex(owner_raw .. "\n" .. valid)
-    if not suffix then return nil, herr end
-    return {
-        id = id, kind = "db.sql.sqlite", meta = {comment = "Host-provisioned application database"},
-        data = {file = M.DATABASE_ROOT .. "/" .. suffix .. ".db"},
-    }, nil
+    local id, suffix, err = db_parts(owner_raw, name_raw)
+    if not id or not suffix then return nil, err end
+    return {id = id, kind = "db.sql.sqlite", meta = {comment = "Host-provisioned application database"},
+        data = {file = M.DATABASE_ROOT .. "/" .. suffix .. ".db"}}, nil
 end
 
 local SIMPLE_GRANTS: {[string]: {op: string, res: string, actions: {string}, resources: unknown, app: string?}} = {
@@ -288,6 +287,15 @@ local SIMPLE_GRANTS: {[string]: {op: string, res: string, actions: {string}, res
 local function plain_policy(id: string, actions: {string}, resources: unknown, comment: string?): Object
     return {id = id, kind = "security.policy", meta = {comment = comment or "Host capability grant"},
         data = {policy = {actions = actions, resources = resources, effect = "allow"}}}
+end
+
+local function process_policy_for(ex_id: string, cmd: string, pid: string): Object
+    local expr = '(action == "funcs.call" && resource == "' .. M.GRANTED_RESOURCES .. '")'
+        .. ' || (action == "exec.get" && resource == "' .. ex_id .. '") || (action == "exec.run"'
+        .. ' && meta.executor == "' .. ex_id .. '" && meta.work_dir == "" && len(meta.env_names) == 0'
+        .. ' && (resource == "' .. cmd .. '" || resource startsWith "' .. cmd .. ' "))'
+    return {id = pid, kind = "security.policy.expr", meta = {comment = "Host-generated approved command grant"},
+        data = {policy = {actions = {"funcs.call", "exec.get", "exec.run"}, resources = "*", expression = expr, effect = "allow"}}}
 end
 
 function M.file_policy(app_raw: unknown, folder_raw: unknown, subpath_raw: unknown, writable_raw: unknown, pid: unknown): (Object?, string?)
@@ -315,14 +323,7 @@ function M.process_policy(owner_raw: unknown, folder_raw: unknown, subpath_raw: 
     local ex, err = M.executor(owner_raw, folder_raw, subpath_raw, cmd_raw)
     local id, cmd = bounds.id(pid), literal_command(cmd_raw)
     if not ex or not id or not cmd then return nil, err or "process grant policy identity is invalid" end
-    local expr = '(action == "funcs.call" && resource == "' .. M.GRANTED_RESOURCES .. '")'
-        .. ' || (action == "exec.get" && resource == "' .. tostring(ex.id) .. '") || (action == "exec.run"'
-        .. ' && meta.executor == "' .. tostring(ex.id) .. '" && meta.work_dir == "" && len(meta.env_names) == 0'
-        .. ' && (resource == "' .. cmd .. '" || resource startsWith "' .. cmd .. ' "))'
-    return {
-        id = id, kind = "security.policy.expr", meta = {comment = "Host-generated approved command grant"},
-        data = {policy = {actions = {"funcs.call", "exec.get", "exec.run"}, resources = "*", expression = expr, effect = "allow"}},
-    }, nil
+    return process_policy_for(tostring(ex.id), cmd, id), nil
 end
 
 -- Realize one resolved capability grant into host entries.
@@ -334,27 +335,23 @@ local function realize_grant(owner: string, grant: capability_model.Grant, id: s
     if cap == "threads.read" and op == "threads.read" and res == "threads" and scope.scope == "owned" then
         return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:get", "bee.threads.binding:list", "bee.threads.binding:read_after"})}, nil
     elseif (cap == "workspace.files.read" or cap == "workspace.files.write") and (op == "files.read" or op == "files.write") and res == "workspace" and type(scope.subpath) == "string" then
-        local w = cap == "workspace.files.write"
-        local vol, verr = M.volume(app, folder, scope.subpath, w)
-        local pol, perr = vol and M.file_policy(app, folder, scope.subpath, w, id) or nil
-        if not vol or not pol then return nil, verr or perr or "workspace file grant is not installable" end
-        return {policy = pol, volumes = {vol}}, nil
+        local vol, verr = M.volume(app, folder, scope.subpath, cap == "workspace.files.write")
+        if not vol then return nil, verr or "workspace file grant is not installable" end
+        return {policy = plain_policy(id, {"fs.get"}, {tostring(vol.id)}), volumes = {vol}}, nil
     elseif cap == "workspace.files.watch" and op == "files.watch" and res == "workspace" and type(scope.subpath) == "string" then
         local vol, verr = M.volume(app, folder, scope.subpath, false)
-        local wvol, werr = M.watch_volume(app, owner, folder, scope.subpath)
-        local pol, perr = M.watch_policy(app, folder, scope.subpath, id)
-        if not vol or not wvol or not pol then return nil, verr or werr or perr or "workspace watch grant is not installable" end
-        return {policy = pol, volumes = {vol, wvol}}, nil
+        local wvol, werr = vol and M.watch_volume(app, owner, folder, scope.subpath) or nil, nil
+        if not vol or not wvol then return nil, verr or werr or "workspace watch grant is not installable" end
+        return {policy = plain_policy(id, {"fs.get", "ioevents.watch"}, {tostring(vol.id)}), volumes = {vol, wvol}}, nil
     elseif cap == "app.database" and op == "database.use" and res == scope.name and type(scope.name) == "string" then
         local db, derr = M.database(owner, scope.name)
-        local pol, perr = db and M.database_policy(owner, scope.name, id) or nil
-        if not db or not pol then return nil, derr or perr or "application database grant is not installable" end
-        return {policy = pol, database = db}, nil
+        if not db then return nil, derr or "application database grant is not installable" end
+        return {policy = plain_policy(id, {"db.get", "funcs.call"}, {tostring(db.id), M.GRANTED_RESOURCES}), database = db}, nil
     elseif cap == "process.exec" and op == "process.exec" and type(scope.subpath) == "string" then
         local ex, eerr = M.executor(owner, folder, scope.subpath, res)
-        local pol, perr = ex and M.process_policy(owner, folder, scope.subpath, res, id) or nil
-        if not ex or not pol then return nil, eerr or perr or "process grant is not installable" end
-        return {policy = pol, executor = ex}, nil
+        local cmd = literal_command(res)
+        if not ex or not cmd then return nil, eerr or "process grant is not installable" end
+        return {policy = process_policy_for(tostring(ex.id), cmd, id), executor = ex}, nil
     elseif cap == "threads.message" and op == "threads.message" and res == "threads" and scope.scope == "children" then
         return {policy = plain_policy(id, {"funcs.call"}, {"bee.threads.binding:send", "bee.threads.binding:notify"})}, nil
     elseif cap == "agents.launch" and op == "agents.launch" and res == "managed_agents" then
@@ -404,6 +401,13 @@ end
 local function policy_id(owner: string, app: string, cap: string, params: unknown): string?
     local suffix = digest_val({owner = owner, application = app, capability = cap, parameters = params})
     return suffix and (M.PREFIX .. "policy." .. suffix) or nil
+end
+
+local function by_id(a: Object, b: Object): boolean return tostring(a.id) < tostring(b.id) end
+local function push_unique(list: {Object}, seen: {[string]: boolean}, item: Object?)
+    if not item then return end
+    local id = tostring(item.id)
+    if not seen[id] then seen[id] = true; list[#list + 1] = item end
 end
 
 local function digest_shape(caps: {Object}, pols: {Object}, vols: {Object}, dbs: {Object}, exs: {Object}, folder: unknown): Object
@@ -547,24 +551,15 @@ function M.propose(vocabulary: capability_model.Vocabulary, owner_raw: unknown, 
                 volumes[existing] = vol
             end
         end
-        if gen.database and not db_seen[tostring(gen.database.id)] then
-            db_seen[tostring(gen.database.id)] = true
-            databases[#databases + 1] = gen.database
-        end
-        if gen.executor and not ex_seen[tostring(gen.executor.id)] then
-            ex_seen[tostring(gen.executor.id)] = true
-            executors[#executors + 1] = gen.executor
-        end
+        push_unique(databases, db_seen, gen.database)
+        push_unique(executors, ex_seen, gen.executor)
     end
     table.sort(ids)
     local caps: {capability_model.Grant}, pols: {Object} = {}, {}
     for index, pid in ipairs(ids) do
-        caps[index] = pairs_by_id[pid].grant
-        pols[index] = pairs_by_id[pid].policy
+        caps[index], pols[index] = pairs_by_id[pid].grant, pairs_by_id[pid].policy
     end
-    table.sort(volumes, function(a: Object, b: Object): boolean return tostring(a.id) < tostring(b.id) end)
-    table.sort(databases, function(a: Object, b: Object): boolean return tostring(a.id) < tostring(b.id) end)
-    table.sort(executors, function(a: Object, b: Object): boolean return tostring(a.id) < tostring(b.id) end)
+    table.sort(volumes, by_id); table.sort(databases, by_id); table.sort(executors, by_id)
     local rooted_folder: FolderRoot? = nil
     if #volumes > 0 or #executors > 0 then
         local f, ferr = decode_folder(folder)
@@ -661,25 +656,16 @@ function M.decode_record(raw: unknown, owner_raw: unknown, workspace_raw: unknow
 end
 
 function M.live(record: Object, lookup: (string) -> unknown): (boolean, string?)
-    local function match_list(items: unknown, label: string): (boolean, string?)
-        for _, raw_entry in ipairs((items or {}) :: {unknown}) do
+    for _, spec in ipairs({{record.policies, "policy"}, {record.volumes, "resource"}, {record.databases, "resource"}, {record.executors, "resource"}}) do
+        for _, raw_entry in ipairs((spec[1] or {}) :: {unknown}) do
             local expected = bounds.object(raw_entry)
             local id = expected and bounds.id(expected.id) or nil
             local current = id and bounds.object(lookup(id)) or nil
-            if not expected or not current then return false, "installed grant " .. label .. " is absent" end
+            if not expected or not current then return false, "installed grant " .. tostring(spec[2]) .. " is absent" end
             local clean: Object = {}
             for k, v in pairs(current) do if k ~= "registry" then clean[k] = v end end
-            if digest_val(clean) ~= digest_val(expected) then
-                return false, "installed grant " .. label .. " differs from approval"
-            end
+            if digest_val(clean) ~= digest_val(expected) then return false, "installed grant " .. tostring(spec[2]) .. " differs from approval" end
         end
-        return true, nil
-    end
-    local ok, err = match_list(record.policies, "policy")
-    if not ok then return false, err end
-    for _, field in ipairs({"volumes", "databases", "executors"}) do
-        local fok, ferr = match_list(record[field], "resource")
-        if not fok then return false, ferr end
     end
     return true, nil
 end

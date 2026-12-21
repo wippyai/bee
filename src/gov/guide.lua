@@ -194,29 +194,25 @@ function M.delivery_steps(slot_name: string?): ({string}, string)
     }, opening
 end
 
-function M.read(section: string?, include_example: boolean?): Object
-    if section then
-        local found = SECTIONS[section]
-        if not found then
-            local keys: {string} = {}
-            for k in pairs(SECTIONS) do keys[#keys + 1] = k end
-            table.sort(keys)
-            return {revision = 1, error = "unknown section " .. section, sections = keys}
-        end
-        local out: Object = {revision = 1, section = section, title = found.title, body = found.body}
-        if include_example then out.example = {path = "entries.json", entries_json = assert(json.encode(STARTER_EXAMPLE))} end
-        return out
-    end
-    local index: {Object} = {}
+local function section_keys(): {string}
     local keys: {string} = {}
     for k in pairs(SECTIONS) do keys[#keys + 1] = k end
     table.sort(keys)
-    for _, k in ipairs(keys) do index[#index + 1] = {id = k, title = SECTIONS[k].title} end
+    return keys
+end
+
+function M.read(section: string?, include_example: boolean?): Object
+    local example_obj = include_example and {path = "entries.json", entries_json = assert(json.encode(STARTER_EXAMPLE))} or nil
+    if section then
+        local found = SECTIONS[section]
+        if not found then return {revision = 1, error = "unknown section " .. section, sections = section_keys()} end
+        return {revision = 1, section = section, title = found.title, body = found.body, example = example_obj}
+    end
+    local index: {Object} = {}
+    for _, k in ipairs(section_keys()) do index[#index + 1] = {id = k, title = SECTIONS[k].title} end
     local document = "Author an overlay holding entries.json (a JSON array of complete registry entries), "
         .. "freeze it, and request delivery. Pass section=<id> to read one section, or include_example=true for starter entries.json."
-    local out: Object = {revision = 1, document = document, sections = index, note = document}
-    if include_example then out.example = {path = "entries.json", entries_json = assert(json.encode(STARTER_EXAMPLE))} end
-    return out
+    return {revision = 1, document = document, sections = index, note = document, example = example_obj}
 end
 
 return M

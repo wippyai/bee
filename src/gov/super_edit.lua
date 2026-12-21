@@ -49,6 +49,33 @@ local function ws_id(value: unknown): string?
     return nil
 end
 
+local function copy_with_profiles(cfg: Object, profiles: {unknown}): Object
+    local out: Object = {}
+    for k, v in pairs(cfg) do out[k] = v end
+    out.profiles = profiles
+    return out
+end
+
+local function clear_owners(owners: {string}): transaction.Result?
+    for _, owner in ipairs(owners) do
+        local ok_c, cerr = materialize.clear(owner)
+        if not ok_c then return transaction.failure("APPLY_FAILED", cerr and cerr.message or "clear edit overlay failed") end
+    end
+    return nil
+end
+
+local function call_backend(scope_name: string, req: Object, label: string): transaction.Result
+    local scope, serr = security.named_scope(scope_name)
+    if not scope then return transaction.failure("UNAVAILABLE", tostring(serr or label .. " scope unavailable")) end
+    local res, cerr = funcs.new():with_scope(scope):call("bee.gov:super_edit_backend", req)
+    if cerr then return transaction.failure("UNAVAILABLE", tostring(cerr)) end
+    local reply = bounds.object(res)
+    if not reply or type(reply.ok) ~= "boolean" or type(reply.replayed) ~= "boolean" then
+        return transaction.failure("INTERNAL", label .. " backend returned a malformed reply")
+    end
+    return reply :: transaction.Result
+end
+
 local function forbidden_grant(grant: string): boolean
     for _, prefix in ipairs(FORBIDDEN_GRANT_PREFIXES) do
         if grant == prefix or grant:sub(1, #prefix + 1) == prefix .. "." then return true end
@@ -189,35 +216,33 @@ function M.enable(config_raw: unknown, ws_raw: unknown, node_raw: unknown, ns_ra
         }
     end
     if #result > MAX_PROFILES then return nil, "activation profile limit would be exceeded" end
-    local out: Object = {}
-    for k, v in pairs(cfg) do out[k] = v end
-    out.profiles = result
-    return out, nil
+    return copy_with_profiles(cfg, result), nil
+end
+
+local function profile_rows(config_raw: unknown): (Object?, {unknown}?, string?)
+    local cfg = bounds.object(config_raw)
+    local rows = cfg and bounds.dense_list(cfg.profiles, MAX_PROFILES, "profiles") or nil
+    if not cfg or not rows then return nil, nil, "super-edit request is invalid" end
+    return cfg, rows, nil
 end
 
 function M.disable(config_raw: unknown, ws_raw: unknown): (Object?, string?)
-    local cfg, ws = bounds.object(config_raw), ws_id(ws_raw)
-    local rows = cfg and bounds.dense_list(cfg.profiles, MAX_PROFILES, "profiles") or nil
-    if not cfg or not ws or not rows then return nil, "super-edit request is invalid" end
+    local cfg, rows, err = profile_rows(config_raw)
+    local ws = ws_id(ws_raw)
+    if not cfg or not rows or not ws then return nil, err or "super-edit request is invalid" end
     local result: {unknown} = {}
     for _, raw in ipairs(rows) do
         local row = bounds.object(raw)
         if not row then return nil, "activation profiles contain a malformed row" end
         if not (row.workspace_id == ws and row.expires_at ~= nil) then result[#result + 1] = row end
     end
-    local out: Object = {}
-    for k, v in pairs(cfg) do out[k] = v end
-    out.profiles = result
-    return out, nil
+    return copy_with_profiles(cfg, result), nil
 end
 
 function M.disable_all(config_raw: unknown): (Object?, {string}?, string?)
-    local cfg = bounds.object(config_raw)
-    local rows = cfg and bounds.dense_list(cfg.profiles, MAX_PROFILES, "profiles") or nil
-    if not cfg or not rows then return nil, nil, "super-edit request is invalid" end
-    local result: {unknown} = {}
-    local owners: {string} = {}
-    local seen: {[string]: boolean} = {}
+    local cfg, rows, err = profile_rows(config_raw)
+    if not cfg or not rows then return nil, nil, err end
+    local result: {unknown}, owners: {string}, seen: {[string]: boolean} = {}, {}, {}
     for _, raw in ipairs(rows) do
         local row = bounds.object(raw)
         if not row then return nil, nil, "activation profiles contain a malformed row" end
@@ -230,10 +255,7 @@ function M.disable_all(config_raw: unknown): (Object?, {string}?, string?)
         end
     end
     table.sort(owners)
-    local out: Object = {}
-    for k, v in pairs(cfg) do out[k] = v end
-    out.profiles = result
-    return out, owners, nil
+    return copy_with_profiles(cfg, result), owners, nil
 end
 
 -- Decode and validate explicit activation profiles for Settings UI and backend.
@@ -374,26 +396,24 @@ function M.backend(raw: unknown): transaction.Result
         local uerr: string? = nil
         updated, uerr = M.enable(data, ws, node, ns_list, expires, manifest, owners, present)
         if not updated then return transaction.failure("INVALID", uerr or "super-edit enable failed") end
-        local _, dec_err = M.decode_profiles(updated)
-        if dec_err then return transaction.failure("INVALID", dec_err) end
         notice = "Enabled until " .. expires .. " for " .. table.concat(ns_list, ", ")
     elseif op == "disable" then
         local raw_rows = bounds.dense_list(data.profiles, MAX_PROFILES, "profiles")
         if not raw_rows then return transaction.failure("INVALID", "activation profiles list is malformed") end
+        local owners: {string} = {}
         for _, raw_p in ipairs(raw_rows) do
             local p = bounds.object(raw_p)
             if p and p.workspace_id == ws and p.expires_at ~= nil then
                 local owner = valid_owner(p.overlay_owner)
                 if not owner then return transaction.failure("INVALID", "super-edit profile has an invalid overlay owner") end
-                local ok_c, cerr = materialize.clear(owner)
-                if not ok_c then return transaction.failure("APPLY_FAILED", cerr and cerr.message or "clear edit overlay failed") end
+                owners[#owners + 1] = owner
             end
         end
+        local clear_err = clear_owners(owners)
+        if clear_err then return clear_err end
         local derr: string? = nil
         updated, derr = M.disable(data, ws)
         if not updated then return transaction.failure("INVALID", derr or "super-edit disable failed") end
-        local _, dec_err = M.decode_profiles(updated)
-        if dec_err then return transaction.failure("INVALID", dec_err) end
         notice = "Disabled edit mode for this workspace"
     else
         local owners: {string}? = nil
@@ -401,14 +421,12 @@ function M.backend(raw: unknown): transaction.Result
         updated, owners, derr = M.disable_all(data)
         if not updated or not owners then return transaction.failure("INVALID", derr or "disable_all failed") end
         if #owners == 0 then return transaction.success({changed = false, message = "No super-edit profiles are active"}, false) end
-        for _, owner in ipairs(owners) do
-            local ok_c, cerr = materialize.clear(owner)
-            if not ok_c then return transaction.failure("APPLY_FAILED", cerr and cerr.message or "clear edit overlay failed") end
-        end
-        local _, dec_err = M.decode_profiles(updated)
-        if dec_err then return transaction.failure("INVALID", dec_err) end
+        local clear_err = clear_owners(owners)
+        if clear_err then return clear_err end
         notice = "Disabled all super-edit profiles for boot recovery"
     end
+    local _, dec_err = M.decode_profiles(updated)
+    if dec_err then return transaction.failure("INVALID", dec_err) end
     local changes = assert(snap:changes())
     local _, upd_err = changes:update({id = PROFILE_ID, kind = "registry.entry", data = updated, meta = pmeta})
     if upd_err then return transaction.failure("CONFLICT", tostring(upd_err)) end
@@ -435,15 +453,7 @@ function M.facade(raw: unknown): transaction.Result
         or (op ~= "enable" and req.input ~= nil) then
         return transaction.failure("INVALID", "edit mode request is invalid")
     end
-    local scope, serr = security.named_scope("bee.gov:super_edit_execution_scope")
-    if not scope then return transaction.failure("UNAVAILABLE", tostring(serr or "edit mode scope unavailable")) end
-    local res, cerr = funcs.new():with_scope(scope):call("bee.gov:super_edit_backend", req)
-    if cerr then return transaction.failure("UNAVAILABLE", tostring(cerr)) end
-    local reply = bounds.object(res)
-    if not reply or type(reply.ok) ~= "boolean" or type(reply.replayed) ~= "boolean" then
-        return transaction.failure("INTERNAL", "edit mode backend returned a malformed reply")
-    end
-    return reply :: transaction.Result
+    return call_backend("bee.gov:super_edit_execution_scope", req, "edit mode")
 end
 
 function M.recovery_facade(raw: unknown): transaction.Result
@@ -452,15 +462,7 @@ function M.recovery_facade(raw: unknown): transaction.Result
         or not security.can("bee.gov.super_edit.recover", "host-startup") then
         return transaction.failure("DENIED", "boot fallback is available only to the native local host")
     end
-    local scope, serr = security.named_scope("bee.gov:super_edit_recovery_scope")
-    if not scope then return transaction.failure("UNAVAILABLE", tostring(serr or "edit-mode recovery scope unavailable")) end
-    local res, cerr = funcs.new():with_scope(scope):call("bee.gov:super_edit_backend", req)
-    if cerr then return transaction.failure("UNAVAILABLE", tostring(cerr)) end
-    local reply = bounds.object(res)
-    if not reply or type(reply.ok) ~= "boolean" or type(reply.replayed) ~= "boolean" then
-        return transaction.failure("INTERNAL", "edit-mode recovery backend returned a malformed reply")
-    end
-    return reply :: transaction.Result
+    return call_backend("bee.gov:super_edit_recovery_scope", req, "edit-mode recovery")
 end
 
 return M

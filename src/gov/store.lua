@@ -381,23 +381,23 @@ function M.clear_stale_leases(opts: SlotOptions?): (integer?, Refusal?)
     return math.floor(tonumber(res.value) or 0), nil
 end
 
-function M.with_slot_lock(slot_raw: Slot, operation: string, opts: SlotOptions?, fn: (SlotLease) -> (any, Refusal?, any)): (any, Refusal?, any)
+function M.with_slot_lock(slot_raw: Slot, operation: string, opts: SlotOptions?, fn: (SlotLease) -> (any, Refusal?)): (any, Refusal?)
     local slot = valid_slot(slot_raw)
-    if not slot then return nil, refuse("INVALID", "slot identifier is required"), nil end
+    if not slot then return nil, refuse("INVALID", "slot identifier is required") end
     local cfg = opts or {}
     if cfg.lease then
         local existing = cfg.lease
         if existing.slot.workspace ~= slot.workspace or existing.slot.name ~= slot.name then
-            return nil, refuse("INVALID", "slot lease does not match target slot", slot.name), nil
+            return nil, refuse("INVALID", "slot lease does not match target slot", slot.name)
         end
         return fn(existing)
     end
     local lease, aerr = M.acquire_slot(slot, operation, cfg)
-    if not lease then return nil, aerr, nil end
-    local ok_run, out, ref_err, extra = pcall(fn, lease)
+    if not lease then return nil, aerr end
+    local ok_run, out, ref_err = pcall(fn, lease)
     M.release_slot(lease, cfg)
-    if not ok_run then return nil, refuse("INTERNAL", tostring(out), slot.name), nil end
-    return out, ref_err, extra
+    if not ok_run then return nil, refuse("INTERNAL", tostring(out), slot.name) end
+    return out, ref_err
 end
 
 -- Immutable artifacts.

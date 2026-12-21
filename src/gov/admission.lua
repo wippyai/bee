@@ -10,6 +10,8 @@ local time = require("time")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local artifact = require("artifact")
+local kernel = require("kernel_manifest")
+local hub_expand = require("hub_expand")
 local capabilities = require("capabilities")
 local capability_model = require("capability_model")
 local policy_groups = require("policy_groups")
@@ -17,19 +19,14 @@ local incoming = require("incoming")
 local driver_resolver = require("driver_resolver")
 local cred_format = require("cred_format")
 local agent_tool = require("agent_tool")
-local graph = require("graph")
-local inventory = require("inventory")
-local inspection = require("inspection")
-local requirements_pkg = require("requirements_pkg")
-local artifact_source = require("artifact_source")
 
 local M = {}
 
 M.ACTIVATION_PROFILES_ID = "bee.gov:activation_profiles"
 M.PUBLICATION_PROFILES_ID = "bee.gov:publication_profiles"
-M.PROTECTED_KERNEL_ID = "bee.gov:protected_kernel"
-M.PROTECTED_KERNEL_TYPE = "bee.protected_kernel"
-M.KERNEL_DECLARATION = "bee.kernel"
+M.PROTECTED_KERNEL_ID = kernel.PROTECTED_KERNEL_ID
+M.PROTECTED_KERNEL_TYPE = kernel.PROTECTED_KERNEL_TYPE
+M.KERNEL_DECLARATION = kernel.KERNEL_DECLARATION
 M.DRIVER_OWNER_PREFIX = "bee.gov.drivers:"
 M.APP_OWNER_PREFIX = "bee.gov.apps:"
 M.HUB_OWNER_PREFIX = "bee.packages:"
@@ -95,7 +92,7 @@ type Review = {
     commands: {string}, replaces: {string}?, executables: {string}?,
     tools: {[string]: string}?, capability_lines: {string}?, follow: Follow?,
 }
-type ProtectedManifest = {revision: integer, super_edit: {string}, entries: {string}}
+type ProtectedManifest = kernel.ProtectedManifest
 type DriverLogin = {provider: string, format: string, path: string}
 
 function M.refusal(code: string, target: string?, message: string, remedy: string?): Refusal
@@ -113,144 +110,17 @@ local function set_of(list: {string}?): {[string]: boolean}
     return s
 end
 
-local function sorted_copy(list: {string}): {string}
-    local out: {string} = {}
-    for idx, v in ipairs(list) do out[idx] = v end
-    table.sort(out)
-    return out
-end
-
 local function namespace_of(id: string): string
     return id:match("^([^:]+):") or ""
 end
 
-local function parent_ns(ns: string): string?
-    return ns:match("^(.+)%.[^.]+$")
-end
-
--- Protected kernel manifest (host trust map + bee.kernel declarations).
-local function kernel_names(raw: unknown): {string}?
-    local list = bounds.dense_list(raw, 16384, "protected kernel names")
-    if not list or #list == 0 then return nil end
-    local res: {string} = {}
-    local seen: {[string]: boolean} = {}
-    for _, v in ipairs(list) do
-        if type(v) ~= "string" or #v > 160 or not v:match("^[a-z][a-z0-9.]*:[A-Za-z0-9_.-]+$")
-            or v:find("..", 1, true) or seen[v] then return nil end
-        seen[v] = true
-        res[#res + 1] = v
-    end
-    table.sort(res)
-    return res
-end
-
-function M.protected_kernel_decode(raw: unknown): (ProtectedManifest?, string?)
-    local data = bounds.object(raw)
-    if not data or bounds.fields(data, {"revision", "super_edit", "entries"}) then
-        return nil, "protected kernel manifest is malformed"
-    end
-    local rev = bounds.integer(data.revision)
-    local entries = kernel_names(data.entries)
-    local se: {string} = {}
-    if data.super_edit ~= nil and not (type(data.super_edit) == "table" and next(data.super_edit :: Object) == nil) then
-        local parsed = kernel_names(data.super_edit)
-        if not parsed then return nil, "protected kernel manifest is malformed" end
-        se = parsed
-    end
-    if not rev or rev < 1 or not entries then return nil, "protected kernel manifest is malformed" end
-    local protects_self = false
-    for _, id in ipairs(entries) do if id == M.PROTECTED_KERNEL_ID then protects_self = true end end
-    if not protects_self then return nil, "protected kernel manifest does not protect itself" end
-    return {revision = rev, super_edit = se, entries = entries}, nil
-end
-
-function M.protected_kernel_build(raw_entries: unknown): (ProtectedManifest?, {string}?, string?)
-    local rows = bounds.dense_list(raw_entries, 65536, "registry state")
-    if not rows then return nil, nil, "registry state is unavailable" end
-    local shipped: {[string]: string} = {}
-    local trust_map: Object? = nil
-    local decls: {[string]: {module: string, tree: boolean}} = {}
-    local sources: {string} = {}
-    for _, raw in ipairs(rows) do
-        local entry = bounds.object(raw)
-        local id = entry and bounds.id(entry.id) or nil
-        if not entry or not id then return nil, nil, "registry state contains an invalid entry" end
-        if id == M.PROTECTED_KERNEL_ID then trust_map = entry end
-        local prov = bounds.object(entry.registry)
-        local mod = prov and type(prov.owner) == "string" and prov.owner ~= "" and #(prov.owner :: string) <= 160 and (prov.owner :: string) or nil
-        if mod then shipped[id] = mod end
-        local meta = bounds.object(entry.meta)
-        if mod and meta and meta.type == M.KERNEL_DECLARATION then
-            local ns = namespace_of(id)
-            local data = bounds.object(entry.data)
-            if entry.kind ~= "registry.entry" or ns == "" or not data or bounds.fields(data, {"scope"})
-                or (data.scope ~= "tree" and data.scope ~= "namespace") then
-                return nil, nil, "protected kernel declaration is malformed: " .. id
-            end
-            if decls[ns] then return nil, nil, "protected kernel is declared twice in namespace " .. ns end
-            decls[ns] = {module = mod, tree = data.scope == "tree"}
-            sources[#sources + 1] = id
-        end
-    end
-    local mmeta = trust_map and bounds.object(trust_map.meta) or nil
-    local mdata = trust_map and bounds.object(trust_map.data) or nil
-    if not trust_map or trust_map.kind ~= "registry.entry" or not mmeta or mmeta.type ~= M.PROTECTED_KERNEL_TYPE
-        or not mdata or bounds.fields(mdata, {"revision", "super_edit"}) then
-        return nil, nil, "protected kernel trust map is unavailable or malformed"
-    end
-    sources[#sources + 1] = M.PROTECTED_KERNEL_ID
-    table.sort(sources)
-    local function covered(id: string, mod: string): boolean
-        local ns = namespace_of(id)
-        if ns == "" then return false end
-        if decls[ns] and decls[ns].module == mod then return true end
-        local anc = parent_ns(ns)
-        while anc do
-            if decls[anc] and decls[anc].tree and decls[anc].module == mod then return true end
-            anc = parent_ns(anc)
-        end
-        return false
-    end
-    local protected: {string} = {}
-    for id, mod in pairs(shipped) do
-        if covered(id, mod) then protected[#protected + 1] = id end
-    end
-    local manifest, err = M.protected_kernel_decode({revision = mdata.revision, super_edit = mdata.super_edit, entries = protected})
-    if not manifest then return nil, nil, err end
-    return manifest, sources, nil
-end
-
-function M.protected_kernel_follows(kind: string): boolean
-    return kind:match("%.lua$") ~= nil or kind == "process.service" or kind == "contract.binding"
-        or kind == "contract.definition" or kind == "ns.dependency" or kind == "ns.requirement"
-end
-
-function M.protected_kernel_names(manifest: ProtectedManifest, id: string): boolean
-    for _, v in ipairs(manifest.entries) do if v == id then return true end end
-    return false
-end
-
-function M.protected_kernel_opened(manifest: ProtectedManifest, id: string): boolean
-    for _, v in ipairs(manifest.super_edit) do if v == id then return true end end
-    return false
-end
-
-function M.protected_kernel_area(manifest: ProtectedManifest, ns: string): string?
-    for _, id in ipairs(manifest.entries) do if namespace_of(id) == ns then return "protected" end end
-    for _, id in ipairs(manifest.super_edit) do if namespace_of(id) == ns then return "opened" end end
-    return nil
-end
-
-function M.protected_kernel_opened_areas(manifest: ProtectedManifest): {string}
-    local seen: {[string]: boolean} = {}
-    local res: {string} = {}
-    for _, id in ipairs(manifest.super_edit) do
-        local ns = namespace_of(id)
-        if not seen[ns] then seen[ns] = true; res[#res + 1] = ns end
-    end
-    table.sort(res)
-    return res
-end
+M.protected_kernel_decode = kernel.decode
+M.protected_kernel_build = kernel.build
+M.protected_kernel_follows = kernel.follows
+M.protected_kernel_names = kernel.names
+M.protected_kernel_opened = kernel.opened
+M.protected_kernel_area = kernel.area
+M.protected_kernel_opened_areas = kernel.opened_areas
 
 -- Driver helpers.
 function M.driver_bindings(entries: {Object}): ({string}?, string?)
@@ -659,13 +529,13 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         if slot_name:find(".", 1, true) and slot_name:match("^[a-z][a-z0-9_.]*$") then
             local snap = registry.snapshot()
             local state = snap and snap:state() or nil
-            local manifest = state and M.protected_kernel_build(state.entries) or nil
+            local manifest = state and kernel.build(state.entries) or nil
             if manifest then
-                local area = M.protected_kernel_area(manifest, slot_name)
+                local area = kernel.area(manifest, slot_name)
                 if area == "protected" then
                     return nil, M.refusal("PROTECTED_KERNEL", slot_name,
                         slot_name .. " is part of Bee's protected kernel; no overlay or edit grant can change it",
-                        "only a Bee update changes it; Edit mode in Bee Settings opens only " .. table.concat(M.protected_kernel_opened_areas(manifest), ", "))
+                        "only a Bee update changes it; Edit mode in Bee Settings opens only " .. table.concat(kernel.opened_areas(manifest), ", "))
                 elseif area == "opened" then
                     return nil, M.refusal("BLOCKED", slot_name,
                         slot_name .. " has no active edit grant in this workspace",
@@ -757,29 +627,29 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     end
 
     -- Build protected kernel & transitive dependency closure.
-    local manifest, _, manifest_err = M.protected_kernel_build(raw_state_entries)
+    local manifest, _, manifest_err = kernel.build(raw_state_entries)
     if not manifest then return nil, M.refusal("UNAVAILABLE", M.PROTECTED_KERNEL_ID, manifest_err or "protected kernel is unavailable") end
-    local kernel: {[string]: boolean} = {}
+    local kernel_set: {[string]: boolean} = {}
     local pending: {string} = {}
     local allowed_ns_set = set_of(profile.names)
     local function protect(id: string)
-        if kernel[id] or not base_entries[id] then return end
+        if kernel_set[id] or not base_entries[id] then return end
         local ns = namespace_of(id)
-        if profile.super_edit == true and allowed_ns_set[ns] and M.protected_kernel_opened(manifest, id)
-            and not M.protected_kernel_names(manifest, id) then return end
-        kernel[id] = true
+        if profile.super_edit == true and allowed_ns_set[ns] and kernel.opened(manifest, id)
+            and not kernel.names(manifest, id) then return end
+        kernel_set[id] = true
         pending[#pending + 1] = id
     end
-    for id in pairs(base_entries) do if M.protected_kernel_names(manifest, id) then protect(id) end end
+    for id in pairs(base_entries) do if kernel.names(manifest, id) then protect(id) end end
     while #pending > 0 do
         local id = pending[#pending]; pending[#pending] = nil
         local item = base_entries[id]
-        if item and M.protected_kernel_follows(item.kind) then
+        if item and kernel.follows(item.kind) then
             for _, ref in ipairs(item.references) do protect(ref) end
         end
     end
     local function is_guarded(id: string): boolean
-        return kernel[id] == true or M.protected_kernel_names(manifest, id)
+        return kernel_set[id] == true or kernel.names(manifest, id)
     end
 
     -- Decode capability catalog and extract application capability requests.
@@ -852,14 +722,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local all_bindings: {Binding} = {}
     local all_requirements: {Requirement} = {}
     local all_migrations: {Migration} = {}
-    local all_roles: {string} = {}
-    local all_commands: {string} = {}
 
     for _, f in ipairs(facts_list) do
-        if is_guarded(f.id) then
-            return nil, M.refusal("PROTECTED_KERNEL", f.id, "entry is a protected kernel definition or dependency",
-                "put the app in its own app.<overlay> namespace")
-        end
         local ns = namespace_of(f.id)
         if not namespace_admitted(ns, profile.names, profile.super_edit == true) then
             return nil, M.refusal("NAMESPACE_DENIED", f.id, "entry namespace " .. ns .. " is outside host profile",
@@ -1138,8 +1002,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         capabilities = cap_summaries,
         applications = applications,
         drivers = drivers_list,
-        roles = all_roles,
-        commands = all_commands,
+        roles = {},
+        commands = {},
         replaces = #replaces > 0 and replaces or nil,
         executables = executables and #executables > 0 and executables or nil,
         tools = next(tool_aliases) ~= nil and tool_aliases or nil,
@@ -1213,141 +1077,8 @@ function M.review_equal(a: Review, b: Review): boolean
     return ab ~= nil and bb ~= nil and ab == bb
 end
 
--- Hub package expansion helper (shared by Hub backend & gov Hub installs).
-type HubConfig = {route: string, component: string, version: string, digest: string, requirements: requirements_pkg.Result}
-type HubExpanded = {digest: string, changes: {{entry: Object, op: string}}, resolution: Object, retained: {[string]: boolean}, artifact: artifact.Artifact, governed: boolean}
-
-function M.hub_configuration(root: graph.Edge, resolved: graph.Result): HubConfig?
-    if #resolved.missing == 0 then return nil end
-    local declared: {requirements_pkg.Requirement} = {}
-    local dig = ""
-    for _, pkg in ipairs(resolved.packages) do
-        if pkg.component == root.component then dig = pkg.digest end
-        for _, hole in ipairs(pkg.requirements.requirements) do declared[#declared + 1] = hole end
-    end
-    return {route = "requirements", component = root.component, version = root.version, digest = dig,
-        requirements = {requirements = declared, missing = resolved.missing}}
-end
-
-function M.expand_hub(state: unknown, revision: integer, root: graph.Edge, local_node: string?): (HubExpanded?, string?, HubConfig?)
-    local installed, problem = inventory.decode(state, revision)
-    if not installed then return nil, problem end
-    local versions: {[string]: string}, resident: {[string]: boolean} = {}, {}
-    for _, item in ipairs(installed.modules) do
-        versions[item.component] = item.version
-        if item.entries > 0 then resident[item.component] = true end
-    end
-    local source = artifact_source.new(state, installed, root.component)
-    local root_meta: Object? = nil
-    local orig_art = source.artifact
-    source.artifact = function(comp: string, ver: string): (inspection.Inspection?, string?)
-        local sel, inv = orig_art(comp, ver)
-        if sel and comp == root.component then root_meta = sel.metadata end
-        return sel, inv
-    end
-    local resolved, rerr = graph.resolve({root}, source, versions)
-    if not resolved then return nil, rerr end
-    local config = M.hub_configuration(root, resolved)
-    if config then return nil, "package has missing dependency parameters: " .. table.concat(resolved.missing, ", "), config end
-    local captured = bounds.object(state)
-    local existing: {[string]: Object} = {}
-    for _, raw in ipairs(bounds.array(captured and captured.entries, 16384) or {}) do
-        local e = bounds.object(raw)
-        if e and type(e.id) == "string" then existing[e.id :: string] = e end
-    end
-    local changes: {{entry: Object, op: string}}, entries: {artifact.Entry}, modules: {Object} = {}, {}, {}
-    local retained: {[string]: boolean} = {}
-    local governed = false
-    local param_values: {[string]: unknown} = {}
-    for _, p in ipairs(root.parameters or {}) do
-        if type(p) == "table" and type((p :: Object).name) == "string" then
-            param_values[(p :: Object).name :: string] = (p :: Object).value
-        end
-    end
-    local function apply_path(target_entry: Object, path: string, val: unknown)
-        local segs: {string} = {}
-        for seg in path:gsub("^%.", ""):gmatch("[^%.]+") do segs[#segs + 1] = seg end
-        if #segs == 0 then return end
-        local cur: Object = target_entry
-        for i = 1, #segs - 1 do
-            local next_t = bounds.object(cur[segs[i]])
-            if not next_t then next_t = {}; cur[segs[i]] = next_t end
-            cur = next_t
-        end
-        cur[segs[#segs]] = val
-    end
-    local entry_by_id: {[string]: Object} = {}
-    for _, pkg in ipairs(resolved.packages) do
-        modules[#modules + 1] = {name = pkg.component, version = pkg.version, digest = pkg.digest}
-        if pkg.component ~= root.component and resident[pkg.component] and versions[pkg.component] == pkg.version then
-            retained[pkg.component] = true
-        else
-            for _, raw in ipairs(pkg.entries) do
-                local cloned_meta = bounds.object(json.decode(assert(json.encode(raw.meta or {})))) or {}
-                local cloned_data = bounds.object(json.decode(assert(json.encode(raw.data or {})))) or {}
-                local entry_obj: Object = {id = raw.id, kind = raw.kind, meta = cloned_meta, data = cloned_data}
-                entry_by_id[raw.id] = entry_obj
-                changes[#changes + 1] = {
-                    entry = {id = raw.id, kind = raw.kind, meta = cloned_meta, data = cloned_data, registry = {owner = pkg.component}},
-                    op = existing[raw.id] and "update" or "create",
-                }
-                if raw.kind ~= "ns.dependency" then
-                    entries[#entries + 1] = entry_obj :: artifact.Entry
-                end
-                if raw.meta.type == "bee.application" then governed = true end
-            end
-            for _, hole in ipairs(pkg.requirements.requirements or {}) do
-                local val: unknown = param_values[hole.id]
-                if val == nil then val = hole.default end
-                if val ~= nil then
-                    for _, target in ipairs(hole.targets or {}) do
-                        local dest = target.entry
-                        if not dest:find(":", 1, true) then
-                            local ns = hole.id:match("^([^:]+):") or ""
-                            dest = ns .. ":" .. dest
-                        end
-                        if entry_by_id[dest] and type(target.path) == "string" then
-                            apply_path(entry_by_id[dest], target.path, val)
-                        end
-                    end
-                end
-            end
-        end
-    end
-    if root_meta and root_meta.type == "application" then governed = true end
-    local origin: artifact.Origin = {node = local_node or "hub", component = root.component, version = root.version, maker = "Hub"}
-    local made, aerr = artifact.create(entries, origin)
-    if not made then return nil, aerr and aerr.message or "invalid package artifact" end
-    local bytes = canonical.encode({changes = changes, modules = modules})
-    local dig = bytes and hash.sha256(bytes) or nil
-    if not dig then return nil, "cannot measure package closure" end
-    return {digest = dig, changes = changes, resolution = {modules = modules}, retained = retained, artifact = made, governed = governed}, nil
-end
-
-function M.read_hub(root: graph.Edge, local_node: string?): (HubExpanded?, string?, HubConfig?)
-    local checked, invalid = inspection.decode({component = root.component, version = root.version, parameters = root.parameters})
-    if not checked then return nil, invalid end
-    local snap, problem = registry.snapshot()
-    if not snap then return nil, tostring(problem) end
-    local state, serr = snap:state()
-    if not state then return nil, tostring(serr) end
-    return M.expand_hub(state, math.floor(snap:version():id()), root, local_node)
-end
-
--- Shared incoming-package check for Hub libraries (uses the same admission rules).
-function M.check_incoming_package(entry: Object, admitted_types: {[string]: boolean}, shipped: {[string]: boolean},
-    namespace_owners: {[string]: {[string]: boolean}}, component: string): string?
-    local problem = incoming.problems(incoming.facts(entry), admitted_types, function(ref: string): boolean return shipped[ref] == true end)[1]
-    if problem then return "package entry " .. tostring(entry.id) .. " " .. problem.message end
-    if policy_groups.KINDS[tostring(entry.kind)] then
-        local refusal = policy_groups.refusal(tostring(entry.id), policy_groups.groups(tostring(entry.id), entry.data), function(ns: string): boolean
-            local set = namespace_owners[ns] or {}
-            local first = next(set)
-            return first == component and next(set, first) == nil
-        end)
-        if refusal then return refusal end
-    end
-    return nil
-end
+M.hub_configuration = hub_expand.configuration
+M.expand_hub = hub_expand.expand
+M.read_hub = hub_expand.read
 
 return M

@@ -143,7 +143,7 @@ local function define_tests()
             test.is_nil(view1.consumed_effect)
             test.not_nil(view1.effect_completed_at)
 
-            -- Person can no longer approve the superseded v1 request.
+            -- Person cannot approve the superseded v1 request.
             local person = harness.person(workspace)
             local dec_raw = person:call("bee.approvals.binding:decide", {
                 approval_id = approval1, decision = "approved", expected_revision = view1.revision,

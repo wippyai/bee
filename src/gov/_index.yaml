@@ -240,6 +240,24 @@ entries:
     clock: bee.drivers.values:clock
     capability_model: bee.capability:model
     agent_tool: bee.drivers.values:agent_tool
+- name: kernel_manifest
+  kind: library.lua
+  source: file://kernel_manifest.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+- name: hub_expand
+  kind: library.lua
+  source: file://hub_expand.lua
+  modules: [registry, hash, json]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    graph: bee.hub.package:graph
+    inventory: bee.hub.package:inventory
+    inspection: bee.hub.package:inspection
+    requirements_pkg: bee.hub.package:requirements
+    artifact_source: bee.hub.binding:artifact_source
 - name: admission
   kind: library.lua
   source: file://admission.lua
@@ -248,6 +266,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
+    kernel_manifest: bee.gov:kernel_manifest
+    hub_expand: bee.gov:hub_expand
     capabilities: bee.gov:capabilities
     capability_model: bee.capability:model
     policy_groups: bee.hub.package:policy_groups
@@ -255,11 +275,6 @@ entries:
     driver_resolver: bee.drivers.binding:resolver
     cred_format: bee.drivers.credentials:format
     agent_tool: bee.drivers.values:agent_tool
-    graph: bee.hub.package:graph
-    inventory: bee.hub.package:inventory
-    inspection: bee.hub.package:inspection
-    requirements_pkg: bee.hub.package:requirements
-    artifact_source: bee.hub.binding:artifact_source
 - name: materialize
   kind: library.lua
   source: file://materialize.lua

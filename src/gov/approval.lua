@@ -256,7 +256,7 @@ function M.cancel(approval_id: string, reason: string, executor: funcs.Executor?
                 return false, admission.refusal(code, approval_id,
                     tostring(r_err or (fault and fault.message) or "cannot revoke superseded approval grant"))
             end
-            -- Re-read next iteration: effect is now canceled and will be completed and acked.
+            -- Re-read next iteration: effect is canceled and will be completed and acked.
         else
             return false, admission.refusal("CONFLICT", approval_id,
                 "cannot cancel approval in state " .. tostring(state) .. " / effect " .. tostring(eff_state))
@@ -279,15 +279,16 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
     local lock_opts: store.SlotOptions = {lease = cfg.lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
     local op_name = approval_id == nil and "propose" or "exchange"
 
-    local out, err, key = store.with_slot_lock(proposal.slot, op_name, lock_opts, function(lease: store.SlotLease): (Outcome?, Refusal?, string?)
+    local effect_key_out: string? = nil
+    local out, err = store.with_slot_lock(proposal.slot, op_name, lock_opts, function(lease: store.SlotLease): (Outcome?, Refusal?)
         local fence_opts: store.SlotOptions = {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
 
         if approval_id == nil then
             local current, gerr = store.get_install(proposal.slot)
-            if gerr then return nil, gerr, nil end
+            if gerr then return nil, gerr end
             local cur_gen = current and current.generation or 0
             if cur_gen ~= exp_gen then
-                return nil, admission.refusal("CONFLICT", proposal.slot.name, "install generation changed before filing approval"), nil
+                return nil, admission.refusal("CONFLICT", proposal.slot.name, "install generation changed before filing approval")
             end
             local prev_approval = current and current.approval_id or nil
             local target_gen = exp_gen + 1
@@ -307,7 +308,7 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
             if cerr or not aid or (val and val.workspace_id ~= nil and val.workspace_id ~= proposal.slot.workspace) then
                 local fault = rep and bounds.object(rep.error) or nil
                 return nil, admission.refusal("APPROVAL_FAILED", proposal.slot.name,
-                    tostring(cerr or (fault and fault.message) or "approval owner refused request")), nil
+                    tostring(cerr or (fault and fault.message) or "approval owner refused request"))
             end
             local updated, cas_err = store.cas_install(proposal.slot, exp_gen, {
                 wanted_digest = proposal.artifact, set_wanted = true,
@@ -318,34 +319,35 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
             if not updated then
                 -- Do not leak the newly filed approval when CAS loses the race.
                 M.cancel(aid, "superseded", exec, effect_key)
-                return nil, cas_err, nil
+                return nil, cas_err
             end
             if prev_approval and prev_approval ~= aid then
                 M.cancel(prev_approval, "superseded", exec)
             end
-            return {install = updated, phase = "waiting for you"}, nil, effect_key
+            effect_key_out = effect_key
+            return {install = updated, phase = "waiting for you"}, nil
         end
 
         -- Check or claim an existing approval, fenced by generation, review digest, and approval_id.
         local current, gerr = store.get_install(proposal.slot)
-        if gerr then return nil, gerr, nil end
+        if gerr then return nil, gerr end
         if not current or current.generation ~= exp_gen or current.approval_id ~= approval_id or current.wanted_digest ~= proposal.artifact then
-            return nil, admission.refusal("CONFLICT", proposal.slot.name, "stale approval does not match current install generation"), nil
+            return nil, admission.refusal("CONFLICT", proposal.slot.name, "stale approval does not match current install generation")
         end
         if current.review_malformed or not current.review then
-            return nil, admission.refusal("INVALID", proposal.slot.name, "persisted review is missing or malformed"), nil
+            return nil, admission.refusal("INVALID", proposal.slot.name, "persisted review is missing or malformed")
         end
         local stored_rev, sr_err = admission.decode_review(current.review)
         if not stored_rev or not admission.review_equal(stored_rev, rev) then
-            return nil, sr_err or admission.refusal("CONFLICT", proposal.slot.name, "approval review does not match persisted review"), nil
+            return nil, sr_err or admission.refusal("CONFLICT", proposal.slot.name, "approval review does not match persisted review")
         end
 
         local target_gen = current.generation
         local effect_key = M.effect_key(proposal.slot, target_gen, review_digest)
         local view, rerr = call_read(exec, approval_id)
-        if not view then return nil, rerr, nil end
+        if not view then return nil, rerr end
         local auth_err = validate_view(view, approval_id, proposal, rev, review_digest, effect_key, target_gen)
-        if auth_err then return nil, auth_err, nil end
+        if auth_err then return nil, auth_err end
 
         local expect: store.FenceExpectation = {
             generation = target_gen,
@@ -356,8 +358,9 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
 
         if view.state == "pending" then
             local ok_f, ferr = store.prove_slot_fence(lease, expect, fence_opts)
-            if not ok_f then return nil, ferr, nil end
-            return {install = current, phase = "waiting for you"}, nil, effect_key
+            if not ok_f then return nil, ferr end
+            effect_key_out = effect_key
+            return {install = current, phase = "waiting for you"}, nil
         end
 
         local eff = bounds.object(view.effect)
@@ -366,14 +369,14 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
         if view.state == "decided" and view.decision == "approved" and eff_state ~= "canceled" then
             local inc = bounds.integer(view.owner_incarnation)
             if not inc or inc < 1 then
-                return nil, admission.refusal("INVALID", approval_id, "approval authority incarnation is malformed"), nil
+                return nil, admission.refusal("INVALID", approval_id, "approval authority incarnation is malformed")
             end
             if cfg.before_effect then cfg.before_effect("claim", lease) end
             if view.consumed_effect ~= nil then
                 local ok_f, ferr = store.prove_slot_fence(lease, expect, fence_opts)
-                if not ok_f then return nil, ferr, nil end
+                if not ok_f then return nil, ferr end
                 if view.consumed_effect ~= effect_key then
-                    return nil, admission.refusal("CONFLICT", approval_id, "approval was already consumed for a different effect"), nil
+                    return nil, admission.refusal("CONFLICT", approval_id, "approval was already consumed for a different effect")
                 end
             else
                 local c_raw: unknown = nil
@@ -386,15 +389,16 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
                     })
                     return true, nil
                 end)
-                if not ok_eff then return nil, eff_err, nil end
+                if not ok_eff then return nil, eff_err end
                 local c_rep = bounds.object(c_raw)
                 if c_err or not c_rep or c_rep.ok ~= true then
                     local fault = c_rep and bounds.object(c_rep.error) or nil
                     return nil, admission.refusal("APPROVAL_CLAIM_FAILED", approval_id,
-                        tostring(c_err or (fault and fault.message) or "could not claim approval")), nil
+                        tostring(c_err or (fault and fault.message) or "could not claim approval"))
                 end
             end
-            return {install = current, phase = "installed"}, nil, effect_key
+            effect_key_out = effect_key
+            return {install = current, phase = "installed"}, nil
         end
 
         -- Terminal rejection (denied, superseded, expired, withdrawn, invalidated, or canceled effect):
@@ -417,11 +421,12 @@ function M.exchange(proposal: Proposal, approval_id: string?, opts: ExchangeOpti
             problem = prob, set_problem = true,
             bump_generation = true,
         }, cas_opts)
-        if not updated then return nil, cas_err, nil end
+        if not updated then return nil, cas_err end
         call_complete(exec, view, approval_id, {closed = true, reason = reason}, effect_key, "canceled")
-        return {install = updated, phase = "left out"}, nil, effect_key
+        effect_key_out = effect_key
+        return {install = updated, phase = "left out"}, nil
     end)
-    return out :: Outcome?, err, key :: string?
+    return out :: Outcome?, err, effect_key_out
 end
 
 function M.complete(approval_id: string, result: Object, executor: funcs.Executor?, effect_key: string?, state: string?): (boolean, Refusal?)

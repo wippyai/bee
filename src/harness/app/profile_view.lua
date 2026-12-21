@@ -225,7 +225,7 @@ local function fields(state: State): {Field}
         local basic: {Field} = {}
         for _, field in ipairs(result) do
             if field.kind == "title" or field.kind == "role" or field.kind == "workdir"
-                or field.kind == "option" and (field.name == "model" or field.name == "model_provider")
+                or field.kind == "option" and (field.name == "model" or field.name == "model_provider" or field.name == "effort")
                 or field.kind == "unsupported" or field.kind == "repair" or field.kind == "permission_summary" or field.kind == "workspace_grant" then
                 basic[#basic + 1] = field
             end

@@ -145,9 +145,10 @@ end
 -- update replaces node's catalog with its latest answer, keeping the
 -- selection on the same row when it still exists; an answer from a node the
 -- menu does not browse is dropped.
-function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer})
+function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, current: string?)
     if node ~= menu.tab then return end
     local keep = row_key(menu.rows[menu.selected])
+    if current and node == menu.node then menu.current = current end
     menu.desktops, menu.workspaces, menu.counts, menu.loaded = desktops, workspaces, counts, true
     rebuild(menu)
     for index, item in ipairs(menu.rows) do

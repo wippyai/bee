@@ -86,7 +86,7 @@ local function node_event(state: State, event: client.Event)
             if key:sub(1, #prefix) == prefix and not present[key] then state.scenes[key], state.orders[key] = nil, nil end
         end
         local open = state.workspaces_open
-        if open then workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state)) end
+        if open then workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state), state.desktop) end
     end
 end
 

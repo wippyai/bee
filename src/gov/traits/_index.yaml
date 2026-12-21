@@ -5,7 +5,7 @@ entries:
   kind: function.lua
   source: file://../author.lua
   method: overlay_call
-  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
+  modules: [sql, fs, funcs, security, system, json, hash, base64, registry]
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

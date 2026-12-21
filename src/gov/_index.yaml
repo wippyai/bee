@@ -243,7 +243,7 @@ entries:
   kind: library.lua
   source: file://capabilities.lua
   modules: [hash, registry, security, contract, http_client]
-  imports:
+  imports: &cap_imports
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     clock: bee.drivers.values:clock
@@ -288,7 +288,7 @@ entries:
   kind: library.lua
   source: file://materialize.lua
   modules: [registry, hash]
-  imports:
+  imports: &mat_imports
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
@@ -352,8 +352,8 @@ entries:
 - name: author
   kind: library.lua
   source: file://author.lua
-  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
-  imports:
+  modules: [sql, fs, funcs, security, system, json, hash, base64, registry]
+  imports: &author_imports
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     transaction: bee.persist:transaction
@@ -364,7 +364,7 @@ entries:
   kind: library.lua
   source: file://install.lua
   modules: [security, system, registry, funcs]
-  imports:
+  imports: &install_imports
     bounds: bee.drivers.values:bounds
     transaction: bee.persist:transaction
     demand: bee.process:demand
@@ -382,7 +382,7 @@ entries:
   kind: library.lua
   source: file://super_edit.lua
   modules: [registry, security, system, time, uuid, hash, funcs]
-  imports:
+  imports: &se_imports
     bounds: bee.drivers.values:bounds
     transaction: bee.persist:transaction
     admission: bee.gov:admission
@@ -398,20 +398,7 @@ entries:
   source: file://install.lua
   method: destination_call
   modules: [security, system, registry, funcs]
-  imports: &install_imports
-    bounds: bee.drivers.values:bounds
-    transaction: bee.persist:transaction
-    demand: bee.process:demand
-    artifact: bee.gov:artifact
-    admission: bee.gov:admission
-    materialize: bee.gov:materialize
-    migrate: bee.gov:migrate
-    store: bee.gov:store
-    approval: bee.gov:approval
-    reconcile: bee.gov:reconcile
-    share: bee.gov:share
-    author: bee.gov:author
-    guide: bee.gov:guide
+  imports: *install_imports
   security:
     policies:
     - bee.gov:service_policy
@@ -464,14 +451,8 @@ entries:
   kind: function.lua
   source: file://author.lua
   method: overlay_call
-  modules: [sql, fs, funcs, security, system, time, json, hash, base64, registry]
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    transaction: bee.persist:transaction
-    artifact: bee.gov:artifact
-    store: bee.gov:store
-    guide: bee.gov:guide
+  modules: [sql, fs, funcs, security, system, json, hash, base64, registry]
+  imports: *author_imports
   security:
     policies: [bee.gov:service_policy]
 - name: contract_call
@@ -479,12 +460,7 @@ entries:
   source: file://capabilities.lua
   method: contract_call
   modules: [hash, registry, security, contract, http_client]
-  imports: &cap_imports
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    clock: bee.drivers.values:clock
-    capability_model: bee.capability:model
-    agent_tool: bee.drivers.values:agent_tool
+  imports: *cap_imports
   security:
     policies: [bee.gov:gateway_policy]
 - name: http_request
@@ -508,14 +484,7 @@ entries:
   source: file://materialize.lua
   method: driver_bindings
   modules: [registry, hash]
-  imports: &mat_imports
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    artifact: bee.gov:artifact
-    admission: bee.gov:admission
-    capabilities: bee.gov:capabilities
-    capability_model: bee.capability:model
-    store: bee.gov:store
+  imports: *mat_imports
   security:
     policies: [bee.gov:driver_bindings_policy]
 - name: driver_logins
@@ -531,11 +500,7 @@ entries:
   source: file://super_edit.lua
   method: facade
   modules: [registry, security, system, time, uuid, hash, funcs]
-  imports: &se_imports
-    bounds: bee.drivers.values:bounds
-    transaction: bee.persist:transaction
-    admission: bee.gov:admission
-    materialize: bee.gov:materialize
+  imports: *se_imports
   security:
     policies: [bee.gov:super_edit_facade_policy]
 - name: super_edit_recovery_call

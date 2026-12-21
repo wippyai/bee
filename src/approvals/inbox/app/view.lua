@@ -356,7 +356,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     if message == "" and state.pending then message = "Saving your decision…" end
     if message == "" and #rows > 0 and not state.detail then
         if quick_keys then message = "Press A to " .. approve_label:lower() .. ", D to deny, or Enter to read details"
-        elseif quick_click then message = "Click " .. approve_label .. " or Deny, or press Enter to read details"
+        elseif quick_click then message = "Choose a request · click " .. approve_label .. " or Deny, or press Enter to read details"
         else message = "Choose a request and press Enter to read it before deciding" end
     end
     for _, workspace in ipairs(state.workspaces) do

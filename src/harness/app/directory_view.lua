@@ -30,12 +30,47 @@ end
 -- A session needs the person only while a request of its thread waits in
 -- Needs you.
 local function state(item: protocol.SessionSnapshot, waiting: boolean): string
-    if item.lifecycle == "closed" then return "closed" end
-    if item.lifecycle == "closing" then return "closing" end
-    if waiting then return "needs you" end
-    if item.lifecycle == "suspended" then return "stopped · resumes on its next message" end
-    if item.activity == "working" or item.activity == "stalled" or item.activity == "blocked" then return item.activity end
-    return "idle"
+    local base: string
+    if item.lifecycle == "closed" then base = "closed"
+    elseif item.lifecycle == "closing" then base = "closing"
+    elseif waiting then base = "needs you"
+    elseif item.lifecycle == "suspended" then base = "stopped · resumes on its next message"
+    elseif item.activity == "working" or item.activity == "stalled" or item.activity == "blocked" then base = item.activity
+    else base = "idle" end
+    if item.lifecycle ~= "closed" and item.queue_count and item.queue_count > 0 then
+        return base .. " · " .. tostring(item.queue_count) .. " queued"
+    end
+    return base
+end
+
+local function detail_line(item: protocol.SessionSnapshot, workspace: agents.Workspace?): string
+    local parts: {string} = {}
+    local profile = item.effective_profile
+    if type(profile) == "table" then
+        local placement = type(profile.placement) == "table" and profile.placement or nil
+        if placement and placement.kind == "docker" then
+            parts[#parts + 1] = "Docker"
+        end
+        if profile.worktree == "dedicated" then
+            parts[#parts + 1] = "worktree"
+        end
+        if type(profile.account) == "string" and profile.account ~= "" then
+            parts[#parts + 1] = "acct:" .. profile.account
+        end
+    end
+    if workspace and workspace.label ~= "" then
+        parts[#parts + 1] = workspace.label
+    end
+    local last = item.last_result
+    if last and last.summary and last.summary ~= "" then
+        local prefix = last.outcome == "failed" and "✗ " or ""
+        parts[#parts + 1] = prefix .. last.summary
+    elseif type(profile) == "table" and type(profile.role) == "string" and profile.role ~= "" then
+        parts[#parts + 1] = profile.role
+    elseif #parts == 0 then
+        parts[#parts + 1] = "No reply yet"
+    end
+    return table.concat(parts, " · ")
 end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences,
@@ -68,10 +103,9 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local needs = requests[item.session] == true or (item.thread_ref ~= nil and requests[item.thread_ref] == true)
         frame.row(painter, y, frame.tagged(width, text.bound(agents.label(item.provider, item.title), 512), state(item, needs)), index == selected, "session", index, item.session, nil, true, 2)
         frame.row_actions(painter, {kind = "session", index = index, key = item.session, selected = index == selected, actions = M.actions(item)})
-        local last = item.last_result
         local home = agents.home(item.session)
         local workspace = home and names[home]
-        local detail = last and last.summary or (workspace and workspace.label or "No reply yet")
+        local detail = detail_line(item, workspace)
         frame.line(painter, y + 1, text.bound(detail, 512), painter.theme.muted)
         y = y + 2
     end
@@ -100,6 +134,21 @@ function M.details(width: integer, height: integer, preferences: appearance.Pref
     frame.header(painter, "SESSION DETAILS", agents.label(item.provider, item.title))
     local lines: {string} = {"Session: " .. item.session, "Bee: " .. (item.node or "This bee"), profile or "Profile: none", "Definition: " .. (item.definition or "Unavailable"),
         "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, false)}
+    local effective = item.effective_profile
+    if type(effective) == "table" then
+        local placement = type(effective.placement) == "table" and effective.placement or nil
+        if placement and placement.kind == "docker" then
+            lines[#lines + 1] = "Runtime: Docker (" .. tostring(placement.profile_ref or "default") .. ")"
+        elseif placement and placement.kind == "native" then
+            lines[#lines + 1] = "Runtime: Native (" .. tostring(placement.home or "private") .. " home)"
+        end
+        if effective.worktree == "dedicated" then lines[#lines + 1] = "Worktree: dedicated git worktree" end
+        if type(effective.account) == "string" and effective.account ~= "" then lines[#lines + 1] = "Account: " .. effective.account end
+        if type(effective.role) == "string" and effective.role ~= "" then lines[#lines + 1] = "Role: " .. effective.role end
+    end
+    if item.last_result and item.last_result.summary ~= "" then
+        lines[#lines + 1] = "Last reply: " .. item.last_result.summary
+    end
     for _, row in ipairs(access or {}) do lines[#lines + 1] = row end
     if access and #access == 0 then lines[#lines + 1] = "Access on other bees: none" end
     local y = 3

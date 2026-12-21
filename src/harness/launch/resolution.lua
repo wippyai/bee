@@ -475,6 +475,10 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         if resolved_profile and placement.placement_kind == "docker" then effective_profile.placement = {kind = "docker", profile_ref = resolved_profile.ref}
         else effective_profile.placement = {kind = "native", home = default_private_home and "private" or "machine"} end
     end
+    if spawn_overrides and spawn_overrides.account then effective_profile.account = spawn_overrides.account end
+    if (spawn_overrides and spawn_overrides.worktree == "dedicated") or (launch.options and launch.options.worktree == "dedicated") then
+        effective_profile.worktree = "dedicated"
+    end
     return {trait_ceiling = parent, spawn_overrides = spawn_overrides, effective_profile = effective_profile,
         effective_profile_digest = canonical.digest(effective_profile),
         title = titles.join({saved_name, effective_profile.name ~= saved_name and effective_profile.name or nil, effective_profile.role}), definition_ref = definition_ref, definition_digest = launch.digest, launch_id = launch.launch_id, binding_ref = launch.binding_ref, binding_digest = binding_digest, driver_id = binding.driver_id,

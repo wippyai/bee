@@ -27,12 +27,12 @@ function M.main()
     local build: task.Task = task.new("Docker operation", function(): boolean
         local request = table.remove(queue, 1)
         if not request then return true end
-        local profile, reason, recipient, operation, workspace = image.authorized_request(request.id, request.sender)
+        local profile, reason, recipient, operation, workspace, wait_ms = image.authorized_request(request.id, request.sender)
         local digest, route, failure = nil, nil, reason
         if profile then
             local called, built, interactive, problem = pcall(function(): (string?, string?, string?)
                 if operation and workspace then
-                    local address, cause = environment.run(profile.ref, profile.digest, profile.profile.network or "none", workspace, recipient, cancel, operation == "revoke")
+                    local address, cause = environment.run(profile.ref, profile.digest, profile.profile.network or "none", workspace, recipient, cancel, operation == "revoke", wait_ms)
                     return address, nil, cause
                 end
                 return image.build(profile, recipient, cancel)

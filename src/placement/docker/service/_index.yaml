@@ -134,6 +134,7 @@ entries:
   - json
   - process
   - channel
+  - time
   - system
   - events
   imports:

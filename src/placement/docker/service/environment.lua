@@ -5,6 +5,7 @@ local fs = require("fs")
 local json = require("json")
 local process = require("process")
 local channel = require("channel")
+local time = require("time")
 local bounds = require("bounds")
 local environment = require("environment")
 local resources = require("resources")
@@ -84,7 +85,7 @@ function M.consume(approval: environment.Approval, digest: string): string?
     if not consumed then return error or "Docker environment approval is not consumable" end
     return nil
 end
-function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?): (string?, string?)
+function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?, wait_ms: integer?): (string?, string?)
     local config, config_error = configuration()
     if not config then return nil, config_error end
     if network ~= config.network then return nil, "Docker profile network is outside the host-selected provisioning policy" end
@@ -162,6 +163,11 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             local announcements, subscribe_error = events.subscribe("bee.attention")
             if not announcements then return nil, tostring(subscribe_error or "approval announcements are unavailable") end
             local announced = announcements:channel()
+            local deadline: time.Timer? = nil
+            if wait_ms and wait_ms > 0 then
+                local timer = time.timer(tostring(wait_ms) .. "ms")
+                if timer then deadline = timer end
+            end
             local decision: string? = nil
             local problem: string? = nil
             while true do
@@ -171,12 +177,18 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                 if current.state ~= "pending" then decision = bounds.line(current.decision,32) or tostring(current.state); break end
                 local cases = {announced:case_receive()}
                 if cancel then cases[#cases + 1] = cancel:case_receive() end
+                if deadline then cases[#cases + 1] = deadline:channel():case_receive() end
                 local next_event = channel.select(cases)
                 if not next_event.ok or next_event.channel == cancel then
                     problem = "Docker environment approval wait was cancelled; no launch occurred"
                     break
                 end
+                if deadline and next_event.channel == deadline:channel() then
+                    problem = "Docker environment approval " .. approval.approval_id .. " is waiting in Needs you; approve it there and retry"
+                    break
+                end
             end
+            if deadline then deadline:stop() end
             announcements:close()
             return decision, problem
         end,

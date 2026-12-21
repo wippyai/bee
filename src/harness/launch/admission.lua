@@ -121,8 +121,10 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         return nil, resolution.fail("PLACEMENT_UNAVAILABLE", "this host admits no " .. request.placement .. " placement for " .. launch.ref .. "; it places it " .. plan.placement_kind)
     end
     if plan.placement_kind == "docker" and plan.placement_profile_ref then
-        local prepared, prepare_error = call("bee.placement.docker.binding:prepare_environment", {placement_profile_ref = plan.placement_profile_ref,
-            workspace_id = request.workspace_id, progress_recipient = tostring(process.pid())})
+        local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.placement_profile_ref,
+            workspace_id = request.workspace_id, progress_recipient = tostring(process.pid())}
+        if not request.origin_view then prepare_req.wait_ms = 5000 end
+        local prepared, prepare_error = call("bee.placement.docker.binding:prepare_environment", prepare_req)
         if not prepared then return nil, prepare_error end
     end
     local ids = M.identities(request.request_id)

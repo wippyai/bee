@@ -171,6 +171,24 @@ local function define_tests()
             local waiting_line = assert(waiting:match("[^\n]*Uncertain turn[^\n]*"))
             test.is_true(waiting_line:find("needs you", 1, true) ~= nil)
         end)
+        test.it("shows runtime tags, queue count, role and last reply clearly in the session list and details", function()
+            local worker = fixtures.fixture_snapshot("bs:n:w:docker", "Docker Worker", "working", 2)
+            worker.provider = "codex"
+            worker.effective_profile = {
+                placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"},
+                worktree = "dedicated",
+                role = "Isolated coding worker",
+            }
+            worker.last_result = {work = "bw:n:w:1", outcome = "succeeded", summary = "All tests green", at = "2026-12-21T00:00:00Z"}
+            local listed = screen(directory_view.draw(140, 20, appearance.defaults(), {worker}, 1, "", false).rows)
+            test.contains(listed, "working · 2 queued")
+            test.contains(listed, "Docker · worktree · All tests green")
+            local details = screen(directory_view.details(120, 24, appearance.defaults(), worker, nil, "Profile: Codex Docker (revision 1)").rows)
+            test.contains(details, "Runtime: Docker (bee.placement.docker.profiles:coding)")
+            test.contains(details, "Worktree: dedicated git worktree")
+            test.contains(details, "Role: Isolated coding worker")
+            test.contains(details, "Last reply: All tests green")
+        end)
         test.it("selects another sidebar session on a right click without switching the open session and offers its menu", function()
             local row = fixtures.fixture_snapshot("bs:n:w:other", "Other agent", "idle", 0)
             local conv = conversation("idle", {}, "bs:n:w:unsafe")

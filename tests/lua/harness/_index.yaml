@@ -1504,6 +1504,7 @@ entries:
     test: wippy.test:test
     shared_fixtures: bee.tests.support:fixtures
     shared_authority: bee.tests.support:authority
+    fixture: bee.tests.harness:launch_fixture
 - name: permission_test
   kind: function.lua
   source: file://permission_test.lua

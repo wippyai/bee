@@ -4,6 +4,7 @@
 -- environment and broker projection before replaying the standard JSONL run.
 local shared_authority = require("shared_authority")
 local shared_fixtures = require("shared_fixtures")
+local fixture = require("fixture")
 local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -35,7 +36,8 @@ end
 
 local scope_names = {"bee.tests.harness:launch_client_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
     "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
-    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy"}
+    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy",
+    "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
 local function scope(): security.Scope
     return shared_authority.scope(scope_names)
 end
@@ -209,8 +211,8 @@ local function define_tests()
                 test.eq(beta_plan.policy_ref, BETA_POLICY)
                 test.neq(alpha_plan.plan_digest, beta_plan.plan_digest)
 
-                local workspace = fresh("profile-workspace")
-                call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = "", allowed_access = "write"})
+                local workspace, subpath = fixture.add_workspace("profile-workspace")
+                call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"})
                 call("bee.credentials.binding:define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = SOURCE}})
                 local events = assert(process.events())
                 local alpha = call("bee.tests.harness.launch:start", {request_id = fresh("profile-alpha"), definition_ref = ALPHA, workspace_id = workspace, brief = "ping"})

@@ -514,10 +514,13 @@ end
 
 function M.recovery_main()
     if seam.call("bee.gov.service.recovery") == false then return end
+    seam.call("bee.gov.service.started")
     local ok, err, refused = M.recover_all()
     if not ok then log:error("Boot recovery failed", {cause = err}); error(tostring(err)) end
     for _, note in ipairs(refused or {}) do log:warn("Application left out on boot", {reason = note}) end
 end
+
+M.main = M.recovery_main
 
 function M.worker_main()
     worker.run({name = "bee.gov.activation_worker", demand = true, pass = M.drain})

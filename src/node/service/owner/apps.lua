@@ -141,6 +141,47 @@ local function navigate(instance: Instance, given: {string})
         execution_generation = 1, launch_token = instance.token, arguments = given})
 end
 
+local AGENTS = "bee.harness.app:app"
+
+type SessionTarget = {ref: string, node: string, workspace: string, id: string}
+
+-- session_target decodes the --session <bs:node:workspace:id> target of an
+-- Agents window; returns nil, nil for non-session windows.
+local function session_target(app: string, given: {string}): (SessionTarget?, string?)
+    if app ~= AGENTS or given[1] ~= "--session" then return nil, nil end
+    local ref = given[2]
+    if #given ~= 2 or type(ref) ~= "string" then
+        return nil, "session window requires a single --session <bs:node:workspace:id> reference"
+    end
+    local sn, sw, sid = ref:match("^bs:([^:%s]+):([^:%s]+):([^:%s]+)$")
+    if not sn or not sw or not sid then
+        return nil, "session reference " .. ref .. " is malformed; expected bs:<node>:<workspace>:<id>"
+    end
+    return {ref = ref, node = sn, workspace = sw, id = sid}, nil
+end
+
+-- check_session_desktop enforces at the node owner that a session target
+-- belongs to this node, to scope_workspace when scoped, and to the selected
+-- desktop's workspace.
+local function check_session_desktop(state: State, target: SessionTarget, desktop: workspaces.Desktop, scope_workspace: string?, verb: string): string?
+    if scope_workspace then
+        if target.node ~= state.node or target.workspace ~= scope_workspace then
+            return "session is outside the authorized workspace"
+        end
+    elseif target.node ~= state.node then
+        return "session belongs to node " .. target.node .. ", not this node " .. state.node
+            .. "; " .. verb .. " it on node " .. target.node .. " on a desktop in workspace " .. target.workspace
+    end
+    if target.workspace ~= desktop.workspace_id then
+        if scope_workspace then return "session is outside the authorized workspace" end
+        return "session belongs to workspace " .. target.workspace .. ", not desktop " .. desktop.id
+            .. "'s workspace " .. desktop.workspace_id
+            .. "; " .. verb .. " it on a desktop in workspace " .. target.workspace
+            .. " or switch this desktop with desktop_workspace"
+    end
+    return nil
+end
+
 local function in_scope(desktop_id: string, scope_workspace: string?): boolean
     if not scope_workspace then return true end
     local desktop = workspaces.desktop(desktop_id)
@@ -159,13 +200,25 @@ end
 function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown, attention: boolean?, request: Request?, scope_workspace: string?): protocol.Reply
     if type(app) ~= "string" then return protocol.fail("open needs an app id") end
     if type(desktop) ~= "string" then return protocol.fail("open needs a desktop") end
-    if scope_workspace and not in_scope(desktop, scope_workspace) then
-        return protocol.fail("desktop is not available in the authorized workspace")
+    local selected_desktop = workspaces.desktop(desktop)
+    if scope_workspace then
+        if not selected_desktop or selected_desktop.workspace_id ~= scope_workspace then
+            return protocol.fail("desktop is not available in the authorized workspace")
+        end
+    elseif not selected_desktop then
+        return protocol.fail("no such desktop")
     end
     local opened_args: {[string]: unknown} = {}
     if app_args ~= nil then
         if type(app_args) ~= "table" then return protocol.fail("open args must be a table") end
         opened_args = app_args
+    end
+    local given_words = words(opened_args)
+    local target, target_error = session_target(app, given_words)
+    if target_error then return protocol.fail(target_error) end
+    if target then
+        local mismatch = check_session_desktop(state, target, assert(selected_desktop), scope_workspace, "open")
+        if mismatch then return protocol.fail(mismatch) end
     end
     if request then
         for _, running in pairs(state.instances) do
@@ -175,7 +228,7 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
                     return protocol.fail("window is not available in the authorized workspace")
                 end
                 if not attention then
-                    if running.app ~= app or arguments.fingerprint(words(running.args)) ~= arguments.fingerprint(words(opened_args)) then
+                    if running.app ~= app or arguments.fingerprint(words(running.args)) ~= arguments.fingerprint(given_words) then
                         return protocol.fail("request key " .. request.key .. " was already used for another window")
                     end
                     local value = describe(running)
@@ -189,14 +242,33 @@ function M.open(state: State, app: unknown, desktop: unknown, app_args: unknown,
             end
         end
     end
+    -- A session has one viewer: an Agents window already showing this session
+    -- in its workspace is reused and surfaced instead of spawning a duplicate
+    -- window that cannot attach to its terminal.
+    if target then
+        local existing: Instance? = nil
+        for _, running in pairs(state.instances) do
+            if not running.closing and running.workspace == target.workspace and instance_in_scope(running, scope_workspace) then
+                local shown = session_target(running.app, words(running.args))
+                if shown and shown.ref == target.ref and (not existing or running.id < existing.id) then
+                    existing = running
+                end
+            end
+        end
+        if existing then
+            node_state.broadcast(state, {kind = "attention", id = existing.id, focus = request == nil or nil})
+            local value = describe(existing)
+            value.existing = true
+            return protocol.ok(value)
+        end
+    end
     -- A singleton app already running on the desktop is the one opened;
     -- the arguments it is opened with reach it as navigation.
     local definition = application.definition(app)
     if definition and definition.singleton then
         for _, running in pairs(state.instances) do
             if running.app == app and running.desktop == desktop and instance_in_scope(running, scope_workspace) then
-                local given = words(opened_args)
-                if #given > 0 then navigate(running, given) end
+                if #given_words > 0 then navigate(running, given_words) end
                 local value = describe(running)
                 value.existing = true
                 return protocol.ok(value)
@@ -446,10 +518,19 @@ function M.move(state: State, id: unknown, desktop: unknown, opener: unknown, sc
         return protocol.fail("window " .. id .. " was not opened by this agent")
     end
     if type(desktop) ~= "string" then return protocol.fail("no such desktop") end
+    local target_desktop = workspaces.desktop(desktop)
     if scope_workspace then
-        if not in_scope(desktop, scope_workspace) then return protocol.fail("desktop is not available in the authorized workspace") end
-    elseif not workspaces.desktop(desktop) then
+        if not target_desktop or target_desktop.workspace_id ~= scope_workspace then
+            return protocol.fail("desktop is not available in the authorized workspace")
+        end
+    elseif not target_desktop then
         return protocol.fail("no such desktop")
+    end
+    local target, target_error = session_target(instance.app, words(instance.args))
+    if target_error then return protocol.fail(target_error) end
+    if target then
+        local mismatch = check_session_desktop(state, target, assert(target_desktop), scope_workspace, "move")
+        if mismatch then return protocol.fail(mismatch) end
     end
     local moved, err = workspaces.move_instance(id, desktop)
     if not moved then return protocol.fail(err or "app not moved") end

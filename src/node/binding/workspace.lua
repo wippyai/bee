@@ -52,7 +52,8 @@ local function owner(node: string, op: string, args: Object): (Object?, Reply?)
         local message = tostring(err)
         if message:find("was not opened by this agent", 1, true)
             or message:find("not available in the authorized workspace", 1, true)
-            or message:find("outside the authorized workspace", 1, true) then
+            or message:find("outside the authorized workspace", 1, true)
+            or message:find("session belongs to ", 1, true) then
             return nil, fail("DENIED", message)
         end
         if message:find("not found", 1, true) then return nil, fail("NOT_FOUND", message) end
@@ -77,7 +78,10 @@ local function list(node: string, agent: string, scope_workspace: string?): Repl
     for _, raw in ipairs(bounds.array(agents.instances, 4096) or {}) do
         local item = bounds.object(raw)
         local words = item and bounds.array(item.arguments, 16)
-        if item and words and words[1] == "--session" and type(words[2]) == "string" then sessions[tostring(item.id)] = words[2] end
+        if item and words and words[1] == "--session" and type(words[2]) == "string" then
+            local sn, sw = words[2]:match("^bs:([^:%s]+):([^:%s]+):[^:%s]+$")
+            if sn == node and sw == item.workspace then sessions[tostring(item.id)] = words[2] end
+        end
     end
     local windows: {Object} = {}
     for _, raw in ipairs(bounds.array(state.running, 4096) or {}) do
@@ -195,12 +199,6 @@ local function execute(node: string, agent: string, operation: string, request: 
     if operation == "window_open" then
         local checked, invalid = validate_window_open(request)
         if not checked then return assert(invalid) end
-        if scope_workspace ~= nil and checked.wire.session ~= nil then
-            local sn, sw = tostring(checked.wire.session):match("^bs:([^:%s]+):([^:%s]+):[^:%s]+$")
-            if sn ~= node or sw ~= scope_workspace then
-                return fail("DENIED", "session is outside the authorized workspace")
-            end
-        end
         local opened, failure = owner(node, "open", {app = checked.target, desktop = checked.desktop,
             args = {arguments = checked.literal}, opener = agent, request = checked.key,
             scope_workspace = scope_workspace})

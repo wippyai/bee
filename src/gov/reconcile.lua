@@ -52,29 +52,25 @@ end
 
 M.workspace_folder = author.workspace_folder
 
-local function resolve_owner(slot: admission.Slot, row: store.InstallRow?): string?
-    local owner = admission.overlay_owner(slot.workspace, slot.name)
-    if owner then return owner end
-    local rev = row and row.review or nil
-    if rev and bounds.id((rev :: Object).owner) then return bounds.id((rev :: Object).owner) end
-    local app_rev = row and row.applied_review or nil
-    if app_rev and bounds.id((app_rev :: Object).owner) then return bounds.id((app_rev :: Object).owner) end
-    return nil
-end
-
 local function preserve_previous(patch: store.Patch, row: store.InstallRow, wanted: string)
     if row.applied_digest and row.applied_digest ~= wanted and row.applied_review and not row.applied_review_malformed then
-        patch.previous_digest = row.applied_digest
-        patch.set_previous = true
-        patch.previous_review = row.applied_review
-        patch.set_previous_review = true
+        patch.previous_digest, patch.set_previous = row.applied_digest, true
+        patch.previous_review, patch.set_previous_review = row.applied_review, true
     end
 end
 
 local function needs_clear(row: store.InstallRow): boolean
     if row.wanted_digest ~= nil then return false end
-    if row.applied_digest ~= nil then return true end
-    return row.problem ~= nil and row.problem.code ~= "DENIED"
+    return row.applied_digest ~= nil or (row.problem ~= nil and row.problem.code ~= "DENIED")
+end
+
+local function cas_opts_for(lease: store.SlotLease, cfg: ReconcileOptions, exp: store.FenceExpectation): store.SlotOptions
+    return {
+        lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
+        check_wanted = exp.check_wanted, expected_wanted = exp.wanted_digest,
+        check_approval = exp.check_approval, expected_approval = exp.approval_id,
+        expected_review_digest = exp.review_digest,
+    }
 end
 
 function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, Refusal?)
@@ -95,85 +91,60 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
 
         -- Absent or removed slot: prove fence before clearing, fail closed on clear error.
         if not row or not row.wanted_digest then
-            local owner = resolve_owner(slot, row)
-            if not owner then
-                return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid")
-            end
-            local empty_expect: store.FenceExpectation = {generation = cur_gen, check_wanted = true, wanted_digest = nil}
+            local owner = admission.resolve_owner(slot, row and row.review, row and row.applied_review)
+            if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
+            local empty_exp: store.FenceExpectation = {generation = cur_gen, check_wanted = true, wanted_digest = nil}
+            local empty_cas = cas_opts_for(lease, cfg, empty_exp)
             if cfg.before_effect then cfg.before_effect("clear", lease) end
-            local ok_clear, clear_err = store.run_slot_effect(lease, empty_expect, fence_opts, function(): (boolean, Refusal?)
+            local ok_clear, clear_err = store.run_slot_effect(lease, empty_exp, fence_opts, function(): (boolean, Refusal?)
                 return clear_fn(owner)
             end)
             if not ok_clear then
                 local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay")
-                if row then
-                    store.cas_install(slot, cur_gen, {
-                        problem = refusal, set_problem = true, bump_generation = false,
-                    }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
-                end
+                if row then store.cas_install(slot, cur_gen, {problem = refusal, set_problem = true, bump_generation = false}, empty_cas) end
                 return nil, refusal
             end
             if row and (row.applied_digest ~= nil or row.applied_review ~= nil or (row.problem ~= nil and row.problem.code ~= "DENIED")) then
                 local updated, cas_err = store.cas_install(slot, cur_gen, {
-                    applied_digest = nil, set_applied = true,
-                    applied_review = nil, set_applied_review = true,
-                    problem = nil, set_problem = true,
-                    bump_generation = false,
-                }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
+                    applied_digest = nil, set_applied = true, applied_review = nil, set_applied_review = true,
+                    problem = nil, set_problem = true, bump_generation = false,
+                }, empty_cas)
                 if not updated then return nil, cas_err end
                 return {install = updated, phase = "removed"}, nil
             end
-            local empty: store.InstallRow = row or {slot = slot, generation = 0, follow = false}
-            return {install = empty, phase = "removed"}, nil
+            return {install = row or {slot = slot, generation = 0, follow = false}, phase = "removed"}, nil
         end
 
-        local gen = row.generation
-        local wanted = assert(row.wanted_digest)
-        local pending_approval = row.approval_id
+        local gen, wanted, pending_approval = row.generation, assert(row.wanted_digest), row.approval_id
 
         local function fail_slot(owner: string?, prob: Refusal, claimed_approval: string?,
             claimed_key: string?, rev_digest: string?): (Outcome?, Refusal?)
-            local fail_expect: store.FenceExpectation = {
+            local fail_exp: store.FenceExpectation = {
                 generation = gen, check_wanted = true, wanted_digest = wanted,
-                check_approval = true, approval_id = pending_approval,
-                review_digest = rev_digest,
+                check_approval = true, approval_id = pending_approval, review_digest = rev_digest,
             }
+            local fail_cas = cas_opts_for(lease, cfg, fail_exp)
             if cfg.before_effect then cfg.before_effect("fail_clear", lease) end
             if not owner then
-                local ok_f, ferr = store.prove_slot_fence(lease, fail_expect, fence_opts)
+                local ok_f, ferr = store.prove_slot_fence(lease, fail_exp, fence_opts)
                 if not ok_f then return nil, ferr end
                 return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid")
             end
-            local ok_clear, clear_err = store.run_slot_effect(lease, fail_expect, fence_opts, function(): (boolean, Refusal?)
+            local ok_clear, clear_err = store.run_slot_effect(lease, fail_exp, fence_opts, function(): (boolean, Refusal?)
                 return clear_fn(owner)
             end)
             if not ok_clear then
                 local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay")
-                local _, ferr = store.cas_install(slot, gen, {
-                    problem = refusal, set_problem = true, bump_generation = false,
-                }, {
-                    lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
-                    check_wanted = true, expected_wanted = wanted,
-                    check_approval = true, expected_approval = pending_approval,
-                    expected_review_digest = rev_digest,
-                })
+                local _, ferr = store.cas_install(slot, gen, {problem = refusal, set_problem = true, bump_generation = false}, fail_cas)
                 if ferr and ferr.code == "CONFLICT" then return nil, ferr end
                 return nil, refusal
             end
             local fail_patch: store.Patch = {
-                applied_digest = nil, set_applied = true,
-                applied_review = nil, set_applied_review = true,
-                approval_id = nil, set_approval = true,
-                problem = prob, set_problem = true,
-                bump_generation = false,
+                applied_digest = nil, set_applied = true, applied_review = nil, set_applied_review = true,
+                approval_id = nil, set_approval = true, problem = prob, set_problem = true, bump_generation = false,
             }
             preserve_previous(fail_patch, row, wanted)
-            local updated, cas_err = store.cas_install(slot, gen, fail_patch, {
-                lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
-                check_wanted = true, expected_wanted = wanted,
-                check_approval = true, expected_approval = pending_approval,
-                expected_review_digest = rev_digest,
-            })
+            local updated, cas_err = store.cas_install(slot, gen, fail_patch, fail_cas)
             if not updated then return nil, cas_err end
             if claimed_approval and claimed_key then
                 approval.complete(claimed_approval, {ok = false, applied = false, code = prob.code, message = prob.message},
@@ -185,14 +156,11 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
         end
 
         -- Fail closed if persisted review is missing, malformed, or mismatched with slot/artifact.
-        local owner = resolve_owner(slot, row)
-        if row.review_malformed then
-            return fail_slot(owner, admission.refusal("INVALID", slot.name,
-                "persisted review is malformed", "review and approve the installation again"), nil, nil, nil)
-        end
-        if row.review == nil then
-            return fail_slot(owner, admission.refusal("REVIEW_MISSING", slot.name,
-                "persisted review is missing", "review and approve the installation again"), nil, nil, nil)
+        local owner = admission.resolve_owner(slot, row.review, row.applied_review)
+        if row.review_malformed or row.review == nil then
+            return fail_slot(owner, admission.refusal(row.review_malformed and "INVALID" or "REVIEW_MISSING", slot.name,
+                row.review_malformed and "persisted review is malformed" or "persisted review is missing",
+                "review and approve the installation again"), nil, nil, nil)
         end
         local expected_rev, rerr = admission.decode_review(row.review)
         if not expected_rev then
@@ -210,20 +178,12 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
         end
 
         local node_id = bounds.id(system.node.id())
-        if not node_id then
-            return nil, admission.refusal("UNAVAILABLE", slot.name, "local node identity is unavailable")
-        end
-
+        if not node_id then return nil, admission.refusal("UNAVAILABLE", slot.name, "local node identity is unavailable") end
         local art, aerr = artifact.load(wanted)
-        if not art then
-            return fail_slot(owner, aerr or admission.refusal("NOT_FOUND", wanted, "wanted artifact missing"), nil, nil, expected_review_digest)
-        end
-
+        if not art then return fail_slot(owner, aerr or admission.refusal("NOT_FOUND", wanted, "wanted artifact missing"), nil, nil, expected_review_digest) end
         local ws_folder = cfg.workspace_folder or M.workspace_folder(slot.workspace)
         local profile, perr = admission.profile_for(slot.workspace, slot.name, art.origin.node, {local_node = node_id, workspace_folder = ws_folder})
-        if not profile then
-            return fail_slot(owner, perr or admission.refusal("DENIED", slot.name, "profile unavailable"), nil, nil, expected_review_digest)
-        end
+        if not profile then return fail_slot(owner, perr or admission.refusal("DENIED", slot.name, "profile unavailable"), nil, nil, expected_review_digest) end
         owner = profile.owner
         if expected_rev.owner ~= owner or expected_rev.profile ~= profile.id then
             return fail_slot(owner, admission.refusal("POLICY_CHANGED", slot.name,
@@ -259,63 +219,45 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
 
         local effect_expect: store.FenceExpectation = {
             generation = gen, check_wanted = true, wanted_digest = wanted,
-            check_approval = true, approval_id = pending_approval,
-            review_digest = expected_review_digest,
+            check_approval = true, approval_id = pending_approval, review_digest = expected_review_digest,
         }
-
-        -- Persist dedicated SQLite database identities while fenced.
-        if #live_review.databases > 0 then
-            if cfg.before_effect then cfg.before_effect("save_databases", lease) end
-            local ok_dbs, dberr = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
-                return store.save_databases(slot, live_review.databases)
-            end)
-            if not ok_dbs then
-                if dberr and dberr.code == "CONFLICT" then return nil, dberr end
-                return fail_slot(owner, dberr or admission.refusal("UNAVAILABLE", slot.name, "save database identity"),
-                    pending_approval, claimed_key, expected_review_digest)
-            end
-        end
-
-        -- Run app-local migrations while fenced and non-stealable.
-        if #live_review.migrations > 0 then
-            if cfg.before_effect then cfg.before_effect("migrate", lease) end
-            local ok_mig, merr = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
-                return mig_fn(art, live_review)
-            end)
-            if not ok_mig then
-                if merr and merr.code == "CONFLICT" then return nil, merr end
-                return fail_slot(owner, merr or admission.refusal("MIGRATION_FAILED", slot.name, "migration failed"),
-                    pending_approval, claimed_key, expected_review_digest)
-            end
-        end
-
-        -- Materialize overlay into registry while fenced and non-stealable.
-        if cfg.before_effect then cfg.before_effect("apply", lease) end
-        local ok_mat, mat_err = store.run_slot_effect(lease, effect_expect, fence_opts, function(): (boolean, Refusal?)
-            return apply_fn(art, live_review, gen, pending_approval or "reconcile", ws_folder)
-        end)
-        if not ok_mat then
-            if mat_err and mat_err.code == "CONFLICT" then return nil, mat_err end
-            return fail_slot(owner, mat_err or admission.refusal("APPLY_FAILED", slot.name, "overlay apply failed"),
+        local function run_fenced(hook: string, fn: () -> (boolean, Refusal?), code: string, msg: string): (Outcome?, Refusal?, boolean)
+            if cfg.before_effect then cfg.before_effect(hook, lease) end
+            local ok_e, eerr = store.run_slot_effect(lease, effect_expect, fence_opts, fn)
+            if ok_e then return nil, nil, true end
+            if eerr and eerr.code == "CONFLICT" then return nil, eerr, false end
+            local fout, ferr = fail_slot(owner, eerr or admission.refusal(code, slot.name, msg),
                 pending_approval, claimed_key, expected_review_digest)
+            return fout, ferr, false
+        end
+
+        if #live_review.databases > 0 then
+            local fout, ferr, ok = run_fenced("save_databases", function(): (boolean, Refusal?)
+                return store.save_databases(slot, live_review.databases)
+            end, "UNAVAILABLE", "save database identity")
+            if not ok then return fout, ferr end
+        end
+        if #live_review.migrations > 0 then
+            local fout, ferr, ok = run_fenced("migrate", function(): (boolean, Refusal?)
+                return mig_fn(art, live_review)
+            end, "MIGRATION_FAILED", "migration failed")
+            if not ok then return fout, ferr end
+        end
+        do
+            local fout, ferr, ok = run_fenced("apply", function(): (boolean, Refusal?)
+                return apply_fn(art, live_review, gen, pending_approval or "reconcile", ws_folder)
+            end, "APPLY_FAILED", "overlay apply failed")
+            if not ok then return fout, ferr end
         end
 
         -- Generation-fenced and lease-fenced commit; never clear overlay on conflict.
         if cfg.before_effect then cfg.before_effect("commit", lease) end
         local patch: store.Patch = {
-            applied_digest = wanted, set_applied = true,
-            applied_review = live_review, set_applied_review = true,
-            approval_id = nil, set_approval = true,
-            problem = nil, set_problem = true,
-            bump_generation = false,
+            applied_digest = wanted, set_applied = true, applied_review = live_review, set_applied_review = true,
+            approval_id = nil, set_approval = true, problem = nil, set_problem = true, bump_generation = false,
         }
         preserve_previous(patch, row, wanted)
-        local updated, cas_err = store.cas_install(slot, gen, patch, {
-            lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
-            check_wanted = true, expected_wanted = wanted,
-            check_approval = true, expected_approval = pending_approval,
-            expected_review_digest = expected_review_digest,
-        })
+        local updated, cas_err = store.cas_install(slot, gen, patch, cas_opts_for(lease, cfg, effect_expect))
         if not updated then return nil, cas_err end
         if pending_approval then
             approval.complete(pending_approval, {ok = true, applied = true, digest = wanted},
@@ -353,7 +295,7 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
         if not prev_rev or not admission.review_matches_slot(prev_rev, slot, current.previous_digest) then
             return nil, rerr or admission.refusal("INVALID", slot.name, "stored previous review does not match slot or artifact")
         end
-        local owner = resolve_owner(slot, current) or prev_rev.owner
+        local owner = admission.resolve_owner(slot, current.review, current.applied_review) or prev_rev.owner
         if prev_rev.owner ~= owner then
             return nil, admission.refusal("INVALID", slot.name, "stored previous review owner is invalid")
         end
@@ -439,43 +381,36 @@ function M.recover_all(): (boolean, string?, {string}?)
 end
 
 -- Check followed slots for strictly newer versions from same origin and file normal approval requests (G3).
+local function pick_newer_available(row: store.InstallRow, rev: admission.Review): share.Available?
+    local best: share.Available? = nil
+    for _, item in ipairs(share.available(row.slot.workspace)) do
+        if item.origin.node == rev.origin.node and item.origin.component == rev.origin.component
+            and item.digest ~= row.applied_digest and item.digest ~= row.wanted_digest then
+            local cmp = semver.compare_application(item.origin.version, rev.origin.version)
+            local bcmp = best and semver.compare_application(item.origin.version, best.origin.version) or 1
+            if cmp and cmp > 0 and bcmp and bcmp > 0 then best = item end
+        end
+    end
+    return best
+end
+
 local function check_follows()
     local node_id = bounds.id(system.node.id())
     if not node_id then return end
-    local installs = store.list_all_installs() or {}
-    for _, row in ipairs(installs) do
+    for _, row in ipairs(store.list_all_installs() or {}) do
         if row.follow and row.applied_review and not row.applied_review_malformed and not row.approval_id
             and not (row.problem and row.problem.code == "DENIED") then
             local rev = admission.decode_review(row.applied_review)
-            if rev then
-                local avail = share.available(row.slot.workspace)
-                local best: share.Available? = nil
-                for _, item in ipairs(avail) do
-                    if item.origin.node == rev.origin.node and item.origin.component == rev.origin.component
-                        and item.digest ~= row.applied_digest and item.digest ~= row.wanted_digest then
-                        local cmp = semver.compare_application(item.origin.version, rev.origin.version)
-                        if cmp ~= nil and cmp > 0 then
-                            local better = best == nil
-                            if best ~= nil then
-                                local bcmp = semver.compare_application(item.origin.version, best.origin.version)
-                                better = bcmp ~= nil and bcmp > 0
-                            end
-                            if better then best = item end
-                        end
-                    end
-                end
-                if best then
-                    local art = share.read(best.origin.node, best.version_key, best.descriptor_digest)
-                    if art and artifact.save(art) then
-                        local ws_folder = M.workspace_folder(row.slot.workspace)
-                        local profile = admission.profile_for(row.slot.workspace, row.slot.name, art.origin.node,
-                            {local_node = node_id, workspace_folder = ws_folder})
-                        local next_rev = profile and admission.admission(art, profile, {workspace_folder = ws_folder}) or nil
-                        if profile and next_rev then
-                            approval.exchange({slot = row.slot, expected_generation = row.generation, artifact = art.digest, review = next_rev}, nil,
-                                {policy = profile.approval_policy, prev_review = rev})
-                        end
-                    end
+            local best = rev and pick_newer_available(row, rev) or nil
+            local art = best and share.read(best.origin.node, best.version_key, best.descriptor_digest) or nil
+            if rev and art and artifact.save(art) then
+                local ws_folder = M.workspace_folder(row.slot.workspace)
+                local profile = admission.profile_for(row.slot.workspace, row.slot.name, art.origin.node,
+                    {local_node = node_id, workspace_folder = ws_folder})
+                local next_rev = profile and admission.admission(art, profile, {workspace_folder = ws_folder}) or nil
+                if profile and next_rev then
+                    approval.exchange({slot = row.slot, expected_generation = row.generation, artifact = art.digest, review = next_rev}, nil,
+                        {policy = profile.approval_policy, prev_review = rev})
                 end
             end
         end

@@ -225,34 +225,32 @@ local function format_syntax_error(id: string, source: string, err: string): str
     return message
 end
 
+local function sorted_strings(raw: unknown): {string}
+    local out: {string} = {}
+    if type(raw) == "table" then
+        for _, v in ipairs(raw :: {unknown}) do
+            if type(v) == "string" then out[#out + 1] = v end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
 -- Single-decode boundary: decode runtime entry data ONCE into typed EntryFacts.
 function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boolean?): (EntryFacts?, Refusal?)
     local data = bounds.object(entry.data) or {}
     local meta = bounds.object(entry.meta) or {}
     local inc = incoming.facts(entry)
-    local mods: {string} = {}
-    if type(data.modules) == "table" then
-        for _, m in ipairs(data.modules :: {unknown}) do
-            if type(m) == "string" then mods[#mods + 1] = m end
-        end
-    end
-    table.sort(mods)
+    local mods = sorted_strings(data.modules)
 
-    local sec = bounds.object(data.security)
-    local lc = bounds.object(data.lifecycle)
+    local sec, lc = bounds.object(data.security), bounds.object(data.lifecycle)
     local lc_sec = lc and bounds.object(lc.security) or nil
     local actor = (sec ~= nil and sec.actor ~= nil) or (lc_sec ~= nil and lc_sec.actor ~= nil)
     local sec_groups = (sec ~= nil and sec.groups ~= nil) or (lc_sec ~= nil and lc_sec.groups ~= nil)
     local pol_refs: {string} = {}
-    local function collect_pols(s: Object?)
-        if s and type(s.policies) == "table" then
-            for _, p in ipairs(s.policies :: {unknown}) do
-                if type(p) == "string" then pol_refs[#pol_refs + 1] = p end
-            end
-        end
+    for _, s in ipairs({sec, lc_sec}) do
+        for _, p in ipairs(sorted_strings(s and s.policies)) do pol_refs[#pol_refs + 1] = p end
     end
-    collect_pols(sec)
-    collect_pols(lc_sec)
     table.sort(pol_refs)
 
     local groups = policy_groups.KINDS[entry.kind] and policy_groups.groups(entry.id, data) or {}
@@ -290,19 +288,13 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
 
     local migrations: {Migration} = {}
     if inc.meta_type == "migration" then
-        local tdb = bounds.id(meta.target_db) or ""
         local src = type(data.source) == "string" and (data.source :: string) or ""
-        local csum = hash.sha256(src) or ""
-        local deps: {string} = {}
-        if type(meta.depends_on) == "table" then
-            for _, d in ipairs(meta.depends_on :: {unknown}) do if type(d) == "string" then deps[#deps + 1] = d end end
-        end
-        table.sort(deps)
         local ord = meta.ordinal ~= nil and bounds.integer(meta.ordinal) or nil
         if meta.ordinal ~= nil and (not ord or ord < 1) then
             return nil, M.refusal("INVALID", entry.id, "migration ordinal must be a positive integer")
         end
-        migrations[1] = {id = entry.id, database = tdb, ordinal = ord or 0, checksum = csum, source = src, dependencies = deps}
+        migrations[1] = {id = entry.id, database = bounds.id(meta.target_db) or "", ordinal = ord or 0,
+            checksum = hash.sha256(src) or "", source = src, dependencies = sorted_strings(meta.depends_on)}
     end
 
     local cfg_obj, cfg_lst, cfg_emp, cfg_err = artifact.config_shapes(data)
@@ -368,6 +360,14 @@ function M.overlay_owner(workspace: string, slot_name: string): (string?, string
     end
 end
 
+function M.resolve_owner(slot: Slot, rev_a: Object?, rev_b: Object?): string?
+    local owner = M.overlay_owner(slot.workspace, slot.name)
+    if owner then return owner end
+    if rev_a and bounds.id(rev_a.owner) then return bounds.id(rev_a.owner) end
+    if rev_b and bounds.id(rev_b.owner) then return bounds.id(rev_b.owner) end
+    return nil
+end
+
 local function strict_ids(raw: unknown, label: string): ({string}?, Refusal?)
     if raw == nil then return {}, nil end
     local list, err = bounds.ids(raw, true)
@@ -380,27 +380,34 @@ end
 local function decode_ceiling(raw: unknown, label: string): (Object?, {string}?, {string}?, {string}?, string?, boolean?, Refusal?)
     if raw == nil then return nil, nil, nil, nil, nil, nil, nil end
     local obj = bounds.object(raw)
-    if not obj then
-        return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. ")")
-    end
+    if not obj then return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. ")") end
     local kinds, kerr = strict_ids(obj.kinds, label .. ".kinds")
-    if not kinds then return nil, nil, nil, nil, nil, nil, kerr end
-    local mods, merr = strict_ids(obj.modules, label .. ".modules")
-    if not mods then return nil, nil, nil, nil, nil, nil, merr end
-    local types, terr = strict_ids(obj.types, label .. ".types")
-    if not types then return nil, nil, nil, nil, nil, nil, terr end
+    local mods, merr = kinds and strict_ids(obj.modules, label .. ".modules") or nil, nil
+    local types, terr = mods and strict_ids(obj.types, label .. ".types") or nil, nil
+    if not kinds or not mods or not types then return nil, nil, nil, nil, nil, nil, kerr or merr or terr end
     local apol = "workspace-application-delivery"
     if obj.approval_policy ~= nil then
         local valid = bounds.id(obj.approval_policy)
-        if not valid then
-            return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid approval_policy")
-        end
+        if not valid then return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid approval_policy") end
         apol = valid
     end
     if obj.hive ~= nil and type(obj.hive) ~= "boolean" then
         return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid hive flag")
     end
     return obj, kinds, mods, types, apol, obj.hive == true, nil
+end
+
+local function make_profile(id: string, workspace: string, slot_name: string, owner: string, comp: string,
+    kinds: {string}, mods: {string}, types: {string}, names: {string}, apol: string,
+    hive: boolean, subject: "app" | "driver" | "self_edit" | "package", ws_folder: Object?,
+    super_edit: boolean?, expires_at: string?, auto_start: boolean?): Profile
+    return {
+        id = id, slot = {workspace = workspace, name = slot_name}, owner = owner, component = comp,
+        kinds = kinds, modules = mods, types = types, names = names,
+        policies = {}, databases = {}, folders = {}, approval_policy = apol,
+        super_edit = super_edit == true, hive = hive, expires_at = expires_at,
+        auto_start = auto_start == true, subject = subject, workspace_folder = ws_folder,
+    }
 end
 
 function M.profile_for(workspace: string, slot_name: string, source_node: string, opts: {workspace_folder: Object?, local_node: string?}?): (Profile?, Refusal?)
@@ -422,53 +429,33 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     local explicit: {unknown} = {}
     if data.profiles ~= nil then
         local parsed, perr = bounds.array(data.profiles, 64)
-        if not parsed then
-            return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles list is malformed: " .. tostring(perr))
-        end
+        if not parsed then return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles list is malformed: " .. tostring(perr)) end
         explicit = parsed
     end
     for _, raw_p in ipairs(explicit) do
         local p = bounds.object(raw_p)
-        if not p then
-            return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "explicit activation profile entry is malformed")
-        end
+        if not p then return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "explicit activation profile entry is malformed") end
         if p.workspace_id == workspace and p.source_workspace == slot_name and p.source_node == source_node then
             if p.expires_at ~= nil then
-                if type(p.expires_at) ~= "string" then
-                    return nil, M.refusal("INVALID", slot_name, "explicit activation profile expiry is malformed")
-                end
+                if type(p.expires_at) ~= "string" then return nil, M.refusal("INVALID", slot_name, "explicit activation profile expiry is malformed") end
                 local parsed = time.parse("2006-01-02T15:04:05.000Z07:00", p.expires_at :: string)
                 if not parsed or not parsed:after(time.now()) then
                     return nil, M.refusal("EXPIRED", slot_name, "edit mode profile for " .. slot_name .. " has expired", "re-enable Edit mode in Settings")
                 end
             end
             local allow = bounds.object(p.allow)
-            if not allow then
-                return nil, M.refusal("INVALID", slot_name, "explicit activation profile allow section is malformed")
-            end
+            if not allow then return nil, M.refusal("INVALID", slot_name, "explicit activation profile allow section is malformed") end
             local kinds, kerr = strict_ids(allow.kinds, "profile.kinds")
-            if not kinds then return nil, kerr end
-            local modules, merr = strict_ids(allow.modules, "profile.modules")
-            if not modules then return nil, merr end
-            local types, terr = strict_ids(allow.types, "profile.types")
-            if not types then return nil, terr end
-            local names, nerr = strict_ids(allow.namespaces, "profile.namespaces")
-            if not names then return nil, nerr end
-            local owner = bounds.id(p.overlay_owner)
-            local comp = bounds.text(p.component, 160)
-            local apol = bounds.id(p.approval_policy)
-            if not owner or not comp or not apol then
-                return nil, M.refusal("INVALID", slot_name, "explicit activation profile is malformed")
-            end
-            return {
-                id = "profile:" .. owner, slot = {workspace = workspace, name = slot_name},
-                owner = owner, component = comp, kinds = kinds, modules = modules,
-                types = types, names = names, policies = {}, databases = {}, folders = {},
-                approval_policy = apol, super_edit = p.expires_at ~= nil, hive = false,
-                expires_at = type(p.expires_at) == "string" and (p.expires_at :: string) or nil,
-                auto_start = allow.auto_start == true, subject = p.expires_at ~= nil and "self_edit" or "app",
-                workspace_folder = cfg.workspace_folder,
-            }, nil
+            local modules, merr = kinds and strict_ids(allow.modules, "profile.modules") or nil, nil
+            local types, terr = modules and strict_ids(allow.types, "profile.types") or nil, nil
+            local names, nerr = types and strict_ids(allow.namespaces, "profile.namespaces") or nil, nil
+            if not kinds or not modules or not types or not names then return nil, kerr or merr or terr or nerr end
+            local owner, comp, apol = bounds.id(p.overlay_owner), bounds.text(p.component, 160), bounds.id(p.approval_policy)
+            if not owner or not comp or not apol then return nil, M.refusal("INVALID", slot_name, "explicit activation profile is malformed") end
+            local is_se = p.expires_at ~= nil
+            return make_profile("profile:" .. owner, workspace, slot_name, owner, comp, kinds, modules, types, names, apol,
+                false, is_se and "self_edit" or "app", cfg.workspace_folder, is_se,
+                type(p.expires_at) == "string" and (p.expires_at :: string) or nil, allow.auto_start == true), nil
         end
     end
 
@@ -477,24 +464,16 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         local wd, kinds, mods, types, apol, hive, wd_err = decode_ceiling(data.workspace_drivers, "workspace_drivers")
         if wd_err then return nil, wd_err end
         if not wd then return nil, M.refusal("DENIED", slot_name, "host admits no workspace drivers") end
-        if source_node ~= local_node and hive ~= true then
-            return nil, M.refusal("DENIED", slot_name, "remote drivers are not admitted on this host")
-        end
+        if source_node ~= local_node and hive ~= true then return nil, M.refusal("DENIED", slot_name, "remote drivers are not admitted on this host") end
         local dname = slot_name:sub(8)
         local owner, oerr = M.overlay_owner(workspace, slot_name)
         if not owner then return nil, M.refusal("INVALID", slot_name, oerr or "invalid driver name") end
         local base_ns = "bee.driver." .. dname
-        return {
-            id = "workspace_drivers:" .. dname, slot = {workspace = workspace, name = slot_name},
-            owner = owner, component = base_ns,
-            kinds = assert(kinds), modules = assert(mods), types = assert(types),
-            names = {base_ns, base_ns .. ".binding", base_ns .. ".descriptor", base_ns .. ".profiles",
+        return make_profile("workspace_drivers:" .. dname, workspace, slot_name, owner, base_ns,
+            assert(kinds), assert(mods), assert(types),
+            {base_ns, base_ns .. ".binding", base_ns .. ".descriptor", base_ns .. ".profiles",
                 base_ns .. ".security", base_ns .. ".types", base_ns .. ".credentials"},
-            policies = {}, databases = {}, folders = {},
-            approval_policy = assert(apol),
-            super_edit = false, hive = hive == true, auto_start = false, subject = "driver",
-            workspace_folder = cfg.workspace_folder,
-        }, nil
+            assert(apol), hive == true, "driver", cfg.workspace_folder), nil
     end
 
     -- Application slot (local, hive-shared, or Hub governed app hub:<owner>/<name>).
@@ -502,28 +481,16 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     if wa_err then return nil, wa_err end
     if not wa then return nil, M.refusal("DENIED", slot_name, "host admits no workspace applications") end
     if slot_name:sub(1, 4) == "hub:" then
-        if source_node ~= local_node then
-            return nil, M.refusal("DENIED", slot_name, "Hub applications install from this node's Hub catalog")
-        end
+        if source_node ~= local_node then return nil, M.refusal("DENIED", slot_name, "Hub applications install from this node's Hub catalog") end
         local comp = slot_name:sub(5)
         local owner, oerr = M.overlay_owner(workspace, slot_name)
         if not owner then return nil, M.refusal("INVALID", slot_name, oerr or "invalid Hub component") end
         local short = comp:match("/([a-z0-9][a-z0-9_.-]*)$") or comp
-        return {
-            id = "hub_application:" .. comp, slot = {workspace = workspace, name = slot_name},
-            owner = owner, component = comp,
-            kinds = assert(kinds), modules = assert(mods), types = assert(types),
-            names = {"app." .. short},
-            policies = {}, databases = {}, folders = {},
-            approval_policy = assert(apol),
-            super_edit = false, hive = false, auto_start = false, subject = "app",
-            workspace_folder = cfg.workspace_folder,
-        }, nil
+        return make_profile("hub_application:" .. comp, workspace, slot_name, owner, comp,
+            assert(kinds), assert(mods), assert(types), {"app." .. short}, assert(apol), false, "app", cfg.workspace_folder), nil
     end
 
-    if source_node ~= local_node and hive ~= true then
-        return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host")
-    end
+    if source_node ~= local_node and hive ~= true then return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host") end
     local owner, oerr = M.overlay_owner(workspace, slot_name)
     if not owner then
         if slot_name:find(".", 1, true) and slot_name:match("^[a-z][a-z0-9_.]*$") then
@@ -546,17 +513,15 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return nil, M.refusal("INVALID", slot_name, oerr or "invalid application slot")
     end
     local root_ns = "app." .. slot_name
-    return {
-        id = "workspace_applications:" .. slot_name, slot = {workspace = workspace, name = slot_name},
-        owner = owner, component = root_ns,
-        kinds = assert(kinds), modules = assert(mods), types = assert(types),
-        names = {root_ns},
-        policies = {}, databases = {}, folders = {},
-        approval_policy = assert(apol),
-        super_edit = false, hive = hive == true, auto_start = false, subject = "app",
-        workspace_folder = cfg.workspace_folder,
-    }, nil
+    return make_profile("workspace_applications:" .. slot_name, workspace, slot_name, owner, root_ns,
+        assert(kinds), assert(mods), assert(types), {root_ns}, assert(apol), hive == true, "app", cfg.workspace_folder), nil
 end
+
+local MODULE_REMEDIES: {[string]: string} = {
+    registry = "No app capability grants this change. Next step: remove registry from data.modules. For installed components, use the agent's components tool with operation installed (its host policy grants bee.hub.read). Apps can request hub.manage for Hub reads and changes; no read-only app capability exists",
+    env = "No app capability grants this change. Next step: remove env from data.modules; request workspace.files.read for a bounded workspace folder or app.database for an isolated app database",
+    security = "No app capability grants this change. Next step: remove security from data.modules; list the needed capability in the application's meta.application.capabilities and let the host assign the app's identity and policies",
+}
 
 local function namespace_admitted(ns: string, allowed_names: {string}, super_edit: boolean): boolean
     for _, allowed in ipairs(allowed_names) do
@@ -756,14 +721,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
         for _, mod in ipairs(f.modules) do
             if not mod_set[mod] then
-                local remedy = "No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities"
-                if mod == "registry" then
-                    remedy = "No app capability grants this change. Next step: remove registry from data.modules. For installed components, use the agent's components tool with operation installed (its host policy grants bee.hub.read). Apps can request hub.manage for Hub reads and changes; no read-only app capability exists"
-                elseif mod == "env" then
-                    remedy = "No app capability grants this change. Next step: remove env from data.modules; request workspace.files.read for a bounded workspace folder or app.database for an isolated app database"
-                elseif mod == "security" then
-                    remedy = "No app capability grants this change. Next step: remove security from data.modules; list the needed capability in the application's meta.application.capabilities and let the host assign the app's identity and policies"
-                end
+                local remedy = MODULE_REMEDIES[mod]
+                    or ("No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities")
                 return nil, M.refusal("MODULE_DENIED", f.id, "unadmitted runtime module " .. mod, remedy)
             end
         end

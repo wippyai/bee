@@ -50,6 +50,7 @@ endif
 
 CACHE_ROOT := $(if $(XDG_CACHE_HOME),$(XDG_CACHE_HOME),$(HOME)/.cache)
 LUA_CACHE ?= $(CACHE_ROOT)/bee-lua/$(shell python3 build/tools.py --manifest $(MANIFEST) --builder $(BUILDER_VERSION) --key)
+RELEASE_LUA_CACHE ?= $(abspath .wippy/release-lua-cache)
 LINT_FLAGS := --memory-limit 1G --set lua.cache.dir=$(LUA_CACHE) --set lua.cache.max_bytes=4294967296
 
 .PHONY: budgets tools-key check boot-check fixture-lint agent-corpus-local agent-corpus-check tools runtime-pin native-pin compose lint test build release-pack install binary-identity hub-publish drivers-release test-python
@@ -218,7 +219,7 @@ install: build
 
 # One preparation path supplies CI consumers and the version-stamped release.
 release-prepare: tools
-	LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py
 
 release-compile: ci-tools
 	BEE_RELEASE_SOURCE=$(abspath .wippy/release-module) .wippy/bin/bee-release-builder build $(MANIFEST) -o dist/bee
@@ -234,16 +235,16 @@ ci-tools-outputs:
 
 ci-prepare: tools
 	python3 build/ci.py record-inputs
-	LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --fixtures --revision prepared
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --fixtures --revision prepared
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-profile: tools
-	LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --profile $(PROFILE) --revision prepared
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(RELEASE_LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --profile $(PROFILE) --revision prepared
 
 ci-assemble: tools
 	python3 build/ci.py record-inputs
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py merge-profiles
-	LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --fixtures --revision prepared
+	LUA_CACHE=$(LUA_CACHE) RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION) MANIFEST=$(MANIFEST) python3 build/prepare.py --assemble --fixtures --revision prepared
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-import:
@@ -253,7 +254,7 @@ ci-lint: hygiene agent-corpus-check test-python
 
 ci-stamp:
 	python3 build/release_version.py $(VERSION)
-	+$(MAKE) release-prepare VERSION=$(VERSION)
+	+$(MAKE) release-prepare RELEASE_LUA_CACHE=$(LUA_CACHE) VERSION=$(VERSION)
 	LUA_CACHE=$(LUA_CACHE) python3 build/ci.py export
 
 ci-require:

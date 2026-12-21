@@ -330,6 +330,20 @@ local function admit_hub(workspace: string, node_id: string, req: Object): (HubA
     }, nil
 end
 
+local function parse_expected_generation(raw: unknown): (integer?, FacadeReply?)
+    if raw == nil then return nil, nil end
+    local value = bounds.count(raw)
+    if value == nil then return nil, facade_fail("INVALID", "expected_generation must be a nonnegative integer") end
+    return value, nil
+end
+
+local function resolve_expected_generation(slot: admission.Slot, supplied: integer?): (integer?, FacadeReply?)
+    if supplied ~= nil then return supplied, nil end
+    local existing, gerr = store.get_install(slot)
+    if gerr then return nil, fail_reply(gerr) end
+    return existing and existing.generation or 0, nil
+end
+
 -- Destination facade (Library app & Gateway Hub installation).
 function M.destination_call(raw: unknown): FacadeReply
     local req = bounds.object(raw)
@@ -341,6 +355,16 @@ function M.destination_call(raw: unknown): FacadeReply
     if not workspace then return assert(auth_err) end
     local node_id = bounds.id(system.node.id())
     if not node_id then return facade_fail("UNAVAILABLE", "local node identity is unavailable") end
+    local gen_ops: {[string]: boolean} = {install = true, install_hub = true, remove = true, back = true, follow = true}
+    if (op == "install" or op == "install_hub") and req.follow == true and not security.can("bee.gov.delivery.follow", workspace) then
+        return facade_fail("DENIED", "delivery operation is not authorized")
+    end
+    local supplied_gen: integer? = nil
+    if gen_ops[op] then
+        local gen_err: FacadeReply? = nil
+        supplied_gen, gen_err = parse_expected_generation(req.expected_generation)
+        if gen_err then return gen_err end
+    end
 
     if op == "available" then
         return transaction.success({owner_node = node_id, workspace_id = workspace, versions = share.available(workspace)}, false)
@@ -389,9 +413,6 @@ function M.destination_call(raw: unknown): FacadeReply
             review = rev,
         }, false)
     elseif op == "install" or op == "install_hub" then
-        if req.follow == true and not security.can("bee.gov.delivery.follow", workspace) then
-            return facade_fail("DENIED", "delivery operation is not authorized")
-        end
         local slot: admission.Slot
         local art: artifact.Artifact
         local review: admission.Review
@@ -425,10 +446,8 @@ function M.destination_call(raw: unknown): FacadeReply
             if not rev then return fail_reply(assert(adm_err)) end
             review = rev
         end
-        local existing, gerr = store.get_install(slot)
-        if gerr then return fail_reply(gerr) end
-        local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
-        if not expected then return facade_fail("INVALID", "expected_generation must be an integer") end
+        local expected, gerr = resolve_expected_generation(slot, supplied_gen)
+        if expected == nil then return assert(gerr) end
         local out, err = M.propose({slot = slot, expected_generation = expected, artifact = art.digest, review = review}, {workspace_folder = ws_folder})
         if not out then return fail_reply(assert(err)) end
         if req.follow == true then
@@ -443,10 +462,8 @@ function M.destination_call(raw: unknown): FacadeReply
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name then return facade_fail("INVALID", "slot is required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
-        local existing, gerr = store.get_install(slot)
-        if gerr then return fail_reply(gerr) end
-        local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
-        if not expected then return facade_fail("INVALID", "expected_generation must be an integer") end
+        local expected, gerr = resolve_expected_generation(slot, supplied_gen)
+        if expected == nil then return assert(gerr) end
         local chosen_op: "remove" | "back" = op == "back" and "back" or "remove"
         local out, err = M.choose({slot = slot, expected_generation = expected, operation = chosen_op})
         if not out then return fail_reply(assert(err)) end
@@ -461,10 +478,8 @@ function M.destination_call(raw: unknown): FacadeReply
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name or type(req.enabled) ~= "boolean" then return facade_fail("INVALID", "slot and boolean enabled are required") end
         local slot: admission.Slot = {workspace = workspace, name = slot_name}
-        local existing, gerr = store.get_install(slot)
-        if gerr then return fail_reply(gerr) end
-        local expected = req.expected_generation ~= nil and bounds.integer(req.expected_generation) or (existing and existing.generation or 0)
-        if not expected then return facade_fail("INVALID", "expected_generation must be an integer") end
+        local expected, gerr = resolve_expected_generation(slot, supplied_gen)
+        if expected == nil then return assert(gerr) end
         local updated, err = M.set_follow(slot, req.enabled :: boolean, expected)
         if not updated then return fail_reply(assert(err)) end
         return transaction.success(install_summary(updated), false)

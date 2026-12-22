@@ -4,6 +4,7 @@ package hive
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -212,4 +213,53 @@ func TestTheWatchReportsARenameMadeBeforeItFirstReadsTheFile(t *testing.T) {
 	events <- fsnotify.Event{Name: "other"}
 	require.Len(t, renamed, 1, "a rename made before the watch read the file was not reported")
 	require.Equal(t, "studio", <-renamed)
+}
+
+func TestHiveWatchFallsBackToPollingWhenWatcherCannotStart(t *testing.T) {
+	dir := isolatedConfig(t)
+	failWatcher := func() (*fsnotify.Watcher, error) {
+		return nil, errors.New("couldn't initialize inotify: too many open files")
+	}
+
+	// Verify join-triggered restart works under polling fallback.
+	interrupted := make(chan struct{}, 1)
+	watch := &hiveWatch{
+		dir:          dir,
+		applied:      nil,
+		interrupt:    func() { interrupted <- struct{}{} },
+		newWatcher:   failWatcher,
+		pollInterval: 10 * time.Millisecond,
+	}
+	require.NoError(t, watch.start())
+	defer watch.close()
+
+	hive, err := Ensure(dir)
+	require.NoError(t, err)
+	select {
+	case <-interrupted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("polling fallback did not detect hive init")
+	}
+	require.True(t, watch.restartRequested())
+
+	// Verify rename notification without restart works under polling fallback.
+	renamed := make(chan string, 4)
+	renameWatch := &hiveWatch{
+		dir:          dir,
+		applied:      hive,
+		interrupt:    func() { t.Error("rename should not interrupt") },
+		renamed:      func(current *Hive) { renamed <- current.Name },
+		newWatcher:   failWatcher,
+		pollInterval: 10 * time.Millisecond,
+	}
+	require.NoError(t, renameWatch.start())
+	defer renameWatch.close()
+
+	require.NoError(t, Rename(dir, "studio-poll", nil))
+	select {
+	case name := <-renamed:
+		require.Equal(t, "studio-poll", name)
+	case <-time.After(2 * time.Second):
+		t.Fatal("polling fallback did not detect machine rename")
+	}
 }

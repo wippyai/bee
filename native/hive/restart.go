@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"sync"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 )
+
+const pollInterval = time.Second
 
 // networkChanged reports whether the hive on disk differs from applied in what
 // a running node cannot change in place: the secret, the address other
@@ -34,6 +37,9 @@ type hiveWatch struct {
 	// renamed runs with the hive record whenever it changes without needing a
 	// restart.
 	renamed func(*Hive)
+	// newWatcher and pollInterval let tests inject watcher failures and fast ticks.
+	newWatcher   func() (*fsnotify.Watcher, error)
+	pollInterval time.Duration
 
 	restart bool
 	mu      sync.Mutex
@@ -41,29 +47,64 @@ type hiveWatch struct {
 	done    sync.WaitGroup
 }
 
-// start watches the machine's hive directory, so a change to the hive file
-// reaches the bee as a file event.
+// start watches the machine's hive directory so changes to the hive file reach
+// the bee as file events, falling back to periodic reads if the OS cannot
+// allocate a file watcher.
 func (w *hiveWatch) start() error {
 	if err := os.MkdirAll(w.dir, 0o700); err != nil {
 		return err
 	}
-	watcher, err := fsnotify.NewWatcher()
-	if err != nil {
-		return err
+	makeWatcher := w.newWatcher
+	if makeWatcher == nil {
+		makeWatcher = fsnotify.NewWatcher
 	}
-	if err := watcher.Add(w.dir); err != nil {
-		_ = watcher.Close()
-		return err
+	watcher, err := makeWatcher()
+	if err == nil {
+		if addErr := watcher.Add(w.dir); addErr != nil {
+			_ = watcher.Close()
+			watcher = nil
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	w.stop = cancel
 	w.done.Add(1)
+	if watcher != nil {
+		go func() {
+			defer w.done.Done()
+			defer func() { _ = watcher.Close() }()
+			w.run(ctx, watcher.Events)
+		}()
+		return nil
+	}
+	interval := w.pollInterval
+	if interval <= 0 {
+		interval = pollInterval
+	}
 	go func() {
 		defer w.done.Done()
-		defer func() { _ = watcher.Close() }()
-		w.run(ctx, watcher.Events)
+		w.runPoll(ctx, interval)
 	}()
 	return nil
+}
+
+func (w *hiveWatch) runPoll(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	seen := w.applied
+	for {
+		current, err := ReadHive(w.dir)
+		if err == nil && !reflect.DeepEqual(current, seen) {
+			seen = current
+			if w.apply(current) {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
 
 func (w *hiveWatch) close() {

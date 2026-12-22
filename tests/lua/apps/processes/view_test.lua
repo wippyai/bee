@@ -128,11 +128,14 @@ local function define_tests()
             test.is_true(confirming.rows[24]:find("Enter confirms · Esc cancels", 1, true) ~= nil)
             test.is_true(confirming.rows[24]:find("? help", 1, true) ~= nil)
         end)
-        test.it("fits aggregated runtime service state without truncating 19 running", function()
+        test.it("fits aggregated runtime service state without truncating 19 running · 2 done · 1 stopped", function()
             local services_list: {probe.Service} = {}
             for index = 1, 19 do
                 services_list[index] = {id = "runtime:svc" .. tostring(index), state = "running", desired = "running", restarts = 0}
             end
+            services_list[#services_list + 1] = {id = "runtime:done1", state = "exited", desired = "running", restarts = 0}
+            services_list[#services_list + 1] = {id = "runtime:done2", state = "exited", desired = "running", restarts = 0}
+            services_list[#services_list + 1] = {id = "runtime:stop1", state = "stopped", desired = "stopped", restarts = 0}
             local sample: probe.Snapshot = {
                 processes = {}, services = services_list, heap = 1048576, heap_objects = 1, reserved = 2097152,
                 gc_cycles = 1, goroutines = 2, queue = 0, executed = 1, host_executed = {main = 1}, error = "",
@@ -142,8 +145,8 @@ local function define_tests()
             local service_rows = view.items(sample, true)
             local drawn = view.draw(88, 24, sample, history, appearance.defaults(), service_rows[1].pid, 0, false, "", false, true, service_rows, false)
             local rendered = table.concat(drawn.rows, "\n"):gsub("\27%[[0-9;]*m", "")
-            test.contains(rendered, "19 running")
-            test.is_nil((rendered:find("19 runnin", 1, true) and rendered:find("…", 1, true)))
+            test.contains(rendered, "19 running · 2 done · 1 stopped")
+            test.is_nil((rendered:find("…", 1, true)))
         end)
     end)
 end

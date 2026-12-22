@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
+import shutil
+import subprocess
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
@@ -32,6 +35,41 @@ class BeeCluster:
         self.workspaces: Dict[str, Path] = {}
         self.sessions: Dict[str, BeeTuiSession] = {}
         self._order: List[str] = []
+        self._hive_initialized = False
+
+    def cluster_env(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        """Build isolated HOME and XDG environment variables for this hive."""
+        merged = dict(self._extra_env)
+        merged["HOME"] = str(self.home_dir)
+        merged["XDG_CONFIG_HOME"] = str(self.home_dir / ".config")
+        merged["XDG_CACHE_HOME"] = str(self.home_dir / ".cache")
+        merged["XDG_DATA_HOME"] = str(self.home_dir / ".local" / "share")
+        if extra:
+            merged.update(extra)
+        return merged
+
+    def init_hive(self) -> str:
+        """Initialize the isolated machine hive with `bee hive init`."""
+        if self._hive_initialized:
+            return ""
+        exe = self._binary or shutil.which("bee")
+        if not exe:
+            raise FileNotFoundError("bee executable not found on PATH; pass binary=...")
+        env = os.environ.copy()
+        env.update(self.cluster_env())
+        proc = subprocess.run(
+            [exe, "hive", "init"],
+            cwd=str(self.root),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()
+            raise RuntimeError(f"bee hive init failed (exit {proc.returncode}): {detail}")
+        self._hive_initialized = True
+        return proc.stdout.strip()
 
     def __enter__(self) -> "BeeCluster":
         return self
@@ -61,11 +99,9 @@ class BeeCluster:
         """Start a Bee display in workspace_name sharing the cluster's hive HOME."""
         if label in self.sessions:
             raise ValueError(f"display label already exists: {label!r}")
+        self.init_hive()
         folder = self.ensure_workspace(workspace_name)
-        merged_env = dict(self._extra_env)
-        merged_env["HOME"] = str(self.home_dir)
-        if env:
-            merged_env.update(env)
+        merged_env = self.cluster_env(env)
         session = BeeTuiSession(
             binary=self._binary,
             cwd=folder,

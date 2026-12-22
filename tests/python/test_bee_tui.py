@@ -182,6 +182,17 @@ class BeeTuiHarnessTests(unittest.TestCase):
             render_ansi_rows(rows, out, cols=30, name="ansi-test")
             self.assertTrue(out.is_file())
 
+    def test_cluster_env_isolates_xdg_directories(self) -> None:
+        from tools.tui.cluster import BeeCluster
+
+        with BeeCluster() as cluster:
+            env = cluster.cluster_env({"BEE_THEME": "system"})
+            self.assertEqual(env["HOME"], str(cluster.home_dir))
+            self.assertEqual(env["XDG_CONFIG_HOME"], str(cluster.home_dir / ".config"))
+            self.assertEqual(env["XDG_CACHE_HOME"], str(cluster.home_dir / ".cache"))
+            self.assertEqual(env["XDG_DATA_HOME"], str(cluster.home_dir / ".local" / "share"))
+            self.assertEqual(env["BEE_THEME"], "system")
+
 
 if __name__ == "__main__":
     unittest.main()

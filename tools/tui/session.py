@@ -292,6 +292,9 @@ class BeeTuiSession:
         proc_env["COLORTERM"] = "truecolor"
         if self.home_dir is not None:
             proc_env["HOME"] = str(self.home_dir)
+            proc_env["XDG_CONFIG_HOME"] = str(self.home_dir / ".config")
+            proc_env["XDG_CACHE_HOME"] = str(self.home_dir / ".cache")
+            proc_env["XDG_DATA_HOME"] = str(self.home_dir / ".local" / "share")
         proc_env.update(self._extra_env)
 
         master_fd, slave_fd = pty.openpty()
@@ -533,6 +536,16 @@ class BeeTuiSession:
         match = matches[occurrence]
         return match.center_x, match.y
 
+    def _wait_after_input(self, prev_seq: int, settle_ms: int, *, timeout: float = 2.0) -> None:
+        if settle_ms <= 0:
+            return
+        response_wait = min(0.4, max(0.15, settle_ms / 1000.0))
+        deadline = time.monotonic() + response_wait
+        with self._cond:
+            while self._frame_seq == prev_seq and time.monotonic() < deadline:
+                self._cond.wait(timeout=0.02)
+        self.wait_idle(quiet_ms=settle_ms, timeout=timeout)
+
     def click(
         self,
         target: Union[str, Tuple[int, int]],
@@ -547,9 +560,10 @@ class BeeTuiSession:
     ) -> Tuple[int, int]:
         """Click a target given as (x, y) coordinates or visible screen text."""
         x, y = self._resolve_target(target, occurrence=occurrence, region=region)
+        with self._lock:
+            prev_seq = self._frame_seq
         self.send_raw(encode_mouse(x, y, button=button, action="click", shift=shift, alt=alt, ctrl=ctrl))
-        if settle_ms > 0:
-            self.wait_idle(quiet_ms=settle_ms, timeout=2.0)
+        self._wait_after_input(prev_seq, settle_ms, timeout=2.0)
         return x, y
 
     def right_click(
@@ -573,23 +587,25 @@ class BeeTuiSession:
     ) -> Tuple[int, int]:
         """Double-click coordinates or visible text."""
         x, y = self._resolve_target(target, occurrence=occurrence, region=region)
+        with self._lock:
+            prev_seq = self._frame_seq
         seq = encode_mouse(x, y, button="left", action="click")
         self.send_raw(seq)
         time.sleep(0.05)
         self.send_raw(seq)
-        if settle_ms > 0:
-            self.wait_idle(quiet_ms=settle_ms, timeout=2.0)
+        self._wait_after_input(prev_seq, settle_ms, timeout=2.0)
         return x, y
 
     def scroll(self, target: Union[str, Tuple[int, int]], delta: int = 1, *, settle_ms: int = 80) -> None:
         """Scroll wheel up (delta < 0) or down (delta > 0) at target."""
         x, y = self._resolve_target(target)
+        with self._lock:
+            prev_seq = self._frame_seq
         button = "wheel_up" if delta < 0 else "wheel_down"
         for _ in range(abs(delta)):
             self.send_raw(encode_mouse(x, y, button=button, action="click"))
             time.sleep(0.02)
-        if settle_ms > 0:
-            self.wait_idle(quiet_ms=settle_ms, timeout=1.5)
+        self._wait_after_input(prev_seq, settle_ms, timeout=1.5)
 
     def drag(
         self,
@@ -602,6 +618,8 @@ class BeeTuiSession:
         """Drag with the left mouse button from start to end."""
         x1, y1 = self._resolve_target(start)
         x2, y2 = end
+        with self._lock:
+            prev_seq = self._frame_seq
         self.send_raw(encode_mouse(x1, y1, button="left", action="press"))
         for step in range(1, max(1, steps) + 1):
             frac = step / max(1, steps)
@@ -610,8 +628,7 @@ class BeeTuiSession:
             self.send_raw(encode_mouse(cx, cy, button="left", action="drag"))
             time.sleep(0.015)
         self.send_raw(encode_mouse(x2, y2, button="left", action="release"))
-        if settle_ms > 0:
-            self.wait_idle(quiet_ms=settle_ms, timeout=2.0)
+        self._wait_after_input(prev_seq, settle_ms, timeout=2.0)
 
     def quit(self, *, timeout: float = 10.0) -> float:
         """Send Ctrl+Q and measure clean shutdown duration in seconds."""

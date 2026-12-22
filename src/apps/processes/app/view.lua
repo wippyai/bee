@@ -117,7 +117,7 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
     end
     local detail_y = height >= 10 and height - 2 or 0
     local last = (detail_y > 0 and detail_y or height - 1) - 1
-    local columns: {frame.Column} = {{title = services and "Service" or "Process", width = 0}, {title = "State", width = services and 20 or 10},
+    local columns: {frame.Column} = {{title = services and "Service" or "Process", width = 0}, {title = "State", width = services and (width >= 70 and 34 or 20) or 10},
         {title = services and "Restarts" or "Steps", width = 10, align = "right"}}
     local window = frame.table(painter, first, last, {columns = columns, cells = cells, keys = keys, kind = "row",
         selected = selected_index, offset = offset})

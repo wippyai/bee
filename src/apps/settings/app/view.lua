@@ -200,13 +200,13 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             frame.line(painter, 4, "Temporarily allow changes to selected parts of Bee.", theme.text)
             frame.line(painter, 5, "Editing applies only to this workspace.", theme.muted)
             frame.line(painter, 6, "Each activation needs your approval · up to 24 hours.", theme.muted)
-            if state.problem ~= "" then frame.empty(painter, 7, "Edit grants unavailable", "R read again")
-            elseif #state.grants == 0 then frame.empty(painter, 7, "No active edit grants", "Editing stays off until you enable an area")
+            if state.problem ~= "" then frame.empty(painter, 8, "Edit grants unavailable", "R read again")
+            elseif #state.grants == 0 then frame.empty(painter, 8, "No active edit grants", "Editing stays off until you enable an area")
             else
-                frame.line(painter, 7, "ACTIVE EDIT GRANTS", theme.muted)
+                frame.line(painter, 8, "ACTIVE EDIT GRANTS", theme.muted)
                 for index, grant in ipairs(state.grants) do
-                    if 8 + index >= height - 2 then break end
-                    frame.line(painter, 8 + index, grant.area .. " · expires " .. grant.expires_at, theme.text)
+                    if 9 + index >= height - 2 then break end
+                    frame.line(painter, 9 + index, grant.area .. " · expires " .. grant.expires_at, theme.text)
                 end
             end
             frame.footer(painter, notice, EDIT_HINTS, nil, {
@@ -304,20 +304,24 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     if width < 48 then status = pane == "theme" and ("Theme " .. theme_label) or ("Background " .. preferences.background) end
     if pane == "taskbar" then status = "Tabs " .. (preferences.taskbar == "icons" and "Icons" or "Labels") end
     if notice ~= "" then status = notice end
+    local show_pager = count > grid.capacity
     local pager = " ‹ " .. range .. " › "
     if tty.text.width(pager) > width - 2 then pager = " ‹  › " end
     local pager_width = tty.text.width(pager)
     local pager_x = width - pager_width
-    frame.put(painter, pager_x, height - 1, pager, pager_width, theme.muted)
-    if offset > 0 then
-        frame.put(painter, pager_x, height - 1, " ‹ ", 3, theme.accent)
-        frame.add_hit(painter, "page", -1, "", pager_x, height - 1, 3, 1)
+    local footer_status = show_pager and frame.fit(status, maximum(0, pager_x - 3)) or status
+    frame.footer(painter, footer_status, HINTS, nil, footer_buttons)
+    if show_pager and height >= 2 then
+        frame.put(painter, pager_x, height - 1, pager, pager_width, theme.muted)
+        if offset > 0 then
+            frame.put(painter, pager_x, height - 1, " ‹ ", 3, theme.accent)
+            frame.add_hit(painter, "page", -1, "", pager_x, height - 1, 3, 1)
+        end
+        if last < count then
+            frame.put(painter, width - 3, height - 1, " › ", 3, theme.accent)
+            frame.add_hit(painter, "page", 1, "", width - 3, height - 1, 3, 1)
+        end
     end
-    if last < count then
-        frame.put(painter, width - 3, height - 1, " › ", 3, theme.accent)
-        frame.add_hit(painter, "page", 1, "", width - 3, height - 1, 3, 1)
-    end
-    frame.footer(painter, status, HINTS, nil, footer_buttons)
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
 end
 return M

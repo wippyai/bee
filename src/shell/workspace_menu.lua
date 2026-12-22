@@ -413,16 +413,50 @@ function M.contains(width: integer, height: integer, menu: Menu, x: integer, y: 
     return x >= panel.x and x < panel.x + panel.width and y >= panel.y and y < panel.y + panel.height
 end
 
+type TabSpan = {node: string, label: string, x: integer, width: integer}
+
+-- tab_spans lays out the node strip tabs for both M.draw and M.tab_at,
+-- keeping the active browsed tab visible when many nodes exceed the panel.
+local function tab_spans(menu: Menu, panel: Panel): {TabSpan}
+    if not strip(menu) then return {} end
+    local right = panel.x + panel.width - 2
+    local room = right - (panel.x + 2)
+    if room <= 0 then return {} end
+    local active_index = 1
+    local labels: {string} = {}
+    local widths: {integer} = {}
+    for index, node in ipairs(menu.nodes) do
+        local label = " " .. node_name(menu, node) .. (node == menu.node and " ●" or "") .. " "
+        labels[index] = label
+        widths[index] = tty.text.width(label)
+        if node == menu.tab then active_index = index end
+    end
+    local first = 1
+    while first < active_index do
+        local total = 0
+        for idx = first, active_index do
+            total = total + widths[idx] + (idx > first and 1 or 0)
+        end
+        if total <= room then break end
+        first = first + 1
+    end
+    local spans: {TabSpan} = {}
+    local column = panel.x + 2
+    for idx = first, #menu.nodes do
+        local w = math.floor(math.min(widths[idx], right - column))
+        if w <= 0 then break end
+        spans[#spans + 1] = {node = menu.nodes[idx], label = labels[idx], x = column, width = w}
+        column = column + w + 1
+    end
+    return spans
+end
+
 -- tab_at returns the node whose tab is drawn at column x on the strip row.
 function M.tab_at(menu: Menu, width: integer, height: integer, x: integer, y: integer): string?
     local panel = M.panel(width, height, menu)
     if not strip(menu) or y ~= panel.y + 1 then return nil end
-    local column = panel.x + 2
-    for _, node in ipairs(menu.nodes) do
-        local label = " " .. node_name(menu, node) .. " "
-        local w = tty.text.width(label)
-        if x >= column and x < column + w then return node end
-        column = column + w + 1
+    for _, span in ipairs(tab_spans(menu, panel)) do
+        if x >= span.x and x < span.x + span.width then return span.node end
     end
     return nil
 end
@@ -498,15 +532,9 @@ function M.draw(canvas: tty.Canvas, width: integer, height: integer, preferences
     end
     if strip(menu) then
         -- The node tabs: the browsed node raised, the shown node marked.
-        local column = panel.x + 2
-        local right = panel.x + panel.width - 2
-        for _, node in ipairs(menu.nodes) do
-            local label = " " .. node_name(menu, node) .. (node == menu.node and " ●" or "") .. " "
-            local w = math.floor(math.min(tty.text.width(label), right - column))
-            if w <= 0 then break end
-            local style = node == menu.tab and chosen or muted
-            canvas:put(column, panel.y + 1, style .. tty.text.truncate(label, w, "…") .. reset, w)
-            column = column + w + 1
+        for _, span in ipairs(tab_spans(menu, panel)) do
+            local style = span.node == menu.tab and chosen or muted
+            canvas:put(span.x, panel.y + 1, style .. tty.text.truncate(span.label, span.width, "…") .. reset, span.width)
         end
         put(2, string.rep("─", text_width), border)
     end

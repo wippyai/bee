@@ -200,7 +200,8 @@ def render_png(
             color = (80, 200, 255, 220) if win.active else (160, 175, 200, 180)
             ov.rectangle([(x0, y0), (x1, y1)], outline=color, width=2)
             badge = f"W{idx + 1} {win.width}x{win.height} ({win.interior_width}x{win.interior_height})"
-            bw = int(len(badge) * cw * 0.72) + 8
+            badge_text_w = int(round(regular.getlength(badge))) if hasattr(regular, "getlength") else len(badge) * cw
+            bw = badge_text_w + 10
             bx0 = max(ox, min(x1 - bw, img_w - padding - bw))
             by0 = min(y1 - ch, y0 + 2) if y0 <= oy + ch else (y0 - ch)
             ov.rectangle([(bx0, by0), (bx0 + bw, by0 + ch)], fill=(20, 44, 68, 220))

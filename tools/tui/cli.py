@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import yaml
 
+from .cluster import BeeCluster
 from .inspect import CompositionReport, analyze_screen
 from .render import render_comparison_sheet, render_png
 from .session import BeeTuiSession, ScreenSnapshot
@@ -257,6 +258,113 @@ def run_tour(
     return payload
 
 
+def run_cluster_tour(
+    *,
+    binary: str | None = None,
+    out_dir: Path,
+    cols: int = 120,
+    rows: int = 36,
+) -> Dict[str, Any]:
+    """Exercise cross-node, multi-display, and multi-workspace setups live."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    reports: List[CompositionReport] = []
+    snaps: List[ScreenSnapshot] = []
+    checks: Dict[str, bool] = {}
+
+    def record(session: BeeTuiSession, stem: str, title: str) -> ScreenSnapshot:
+        snap = session.snapshot(title)
+        rep = save_capture(snap, out_dir, stem, annotate=True)
+        reports.append(rep)
+        snaps.append(snap)
+        return snap
+
+    with BeeCluster(binary=binary) as cluster:
+        extra_ws = cluster.ensure_workspace("gamma")
+
+        alpha_d1 = cluster.start_display("alpha-d1", "alpha", cols=cols, rows=rows)
+        if "BEE ▴" in alpha_d1.snapshot().row(1):
+            alpha_d1.key("Esc", settle_ms=150)
+
+        # Multi-display on Node alpha: second display claims its own Desktop 2.
+        alpha_d2 = cluster.start_display("alpha-d2", "alpha", cols=cols, rows=rows)
+        if "BEE ▴" in alpha_d2.snapshot().row(1):
+            alpha_d2.key("Esc", settle_ms=150)
+        d1_bar = alpha_d1.snapshot().row(1)
+        d2_bar = alpha_d2.snapshot().row(1)
+        checks["multi_display_distinct_desktops"] = ("Desktop 1" in d1_bar) and ("Desktop 2" in d2_bar)
+        record(alpha_d1, "01-alpha-display1", "alpha Display 1 (Desktop 1)")
+        record(alpha_d2, "02-alpha-display2", "alpha Display 2 (Desktop 2)")
+
+        # Second node (beta) joins the shared hive automatically.
+        beta_d1 = cluster.start_display("beta-d1", "beta", cols=cols, rows=rows)
+        if "BEE ▴" in beta_d1.snapshot().row(1):
+            beta_d1.key("Esc", settle_ms=150)
+        # Create a spare desktop on beta so alpha Display 2 can move onto it.
+        beta_d1.key("F3", settle_ms=200)
+        beta_d1.wait_for("Bees", timeout=8.0)
+        beta_d1.key("n", settle_ms=250)
+        beta_d1.wait_idle(quiet_ms=300)
+        beta_d1.key("Esc", settle_ms=150)
+        record(beta_d1, "03-beta-display1", "beta Display 1")
+
+        # Cross-node Bees menu (F3) on alpha Display 1: verify both nodes + other display.
+        alpha_d1.key("F3", settle_ms=200)
+        alpha_d1.wait_for("Bees", timeout=8.0)
+        alpha_d1.wait_for("beta", timeout=15.0)
+        snap_f3_alpha = record(alpha_d1, "04-f3-alpha-multi-node", "F3 Bees on alpha (2 nodes + 2 displays)")
+        checks["f3_shows_other_display"] = "other display" in snap_f3_alpha.text()
+        checks["nodes_discovered"] = ("alpha" in snap_f3_alpha.text()) and ("beta" in snap_f3_alpha.text())
+
+        # Click beta tab directly via mouse to verify tab_at hitbox alignment.
+        alpha_d1.click("beta", region=(1, 3, cols, 1))
+        alpha_d1.wait_for("Desktop", timeout=10.0)
+        alpha_d1.wait_idle(quiet_ms=350)
+        snap_f3_beta = record(alpha_d1, "05-f3-browsing-beta", "F3 browsing peer node beta")
+        checks["cross_node_tab_click"] = "Browsing" in snap_f3_beta.text() or "Enter show here" in snap_f3_beta.text()
+        alpha_d1.key("Esc", settle_ms=150)
+
+        # Multi-workspace: add folder gamma on alpha Display 2 and switch Desktop 2 to work in gamma.
+        alpha_d2.key("F3", settle_ms=200)
+        alpha_d2.wait_for("Bees", timeout=8.0)
+        alpha_d2.key("a", settle_ms=200)
+        alpha_d2.wait_idle(quiet_ms=200)
+        alpha_d2.type_text(str(extra_ws), delay_ms=5)
+        alpha_d2.key("Enter", settle_ms=250)
+        alpha_d2.wait_for("gamma", timeout=8.0)
+        alpha_d2.click("gamma")
+        alpha_d2.key("Enter", settle_ms=250)
+        alpha_d2.wait_for("gamma", timeout=8.0)
+        alpha_d2.wait_idle(quiet_ms=300)
+        snap_ws = record(alpha_d2, "06-alpha-d2-workspace-gamma", "alpha Display 2 switched to workspace gamma")
+        checks["multi_workspace_switch"] = "gamma" in snap_ws.row(1)
+
+        # Processes -> Hive on alpha Display 1 showing live 2-node cluster telemetry.
+        alpha_d1.key("F1", settle_ms=180)
+        alpha_d1.wait_for("Processes", timeout=5.0)
+        alpha_d1.click("Processes")
+        alpha_d1.wait_for("PROCESSES", timeout=10.0)
+        alpha_d1.click("Hive")
+        alpha_d1.wait_for("2 of 2 nodes", timeout=15.0)
+        alpha_d1.wait_idle(quiet_ms=400)
+        snap_hive = record(alpha_d1, "07-processes-hive-2nodes", "Processes -> Hive (2 of 2 nodes)")
+        checks["hive_telemetry_2_nodes"] = "2 of 2 nodes" in snap_hive.text() and "2 nodes" in snap_hive.text()
+
+        quit_results = cluster.quit_all(timeout=10.0)
+
+    sheet = out_dir / "sheet-cluster.png"
+    if snaps:
+        render_comparison_sheet(snaps[:6], sheet, columns=2, annotate=True)
+    payload = {
+        "nodes_discovered": checks.get("nodes_discovered", False),
+        "checks": checks,
+        "quit_results": {k: {"seconds": v[0], "exit_code": v[1]} for k, v in quit_results.items()},
+        "sheet": str(sheet),
+        "reports": [rep.to_dict() for rep in reports],
+    }
+    (out_dir / "cluster_audit.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
 def _parse_sizes(spec: str) -> List[Tuple[int, int]]:
     result: List[Tuple[int, int]] = []
     for item in spec.split(","):
@@ -286,7 +394,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_run.add_argument("--cols", type=int, default=120)
     p_run.add_argument("--rows", type=int, default=36)
 
+    p_cluster = sub.add_parser("cluster", help="Run a live multi-node, multi-display, multi-workspace cluster tour")
+    p_cluster.add_argument("--binary", default=shutil.which("bee"), help="Path to bee executable")
+    p_cluster.add_argument("--out", required=True, help="Output directory for cluster captures and audit report")
+    p_cluster.add_argument("--cols", type=int, default=120)
+    p_cluster.add_argument("--rows", type=int, default=36)
+
     args = parser.parse_args(argv)
+    if args.command == "cluster":
+        result = run_cluster_tour(
+            binary=args.binary,
+            out_dir=Path(args.out),
+            cols=args.cols,
+            rows=args.rows,
+        )
+        print(
+            f"Cluster tour complete: {len(result['reports'])} captures, "
+            f"nodes_discovered={result['nodes_discovered']}, out={args.out}"
+        )
+        return 0
     if args.command == "tour":
         result = run_tour(
             binary=args.binary,

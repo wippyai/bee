@@ -357,6 +357,28 @@ local function define_tests()
             test.eq(workspace_menu.respond(opened, key("left")).browse, "n1")
         end)
 
+        test.it("matches node strip click hitboxes exactly to rendered tabs including the shown marker", function()
+            local opened = workspace_menu.new("d1", desktops, workspaces, {}, {"n1", "n2", "n3"}, "n1")
+            workspace_menu.label(opened, "n1", "alpha")
+            workspace_menu.label(opened, "n2", "beta")
+            workspace_menu.label(opened, "n3", "gamma")
+            local rows = draw(model.new(100, 30), {}, {workspaces = opened})
+            local panel = workspace_menu.panel(100, 30, opened)
+            local strip_row = rows[panel.y + 1]
+            local alpha_start = assert((strip_row:find(" alpha ● ", 1, true)))
+            local beta_start = assert((strip_row:find(" beta ", 1, true)))
+            local gamma_start = assert((strip_row:find(" gamma ", 1, true)))
+            local alpha_col = tty.text.width(strip_row:sub(1, alpha_start - 1)) + 1
+            local beta_col = tty.text.width(strip_row:sub(1, beta_start - 1)) + 1
+            local gamma_col = tty.text.width(strip_row:sub(1, gamma_start - 1)) + 1
+            test.eq(workspace_menu.tab_at(opened, 100, 30, alpha_col, panel.y + 1), "n1")
+            test.eq(workspace_menu.tab_at(opened, 100, 30, alpha_col + 8, panel.y + 1), "n1")
+            test.is_nil(workspace_menu.tab_at(opened, 100, 30, beta_col - 1, panel.y + 1))
+            test.eq(workspace_menu.tab_at(opened, 100, 30, beta_col, panel.y + 1), "n2")
+            test.eq(workspace_menu.tab_at(opened, 100, 30, beta_col + 5, panel.y + 1), "n2")
+            test.eq(workspace_menu.tab_at(opened, 100, 30, gamma_col + 6, panel.y + 1), "n3")
+        end)
+
         test.it("asks to forget a selected folder", function()
             local opened = workspace_menu.new("d1", desktops, workspaces, {}, {"n1"}, "n1")
             for _ = 1, 4 do workspace_menu.respond(opened, key("down")) end

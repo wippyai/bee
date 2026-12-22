@@ -132,9 +132,13 @@ function M.render(view: View, menu: Menu, preferences: appearance.Preferences)
     for slot = 1, window.capacity do
         local index = window.offset + slot
         if not lines[index] then break end
-        paint.row(painter, slot + 2, lines[index], index == menu.selected, "frame_choice", index, "", muted[index] and painter.theme.muted or nil)
+        if menu.mode == "help" then
+            paint.line(painter, slot + 2, lines[index], muted[index] and painter.theme.muted or nil)
+        else
+            paint.row(painter, slot + 2, lines[index], index == menu.selected, "frame_choice", index, "", muted[index] and painter.theme.muted or nil)
+        end
     end
-    paint.footer(painter, "", menu.mode == "more" and "↑↓ select · Enter choose" or "↑↓ scroll")
+    paint.footer(painter, "", menu.mode == "more" and "↑↓ select · Enter choose · Esc back" or "↑↓ scroll · Esc back")
     view.rows, view.hits = paint.rows(painter), painter.hits
     menu.hits = view.hits
 end

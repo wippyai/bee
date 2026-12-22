@@ -154,6 +154,18 @@ class BeeTuiHarnessTests(unittest.TestCase):
             self.assertEqual((resized.cols, resized.rows), (80, 24))
 
 
+    def test_cluster_prepares_shared_home_and_distinct_workspaces(self):
+        from tools.tui import BeeCluster
+
+        with BeeCluster() as cluster:
+            alpha = cluster.ensure_workspace("alpha")
+            beta = cluster.ensure_workspace("beta")
+            self.assertTrue(cluster.home_dir.is_dir())
+            self.assertTrue(alpha.is_dir())
+            self.assertTrue(beta.is_dir())
+            self.assertNotEqual(alpha, beta)
+            self.assertEqual(alpha.parent, cluster.root)
+
     @unittest.skipUnless(HAS_PYTE and HAS_PIL, "pyte and Pillow required")
     def test_snapshot_from_ansi_preserves_colors_and_renders_png(self):
         from tools.tui import render_ansi_rows, snapshot_from_ansi

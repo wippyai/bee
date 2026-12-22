@@ -71,6 +71,13 @@ local function define_tests()
             test.contains(plain_shown, "Native")
             test.contains(plain_shown, "Inherits terminal")
             test.contains(plain_shown, "Native (inherits terminal)")
+
+            local many: {appearance.Theme} = {}
+            for index = 1, 12 do many[index] = preferences.theme end
+            local paged = settings_view.draw(88, 24, preferences, many, "theme", 0)
+            no_rgb(paged.rows)
+            local status_row = tty.text.plain(paged.rows[23])
+            test.contains(status_row, "‹ 1–9/12 ›")
         end)
 
         test.it("clears dim and reverse attributes before ordinary text", function()

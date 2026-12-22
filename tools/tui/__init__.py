@@ -1,4 +1,5 @@
 """Interactive terminal test harness, layout inspector, and screenshot renderer for Bee."""
+from .cluster import BeeCluster
 from .inspect import (
     CompositionIssue,
     CompositionReport,
@@ -12,6 +13,7 @@ from .render import render_ansi_rows, render_comparison_sheet, render_png, snaps
 from .session import BeeTuiSession, Cell, ScreenSnapshot, encode_key, encode_mouse
 
 __all__ = [
+    "BeeCluster",
     "BeeTuiSession",
     "Cell",
     "CompositionIssue",

@@ -144,6 +144,8 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     display_state.detach(state)
     state.revision = 0
     state.running, state.catalog, state.workspaces, state.desktops = {}, {}, {}, {}
+    state.alerts, state.app_dialogs, state.modal = {}, {}, nil
+    state.alert_popup, state.alert_fade, state.start = false, nil, nil
     state.catalog_problem = nil
     state.desktop = ""
     state.strict_desktop = false

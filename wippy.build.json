@@ -69,7 +69,7 @@
   "native": [
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261221164854-f411e55d8e76",
+      "version": "v0.0.0-20261222020929-18c77a12ca78",
       "package": "github.com/wippyai/bee/native/hive",
       "factory": "Component",
       "private": true,
@@ -77,14 +77,14 @@
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261221164854-f411e55d8e76",
+      "version": "v0.0.0-20261222020929-18c77a12ca78",
       "package": "github.com/wippyai/bee/native/host",
       "factory": "New",
       "private": true
     },
     {
       "module": "github.com/wippyai/bee/native",
-      "version": "v0.0.0-20261221164854-f411e55d8e76",
+      "version": "v0.0.0-20261222020929-18c77a12ca78",
       "package": "github.com/wippyai/bee/native/ioevents",
       "factory": "Component",
       "private": true

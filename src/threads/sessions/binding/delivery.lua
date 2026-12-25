@@ -396,9 +396,11 @@ function M.hook_boundary(raw_request: unknown): Reply
         local checkpoint = turn and object(turn.checkpoint)
         if not claim or not checkpoint then return unavailable(pull_error or "interactive checkpoint unavailable", event_key) end
         if checkpoint.attempt_id ~= attempt then return succeed({}) end
+        local payload = bounds.object(request.hook_payload)
+        local reason = payload and bounds.text(payload.error_details, 4096) or "Interactive turn failed"
         local settled, settle_error = journal.invoke("work_settle", {turn = active.turn, claim = claim,
             operation_key = "hook-stop:" .. boundary_key, result = event == "Stop" and {state = "succeeded", schema = "bee:Text@1", value = {text = reply_of(request.answer)}}
-                or {state = "failed", error = {code = "INTERACTIVE_FAILED", message = "Interactive turn failed"}}})
+                or {state = "failed", error = {code = "INTERACTIVE_FAILED", message = reason}}})
         if settle_error or not settled then return unavailable(settle_error or "interactive turn settlement unavailable", event_key) end
         local problem = deliver_next(session, "after:" .. boundary_key)
         if problem then return unavailable(problem, event_key) end

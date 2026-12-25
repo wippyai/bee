@@ -3,7 +3,8 @@
 -- is read from the conversation transcript, from its end back to the latest
 -- prompt, through the placement that owns the session's HOME. The reply is
 -- {payload}, {skip = true} for an invocation that holds no new prompt, or
--- {error}.
+-- {error}. Agy's one Stop hook reports a turn that failed by its error, which
+-- is Bee's StopFailure.
 local funcs = require("funcs")
 local json = require("json")
 local bounds = require("bounds")
@@ -96,8 +97,12 @@ end
 
 local function transcript_turn(hook: Object, event: string, conversation: string, attempt_id: string): Reply
     if event == "UserPromptSubmit" and hook.invocationNum ~= nil and hook.invocationNum ~= 0 then return {skip = true} end
-    if event == "Stop" and (hook.fullyIdle ~= true or (hook.error ~= nil and hook.error ~= "")) then return fail("Agy turn did not complete") end
+    if event == "Stop" and hook.fullyIdle ~= true then return fail("Agy turn did not complete") end
     if event ~= "UserPromptSubmit" and event ~= "Stop" then return fail("unsupported Agy transcript event") end
+    if event == "Stop" and hook.error ~= nil and hook.error ~= "" then
+        if type(hook.error) ~= "string" or #hook.error > M.MAX_TEXT_BYTES then return fail("invalid Agy turn error") end
+        return {payload = {session_id = conversation, hook_event_name = "StopFailure", error_details = hook.error}}
+    end
     local artifact = type(hook.artifactDirectoryPath) == "string" and hook.artifactDirectoryPath or ""
     if artifact:sub(1, 1) ~= "/" or artifact:find("//", 1, true) or artifact:find("/%.%.?/") or artifact:find("/%.%.?$")
         or artifact:match("[^/]+$") ~= conversation or hook.transcriptPath ~= artifact .. "/" .. M.TRANSCRIPT then

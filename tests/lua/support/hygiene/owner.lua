@@ -12,6 +12,7 @@ local exec = require("exec")
 local json = require("json")
 type Object = {[string]: unknown}
 type Snapshot = {processes: {[string]: Object}, names: {[string]: string}, entries: {[string]: boolean}, pending: {[string]: boolean}, owners: {[string]: boolean}, services: {[string]: boolean}?}
+local CREDENTIAL_SOURCES = "bee.credentials.env:credential_sources"
 local M = {}
 M.Snapshot = Snapshot
 
@@ -207,25 +208,29 @@ function M.compare(before: Snapshot, after: Snapshot, reported: {[string]: boole
     return leaks
 end
 
--- rewritten names each grant row present in both snapshots whose immutable
--- columns differ: a suite that changes a row it did not create alters what
--- every later suite reads.
+-- rewritten names each row present in both snapshots whose content differs: a
+-- suite that changes a row it did not create alters what every later suite
+-- reads.
 function M.rewritten(before: {[string]: string}, after: {[string]: string}): {string}
     local names: {string} = {}
     for id, digest in pairs(before) do
-        if after[id] and after[id] ~= digest then names[#names + 1] = "rewritten grant " .. id end
+        if after[id] and after[id] ~= digest then names[#names + 1] = "rewritten " .. id end
     end
     table.sort(names)
     return names
 end
 
-local function grant_rows(): {[string]: string}
+-- shared_rows are the approval grants and the host credential sources, which
+-- every suite of a shard reads and bounds in number.
+local function shared_rows(): {[string]: string}
     local db = assert(sql.get("bee:db"))
     local rows: {[string]: string} = {}
     for _, row in ipairs(assert(db:query("SELECT grant_id, until_ms, subject_json, scope_json, terms_json FROM bee_approval_grants"))) do
-        rows[tostring(row.grant_id)] = tostring(row.until_ms) .. "|" .. tostring(row.subject_json) .. "|" .. tostring(row.scope_json) .. "|" .. tostring(row.terms_json)
+        rows["grant " .. tostring(row.grant_id)] = tostring(row.until_ms) .. "|" .. tostring(row.subject_json) .. "|" .. tostring(row.scope_json) .. "|" .. tostring(row.terms_json)
     end
     db:release()
+    local sources = assert(registry.get(CREDENTIAL_SOURCES))
+    rows[CREDENTIAL_SOURCES] = assert(json.encode(sources.data))
     return rows
 end
 
@@ -257,7 +262,7 @@ function M.main()
             sync_idle()
             baseline = snapshot()
         end
-        if request.operation == "begin" then begun = grant_rows() end
+        if request.operation == "begin" then begun = shared_rows() end
         local inspected = time.now()
         local after: Snapshot? = nil
         if request.operation == "check" then
@@ -280,7 +285,7 @@ function M.main()
         end
         local leaks = after and M.compare(assert(baseline), after, reported) or {}
         if after then
-            for _, name in ipairs(M.rewritten(begun, grant_rows())) do leaks[#leaks + 1] = name end
+            for _, name in ipairs(M.rewritten(begun, shared_rows())) do leaks[#leaks + 1] = name end
         end
         if request.operation == "check" then
             local identity, elapsed, body_elapsed = request.identity, request.elapsed, request.body_elapsed

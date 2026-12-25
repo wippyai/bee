@@ -498,7 +498,8 @@ local function define_tests()
                 local message = assert((wakes:receive()))
                 local reason = tostring(message:payload():data())
                 if reason == "marker" then break end
-                reasons[#reasons + 1] = reason
+                -- The topic also delivers the wakes earlier cases' carriers sent this process.
+                if tostring(message:from()) == tostring(pid) then reasons[#reasons + 1] = reason end
             end
             process.unlisten(wakes)
             local deadlines, hinted = 0, 0

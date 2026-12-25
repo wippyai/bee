@@ -59,12 +59,16 @@ local function define_tests()
             local shown = snapshot(owner, session)
             test.eq(shown.title, "Release checks")
             test.eq(shown.name, "Release checks")
-            local page = value_of(reply_of(owner, "list", {filter = {workspace = WORKSPACE}}))
             local listed: Object? = nil
-            for _, raw in ipairs(assert(bounds.array(page.items, 4096))) do
-                local row = assert(bounds.object(raw))
-                if row.session == session then listed = row end
-            end
+            local cursor: unknown = nil
+            repeat
+                local page = value_of(reply_of(owner, "list", {filter = {workspace = WORKSPACE}, cursor = cursor}))
+                for _, raw in ipairs(assert(bounds.array(page.items, 4096))) do
+                    local row = assert(bounds.object(raw))
+                    if row.session == session then listed = row end
+                end
+                cursor = page.next
+            until listed or cursor == nil
             test.eq((assert(listed)).title, "Release checks")
         end)
         test.it("titles the session by its owner's first prompt, not by a notice another sender delivered first", function()

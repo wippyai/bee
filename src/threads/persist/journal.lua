@@ -199,14 +199,18 @@ function M.session_activity(tx: sql.Transaction, session_ref: string): (Row?, st
         "FROM bee_session_turns WHERE session_ref = ? AND phase IN ('reserved','accepted')", {session_ref}, "active session turn")
 end
 
--- attempt_turn_ended reports whether a native attempt took a message and
--- ended its turn: its terminal's input is proven to accept typed messages.
-function M.attempt_turn_ended(tx: sql.Transaction, session_ref: string, attempt_id: string): (boolean?, string?)
-    local rows, err = tx:query("SELECT 1 AS found FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref " ..
+type TerminalInput = "ready" | "held" | "unproven"
+-- terminal_input reports what a native attempt's last ended turn proves about
+-- its terminal: ready to take a typed message; held after a turn that failed,
+-- whose screen may ask the person something; or unproven before any turn ends.
+function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: string): (TerminalInput?, string?)
+    local rows, err = tx:query("SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
+        "FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref JOIN bee_thread_records r ON r.record_id = t.settle_record_id " ..
         "WHERE t.session_ref = ? AND t.phase = 'settled' AND json_extract(t.checkpoint_json, '$.attempt_id') = ? " ..
-        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') LIMIT 1", {session_ref, attempt_id})
+        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') ORDER BY r.sequence DESC LIMIT 1", {session_ref, attempt_id})
     if err or not rows then return nil, "read attempt turns" end
-    return #rows > 0, nil
+    if #rows == 0 then return "unproven", nil end
+    return rows[1].code == "INTERACTIVE_FAILED" and "held" or "ready", nil
 end
 
 function M.workspaces(tx: sql.Transaction): ({Row}?, string?)

@@ -103,7 +103,11 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
     if event == "" then return fail("INVALID", "hook_event_name is required") end
     if not hooks.known(event) then return fail("INVALID", "event " .. event .. " is not in the hook catalog") end
     local admitted = false
-    for _, name in ipairs(binding.hooks) do if name == event then admitted = true end end
+    -- A harness with one hook for a turn's end reports both outcomes by it, so
+    -- a binding that admits Stop admits the failure of the same turn.
+    for _, name in ipairs(binding.hooks) do
+        if name == event or (event == "StopFailure" and name == "Stop") then admitted = true end
+    end
     if not admitted then return fail("DENIED", "event " .. event .. " is not admitted for this binding") end
     local submission, normalize_error = hooks.normalize(event, cleaned)
     if not submission then return fail("INVALID", normalize_error or "hook") end

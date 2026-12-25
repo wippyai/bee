@@ -387,7 +387,16 @@ local function kinds(thread_id: string): {string}
 end
 local count = shared_fixtures.count
 
-function M.prepare(): string
+-- HOST_ENTRIES are the shared host entries prepare changes for its suite.
+local HOST_ENTRIES = {POLICY, "bee.resources.env:resource_roots", "bee.placement.native.env:placement_admitted_roots",
+    "bee.harness.launch:harness_setup", "bee.placement.native.env:placement_resource_mode", "bee.credentials.env:credential_sources"}
+
+-- prepare readies the host for a launch suite and restores the host entries
+-- it changed once the suite's cases finish. A suite block holds one after_all
+-- hook, so a suite passes its own cleanup here.
+function M.prepare(cleanup: (() -> ())?): string
+        local originals: {{id: string, kind: string, meta?: {[string]: unknown}, data?: unknown}} = {}
+        for index, ref in ipairs(HOST_ENTRIES) do originals[index] = assert(registry.get(ref)) end
         local before: {[string]: boolean} = {}
         for _, actor in ipairs(assert(system.hosts.processes("bee:workers"))) do before[actor.pid] = true end
         test.after_all(function()
@@ -400,6 +409,10 @@ function M.prepare(): string
             for _, actor in ipairs(actors) do
                 if not before[actor.pid] and actor.source == "bee.harness.service:presentation_executor" then completion.join(actor.pid) end
             end
+            local changes = assert(registry.snapshot()):changes()
+            for _, original in ipairs(originals) do changes:update(original) end
+            assert(changes:apply())
+            if cleanup then cleanup() end
         end)
         local roots_entry = assert(registry.get("bee.resources.env:resource_roots"))
         local roots_present = false

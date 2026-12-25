@@ -290,14 +290,19 @@ function M.idle_check(raw_request: unknown): Reply
 end
 
 -- deliver_next reserves and delivers the session's next queued message after
--- a turn ends through the journal contract, sharing execute_delivery with send.
+-- a turn ends through the journal contract, sharing execute_delivery with
+-- send. After a failed turn nothing is typed: the queue waits until the agent
+-- ends a turn it was prompted for in its terminal, or restarts.
 local function deliver_next(session: string, key_seed: string): string?
     local raw, read_error = journal.invoke("session_describe", {session = session})
     local stored = object(raw)
     local route = stored and object(stored.route)
     if read_error or not stored or not route then return read_error or "the session is unavailable" end
     if route.delivery ~= "hook" or stored.state ~= "active" or stored.active_turn ~= nil then return nil end
-    if stored.attempt_turn_ended ~= true then return execute_delivery(session, {kind = "resume", await_turn = true}, key_seed, nil) end
+    if stored.terminal_input == "held" then
+        return bounds.integer(stored.queued) == 0 and execute_delivery(session, {kind = "idle"}, key_seed, nil) or nil
+    end
+    if stored.terminal_input ~= "ready" then return execute_delivery(session, {kind = "resume", await_turn = true}, key_seed, nil) end
     local turn, claim, input, err = reserve_and_pull(session, derived_key("deliver:", key_seed), nil)
     if not input then return err end
     if not turn or not claim then
@@ -396,9 +401,11 @@ function M.hook_boundary(raw_request: unknown): Reply
         local checkpoint = turn and object(turn.checkpoint)
         if not claim or not checkpoint then return unavailable(pull_error or "interactive checkpoint unavailable", event_key) end
         if checkpoint.attempt_id ~= attempt then return succeed({}) end
+        local payload = bounds.object(request.hook_payload)
+        local reason = payload and bounds.text(payload.error_details, 4096) or "Interactive turn failed"
         local settled, settle_error = journal.invoke("work_settle", {turn = active.turn, claim = claim,
             operation_key = "hook-stop:" .. boundary_key, result = event == "Stop" and {state = "succeeded", schema = "bee:Text@1", value = {text = reply_of(request.answer)}}
-                or {state = "failed", error = {code = "INTERACTIVE_FAILED", message = "Interactive turn failed"}}})
+                or {state = "failed", error = {code = "INTERACTIVE_FAILED", message = reason}}})
         if settle_error or not settled then return unavailable(settle_error or "interactive turn settlement unavailable", event_key) end
         local problem = deliver_next(session, "after:" .. boundary_key)
         if problem then return unavailable(problem, event_key) end

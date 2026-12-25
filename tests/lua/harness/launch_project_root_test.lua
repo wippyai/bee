@@ -84,17 +84,14 @@ end
 
 local function define_tests()
     test.describe("Host project root provisioning", function()
-        fixture.prepare()
         local cwd = assert(system.process.cwd()):gsub("/+$", "")
         local run_root = assert(cwd:match("^(.*)/[^/]+$"), "shard cwd has no parent directory")
         local sandbox = run_root .. "/" .. fresh("bee-project-root-test")
         local root_a = sandbox .. "/provisioned-a"
         local root_b = sandbox .. "/provisioned-b"
         local outside = sandbox .. "/outside-both"
+        fixture.prepare(function() shell("rm -rf " .. sandbox) end)
         shell("mkdir -p " .. root_a .. " " .. root_b .. " " .. outside)
-        test.after_all(function()
-            shell("rm -rf " .. sandbox)
-        end)
 
         test.it("prefers existing node cwd before the provisioned project root", function()
             local ws_dir = cwd .. "/.wippy/" .. fresh("cwd-first")

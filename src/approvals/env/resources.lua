@@ -15,13 +15,28 @@ type Policy = {name: string, approvers: {Approver}, max_ttl_ms: integer, request
 M.MAX_POLICIES = 64
 M.MAX_APPROVERS = 64
 M.MAX_TTL_MS = 31536000000
-function M.has_grant_adapter(proposal: {[string]: unknown}): (boolean?, string?)
-    local selector: {[string]: unknown} = {["meta.type"] = "bee.approvals.grant-adapter"}
-    if proposal.grant_adapter ~= nil then selector["meta.adapter_id"] = proposal.grant_adapter
-    else selector["meta.operation_ref"] = proposal.ref end
-    local found, err = registry.find(selector)
-    if not found or err or #found > 1 then return nil,"grant adapter discovery failed" end
-    return #found == 1,nil
+-- Adapters counts the registered grant adapters by their identity and by the
+-- operation each serves; one discovery answers every request of a listing.
+type Adapters = {ids: {[string]: integer}, operations: {[string]: integer}}
+function M.grant_adapters(): (Adapters?, string?)
+    local found, err = registry.find({["meta.type"] = "bee.approvals.grant-adapter"})
+    if not found or err then return nil, "grant adapter discovery failed" end
+    local adapters: Adapters = {ids = {}, operations = {}}
+    for _, entry in ipairs(found) do
+        local meta = bounds.object(entry.meta)
+        local id = meta and bounds.id(meta.adapter_id)
+        local operation = meta and bounds.id(meta.operation_ref)
+        if id then adapters.ids[id] = (adapters.ids[id] or 0) + 1 end
+        if operation then adapters.operations[operation] = (adapters.operations[operation] or 0) + 1 end
+    end
+    return adapters, nil
+end
+function M.has_grant_adapter(proposal: {[string]: unknown}, adapters: Adapters): (boolean?, string?)
+    local count: integer
+    if proposal.grant_adapter ~= nil then count = adapters.ids[tostring(proposal.grant_adapter)] or 0
+    else count = adapters.operations[tostring(proposal.ref)] or 0 end
+    if count > 1 then return nil, "grant adapter discovery failed" end
+    return count == 1, nil
 end
 local function reference(id: string, label: string): (string?, string?)
     local entry = registry.get(id)

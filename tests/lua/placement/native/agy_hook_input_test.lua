@@ -12,6 +12,7 @@ local store = require("store")
 local request_codec = require("request_codec")
 local placement_types = require("placement_types")
 local homes = require("homes")
+local accounts = require("accounts")
 local native_fixture = require("native_fixture")
 local READER = "bee.driver.agy.hooks:input"
 local BRAIN = ".gemini/antigravity-cli/brain"
@@ -24,12 +25,14 @@ local function fixture(path: string): string
     return assert(volume:readfile(path))
 end
 
--- session records an Agy attempt with a retained private HOME.
-local function session(binding_ref: string?): Session
+-- session records an Agy attempt with a retained private HOME, signed in
+-- through account when it names one.
+local function session(binding_ref: string?, account: string?): Session
     local session_ref = native_fixture.fresh("agy-session")
     local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
     request.binding_ref = binding_ref or "bee.drivers.agy.binding:binding"
     request.session_ref = session_ref
+    request.account_ref = account
     local declared = assert(bounds.object(request.launch))
     declared.home_ref = "session"
     local resources = assert(bounds.array(request.resources))
@@ -138,6 +141,28 @@ local function define_tests()
             test.not_nil(read(owner, "Stop", with(linked, {fullyIdle = true, error = ""})).error, "a link out of the placement root is not followed")
             local own = conversation(owner, "conversation-1", prompt)
             test.eq(payload_of(read(owner, "Stop", with(own, {fullyIdle = true, error = ""}))).last_assistant_message, "a")
+        end)
+
+        test.it("reads the prompt and answer of a session attached to an account's shared provider directory", function()
+            local account = "hook-" .. native_fixture.fresh("account"):sub(-12):gsub("[^a-z0-9]", "0")
+            local volume = assert(fs.get(accounts.ACCOUNT_HOMES))
+            local relative = "/agy/" .. account .. "/" .. BRAIN .. "/conversation-1/" .. TRANSCRIPT
+            local path = ""
+            for part in relative:match("^(.*)/[^/]+$"):gmatch("[^/]+") do
+                path = path .. "/" .. part
+                if not volume:exists(path) then assert(volume:mkdir(path)) end
+            end
+            assert(volume:writefile("/agy/" .. account .. "/" .. accounts.AGY_CLI_DIR .. "/antigravity-oauth-token", "fixture"))
+            assert(volume:writefile(relative, '{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","content":"p"}\n'
+                .. '{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"a"}\n'))
+            local owner = session(nil, account)
+            local artifact = owner.home .. "/" .. BRAIN .. "/conversation-1"
+            local located = {conversationId = "conversation-1", artifactDirectoryPath = artifact, transcriptPath = artifact .. "/" .. TRANSCRIPT}
+            local prompt = read(owner, "UserPromptSubmit", with(located, {invocationNum = 0, initialNumSteps = 1}))
+            local stop = read(owner, "Stop", with(located, {fullyIdle = true, error = ""}))
+            homes.remove_tree(volume, "/agy/" .. account)
+            test.eq(payload_of(prompt).prompt, "p")
+            test.eq(payload_of(stop).last_assistant_message, "a")
         end)
 
         test.it("refuses an incomplete transcript and an active provider", function()

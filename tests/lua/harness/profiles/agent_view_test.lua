@@ -240,6 +240,16 @@ local function define_tests()
             local detail = session_view.draw(80, 16, appearance.defaults(), conversation("stalled", {}, nil, evidence), typed(""), "")
             test.is_true(screen(detail.rows):find("No progress for 51000 ms · bt:n:w:t1", 1, true) ~= nil)
         end)
+        test.it("shows a session held after a failed turn as stopped with the provider's reason and its waiting messages", function()
+            local item: protocol.SessionSnapshot = {session = "bs:n:w:held", revision = 2, incarnation = 1,
+                title = "Held worker", lifecycle = "active", activity = "blocked",
+                last_result = {work = "bw:n:w:1", outcome = "failed", summary = "Individual quota reached.", at = "2026-09-30T00:00:00.000Z"},
+                execution = {state = "quiescent", evidence_at = "2026-09-30T00:00:00.000Z", stale = false},
+                queue_count = 2, effective_limits = {}, continuity = {mode = "provider_resume"}, actions = {}}
+            local shown = screen(directory_view.draw(120, 36, appearance.defaults(), {item}, 1, "", false).rows)
+            test.contains(shown, "stopped · waits for your prompt · 2 queued")
+            test.contains(shown, "Individual quota reached.")
+        end)
         test.it("renders addressable stopped sessions and stable help at 120 and 80", function()
             for _, size in ipairs({{120, 36}, {80, 24}}) do
                 local rows = {fixtures.fixture_snapshot("bs:n:w:s", "Fix API", "idle", 0, "closed")}

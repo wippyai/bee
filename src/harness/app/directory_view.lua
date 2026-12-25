@@ -36,6 +36,7 @@ local function state(item: protocol.SessionSnapshot, waiting: boolean): string
     elseif item.lifecycle == "closing" then base = "closing"
     elseif waiting then base = "needs you"
     elseif item.lifecycle == "suspended" then base = "stopped · resumes on its next message"
+    elseif item.activity == "blocked" and item.last_result and item.last_result.outcome == "failed" then base = "stopped · waits for your prompt"
     elseif item.activity == "working" or item.activity == "stalled" or item.activity == "blocked" then base = item.activity
     else base = "idle" end
     if item.lifecycle ~= "closed" and item.queue_count and item.queue_count > 0 then

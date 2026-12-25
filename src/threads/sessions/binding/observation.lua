@@ -271,6 +271,16 @@ function M.await(raw_request: unknown): Reply
         local owner = waiting and waiting.phase == "queued" and ref(waiting.session) and describe(tostring(waiting.session))
         local undeliverable = owner and type(owner.definition) == "string" and catalog_service.delivery_refusal(owner.definition)
         if undeliverable then return fail("CONFLICT", undeliverable) end
+        if owner and waiting then
+            local stored = object(select(1, journal.invoke("session_describe", {session = waiting.session})))
+            local last = stored and object(stored.last_result)
+            if stored and stored.terminal_input == "held" and stored.state == "active" and stored.active_turn == nil then
+                return succeed({subject_kind = "work", subject = subject, cursor = tostring(waiting.revision), tag = "blocked",
+                    blocker = {kind = "recovery", subject = waiting.session, actions = {},
+                        message = "the agent's last turn failed: " .. tostring(last and last.summary or "no reason given"):sub(1, 1024)
+                            .. "\nThe message stays queued until the agent takes a prompt in its terminal or restarts"}})
+            end
+        end
         local observations, err = awaited({subject}, timeout)
         if not observations then return unavailable(err or "work is unavailable", nil) end
         return succeed(observations[subject])

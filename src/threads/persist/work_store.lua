@@ -155,9 +155,10 @@ local function plan_delivery_tx(tx: sql.Transaction, session: Session, route: Ro
     if active then return {kind = active.phase == "reserved" and "resume" or "none"}, nil end
     local attempt = text(route.native_attempt_id, 160)
     if not attempt then return {kind = "resume"}, nil end
-    local ended, ended_error = journal.attempt_turn_ended(tx, session.session_ref, attempt)
-    if ended == nil then return nil, transaction.storage_failure(ended_error or "read attempt turns") end
-    if ended ~= true then return {kind = "resume", await_turn = true}, nil end
+    local input, input_failure = journal.terminal_input(tx, session.session_ref, attempt)
+    if not input then return nil, transaction.storage_failure(input_failure or "read attempt turns") end
+    if input == "held" then return {kind = "warn", message = "the agent's last turn failed; the message waits until the agent takes a prompt or restarts"}, nil end
+    if input ~= "ready" then return {kind = "resume", await_turn = true}, nil end
     local epoch, epoch_error = current_epoch(tx)
     if not epoch then return {kind = "warn", message = epoch_error or "owner epoch is unavailable"}, nil end
     local deliver_key = derived_key("deliver:send:", operation_key)

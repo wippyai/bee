@@ -1,3 +1,10 @@
 version: '1.0'
+registry:
+  dispatch_internal_kinds:
+  - registry.entry
+  - ns.dependency
+  - ns.requirement
+  - ns.definition
+  - security.scope
 shutdown:
   timeout: 3s

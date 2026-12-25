@@ -1071,7 +1071,4 @@ local function define_recovery_tests()
     end)
 end
 
-return {retirement_fixture = retirement_fixture, run = test.run_cases(function()
-    define_tests()
-    define_recovery_tests()
-end)}
+return {retirement_fixture = retirement_fixture, run = test.run_cases(define_tests), recovery = test.run_cases(define_recovery_tests)}

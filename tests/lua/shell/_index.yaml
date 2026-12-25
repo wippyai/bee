@@ -99,6 +99,19 @@ entries:
     menu: bee.shell:menu
     processes: bee.tests.support:processes
     protocol: bee.hive:protocol
+- name: display_recovery_test
+  kind: function.lua
+  source: file://display_test.lua
+  method: recovery
+  modules: [process, channel, system, time, tty, registry, events, env, uuid, funcs]
+  meta: {type: test, suite: bee, comment: Displays through owner loss and app retirement; one case outlasts the 10 s a request waits for its owner}
+  imports:
+    test: wippy.test:test
+    client: bee.node:client
+    bounds: bee.drivers.values:bounds
+    menu: bee.shell:menu
+    processes: bee.tests.support:processes
+    protocol: bee.hive:protocol
 - name: retirement_fixture
   kind: process.lua
   source: file://display_test.lua

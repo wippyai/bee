@@ -490,9 +490,11 @@ local function define_tests()
             assert(process.send(tostring(process.pid()), "bee.test.carrier.wake", "marker"))
             local counts: {[string]: integer} = {}
             while true do
-                local reason = tostring(assert((wakes:receive())):payload():data())
+                local message = assert((wakes:receive()))
+                local reason = tostring(message:payload():data())
                 if reason == "marker" then break end
-                counts[reason] = (counts[reason] or 0) + 1
+                -- The topic also delivers the wakes earlier cases' carriers sent this process.
+                if tostring(message:from()) == pid then counts[reason] = (counts[reason] or 0) + 1 end
             end
             process.unlisten(wakes); process.unlisten(paused)
             -- A drain claims every queued hook, so a signal may find its hook already drained; no signal wakes the carrier twice.

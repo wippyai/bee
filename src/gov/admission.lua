@@ -594,6 +594,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     -- Build protected kernel & transitive dependency closure.
     local manifest, _, manifest_err = kernel.build(raw_state_entries)
     if not manifest then return nil, M.refusal("UNAVAILABLE", M.PROTECTED_KERNEL_ID, manifest_err or "protected kernel is unavailable") end
+    local kernel_names = set_of(manifest.entries)
     local kernel_set: {[string]: boolean} = {}
     local pending: {string} = {}
     local allowed_ns_set = set_of(profile.names)
@@ -601,11 +602,11 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if kernel_set[id] or not base_entries[id] then return end
         local ns = namespace_of(id)
         if profile.super_edit == true and allowed_ns_set[ns] and kernel.opened(manifest, id)
-            and not kernel.names(manifest, id) then return end
+            and not kernel_names[id] then return end
         kernel_set[id] = true
         pending[#pending + 1] = id
     end
-    for id in pairs(base_entries) do if kernel.names(manifest, id) then protect(id) end end
+    for _, id in ipairs(manifest.entries) do protect(id) end
     while #pending > 0 do
         local id = pending[#pending]; pending[#pending] = nil
         local item = base_entries[id]
@@ -614,7 +615,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
     end
     local function is_guarded(id: string): boolean
-        return kernel_set[id] == true or kernel.names(manifest, id)
+        return kernel_set[id] == true or kernel_names[id] == true
     end
 
     -- Decode capability catalog and extract application capability requests.

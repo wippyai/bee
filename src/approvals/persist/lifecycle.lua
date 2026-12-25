@@ -131,9 +131,11 @@ local function effect_of(row: Object): (Object?, string?)
         revision = row.revision, consumer_id = row.consumer_id, owner_incarnation = row.owner_incarnation,
         receipt = receipt, updated_at = row.updated_at}, nil
 end
--- Fetched holds the effect and grant rows of several requests, read in one
--- query each, so a listing reads its lifecycles without a query per request.
-type Fetched = {effects: {[string]: Object}, grants: {[string]: {unknown}}}
+-- Fetched holds what several requests are decoded with: their effect and grant
+-- rows, read in one query each, and the host's policies and grant adapters once
+-- a request needs them, so a listing neither queries nor scans the registry per
+-- request.
+type Fetched = {effects: {[string]: Object}, grants: {[string]: {unknown}}, policies: {[string]: resources.Policy}?, adapters: resources.Adapters?}
 function M.fetch(tx: sql.Transaction, ids: {string}): (Fetched?, string?)
     local fetched: Fetched = {effects = {}, grants = {}}
     if #ids == 0 then return fetched, nil end

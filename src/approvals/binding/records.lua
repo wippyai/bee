@@ -43,7 +43,22 @@ function M.view(row: Row): ApprovalView
         effect_result = row.effect_result,
         expires_at = row.expires_at, created_at = row.created_at, updated_at = row.updated_at}
 end
-local function proposal_of(value: unknown): (Object?, string?, string?, string?)
+local function policies_of(fetched: lifecycle.Fetched?): ({[string]: resources.Policy}?, string?)
+    if fetched and fetched.policies then return fetched.policies, nil end
+    local policies, err = resources.policies()
+    if fetched then fetched.policies = policies end
+    return policies, err
+end
+local function has_grant_adapter(proposal: Object, fetched: lifecycle.Fetched?): (boolean?, string?)
+    local adapters, err = fetched and fetched.adapters or nil, nil
+    if not adapters then
+        adapters, err = resources.grant_adapters()
+        if not adapters then return nil, err end
+        if fetched then fetched.adapters = adapters end
+    end
+    return resources.has_grant_adapter(proposal, adapters)
+end
+local function proposal_of(value: unknown, fetched: lifecycle.Fetched?): (Object?, string?, string?, string?)
     local object = bounds.object(value)
     if not object then return nil, nil, nil, "proposal must be an object" end
     local unknown_field = bounds.fields(object, {"kind", "ref", "revision", "action_id", "input_digest", "payload", "grant_adapter"})
@@ -66,7 +81,7 @@ local function proposal_of(value: unknown): (Object?, string?, string?, string?)
     local adapter = bounds.id(object.grant_adapter)
     if object.grant_adapter ~= nil then
         if not adapter then return nil,nil,nil,"proposal grant_adapter must name a registered adapter" end
-        local found, err = resources.has_grant_adapter({grant_adapter = adapter})
+        local found, err = has_grant_adapter({grant_adapter = adapter}, fetched)
         if not found or err then return nil,nil,nil,"proposal grant_adapter is unavailable" end
     end
     local proposal: Object = {grant_adapter = adapter,kind = kind, ref = ref, revision = revision, action_id = action_id, input_digest = input_digest, payload = payload}
@@ -129,7 +144,7 @@ local function decode_row(raw: unknown, tx: sql.Transaction, fetched: lifecycle.
     end
     local proposal_value, proposal_json_error = stored_json(value, "proposal_json", false, true)
     if proposal_json_error then return nil, proposal_json_error end
-    local proposal, proposal_digest_check, proposal_json, proposal_error = proposal_of(proposal_value)
+    local proposal, proposal_digest_check, proposal_json, proposal_error = proposal_of(proposal_value, fetched)
     if not proposal or not proposal_json or proposal_json ~= value.proposal_json or proposal_digest_check ~= proposal_digest then
         return nil, "approval proposal is corrupt: " .. tostring(proposal_error or "digest or canonical form differs")
     end
@@ -234,10 +249,10 @@ local function decode_row(raw: unknown, tx: sql.Transaction, fetched: lifecycle.
     -- Only a permission request is bounded by its policy's longest window.
     local maximum = 0
     if request_kind == "permission" then
-        local policies, policies_error = resources.policies()
+        local policies, policies_error = policies_of(fetched)
         if not policies then return nil, policies_error end
         local configured = policies[policy]
-        local adapter, adapter_error = resources.has_grant_adapter(proposal)
+        local adapter, adapter_error = has_grant_adapter(proposal, fetched)
         if adapter_error then return nil,adapter_error end
         maximum = not adapter and configured and configured.max_ttl_ms or 0
     end
@@ -306,4 +321,5 @@ end
 M.decode_row = decode_row
 M.load = load
 M.proposal_of = proposal_of
+M.has_grant_adapter = has_grant_adapter
 return M

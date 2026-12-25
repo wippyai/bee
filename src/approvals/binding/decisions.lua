@@ -69,7 +69,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
     if confirmation and (object.window_ttl_ms ~= nil or object.window_permanent == true) then
         return failure("INVALID_ARGUMENT", "confirmations cannot create reusable grants")
     end
-    local adapter, adapter_error = resources.has_grant_adapter(row.proposal)
+    local adapter, adapter_error = part_records.has_grant_adapter(row.proposal)
     if adapter_error then return storage(adapter_error) end
     if adapter and (object.window_ttl_ms ~= nil or object.window_permanent == true) then return failure("INVALID_ARGUMENT","this proposal already reviews its domain grant terms") end
     if declared_decision == "allow_grant" and not adapter and object.window_ttl_ms == nil and object.window_permanent ~= true then return failure("INVALID_ARGUMENT", "allow_grant requires reviewed window terms") end

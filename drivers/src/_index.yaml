@@ -31,6 +31,11 @@ entries:
     comment: Empty, process-local storage for entered driver credentials unless the host selects another store.
   lifecycle:
     auto_start: true
+- name: users
+  kind: security.scope
+  meta:
+    comment: Default security group that receives bee.drivers.security:host_access when a consumer keeps the default access_scope.
+  policies: []
 - name: activation
   kind: ns.requirement
   default: bee.drivers:inactive

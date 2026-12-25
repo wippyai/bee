@@ -252,9 +252,17 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
         if not title then return assert(title_failure) end
         local active_turn, turn_error = journal.session_activity(tx, session_ref)
         if turn_error then return transaction.storage_failure(turn_error) end
+        local native_attempt = text(route.native_attempt_id, 160)
+        local terminal_input: string? = nil
+        if native_attempt then
+            local proven, input_error = journal.terminal_input(tx, session_ref, native_attempt)
+            if not proven then return transaction.storage_failure(input_error or "read attempt turns") end
+            terminal_input = proven
+        end
         local activity = "idle"
         if queued > 0 or reserved + accepted > 0 then activity = "working" end
-        if uncertain > 0 or recovery_blocked > 0 then activity = "blocked" end
+        local held = terminal_input == "held" and session.state == "active" and not active_turn
+        if uncertain > 0 or recovery_blocked > 0 or held then activity = "blocked" end
         local activity_evidence: Row? = nil
         if activity == "working" and active_turn and active_turn.phase == "accepted"
             and integer(active_turn.owner_epoch) == epoch then
@@ -274,13 +282,6 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
         local used, usage_error = consumption(tx, session_ref)
         if not used then return failure("INTERNAL", usage_error or "session consumption is unavailable") end
         local execution_running = accepted > 0 and recovery_blocked == 0
-        local native_attempt = text(route.native_attempt_id, 160)
-        local attempt_turn_ended = false
-        if native_attempt then
-            local ended, ended_error = journal.attempt_turn_ended(tx, session_ref, native_attempt)
-            if ended == nil then return transaction.storage_failure(ended_error or "read attempt turns") end
-            attempt_turn_ended = ended
-        end
         local removal, removal_history, removal_error = journal.removal_requested(tx, session_ref)
         if removal == nil then return transaction.storage_failure(removal_error or "read session removal") end
         local shared, shared_error = journal.thread_shared(tx, session.thread_id, session_ref)
@@ -290,7 +291,7 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
                 owner_epoch = active_turn.owner_epoch, phase = active_turn.phase, last_progress_at_ms = active_turn.last_progress_at_ms} or nil,
             last_result = last_result, title = title, name = session.name, state = session.state, route = route,
             revision = session.revision, created_at = session.created_at, updated_at = session.updated_at,
-            queued = queued, active = reserved + accepted, execution_running = execution_running, attempt_turn_ended = attempt_turn_ended,
+            queued = queued, active = reserved + accepted, execution_running = execution_running, terminal_input = terminal_input,
             settled = settled, uncertain = uncertain, recovery_blocked = recovery_blocked,
             activity = activity, activity_evidence = activity_evidence, budget_consumption = used,
             head_sequence = head_sequence}, false)

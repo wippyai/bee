@@ -112,7 +112,7 @@ local function define_tests()
             local action_id = "action-" .. attempt_id
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
                 thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, tools = {"thread_read"},
-                hooks = {"PostToolUse", "PreToolUse", "UserPromptSubmit"}})
+                hooks = {"PostToolUse", "PreToolUse", "UserPromptSubmit", "Stop"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
             local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
             local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,
@@ -136,6 +136,8 @@ local function define_tests()
             local skipped, skipped_body = post("agy:UserPromptSubmit", '{"conversationId":"conversation-1","invocationNum":1}')
             test.eq(skipped, 200)
             test.eq(skipped_body, "")
+            status = post("agy:Stop", '{"conversationId":"conversation-1","fullyIdle":true,"terminationReason":"ERROR","error":"Individual quota reached."}')
+            test.is_true(status == 200 or status == 202, "agy failed stop answered " .. tostring(status))
             local queue = call("bee.gateway.binding:hook_queue", {binding_id = binding_id})
             local seen: {[string]: Object} = {}
             for _, raw in ipairs(principals.objects(queue.hooks)) do
@@ -145,6 +147,7 @@ local function define_tests()
             test.eq(assert(seen.PostToolUse).tool_use_id, "tool-plain")
             test.eq(assert(seen.PreToolUse).tool_name, "run_command")
             test.is_nil(seen.UserPromptSubmit)
+            test.eq(assert(seen.StopFailure).session_id, "conversation-1")
             call("bee.gateway.binding:revoke", {binding_id = binding_id})
         end)
         test.it("runs a declared reader under its own policies, so a call it does not hold is refused", function()

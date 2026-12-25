@@ -443,6 +443,9 @@ func runGatewayAt(url, authorization string) int {
 		if context["from_parent"] == true {
 			encoded, _ := json.Marshal(report["spec_read"])
 			report["child_message"] = call("thread_message", object{"idempotency_key": "spec-child-read", "message_id": "spec-child-read", "message_kind": "notification", "content": object{"text": "spec-child:" + string(encoded)}}, 81)
+			// The child is an interactive session: it stays open until it is stopped.
+			<-stopping
+			return 143
 		} else {
 			request := object{"operation": "request_access", "idempotency_key": "profile-traits", "traits": []string{"bee.tests.memory:trait"}, "reason": "This session's profile selects these application traits."}
 			report["consent_first"] = call("session", request, 91)

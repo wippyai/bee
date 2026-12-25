@@ -1,0 +1,77 @@
+name: Bug report
+description: Report a reproducible problem in Bee.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report security vulnerabilities privately under the [security policy](https://github.com/wippyai/bee/security/policy), not here.
+        Remove tokens, API keys and personal data from logs and screenshots.
+  - type: input
+    id: version
+    attributes:
+      label: Bee version
+      description: Settings, About, or the release tag you installed.
+      placeholder: v0.2.1-alpha.28
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: Ubuntu 24.04 amd64, macOS 15 arm64, WSL 2
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Agent session or driver
+        - Needs you or approvals
+        - Applications or Library
+        - Hive (multiple machines)
+        - Docker placement
+        - Install or update
+        - Desktop or terminal UI
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent CLI and version, if relevant
+      placeholder: Claude Code 2.1.0
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues.
+          required: true
+        - label: I removed credentials and private data.
+          required: true

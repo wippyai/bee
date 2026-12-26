@@ -142,6 +142,26 @@ local function owner_sources(): {[string]: boolean}
     return sources
 end
 
+local function owner_names(): {[string]: string}
+    local names: {[string]: string} = {}
+    for _, entry in ipairs(assert(registry.find({["meta.type"] = "bee.process.demand"}))) do
+        names[entry.id] = assert(bounds.id(assert(bounds.object(entry.meta.demand)).name))
+    end
+    return names
+end
+
+-- caught_owner reports whether after was read while a demand owner outside the
+-- baseline ran or held its name. A snapshot reads the name before the service
+-- state, so an owner that stops between the two leaves only its name in it.
+-- names maps each owner's service to the name it holds.
+function M.caught_owner(before: Snapshot, after: Snapshot, reported: {[string]: boolean}, names: {[string]: string}): boolean
+    for id, name in pairs(names) do
+        if after.owners[id] and not before.owners[id] and not reported["demand owner " .. id] then return true end
+        if after.names[name] and not before.names[name] and not reported["name " .. name] then return true end
+    end
+    return false
+end
+
 -- await_exit returns once each process has ended, as its monitor reports.
 function M.await_exit(pids: {string})
     local lifecycle = assert(process.events())
@@ -265,11 +285,7 @@ function M.main()
                 local live = M.owner_processes(assert(baseline).processes, after.processes, owner_sources())
                 local ran = M.retire(assert(baseline), reported, updates)
                 M.await_exit(live)
-                local settled = not ran and #live == 0
-                for id in pairs(after.owners) do
-                    if not assert(baseline).owners[id] and not reported["demand owner " .. id] then settled = false end
-                end
-                if settled then break end
+                if not ran and #live == 0 and not M.caught_owner(assert(baseline), after, reported, owner_names()) then break end
             end
             updates:close()
         end

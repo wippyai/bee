@@ -34,7 +34,7 @@ local function resolve_environment(request: types.Spec, home: string): ({[string
     end
     return values, nil
 end
--- folder_of is the directory a place names now, physically inside its root.
+-- folder_of is the directory a place names, physically inside its root.
 local function folder_of(place: types.Place, executor: string): (types.FolderIdentity?, string?)
     local root, root_error = resources.directory(place.root_ref)
     if not root then return nil, root_error or "granted root unavailable" end

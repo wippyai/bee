@@ -99,7 +99,7 @@ while kill -0 -- "-$2" 2>/dev/null; do n=$((n+1)); [ $n -lt 200 ] || { echo "its
     executor:release()
     return code ~= 0 and "process group " .. tostring(pgid) .. " still has members: " .. tostring(wait_error or "they ignore the signal") or nil
 end
--- ask_child says that a child is now asked for, in the folders the spec
+-- ask_child says that a child is asked for, in the folders the spec
 -- records. It runs directly before the executor starts it.
 function M.ask_child(db: sql.DB, attempt_id: string, request: types.Spec, detail: string): string?
     local replaced = launch_environment.folders_changed(request)

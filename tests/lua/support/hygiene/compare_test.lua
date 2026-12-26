@@ -95,6 +95,17 @@ local function define_tests()
             test.eq(#pids, 1)
             test.eq(pids[1], "fresh")
         end)
+        test.it("reads the shard again when a snapshot catches a demand owner by its service or only by its name", function()
+            local names = {service = "worker"}
+            local before: owner.Snapshot = {processes = {}, names = {}, entries = {}, pending = {}, owners = {}}
+            local running: owner.Snapshot = {processes = {}, names = {}, entries = {}, pending = {}, owners = {service = true}}
+            local stopping: owner.Snapshot = {processes = {}, names = {worker = "pid", other = "pid"}, entries = {}, pending = {}, owners = {}}
+            test.is_true(owner.caught_owner(before, running, {}, names))
+            test.is_true(owner.caught_owner(before, stopping, {}, names))
+            test.is_false(owner.caught_owner(stopping, stopping, {}, names))
+            test.is_false(owner.caught_owner(before, stopping, {["name worker"] = true}, names))
+            test.is_false(owner.caught_owner(before, {processes = {}, names = {other = "pid"}, entries = {}, pending = {}, owners = {}}, {}, names))
+        end)
         test.it("waits for a process to end before it returns", function()
             local fixture = tostring(assert(process.spawn("bee.tests.support.hygiene:requester", "bee:workers")))
             local started = channel.new(1)

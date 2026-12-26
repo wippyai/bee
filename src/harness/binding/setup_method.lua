@@ -1,5 +1,5 @@
 -- MIT. Storing a person's key authenticates the caller before entering the
--- fixed host setup scope.
+-- host setup scope.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")

@@ -82,7 +82,7 @@ local function define_tests()
             local file = assert(configuration.settings_file(gateway({"thread_read"}, {})))
             local selected: placement_types.Gateway = {endpoint = "127.0.0.1:4312", tools = {"thread_read"}, hooks = {},
                 destination = "BEE_GATEWAY_TOKEN"}
-            local base = [[{"$schema":"https://opencode.ai/config.json","model":"user/model","mcp":{"other":{"type":"remote","url":"http://other"}}}}]]
+            local base = [[{"$schema":"https://opencode.ai/config.json","model":"user/model","mcp":{"other":{"type":"remote","url":"http://other"}}}]]
             local rendered, render_error = placement_configuration.render(file, {BEE_GATEWAY_TOKEN = "private-token"}, selected, base)
             if not rendered then error(tostring(render_error)) end
             local document = assert(json.decode(rendered))

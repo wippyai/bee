@@ -25,11 +25,6 @@
     "reason": "Describes an immutable bound, scope, role or host-selected value."
   },
   {
-    "path": "src/harness/binding/setup_method.lua",
-    "text": "-- fixed host setup scope; metadata never grants workspace management.",
-    "reason": "Describes an immutable bound, scope, role or host-selected value."
-  },
-  {
     "path": "src/harness/carrier/continuation.lua",
     "text": "-- advances the owner's scan window. The thread itself has a fixed bound.",
     "reason": "Describes an immutable bound, scope, role or host-selected value."

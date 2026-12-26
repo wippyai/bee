@@ -287,7 +287,7 @@ local function holds(row: Row, roles: {transitions.Role}?): boolean
     return false
 end
 -- change makes one named change in the caller's transaction: the state
--- machine decides whether this caller may make it now and what it writes,
+-- machine decides whether this caller may make it and what it writes,
 -- and the row is written only as it was read.
 function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Update): Result
     local function refuse(code: string, message: string): Result return {ok = false, code = code, message = message} end

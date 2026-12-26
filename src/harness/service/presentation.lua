@@ -70,7 +70,7 @@ function M.open(value: unknown): Object
     if not plan then return refused or fail("window plan unavailable") end
     local workdir = spec.workdir ~= nil and profiles.workdir(spec.workdir) or nil
     if spec.workdir ~= nil and not workdir then return fail("workdir must be {root_ref, path} with a path inside the root") end
-    -- Whoever opens the session answers for its folder now; the agent may
+    -- Whoever opens the session answers for its folder; the agent may
     -- start long after, when nobody watches.
     local place, place_refused = setup.work_place(plan, workspace, workdir)
     local untrusted = place_refused or setup.consent(plan, workspace, place)

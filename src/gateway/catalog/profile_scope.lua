@@ -87,7 +87,7 @@ function M.check(profile: access.Bee?, tool: string, operation: string, workspac
     end
     return nil
 end
--- Check answers with one folder an attempt holds, as it stands now.
+-- Check answers with one folder an attempt holds.
 type Check = (string) -> ({workspace_id: string, name: string, subpath: string, access: string}?, string?)
 function M.revalidate(grants: {surface.Grant}?, check: Check): string?
     for _, grant in ipairs(grants or {}) do

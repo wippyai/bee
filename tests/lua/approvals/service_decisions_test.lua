@@ -66,7 +66,20 @@ local function define_tests()
             end
             test.eq(code(call(alice, "decide_batch", {decisions = {item(plain, "approved"), item(broad, "approved")}})), "INVALID_ARGUMENT")
             test.eq(value(call(alice, "read", {approval_id = plain.approval_id})).state, "pending")
+            local windowed = item(broad, "approved")
+            windowed.window_ttl_ms = 1800000
+            local lasting = call(alice, "decide", windowed)
+            test.eq(code(lasting), "INVALID_ARGUMENT")
+            test.contains(assert(lasting.error).message, "for this request alone")
             test.eq(value(call(alice, "decide", item(broad, "approved"))).decision, "approved")
+            for _, malformed in ipairs({"acme.lib:main can grant itself any permission", {count = 1}, {1}, {""}} :: {unknown}) do
+                local unreadable = proposal()
+                assert(bounds.object(unreadable.payload)).broad = malformed
+                local view = value(call(requester, "request", request_of(workspace, {proposal = unreadable})))
+                test.eq(code(call(alice, "decide", item(view, "approved"))), "INVALID_ARGUMENT")
+                test.eq(code(call(alice, "decide_batch", {decisions = {item(view, "approved")}})), "INVALID_ARGUMENT")
+                test.eq(value(call(alice, "decide", item(view, "denied"))).decision, "denied")
+            end
         end)
         test.it("refuses a batch across requesters or with a stale item without deciding any", function()
             local workspace = "ws-batch-mixed-" .. key()

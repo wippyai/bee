@@ -31,6 +31,34 @@ local function new_state(workspaces: {string}): model.State
 end
 local function define_tests()
     test.describe("Inbox card wording", function()
+        test.it("shows every statement of broad authority on the opened card and decides it only there", function()
+            local statements = {"acme.lib:rules allows " .. string.rep("acme.verb, ", 30) .. "acme.last on everything", "acme.lib:main can grant itself any permission"}
+            for ref, payload in pairs({["bee.hub:apply"] = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {}},
+                ["bee.gov:establish-overlay"] = {title = "Notes", version = "1.0.0", source_workspace = "notes", migrations = {}}} :: {[string]: Object}) do
+                local state = new_state({"ws-1"})
+                local function shown(broad: unknown): (string, boolean)
+                    payload.broad = broad
+                    local item = request("broad", "pending", "Install acme/lib 1.0.0 from the Hub?")
+                    item.proposal = {kind = "operation", ref = ref, revision = string.rep("a", 64), input_digest = string.rep("a", 64), payload = payload}
+                    state = new_state({"ws-1"})
+                    model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+                    local quick = view.quick_decidable(model.rows(state)[1], state.displays)
+                    model.select(state, "broad")
+                    model.apply_read(state, "broad", reply({ok = true, value = item}))
+                    local drawn = view.draw(100, 40, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                    return (tty.text.plain(table.concat(drawn.rows, "\n")):gsub("%s+", " ")), quick
+                end
+                local text, quick = shown(statements)
+                test.is_false(quick, ref)
+                for _, statement in ipairs(statements) do test.contains(text, statement) end
+                test.contains(text, "Broad authority")
+                text, quick = shown({count = 1})
+                test.is_false(quick, ref)
+                test.contains(text, "Review unavailable")
+                text = shown({})
+                test.is_nil((text:find("Broad authority", 1, true)), ref)
+            end
+        end)
         test.it("names the asking agent on a question card and quotes the agent's own words", function()
             local state = new_state({"ws-1"})
             local item = request("agent-question", "pending", "You asked me to list sessions on bee-fed-1. Please approve the request.")

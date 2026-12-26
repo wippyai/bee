@@ -60,6 +60,28 @@ local function define_tests()
                 test.eq(assert(model.confirm_intent(state)).expected_digest, string.rep("a", 64))
             end
         end)
+        test.it("lists every statement of broad authority whole and refuses a plan whose list it cannot read", function()
+            local function planned(broad: unknown): model.State
+                local state = model.new()
+                model.select(state, "acme/lib")
+                model.select_version(state, "1.0.0")
+                model.apply_installed(state, {ok = true, replayed = false, value = {modules = {}, roots = {}}})
+                model.set_action(state, "install")
+                model.set_policy(state, "up")
+                model.apply_plan(state, {ok = true, replayed = false, value = {digest = string.rep("a", 64), ready = true, base_revision = 1,
+                    modules = {{component = "acme/lib", version = "1.0.0", change = "install", entries = 1}}, missing = {}, migrations = {},
+                    starts = {}, capabilities = {}, policy_changes = {}, broad = broad,
+                    request = {action = "install", component = "acme/lib", version = "1.0.0", parameters = {}, migration_policy = "up"}}})
+                return state
+            end
+            local statement = "acme.lib:rules allows " .. string.rep("acme.verb, ", 30) .. "acme.last on everything"
+            local text = tty.text.plain(table.concat(draw(100, 40, planned({statement}), 0, "").rows, "")):gsub("%s+", "")
+            test.contains(text, "BROADAUTHORITYYOUAPPROVE")
+            test.contains(text, (statement:gsub("%s+", "")))
+            local unreadable = planned({count = 1})
+            test.is_nil(unreadable.plan)
+            test.neq(unreadable.notice, "")
+        end)
         test.it("shows registry-protected packages as updates with Bee without update controls", function()
             local state = model.new()
             model.apply_installed(state, {ok = true, replayed = false, value = {roots = {}, modules = {

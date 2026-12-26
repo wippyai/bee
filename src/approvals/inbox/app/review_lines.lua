@@ -6,6 +6,7 @@ local bounds = require("bounds")
 local titles = require("titles")
 local glyphs = require("glyphs")
 local wire = require("wire")
+local broad_authority = require("broad")
 local M = {}
 M.MAX_PAYLOAD_LINES = 24
 type Object = wire.Object
@@ -65,7 +66,7 @@ end
 -- The lists an install proposal shows the person, decoded once for the
 -- summary and the card; a malformed list is an error the renderers show.
 local function review(payload: Object): (Review?, string?)
-    local broad, broad_error = review_strings(payload.broad, "broad")
+    local broad, broad_error = broad_authority.items(payload.broad)
     if not broad then return nil, broad_error end
     local capabilities, capabilities_error = review_strings(payload.resolved_capabilities, "resolved_capabilities")
     if not capabilities then return nil, capabilities_error end
@@ -115,7 +116,7 @@ function M.permission_lines(value: unknown): {string}
         return lines
     end
     -- Every broad item is shown, whatever the bound on the other lines.
-    for _, item in ipairs(shown.broad) do lines[#lines + 1] = "Broad authority: " .. wire.text(item, limit) end
+    for _, item in ipairs(shown.broad) do lines[#lines + 1] = "Broad authority: " .. wire.text(item, broad_authority.MAX_BYTES) end
     if view.proposal.ref ~= "bee.gov:grant-lease" then append(shown.changes, "Change: ") end
     append(shown.capabilities, "Allows: ")
     -- A migration changes the application's database for good; the person
@@ -336,6 +337,11 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
         return {glyph = kind and glyphs.driver or glyphs.app, title = title, maker = maker,
             sections = {{heading = "Review unavailable", lines = {wire.text(review_error, wire.LINE_LIMIT)}}},
             scope = "For this version in this workspace."}
+    end
+    if #shown.broad > 0 then
+        local statements: {string} = {}
+        for _, item in ipairs(shown.broad) do statements[#statements + 1] = glyphs.capability .. " " .. wire.text(item, broad_authority.MAX_BYTES) end
+        sections[1] = {heading = "Broad authority you approve", lines = statements}
     end
     for _, raw in ipairs(shown.capabilities) do can[#can + 1] = glyphs.capability .. " " .. wire.text(raw, wire.LINE_LIMIT) end
     if self_edit then

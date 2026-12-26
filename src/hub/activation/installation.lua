@@ -7,6 +7,7 @@ local bounds = require("bounds")
 local semver = require("semver")
 local requirements = require("requirements")
 local approved = require("approved")
+local broad_authority = require("broad")
 local M = {}
 M.REF = "bee.hub:apply"
 M.SOURCE = "hub"
@@ -193,7 +194,7 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
         starts[#starts + 1] = id
     end
     -- Broad authority leads what the person reads, one plain statement each.
-    local broad = bounds.array(plan.broad == nil and {} or plan.broad, 512)
+    local broad = broad_authority.items(plan.broad)
     if not broad then return nil, nil, "Hub plan broad authority is malformed" end
     local proposal: Object = {kind = "operation", ref = M.REF, revision = digest, input_digest = digest,
         payload = {action = action, component = component, version = version, source = M.SOURCE,
@@ -203,7 +204,7 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
             attempt_id = context.attempt_id}}
     local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
     local prompt = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
-    if #broad > 0 then prompt = prompt .. " It asks for broad authority: " .. joined(broad):gsub(", ", "; ") .. "." end
+    if #broad > 0 then prompt = prompt .. " It asks for broad authority: " .. table.concat(broad, "; ") .. "." end
     return proposal, prompt, nil
 end
 

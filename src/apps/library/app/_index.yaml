@@ -20,6 +20,7 @@ entries:
     canonical: bee.drivers.values:canonical
     text: bee.ui:text
     form: bee.apps.library.app:form
+    broad: bee.approvals.types:broad
 - name: contents
   kind: library.lua
   source: file://contents.lua

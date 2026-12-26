@@ -1,6 +1,7 @@
 -- MIT. Library package state and typed intents for the public Hub facade.
 local json = require("json")
 local canonical = require("canonical")
+local broad_authority = require("broad")
 local text = require("text")
 local bounds = require("bounds")
 local form = require("form")
@@ -1022,7 +1023,7 @@ function M.apply_plan(state: State, reply: Reply)
     local migrations, migrations_error = object_list(value.migrations, "plan migrations", M.MAX_PLAN_ITEMS)
     local missing, missing_error = string_list(value.missing, "plan missing requirements", M.MAX_PLAN_ITEMS)
     local starts, starts_error = string_list(value.starts, "plan starts", M.MAX_PLAN_ITEMS)
-    local broad, broad_error = string_list(value.broad or {}, "plan broad authority", M.MAX_PLAN_ITEMS)
+    local broad, broad_error = broad_authority.items(value.broad)
     local capabilities, capabilities_error = string_list(value.capabilities, "plan capabilities", M.MAX_PLAN_ITEMS)
     if not modules or not migrations or not missing or not starts or not broad or not capabilities then
         state.notice = modules_error or migrations_error or missing_error or starts_error or broad_error or capabilities_error

@@ -24,5 +24,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     approved: bee.hub.types:approved
+    broad: bee.approvals.types:broad
     semver: bee.hub.package:semver
     requirements: bee.hub.package:requirements

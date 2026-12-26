@@ -4,7 +4,7 @@ local test = require("test")
 local form = require("form")
 local appearance = require("appearance")
 local function key(state: form.State, kind: string, value: string?)
-    form.input(state, {type = "key", action = "press", key_type = kind, key = value or kind})
+    form.input(state, {type = "key", action = "press", key_type = kind, key = value or kind, ctrl = false, alt = false, shift = false})
 end
 local function define_tests()
     test.describe("Start agent form", function()

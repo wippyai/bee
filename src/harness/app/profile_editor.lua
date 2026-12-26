@@ -67,7 +67,7 @@ local function chosen_tools(bee: protocol.Bee): {string}
     for _, item in ipairs(bee.mcp or {}) do tools[#tools + 1] = item.tool end
     return tools
 end
-local function without(ids: {string}?, removed: string): {string}
+function M.without(ids: {string}?, removed: string): {string}
     local kept: {string} = {}
     for _, id in ipairs(ids or {}) do if id ~= removed then kept[#kept + 1] = id end end
     return kept
@@ -189,10 +189,10 @@ function M.cycle_trait(draft: Draft, id: string): (boolean, string?)
             if #requestable >= 16 then return false, "At most 16 requestable traits" end
             requestable[#requestable + 1] = id
         end
-        draft.active_traits, draft.requestable = without(active, id), requestable
+        draft.active_traits, draft.requestable = M.without(active, id), requestable
         return true, nil
     elseif bounds.member(id, requestable) then
-        draft.requestable = without(requestable, id)
+        draft.requestable = M.without(requestable, id)
         return true, nil
     end
     local unbacked = gateway_surface.unbacked(draft._allowed.consent, {id}, chosen_tools(draft.bee))
@@ -288,7 +288,7 @@ function M.toggle_tool(draft: Draft, tool: string): (boolean, string?)
             draft.bee.mcp = items
             -- Clearing the last tool behind a consent trait clears the trait.
             if trait and gateway_surface.unbacked(consent, {trait}, chosen_tools(draft.bee)) then
-                draft.active_traits, draft.requestable = without(draft.active_traits, trait), without(draft.requestable, trait)
+                draft.active_traits, draft.requestable = M.without(draft.active_traits, trait), M.without(draft.requestable, trait)
             end
             return true, nil
         end

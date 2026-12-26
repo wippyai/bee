@@ -110,7 +110,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
     -- session a right click selected while it stays open.
     local draft = message_draft.new(sessions_protocol.MAX_INPUT_BYTES, true)
     local remembered: {[string]: agents.Conversation} = {}
-    local opening, session_busy, refresh_pending, removed = false, false, false, false
+    local opening, session_busy, refresh_pending = false, false, false
+    local removed: agents.Conversation? = nil
     local queued_tasks: {(agents.Conversation) -> ()} = {}
     local queued_text: string? = nil
     local sidebar_mark: string? = nil
@@ -242,7 +243,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             return function()
                 if conversation ~= current then return end
                 session_busy, dirty = false, true
-                if removed then removed = false; leave_session(); return end
+                if removed == current then leave_session(); return end
                 local snapshot = current.session.snapshot
                 snapshot.node, snapshot.peer_scope = current.node, current.peer_scope
                 local at = row_of(directory, snapshot)
@@ -344,8 +345,9 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
                 local keys = current.keys or {}
                 current.keys, keys[verb] = keys, verb ~= "rename" and keys[verb] or key()
                 local refused = agents.control(sessions.client({node = current.node}), verb, current.session.snapshot, keys[verb], name)
-                current.notice, removed = refused or "", verb == "remove" and not refused
-                if not refused and not removed then agents.refresh(current) end
+                current.notice = refused or ""
+                if refused then return end
+                if verb == "remove" then removed = current else agents.refresh(current) end
             end)
         elseif not entry then status = "Session is unavailable"
         elseif not agents.controls(entry.node, entry.peer_scope) then status = agents.UNCONTROLLED
@@ -551,7 +553,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
         if message_draft.preview_input(draft, data) then return end
         local pressed, hit = frame.pressed(data), frame.clicked(data, shown.hits)
         local kind = hit and hit.kind or SESSION_KEYS[pressed]
-        local row = hit and directory[hit.index]
+        local row = hit and kind ~= "log" and directory[hit.index]
         if row and hit then selected = hit.index end
         if pressed == "enter" then
             if current.session.snapshot.lifecycle == "closed" then start_again() elseif not message_draft.open(draft) then submit() end

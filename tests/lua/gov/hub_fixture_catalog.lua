@@ -3,6 +3,7 @@ local artifact = require("artifact")
 local requirements = require("requirements")
 local graph = require("graph")
 local inspection = require("inspection")
+local cases = require("cases")
 local M = {}
 type Object = {[string]: unknown}
 local NS = "app.progress"
@@ -95,7 +96,25 @@ function M.entries(): {inspection.Entry}
     end
     return entries
 end
-function M.source(): graph.Source
+-- attacks serves each hostile application as one version of bee/attack.
+local function attacks(): graph.Source
+    return {versions = function(_component: string, _page: integer): ({string}?, boolean?, string?)
+        return nil, nil, "fixture catalog resolves exact versions of bee/attack"
+    end, artifact = function(component: string, version: string): (inspection.Inspection?, string?)
+        local case = cases.applications("app.attack")[tonumber(version:match("^1%.0%.(%d+)$")) or 0]
+        if component ~= "bee/attack" or not case then return nil, "fixture catalog has no " .. component .. "@" .. version end
+        local entries = case.entries :: {inspection.Entry}
+        local measured, problem = artifact.create(entries, {node = "hub", component = component, version = version, maker = "hub"})
+        if not measured then return nil, problem and problem.message end
+        local holes, invalid = requirements.read(entries, {})
+        if not holes then return nil, invalid end
+        return {component = component, version = version, digest = measured.digest, entries = entries, requirements = holes,
+            next_offset = nil, eof = true, metadata = {type = "application"}}, nil
+    end}
+end
+function M.source(target: string): graph.Source?
+    if target == "bee/attack" then return attacks() end
+    if target ~= "bee/progress" then return nil end
     return {versions = function(component: string, _page: integer): ({string}?, boolean?, string?)
         if component ~= "bee/progress" then return nil, nil, "fixture catalog has no module " .. component end
         return {"1.0.0"}, false, nil

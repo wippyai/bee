@@ -116,6 +116,7 @@ local function cleanup_gov_rows(before: GovSnapshot)
         end
         for _, row in ipairs(databases) do
             assert(tx:execute("DELETE FROM gov_database WHERE workspace = ? AND slot = ? AND name = ?", {row.workspace, row.slot, row.name}))
+            assert(tx:execute("DELETE FROM gov_applied_migration WHERE workspace = ? AND slot = ?", {row.workspace, row.slot}))
         end
         for _, row in ipairs(locks) do
             assert(tx:execute("DELETE FROM gov_slot_lock WHERE workspace = ? AND slot = ?", {row.workspace, row.slot}))

@@ -543,6 +543,32 @@ function M.save_databases(slot_raw: Slot, databases: {DatabaseRow}, resource: st
     return err == nil, err
 end
 
+-- save_applied_migrations records the body of migrations that ran; the first
+-- record of a migration stands.
+function M.save_applied_migrations(slot_raw: Slot, checksums: {[string]: string}, resource: string?): (boolean, Refusal?)
+    local slot = valid_slot(slot_raw)
+    if not slot then return false, refuse("INVALID", "slot identifier is invalid") end
+    local _, err = in_write_tx(resource, slot.name, function(tx: sql.Transaction): transaction.Result
+        for id, checksum in pairs(checksums) do
+            local _, ierr = tx:execute("INSERT OR IGNORE INTO gov_applied_migration(workspace, slot, id, checksum) VALUES (?, ?, ?, ?)",
+                {slot.workspace, slot.name, id, checksum})
+            if ierr then return transaction.sql_failure(ierr, "save applied migrations") end
+        end
+        return transaction.success(true, false)
+    end)
+    return err == nil, err
+end
+
+function M.applied_migrations(slot_raw: Slot, resource: string?): ({[string]: string}?, Refusal?)
+    local slot = valid_slot(slot_raw)
+    if not slot then return nil, refuse("INVALID", "slot identifier is invalid") end
+    local rows, err = query_rows(resource, "SELECT id, checksum FROM gov_applied_migration WHERE workspace = ? AND slot = ?", {slot.workspace, slot.name}, slot.name)
+    if not rows then return nil, err end
+    local out: {[string]: string} = {}
+    for _, r in ipairs(rows) do out[tostring(r.id)] = tostring(r.checksum) end
+    return out, nil
+end
+
 function M.get_databases(slot_raw: Slot, resource: string?): ({DatabaseRow}, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot then return {}, refuse("INVALID", "slot identifier is invalid") end

@@ -9,6 +9,7 @@ local bounds = require("bounds")
 local artifact = require("artifact")
 local admission = require("admission")
 local materialize = require("materialize")
+local store = require("store")
 local hub_migrations = require("hub_migrations")
 local migration_runner = require("migration_runner")
 
@@ -141,6 +142,23 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
     end)
 
+    -- Record what ran, also when a later migration of the set failed.
+    local checksums: {[string]: string} = {}
+    for _, mig in ipairs(review.migrations) do checksums[mig.id] = mig.checksum end
+    local ran: {[string]: string} = {}
+    local record_err: Refusal? = nil
+    for _, id in ipairs(db_ids) do
+        local applied, applied_err = M.applied_ids(id)
+        if not applied then record_err = applied_err end
+        for _, mig_id in ipairs(applied or {}) do
+            if checksums[mig_id] then ran[mig_id] = checksums[mig_id] end
+        end
+    end
+    if not record_err then
+        local _, save_err = store.save_applied_migrations(review.slot, ran)
+        record_err = save_err
+    end
+
     -- Always clear the migration staging overlay and fail closed if cleanup fails.
     local clear_fn = (opts and opts.clear_stage) or materialize.clear
     local ok_clear, clear_err = clear_fn(stage)
@@ -151,6 +169,7 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
             "fix the migration and submit a new version")
     end
+    if record_err then return false, record_err end
     if not ok_clear then
         return false, clear_err or admission.refusal("APPLY_FAILED", stage, "failed to clear migration staging overlay")
     end

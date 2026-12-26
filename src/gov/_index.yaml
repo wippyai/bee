@@ -221,6 +221,16 @@ entries:
     timestamp: '2026-12-16T00:00:00Z'
   imports:
     migration: wippy.migration:migration
+- name: applied_migrations
+  kind: function.lua
+  source: file://applied_migrations.lua
+  method: run
+  meta:
+    type: migration
+    target_db: bee:db
+    timestamp: '2026-12-25T00:00:00Z'
+  imports:
+    migration: wippy.migration:migration
 - name: store
   kind: library.lua
   source: file://store.lua
@@ -272,6 +282,8 @@ entries:
   source: file://admission.lua
   modules: [registry, hash, json, funcs, time]
   imports:
+    requirements: bee.hub.package:requirements
+    store: bee.gov:store
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
@@ -305,6 +317,7 @@ entries:
     artifact: bee.gov:artifact
     admission: bee.gov:admission
     materialize: bee.gov:materialize
+    store: bee.gov:store
     hub_migrations: bee.hub.activation:migrations
     migration_runner: bee.hub.binding:migration_runner
 - name: approval

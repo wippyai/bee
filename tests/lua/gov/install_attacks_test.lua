@@ -1,0 +1,310 @@
+-- SPDX-License-Identifier: MIT
+-- Hostile content meets the same refusal from every install source: an agent's
+-- delivery, another machine's version, a Hub application and the next boot.
+local test = require("test")
+local fixtures = require("fixtures")
+local bounds = require("bounds")
+local registry = require("registry")
+local system = require("system")
+local uuid = require("uuid")
+local artifact = require("artifact")
+local admission = require("admission")
+local share = require("share")
+local store = require("store")
+local harness = require("harness")
+local cases = require("cases")
+local replica_fixture = require("replica_fixture")
+
+type Object = {[string]: unknown}
+type Refused = {code: string, message: string, remedy: string}
+type Case = {name: string, code: string, entries: {Object}}
+
+local sources: {string} = {}
+
+local function suffix(): string
+    return (assert(uuid.v7()):gsub("%-", "")):sub(-8)
+end
+
+-- refused reads the refusal of a delivery or Library reply, nil when the
+-- content was admitted.
+local function refused(reply: Object): Refused?
+    local value = bounds.object(reply.value) or {}
+    if reply.ok == true then
+        if value.ready ~= false then return nil end
+        value = assert(bounds.object(assert(bounds.array(value.diagnostics, 8))[1]))
+        return {code = tostring(value.code), message = tostring(value.message), remedy = tostring(value.remedy or "")}
+    end
+    local fault = bounds.object(reply.error) or reply
+    return {code = tostring(fault.code), message = tostring(fault.message), remedy = tostring(fault.remedy or value.remedy or "")}
+end
+
+local function mismatch(case: Case, got: Refused?): string?
+    if not got then return case.name .. ": ADMITTED" end
+    if got.code ~= case.code then return case.name .. ": " .. got.code .. " (" .. got.message .. "), not " .. case.code end
+    if got.message == "" or got.message == "nil" or got.remedy == "" then return case.name .. ": " .. got.code .. " names no reason or remedy" end
+    return nil
+end
+
+local function all_refused(list: {Case}, attempt: (Case, integer) -> string?)
+    local wrong: {string} = {}
+    for index, case in ipairs(list) do
+        local problem = attempt(case, index)
+        if problem then wrong[#wrong + 1] = problem end
+    end
+    test.eq(table.concat(wrong, "\n"), "")
+end
+
+local function codec_ref(): string
+    local found = assert(registry.find({[".kind"] = "function.lua", ["meta.type"] = "bee.driver.codec"}))
+    return assert(bounds.id(assert(bounds.object(found[1].meta)).codec))
+end
+
+local function installs(workspace: string): {Object}
+    return assert(bounds.array(harness.value(harness.library(workspace, {operation = "list"})).installs, 256)) :: {Object}
+end
+
+-- delivered freezes a case as the agent does and asks for it.
+local function delivered(list: {Case}, workspace: string, overlay: string)
+    local author = harness.author(workspace, "attacker")
+    all_refused(list, function(case: Case, index: integer): string?
+        local version = tostring(index)
+        local digest = harness.freeze(author, overlay, case.entries, version)
+        return mismatch(case, refused(harness.request(author, overlay, workspace, version, digest)))
+    end)
+    test.eq(#installs(workspace), 0)
+end
+
+local function admitted(workspace: string, overlay: string, entries: {Object})
+    local author = harness.author(workspace, "control")
+    local digest = harness.freeze(author, overlay, entries, "1")
+    local checked = harness.reply(author:call("bee.gov:delivery_call", {operation = "preflight",
+        workspace_id = workspace, source_overlay_id = overlay, version = "1", snapshot_digest = digest}))
+    local refusal = refused(checked)
+    test.is_nil(refusal, refusal and refusal.code .. ": " .. refusal.message or "")
+end
+
+local function define_tests()
+    test.describe("Hostile content from every install source", function()
+        test.after_all(fixtures.registry_cleanup(true))
+
+        test.it("refuses an agent's application and records no request", function()
+            local workspace, overlay = harness.isolated("attack-app"), "atk" .. suffix()
+            delivered(cases.applications("app." .. overlay), workspace, overlay)
+            admitted(workspace, overlay .. "ok", {cases.app("app." .. overlay .. "ok")})
+        end)
+
+        test.it("refuses an agent's driver and records no request", function()
+            local workspace, name = harness.isolated("attack-driver"), "atk" .. suffix()
+            delivered(cases.drivers(name, codec_ref()), workspace, "driver." .. name)
+            admitted(workspace, "driver." .. name .. "ok", cases.driver(name .. "ok", {allow_host_home = false}))
+        end)
+
+        test.it("refuses content another machine shared, and any driver from there", function()
+            local workspace, name = harness.isolated("attack-hive"), "atk" .. suffix()
+            local machine = "machine-" .. suffix()
+            sources[#sources + 1] = machine
+            local function received(component: string, slot: string, entries: {Object}, version: string): Object
+                local art, problem = artifact.create(entries, {node = machine, component = component, version = version, maker = "attacker"})
+                if not art then error(problem and problem.message or "create shared artifact") end
+                local _, unsent = share.send(machine, art)
+                if unsent then error(unsent.message) end
+                for _, item in ipairs(share.available(workspace)) do
+                    if item.origin.node == machine and item.digest == art.digest then
+                        return harness.library(workspace, {operation = "install", slot = slot, source_owner = machine,
+                            version_key = item.version_key, descriptor_digest = item.descriptor_digest})
+                    end
+                end
+                error("shared version is not available")
+            end
+            all_refused(cases.applications("app." .. name), function(case: Case, index: integer): string?
+                return mismatch(case, refused(received("app." .. name, name, case.entries, "1.0." .. tostring(index))))
+            end)
+            local driver = refused(received("bee.driver." .. name, "driver." .. name, cases.driver(name), "1.0.0"))
+            test.eq(assert(driver).code, "DENIED")
+            test.eq(#installs(workspace), 0)
+        end)
+
+        test.it("refuses a Hub application", function()
+            local workspace = harness.isolated("attack-hub")
+            all_refused(cases.applications("app.attack"), function(case: Case, index: integer): string?
+                local got = refused(harness.library(workspace, {operation = "install_hub", component = "bee/attack", version = "1.0." .. tostring(index)}))
+                local kind = case.entries[#case.entries].kind
+                -- Package resolution follows dependencies and writes requirement
+                -- values first, so it or the written content is refused.
+                if got and (kind == "ns.requirement" or kind == "ns.dependency") then return nil end
+                return mismatch(case, got)
+            end)
+            test.eq(#installs(workspace), 0)
+        end)
+
+        test.it("starts without stored content the rules refuse, restores the rest and shows what was left out", function()
+            local workspace, node = harness.isolated("attack-boot"), assert(system.node.id())
+            local tag = suffix()
+            local owners: {string} = {}
+            -- stored records content as an approved, applied installation.
+            local function stored(slot_name: string, reviewed: {Object}, entries: {Object})
+                local profile = assert((admission.profile_for(workspace, slot_name, node, {local_node = node})))
+                local origin = {node = node, component = profile.component, version = "1.0.0", maker = "attacker"}
+                local benign, refusal = admission.admission(assert((artifact.create(reviewed, origin))), profile)
+                if not benign then error(refusal and refusal.message or "review stored content") end
+                local art = assert((artifact.create(entries, origin)))
+                assert((artifact.save(art)))
+                benign.artifact = art.digest
+                assert((store.cas_install({workspace = workspace, name = slot_name}, 0, {wanted_digest = art.digest, set_wanted = true,
+                    review = benign, set_review = true, applied_digest = art.digest, set_applied = true,
+                    applied_review = benign, set_applied_review = true})))
+                owners[#owners + 1] = profile.owner
+            end
+            local expected: {[string]: Case} = {}
+            for index in ipairs(cases.applications("app.count")) do
+                local name = "atk" .. tag .. "n" .. tostring(index)
+                local case = cases.applications("app." .. name)[index]
+                stored(name, {cases.app("app." .. name)}, case.entries)
+                expected[name] = case
+            end
+            local codec = codec_ref()
+            for index in ipairs(cases.drivers("count", codec)) do
+                local name = "atk" .. tag .. "n" .. tostring(index)
+                local case = cases.drivers(name, codec)[index]
+                stored("driver." .. name, cases.driver(name), case.entries)
+                expected["driver." .. name] = case
+            end
+            local kept = "atk" .. tag .. "kept"
+            stored(kept, {cases.app("app." .. kept)}, {cases.app("app." .. kept)})
+
+            local reported = table.concat(harness.restart(owners) :: {string}, "\n")
+            test.not_nil((registry.get("app." .. kept .. ":app")), "the application the rules admit is restored")
+            local wrong: {string} = {}
+            local seen = 0
+            for _, row in ipairs(installs(workspace)) do
+                local case = expected[tostring(row.slot)]
+                if case then
+                    seen = seen + 1
+                    local problem = bounds.object(row.problem)
+                    local shown = problem and {code = tostring(problem.code), message = tostring(problem.message), remedy = tostring(problem.remedy)} or nil
+                    local fault = mismatch(case, shown)
+                    if not fault and row.phase ~= "left out" then fault = case.name .. ": phase " .. tostring(row.phase) end
+                    if not fault and shown and not reported:find(shown.message, 1, true) then fault = case.name .. ": boot does not report it" end
+                    wrong[#wrong + 1] = fault
+                else
+                    test.eq(row.slot, kept)
+                    test.eq(row.phase, "installed")
+                end
+            end
+            test.eq(table.concat(wrong, "\n"), "")
+            test.eq(seen, #owners - 1)
+            for _, owner in ipairs(owners) do
+                if not owner:find(kept, 1, true) then test.eq(#assert(assert(registry.overlay(owner)):entries()), 0, owner) end
+            end
+        end)
+
+        test.it("refuses a name another workspace's application holds and an entry stating its own registry owner", function()
+            local workspace, other, name = harness.isolated("attack-holder"), harness.isolated("attack-taker"), "atk" .. suffix()
+            local before = harness.running()
+            local holder, taker = harness.author(workspace, "holder"), harness.author(other, "taker")
+            local first = harness.value(harness.deliver(holder, name, workspace, {cases.app("app." .. name)}, "1"))
+            test.eq(harness.settle(holder, name, workspace, first, "1").phase, "installed")
+            local got = refused(harness.deliver(taker, name, other, {cases.app("app." .. name)}, "1"))
+            test.eq(assert(got).code, "NAMESPACE_COLLISION")
+
+            local owned = cases.app("app." .. name)
+            owned.registry = {owner = "bee/bee"}
+            local made, problem = artifact.create({owned})
+            test.is_nil(made)
+            test.contains(assert(problem).message, "unknown field registry")
+
+            -- A removal asked against an older installation changes nothing.
+            local stale = harness.library(workspace, {operation = "remove", slot = name, expected_generation = 0})
+            test.eq(assert(refused(stale)).code, "CONFLICT")
+            test.eq(installs(workspace)[1].phase, "installed")
+            test.not_nil((registry.get("app." .. name .. ":app")))
+            harness.value(harness.library(workspace, {operation = "remove", slot = name}))
+            harness.close_presented(before)
+        end)
+
+        test.it("refuses an update or reinstall that changes or drops a migration that ran", function()
+            local workspace, name = harness.isolated("attack-migration"), "atk" .. suffix()
+            local ns = "app." .. name
+            local before = harness.running()
+            local author = harness.author(workspace, "migrator")
+            local function step(id: string, ordinal: integer, statement: string): Object
+                return {id = ns .. ":" .. id, kind = "function.lua", meta = {type = "migration", target_db = "notes", ordinal = ordinal,
+                    timestamp = "2026-12-0" .. tostring(ordinal) .. "T00:00:00Z"}, data = {method = "run",
+                    imports = {migration = "wippy.migration:migration"}, source = 'return require("migration").define(function() migration("'
+                        .. id .. '", function() database("sqlite", function() up(function(db) assert(db:execute("' .. statement
+                        .. '")) end) end) end) end)'}}
+            end
+            local function app(...: Object): {Object}
+                return {cases.app(ns, {capabilities = {cases.capability("app.database", {name = "notes"})}}), ...}
+            end
+            local notes = step("notes", 1, "CREATE TABLE notes (id INTEGER)")
+            local first = harness.value(harness.deliver(author, name, workspace, app(notes), "1"))
+            test.eq(harness.settle(author, name, workspace, first, "1").phase, "installed")
+            local version = 1
+            local function check(entries: {Object}): string
+                version = version + 1
+                local digest = harness.freeze(author, name, entries, tostring(version))
+                local got = refused(harness.reply(author:call("bee.gov:delivery_call", {operation = "preflight", workspace_id = workspace,
+                    source_overlay_id = name, version = tostring(version), snapshot_digest = digest})))
+                return got and got.code or "admitted"
+            end
+            local changed = step("notes", 1, "CREATE TABLE notes (id INTEGER, body TEXT)")
+            local more = step("more", 2, "CREATE TABLE more (id INTEGER)")
+            local function answers(): string
+                return table.concat({check(app(changed)), check(app(more)), check(app(notes, more)), check(app(notes))}, " ")
+            end
+            local expected = "APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_REMOVED admitted admitted"
+            test.eq(answers(), expected)
+            harness.value(harness.library(workspace, {operation = "remove", slot = name}))
+            test.eq(answers(), expected)
+            harness.close_presented(before)
+        end)
+
+        test.it("keeps what the kernel runs, and other owners' groups and kinds, out of an edit grant", function()
+            local function row(id: string, kind: string, owner: string, data: Object?, meta: Object?): Object
+                return {id = id, kind = kind, meta = meta or {}, data = data or {}, registry = {owner = owner}}
+            end
+            local rows: {Object} = {
+                row("bee.gov:protected_kernel", "registry.entry", "bee/bee", {revision = 1, super_edit = {"demo.ui:layout"}}, {type = "bee.protected_kernel"}),
+                row("bee.gov:kernel", "registry.entry", "bee/bee", {scope = "tree"}, {type = "bee.kernel"}),
+                row("bee.gov:worker", "function.lua", "bee/bee", {imports = {layout = "demo.ui:layout", helper = "demo.ui:helper", absent = "demo.ui:absent"},
+                    security = {policies = {"demo.ui:rule"}, groups = {"demo.ui:trusted"}}}),
+                row("demo.ui:layout", "library.lua", "other/ui"), row("demo.ui:helper", "library.lua", "other/ui", {imports = {deep = "demo.ui:deep"}}),
+                row("demo.ui:deep", "library.lua", "other/ui"), row("demo.ui:rule", "security.policy", "other/ui"),
+                row("demo.ui:member", "security.policy", "other/ui", {groups = {"trusted"}}), row("demo.ui:plain", "library.lua", "other/ui"),
+            }
+            local snapshot: any = {state = function(_: unknown): Object return {entries = rows} end,
+                get = function(_: unknown, id: string): unknown return registry.get(id) end}
+            local profile = assert((admission.profile_for(string.rep("a", 32), "edit", "node", {local_node = "node"})))
+            local function grant(super_edit: boolean): admission.Profile
+                local granted: admission.Profile = {id = profile.id, slot = profile.slot, owner = profile.owner, component = profile.component,
+                    kinds = {"library.lua", "function.lua", "security.policy"}, modules = {}, types = {}, names = {"demo.ui"}, policies = {},
+                    databases = {}, folders = {}, approval_policy = profile.approval_policy, subject = "self_edit", super_edit = super_edit}
+                return granted
+            end
+            local edit = true
+            local function verdict(id: string, kind: string, data: Object?): string
+                local body = data or {source = "return {}"}
+                local art = assert((artifact.create({{id = id, kind = kind, meta = {}, data = body}})))
+                local _, refusal = admission.admission(art, grant(edit), {snapshot = snapshot})
+                return refusal and refusal.code or "admitted"
+            end
+            edit = false
+            test.eq(verdict("demo.ui:layout", "library.lua"), "PROTECTED_KERNEL")
+            edit = true
+            test.eq(verdict("demo.ui:layout", "library.lua"), "admitted")
+            test.eq(verdict("demo.ui:plain", "library.lua"), "admitted")
+            for _, id in ipairs({"helper", "deep", "absent"}) do test.eq(verdict("demo.ui:" .. id, "library.lua"), "PROTECTED_KERNEL", id) end
+            for _, id in ipairs({"rule", "member"}) do
+                test.eq(verdict("demo.ui:" .. id, "security.policy", {policy = {actions = "*", resources = "*", effect = "allow"}}), "PROTECTED_KERNEL", id)
+            end
+            test.eq(verdict("demo.ui:joiner", "security.policy", {groups = {"trusted"}, policy = {actions = "*", resources = "*", effect = "allow"}}), "GROUP_DENIED")
+            test.eq(verdict("demo.ui:plain", "function.lua"), "ENTRY_COLLISION")
+            test.eq(verdict("demo.ui.child:plain", "library.lua"), "NAMESPACE_DENIED")
+        end)
+    end)
+end
+
+return function(options)
+    return replica_fixture.run(test.run_cases(define_tests), sources, options)
+end

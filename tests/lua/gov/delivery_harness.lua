@@ -158,7 +158,7 @@ function M.restart(owners: {string}): {unknown}
     local node = funcs.new():with_actor(assert(security.new_actor("bee.gov.activation")))
     local refused, restart_error = node:call("bee.tests.gov:boot_recovery_probe", {owners = owners})
     if restart_error then error(tostring(restart_error)) end
-    return assert(bounds.array(refused, 64))
+    return assert(bounds.array(refused, 256))
 end
 
 -- share acts as the person sharing an installed application from the Library,

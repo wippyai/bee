@@ -464,6 +464,7 @@ function M.extract_requests(vocabulary: capability_model.Vocabulary, entries: {{
                 if not params then return nil, label .. ".parameters: " .. tostring(perr), nil end
                 -- Package-scoped parameter validation for agent.tools, agents.launch, hive.expose.
                 if cap_id == "agent.tools" then
+                    local aliases: {[string]: string} = {}
                     for _, tool_id in ipairs((params.tools :: {string}) or {}) do
                         local te = by_id[tool_id]
                         local tool, tool_err = nil, nil
@@ -471,6 +472,10 @@ function M.extract_requests(vocabulary: capability_model.Vocabulary, entries: {{
                         if not tool then
                             return nil, label .. ".parameters.tools: " .. tool_id .. " is not a function.lua tool in package " .. pkg .. (tool_err and (": " .. tool_err) or ""), nil
                         end
+                        if aliases[tool.alias] then
+                            return nil, label .. ".parameters.tools: " .. aliases[tool.alias] .. " and " .. tool_id .. " share the alias " .. tool.alias, nil
+                        end
+                        aliases[tool.alias] = tool_id
                     end
                 elseif cap_id == "agents.launch" then
                     for _, def_id in ipairs((params.definitions :: {string}) or {}) do

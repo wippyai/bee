@@ -216,7 +216,14 @@ local function define_tests()
                 ["wippy.views:api_router"] = "bee:router", ["wippy.views:env_storage"] = "bee:os", ["wippy.relay:application_host"] = "bee:workers",
                 ["wippy.relay:user_security_scope"] = "wippy.relay.security:users"}
             local packages: any = json.decode(libraries.encoded)
-            local resident = assert(assert(registry.snapshot()):state()).entries
+            -- wippy/usage binds a contract of wippy/llm, which it depends on.
+            local resident: {unknown} = {}
+            for _, entry in ipairs(assert(assert(registry.snapshot()):state()).entries) do resident[#resident + 1] = entry end
+            for _, package in ipairs(packages) do
+                for _, entry in ipairs(package.component == "wippy/llm" and package.entries or {}) do
+                    resident[#resident + 1] = {id = entry.id, kind = entry.kind, meta = entry.meta, data = entry.data, registry = {owner = "wippy/llm"}}
+                end
+            end
             for _, raw in ipairs(packages) do
                 local package: any = raw
                 local parameters: {requirements.Parameter} = {}
@@ -231,8 +238,6 @@ local function define_tests()
                 local broad, refusal = admission.libraries(resident, {package}, {[package.component] = true}, false)
                 broad_of[package.component] = broad and phrases(package, broad) or assert(refusal).code .. " " .. tostring(assert(refusal).target)
             end
-            -- wippy/usage makes itself the default of another package's contract,
-            -- which no approval admits.
             local expected: {[string]: string} = {
                 ["wippy/actor"] = "narrow",
                 ["wippy/agent"] = "can grant itself any permission; can read and change Bee's registry",
@@ -242,7 +247,7 @@ local function define_tests()
                 ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; has every permission of the group wippy.security:process of wippy/security; starts by itself",
                 ["wippy/relay"] = "allows anything on everything; allows process.registry.register, process.registry.unregister on user.*; allows process.send on everything; can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; runs under the identity relay.central; starts by itself",
                 ["wippy/session-util"] = "can grant itself any permission; can read and change Bee's registry",
-                ["wippy/usage"] = "BINDING_DENIED wippy.usage:usage_tracker_binding",
+                ["wippy/usage"] = "becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; runs under the identity system:wippy.usage.retention",
                 ["wippy/views"] = "allows env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; allows fs.get on everything; allows funcs.call on *.views:*; allows http_client.private_ip on everything; allows http_client.request on http://*, https://*; allows registry.find, registry.get on everything; can grant itself any permission; can read and change Bee's registry"}
             for component, text in pairs(expected) do test.eq(broad_of[component], text, component) end
             test.eq(#packages, 10)

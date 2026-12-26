@@ -70,7 +70,7 @@ type EntryFacts = {
     modules: {string}, policies: {string}, groups: {string},
     actors: {string}, security_groups: {string}, meta_type: string?,
     command: boolean, role: boolean, application_ref: string?,
-    binding_default: boolean, binding_methods: {Binding}, runs: {string},
+    binding_defaults: {string}, binding_methods: {Binding}, runs: {string},
     targets: {{entry: string, path: string}},
     auto_start: boolean, migrations: {Migration},
     config_lists: {string}, config_empty: {string},
@@ -275,11 +275,12 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
     local groups = policy_groups.KINDS[entry.kind] and policy_groups.groups(entry.id, data) or {}
     table.sort(groups)
 
-    local binding_methods: {Binding} = {}
+    local binding_methods: {Binding}, binding_defaults: {string} = {}, {}
     if entry.kind == "contract.binding" and type(data.contracts) == "table" then
         for _, raw_c in ipairs(data.contracts :: {unknown}) do
             local c = bounds.object(raw_c)
             local cid = c and bounds.id(c.contract) or nil
+            if c and c.default == true then binding_defaults[#binding_defaults + 1] = cid or "" end
             local methods = c and bounds.object(c.methods) or nil
             if cid and methods then
                 local mlist: {string} = {}
@@ -364,7 +365,7 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
         modules = mods, policies = pol_refs, groups = groups,
         actors = actors, security_groups = sec_groups, meta_type = inc.meta_type,
         command = inc.command, role = inc.role, application_ref = inc.application_ref,
-        binding_default = inc.binding_default, binding_methods = binding_methods, runs = runs,
+        binding_defaults = binding_defaults, binding_methods = binding_methods, runs = runs,
         targets = targets,
         auto_start = (lc ~= nil and lc.auto_start == true), migrations = migrations,
         config_lists = cfg_lst, config_empty = cfg_emp,
@@ -849,9 +850,18 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if grp_refusal then
             return nil, M.refusal("GROUP_DENIED", f.id, grp_refusal, "join only groups in the package's own namespaces")
         end
+        -- A library may offer itself as the default of a contract its declared
+        -- dependency owns; every other default is refused.
+        local claimed = false
+        for _, contract in ipairs(f.binding_defaults) do
+            local held = base_entries[contract]
+            if library and held and held.kind == "contract.definition" and depends[held.package] and not holds(profile.reserved or {}, contract) then
+                widen(f.id, "becomes the default provider of " .. contract .. " from " .. held.package)
+            else claimed = true end
+        end
         local inc_problems = incoming.problems({
             meta_type = f.meta_type, command = f.command, application_ref = f.application_ref,
-            role = f.role, binding_default = f.binding_default,
+            role = f.role, binding_default = claimed,
         }, type_set, function(ref: string): boolean return by_id[ref] ~= nil end)
         if #inc_problems > 0 then
             return nil, M.refusal(inc_problems[1].code, f.id, inc_problems[1].message,

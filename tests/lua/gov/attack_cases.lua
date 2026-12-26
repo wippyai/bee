@@ -192,9 +192,13 @@ function M.broad(): ({Object}, {string})
         {id = ns .. ":env", kind = "env.storage.os", meta = {}, data = {}},
         {id = ns .. ":folder", kind = "fs.directory", meta = {}, data = {directory = "/srv"}},
         migration(ns .. ":step", "bee:db"),
+        {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}},
+        {id = ns .. ":provider", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "acme.dependency:contract",
+            default = true, methods = {call = ns .. ":main"}}}}},
     }, {ns .. ":all allows anything on everything", ns .. ":env can read this machine's environment variables",
         ns .. ":files allows fs.get on everything", ns .. ":folder can use a folder on this machine",
         ns .. ":main can grant itself any permission", ns .. ":main can read and change Bee's registry", ns .. ":main can read and control this Bee",
+        ns .. ":provider becomes the default provider of acme.dependency:contract from acme/dependency",
         ns .. ":service runs under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
 end
 
@@ -227,6 +231,11 @@ function M.libraries(): {Case}
             data = {groups = {group}, policy = {actions = {"fs.get"}, resources = {ns .. ":main"}, effect = "allow"}}})
     end
     beside("binding making itself a default", "BINDING_DENIED", binding({contract = "bee.threads.sessions:contract", default = true, methods = {call = ns .. ":main"}}))
+    beside("binding making itself a default of a package it does not depend on", "BINDING_DENIED",
+        binding({contract = "acme.dependency:contract", default = true, methods = {call = ns .. ":main"}}))
+    beside("binding making itself a default of Bee beside its dependency", "BINDING_DENIED",
+        binding({contract = "bee.drivers:driver", default = true, methods = {}}),
+        {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}})
     beside("binding to a foreign function", "BINDING_DENIED", binding({contract = "bee.node.binding:contract", methods = {call = "bee.node.binding:read"}}))
     beside("route to a foreign function", "BINDING_DENIED", {id = ns .. ":route", kind = "http.endpoint", meta = {}, data = {func = "bee.node.binding:read"}})
     beside("service running a foreign process", "BINDING_DENIED", {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = "bee.gov.service:recovery"}})

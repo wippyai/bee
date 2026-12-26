@@ -114,7 +114,8 @@ local function attacks(): graph.Source
         return nil, nil, "fixture catalog resolves exact versions of " .. component
     end, artifact = function(component: string, version: string): (inspection.Inspection?, string?)
         if component == "acme/dependency" then
-            return package(component, version, {{id = "acme.dependency:main", kind = "registry.entry", meta = {}, data = {value = "x"}}})
+            return package(component, version, {{id = "acme.dependency:main", kind = "registry.entry", meta = {}, data = {value = "x"}},
+                {id = "acme.dependency:contract", kind = "contract.definition", meta = {}, data = {methods = {{name = "call"}}}}})
         end
         if component == "acme/attack" and version == "1.1.0" then return package(component, version, cases.library()) end
         if component == "acme/attack" and version == "1.2.0" then return package(component, version, (cases.broad())) end

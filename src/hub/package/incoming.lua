@@ -6,7 +6,7 @@
 -- an application only of its own package.
 local M = {}
 
-type Facts = {meta_type: string?, command: boolean, application_ref: string?, role: boolean, binding_default: boolean}
+type Facts = {meta_type: string?, command: boolean, application_ref: string?, role: boolean, binding_default: boolean?}
 type Problem = {code: string, message: string}
 
 local PLATFORM_PREFIXES = {"bee.", "agent.", "harness.", "docker."}
@@ -27,16 +27,9 @@ end
 
 function M.facts(entry: {[string]: unknown}): Facts
     local meta = type(entry.meta) == "table" and entry.meta or {}
-    local data = type(entry.data) == "table" and entry.data or {}
     local application = type(meta.application) == "table" and meta.application or {}
-    local binding_default = false
-    if entry.kind == "contract.binding" and type(data.contracts) == "table" then
-        for _, bound in ipairs(data.contracts) do
-            if type(bound) == "table" and bound.default == true then binding_default = true end
-        end
-    end
     return {meta_type = text(meta.type), command = meta.command ~= nil, application_ref = text(meta.application_ref),
-        role = application.role ~= nil, binding_default = binding_default}
+        role = application.role ~= nil}
 end
 
 -- problems lists what an entry may not declare: types are the platform types

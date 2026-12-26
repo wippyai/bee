@@ -75,14 +75,7 @@ local function install_policy()
     if not applied then error("install fixture policy: " .. tostring(err)) end
 end
 local function admit_root()
-    -- These runner fixtures exercise host-configured roots with literal grant labels.
-    local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-    mode.data = {mode = "host_configured"}
-    local selected = registry.snapshot():changes()
-    selected:update(mode)
-    local configured, mode_error = selected:apply()
-    if not configured then error("fixture resource mode: " .. tostring(mode_error)) end
-    local entry = registry.get("bee.placement.native.env:placement_admitted_roots")
+    local entry = registry.get("bee.node:folder_roots")
     if not entry then error("admitted roots entry") end
     local data = assert(bounds.object(entry.data))
     local roots = principals.objects(data.roots)
@@ -818,7 +811,7 @@ end
 local function owned_cases(cases, options)
     local retire = processes.native()
     local originals: {{[string]: unknown}} = {}
-    for _, ref in ipairs({"bee.placement.native.env:placement_resource_mode", "bee.placement.native.env:placement_admitted_roots"}) do originals[#originals + 1] = assert(registry.get(ref)) end
+    for _, ref in ipairs({"bee.node:folder_roots"}) do originals[#originals + 1] = assert(registry.get(ref)) end
     local ok, result = pcall(cases, options)
     retire()
     local changes = assert(registry.snapshot()):changes()

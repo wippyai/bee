@@ -26,8 +26,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy

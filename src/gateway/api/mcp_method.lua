@@ -18,6 +18,8 @@ local machines = require("machines")
 local bounds = require("bounds")
 local app_tools = require("app_tools")
 local profile_scope = require("profile_scope")
+local attempt_grants = require("attempt_grants")
+local database = require("database")
 local subject_call = require("subject_call")
 local profile_proposals = require("profile_proposals")
 type Object = {[string]: unknown}
@@ -462,7 +464,15 @@ local function handle(): nil
         if argument_error then arguments = nil end
     end
     if not arguments then answer(response, http.STATUS.OK, mcp.failure(call.id, mcp.INVALID_PARAMS, argument_error or "invalid arguments")); return nil end
-    local grant_error = profile_scope.revalidate(config.resource_grants, binding.attempt_id, function(target: string, value: unknown): (unknown, unknown) local raw, err = funcs.call(target, value); return raw, err end)
+    local grant_error: string? = nil
+    if config.resource_grants and #config.resource_grants > 0 then
+        local db, open_error = database.open()
+        if not db then grant_error = open_error or "folder grants are unavailable"
+        else
+            grant_error = profile_scope.revalidate(config.resource_grants, function(grant: string) return attempt_grants.check(db, binding.attempt_id, grant) end)
+            db:release()
+        end
+    end
     if grant_error then answer(response, http.STATUS.OK, mcp.result(call.id, refused("DENIED", grant_error))); return nil end
     local application: {definition: string, trait: string}? = nil
     if tool.application then

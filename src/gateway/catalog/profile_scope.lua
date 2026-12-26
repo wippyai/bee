@@ -87,14 +87,13 @@ function M.check(profile: access.Bee?, tool: string, operation: string, workspac
     end
     return nil
 end
-type Call = (string, unknown) -> (unknown, unknown)
-function M.revalidate(grants: {surface.Grant}?, attempt: string, call: Call): string?
+-- Check answers with one folder an attempt holds, as it stands now.
+type Check = (string) -> ({workspace_id: string, name: string, subpath: string, access: string}?, string?)
+function M.revalidate(grants: {surface.Grant}?, check: Check): string?
     for _, grant in ipairs(grants or {}) do
-        local raw, err = call("bee.resources.binding:resolve", {grant_id = grant.grant_ref, subject = grant.subject, audience = grant.subject, attempt_id = attempt})
-        local reply = not err and bounds.object(raw)
-        local value = reply and reply.ok == true and bounds.object(reply.value)
-        if not value or value.grant_id ~= grant.grant_ref or value.workspace_id ~= grant.workspace_id or value.name ~= grant.name
-            or value.subpath ~= grant.subpath or (grant.access == "write" and value.access ~= "write") then return "profile resource grant is revoked, expired or changed: " .. grant.name end
+        local held, refused = check(grant.grant_ref)
+        if not held or held.workspace_id ~= grant.workspace_id or held.name ~= grant.name or held.subpath ~= grant.subpath
+            or (grant.access == "write" and held.access ~= "write") then return "this agent no longer holds folder " .. grant.name .. (refused and ": " .. refused or "") end
     end
     return nil
 end

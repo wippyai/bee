@@ -424,6 +424,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     end
     local stop_requested = false
     local function request_stop(mode: string, grace_ms: integer, why: string)
+        if stop_requested and mode ~= "forced" then return end
         stop_requested = true
         if mode == "forced" then
             signal(9, "signal.kill", why)

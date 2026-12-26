@@ -77,12 +77,14 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         if not grant then break end
         local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", session_access = "Temporary permission", runtime_lease = "App access", docker_environment = "Container access", capability = "Agent capability", profile_choices = "Saved profile"}
         local request = state.rows[grant.approval_id or ""]
+        local folder = review_lines.folder_text(grant)
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
         local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
         local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
         local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
-        if access or request then label = label .. " · " .. (access or request.prompt) end
+        if folder then label = folder .. " · " .. grant.state .. " · until the agent ends; revoking stops it"
+        elseif access or request then label = label .. " · " .. (access or request.prompt) end
         frame.row(painter, 2 + slot, label, index == state.grant_selected, "window_row", index, grant.grant_id)
     end
     if height >= 4 then footer_buttons = {

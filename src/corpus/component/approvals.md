@@ -16,7 +16,10 @@ after the commit and reads its own rows at boot.
 records what became of the work in the transaction that settles the owner's
 rows, and `spend` uses the requester's grant once with the caller's operation.
 `bee.approvals.binding:ask` files a request and waits for its end. Grants no
-request ends in go through `consent` of `bee.approvals.grants:store`.
+request ends in go through `consent` of `bee.approvals.grants:store`. The folders
+an attempt holds are such grants, in the domain `attempt`; they appear in the
+person's access list while the agent lives, and `revoke` ends every attempt that
+holds or rests on the grant in the same transaction.
 
 The worker (`bee.approvals.service:worker`) follows committed changes of the
 request table and tells the node of each change marked untold, also of those

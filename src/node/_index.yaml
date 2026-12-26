@@ -15,6 +15,25 @@ entries:
   modules: [system]
   imports:
     seam: bee.process:seam
+- name: folders
+  kind: library.lua
+  source: file://folders.lua
+  modules: [registry, env, system, sql]
+  imports:
+    bounds: bee.drivers.values:bounds
+- name: folder_roots
+  kind: registry.entry
+  meta:
+    type: bee.folder_roots
+    comment: The fs.directory roots an agent's folders may lie under on this host, with the widest access allowed. The workspace folder and its children are admitted, so an agent works in a folder it chose, such as a git worktree, without a host step
+  data:
+    roots:
+    - root_ref: bee.env:workspace_root
+      access: write
+    - root_ref: bee.env:project_root
+      access: write
+    - root_ref: bee.placement.native.env:root
+      access: write
 - name: route
   kind: registry.entry
   meta:

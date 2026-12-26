@@ -4,26 +4,15 @@ entries:
 - name: presentation
   kind: library.lua
   source: file://presentation.lua
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
+  modules: &presentation_modules [ctx, env, logger, process, channel, time, uuid, hash, security, funcs, tty, events]
+  imports: &presentation_imports
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
     part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
+    profiles: bee.harness.profiles:protocol
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
     principal: bee.node:principal
@@ -32,30 +21,8 @@ entries:
   kind: process.lua
   source: file://presentation.lua
   method: main
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
-    bounds: bee.drivers.values:bounds
-    viewer: bee.harness.service:viewer
-    admission: bee.harness.launch:admission
-    part_request: bee.harness.launch:request
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-    canonical: bee.drivers.values:canonical
-    recovery: bee.harness.app:recovery
-    principal: bee.node:principal
-    window_end: bee.harness.app:window_end
+  modules: *presentation_modules
+  imports: *presentation_imports
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -71,8 +38,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -98,30 +63,8 @@ entries:
   kind: function.lua
   source: file://presentation.lua
   method: open
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
-    bounds: bee.drivers.values:bounds
-    viewer: bee.harness.service:viewer
-    admission: bee.harness.launch:admission
-    part_request: bee.harness.launch:request
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-    canonical: bee.drivers.values:canonical
-    recovery: bee.harness.app:recovery
-    principal: bee.node:principal
-    window_end: bee.harness.app:window_end
+  modules: *presentation_modules
+  imports: *presentation_imports
   security:
     policies:
     - bee.harness.launch:setup_facade_policy
@@ -137,8 +80,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -155,30 +96,8 @@ entries:
   kind: function.lua
   source: file://presentation.lua
   method: restore
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
-    bounds: bee.drivers.values:bounds
-    viewer: bee.harness.service:viewer
-    admission: bee.harness.launch:admission
-    part_request: bee.harness.launch:request
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-    canonical: bee.drivers.values:canonical
-    recovery: bee.harness.app:recovery
-    principal: bee.node:principal
-    window_end: bee.harness.app:window_end
+  modules: *presentation_modules
+  imports: *presentation_imports
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -192,8 +111,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -210,30 +127,8 @@ entries:
   kind: function.lua
   source: file://presentation.lua
   method: type
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
-    bounds: bee.drivers.values:bounds
-    viewer: bee.harness.service:viewer
-    admission: bee.harness.launch:admission
-    part_request: bee.harness.launch:request
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-    canonical: bee.drivers.values:canonical
-    recovery: bee.harness.app:recovery
-    principal: bee.node:principal
-    window_end: bee.harness.app:window_end
+  modules: *presentation_modules
+  imports: *presentation_imports
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -247,8 +142,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -262,30 +155,8 @@ entries:
   kind: function.lua
   source: file://presentation.lua
   method: activity
-  modules:
-  - ctx
-  - env
-  - logger
-  - process
-  - channel
-  - time
-  - uuid
-  - hash
-  - security
-  - funcs
-  - tty
-  - events
-  imports:
-    bounds: bee.drivers.values:bounds
-    viewer: bee.harness.service:viewer
-    admission: bee.harness.launch:admission
-    part_request: bee.harness.launch:request
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-    canonical: bee.drivers.values:canonical
-    recovery: bee.harness.app:recovery
-    principal: bee.node:principal
-    window_end: bee.harness.app:window_end
+  modules: *presentation_modules
+  imports: *presentation_imports
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -299,8 +170,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_workspace_policy
     - bee.security.gateway:gateway_materialize_policy

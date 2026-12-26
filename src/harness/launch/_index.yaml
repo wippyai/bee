@@ -17,12 +17,15 @@ entries:
   modules:
   - funcs
   - process
+  - security
   imports:
+    store: bee.placement.native.persist:store
+    setup: bee.harness.launch:setup
     harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     definition: bee.harness.launch:definitions
-    resources_env: bee.resources.env:resources
+    folders: bee.node:folders
     placement_types: bee.placement:types
     continuation: bee.harness.carrier:continuation
     interrupted: bee.harness.carrier:interrupted
@@ -36,6 +39,7 @@ entries:
   modules: &start_modules [funcs, process, registry, security, time, uuid]
   imports: &start_imports
     admission: bee.harness.launch:admission
+    setup: bee.harness.launch:setup
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     docker: bee.placement.docker.binding:methods
@@ -62,8 +66,6 @@ entries:
     - bee.harness.security:launch_spawn_policy
     - bee.harness.security:interactive_session_policy
     - bee.threads.security:create
-    - bee.resources.security:resource_grant_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_issue_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.native.security:placement_store_policy
@@ -73,6 +75,8 @@ entries:
     - bee.placement.docker.security:host_user_policy
     - bee.placement.docker.security:docker_socket_policy
     - bee.placement.docker.security:image_client_policy
+    - bee.harness.launch:setup_facade_policy
+    - bee.harness.launch:folder_consent_policy
 - name: resolve
   kind: library.lua
   source: file://resolve.lua
@@ -192,21 +196,12 @@ entries:
   groups:
   - harness_setup_execution_scope
   policy:
-    expression: (action == "funcs.call" && (resource == "bee.resources.binding:associate" || resource == "bee.resources.binding:list"
-      || resource == "bee.node.binding:read"
-      || resource == "bee.credentials.binding:define" || resource == "bee.credentials.binding:list" || resource == "bee.credentials.binding:capabilities"
-      || resource == "bee.credentials.binding:set_value")) || ((action == "bee.resources.manage" || action == "bee.credentials.manage"
-      || action == "bee.node.workspace.read")
-      && resource != "" && resource == actor.meta.workspace_id) || (action == "system.read" && resource == "cwd")
-      || (action == "env.get" && resource == "bee.env:project_root_path")
+    expression: (action == "funcs.call" && (resource == "bee.credentials.binding:define" || resource == "bee.credentials.binding:list" || resource == "bee.credentials.binding:capabilities"
+      || resource == "bee.credentials.binding:set_value")) || (action == "bee.credentials.manage" && resource != "" && resource == actor.meta.workspace_id)
       || action == "registry.get" || action == "registry.find"
     actions:
     - funcs.call
-    - bee.resources.manage
     - bee.credentials.manage
-    - bee.node.workspace.read
-    - system.read
-    - env.get
     - registry.get
     - registry.find
     resources: '*'
@@ -333,6 +328,7 @@ entries:
   - ctx
   - uuid
   imports:
+    folders: bee.node:folders
     resolution: bee.harness.launch:resolve
     profiles: bee.harness.profiles:protocol
     bounds: bee.drivers.values:bounds
@@ -369,8 +365,12 @@ entries:
 - name: setup
   kind: library.lua
   source: file://setup.lua
-  modules: [funcs, security]
+  modules: [funcs, security, hash, registry]
   imports:
+    definition: bee.harness.launch:definitions
+    folders: bee.node:folders
+    store: bee.placement.native.persist:store
+    part_request: bee.harness.launch:request
     bounds: bee.drivers.values:bounds
     resolution: bee.harness.launch:resolve
     folder_consent: bee.harness.launch:folder_consent

@@ -4,10 +4,13 @@
 -- acquisition keys on the request id, so a retry replays.
 local funcs = require("funcs")
 local process = require("process")
+local security = require("security")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local definition = require("definition")
-local resources_env = require("resources_env")
+local folders = require("folders")
+local store = require("store")
+local setup = require("setup")
 local harness_types = require("harness_types")
 local placement_types = require("placement_types")
 local continuation = require("continuation")
@@ -27,7 +30,6 @@ end
 type Continuation = part_request.Continuation
 type Request = part_request.Request
 M.THREADS = "bee.threads.binding"
-M.RESOURCES = "bee.resources.binding"
 M.CREDENTIALS = "bee.credentials.binding"
 type Admitted = {
     plan: resolution.Plan, request: harness_types.Request, requester: string,
@@ -52,18 +54,23 @@ local function call(target: string, request: unknown): ({[string]: unknown}?, re
 end
 local digest_of = canonical.digest
 
-local function resource_grant(value: {[string]: unknown}, workspace_id: string, name: string, purpose: placement_types.Purpose, audience: string, attempt_id: string): (placement_types.ResourceGrant?, string?)
-    local grant_id, returned_workspace, returned_name = bounds.id(value.grant_id), bounds.id(value.workspace_id), bounds.id(value.name)
-    local root_ref, returned_subject, returned_audience = bounds.id(value.root_ref), bounds.id(value.subject), bounds.id(value.audience)
-    local subpath = bounds.subpath(value.subpath)
-    if not grant_id or not returned_workspace or not returned_name or not root_ref or not returned_subject or not returned_audience or not subpath then
-        return nil, "resource grant returned an invalid identity or subpath"
-    end
-    if returned_workspace ~= workspace_id or returned_name ~= name or returned_subject ~= audience or returned_audience ~= audience
-        or value.access ~= "write" or value.purpose ~= purpose or value.attempt_id ~= attempt_id then
-        return nil, "resource grant returned the wrong scope"
-    end
-    return {name = returned_name, grant_ref = grant_id, root_ref = root_ref, subpath = subpath, access = "write", purpose = purpose}, nil
+-- place is the folder a name of a workspace stands for, for a caller bound to
+-- that workspace.
+local function place(workspace: string, name: string, access: placement_types.Access, subpath: string?): (folders.Folder?, resolution.Reply?)
+    local caller = security.actor()
+    local meta = caller and bounds.object(caller:meta())
+    if not meta or meta.workspace_id ~= workspace then return nil, resolution.fail("DENIED", "caller may not use folders of workspace " .. workspace) end
+    local db, open_error = store.open()
+    if not db then return nil, resolution.fail("STORAGE", open_error or "open node store") end
+    local folder, code, refused = folders.find(db, workspace, name, access, subpath)
+    db:release()
+    if not folder then return nil, resolution.fail(code or "DENIED", refused or "folder " .. name .. " is unavailable") end
+    return folder, nil
+end
+local function resource(workspace: string, name: string, purpose: placement_types.Purpose): (placement_types.ResourceGrant?, resolution.Reply?)
+    local folder, refused = place(workspace, name, "write", nil)
+    if not folder then return nil, refused end
+    return {name = name, grant_ref = "", root_ref = folder.root_ref, subpath = folder.subpath, access = "write", purpose = purpose}, nil
 end
 local function invoke(target: string, input: {[string]: unknown}): (unknown, unknown) return funcs.call(target, input) end
 -- attach_session gives a window its session. A start that may do more than
@@ -127,15 +134,15 @@ function M.open(request: Request, plan: resolution.Plan): ({thread_id: string, s
     if not session then return nil, attach_refused end
     return {thread_id = thread_id, session_ref = session}, nil
 end
--- admit: for the authenticated requester, settle the plan's thread, obtain
--- the attempt-bound resource grants and credential projections in the
--- requester's own authority, and return what planning freezes.
-function M.admit(request: Request, plan: resolution.Plan, session_operation_key: string?): (Admitted?, resolution.Reply?)
+-- admit: for the authenticated requester, settle the plan's thread, find the
+-- folders it works in, obtain its credential projections in the requester's
+-- own authority, and return what planning freezes.
+function M.admit(request: Request, plan: resolution.Plan, workdir: string?, session_operation_key: string?): (Admitted?, resolution.Reply?)
     local requester = actor()
     if not requester then return nil, resolution.fail("UNAUTHENTICATED", "no actor") end
     local launch, profile = plan.definition, plan.effective_profile
     if request.brief == "" and plan.mode ~= "window" then return nil, resolution.fail("INVALID", "a structured launch needs a nonempty brief") end
-    if request.workdir and not resolution.overrides(plan, "workdir") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a workdir override") end
+    if workdir and request.workdir and not resolution.overrides(plan, "workdir") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a workdir override") end
     local defined_thread = launch.thread_policy.kind == "named" and request.thread_id == launch.thread_policy.thread_ref
     local thread_override = request.thread_title ~= nil
         or (request.thread_id ~= nil and launch.thread_policy.kind ~= "caller" and not defined_thread)
@@ -178,7 +185,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         ids.action_id = M.identities(previous.origin_request_id).action_id
     end
     if not thread_id and not request.thread_title and launch.thread_policy.kind == "caller" then return nil, resolution.fail("INVALID", "definition expects the caller's thread") end
-    local workdir_name = request.workdir
+    local workdir_name = workdir
     if not workdir_name and launch.workdir_policy.kind == "declared_resource" then workdir_name = launch.workdir_policy.resource_ref end
     if launch.workdir_policy.kind == "required" and not workdir_name then return nil, resolution.fail("INVALID", "definition requires a working directory resource") end
     local session_resource = launch.session_resource
@@ -240,11 +247,8 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
                 return nil, resolution.fail(recovery_code(resume_error), "cannot resume saved window: " .. tostring(resume_error))
             end
         end
-        local granted, grant_refused = call(M.RESOURCES .. ":grant", {workspace_id = request.workspace_id, name = session_resource, access = "write", purpose = "session",
-            audience = requester, attempt_id = ids.attempt_id, idempotency_key = "launch:" .. request.request_id .. ":session"})
-        if not granted then return nil, grant_refused end
-        local typed, grant_error = resource_grant(granted, request.workspace_id, session_resource, "session", requester, ids.attempt_id)
-        if not typed then return nil, resolution.fail("UNAVAILABLE", grant_error or "resource grant is invalid") end
+        local typed, grant_refused = resource(request.workspace_id, session_resource, "session")
+        if not typed then return nil, grant_refused end
         resources[#resources + 1] = typed
     end
     for _, ref in ipairs(profile.bee.approval_leases or {}) do
@@ -264,19 +268,12 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
     end
     local working: string? = nil
     if workdir_name then
-        local granted, grant_refused = call(M.RESOURCES .. ":grant", {workspace_id = request.workspace_id, name = workdir_name, access = "write", purpose = "project",
-            audience = requester, attempt_id = ids.attempt_id, idempotency_key = "launch:" .. request.request_id .. ":workdir"})
-        if not granted then return nil, grant_refused end
-        local typed, grant_error = resource_grant(granted, request.workspace_id, workdir_name, "project", requester, ids.attempt_id)
-        if not typed then return nil, resolution.fail("UNAVAILABLE", grant_error or "resource grant is invalid") end
+        local typed, grant_refused = resource(request.workspace_id, workdir_name, "project")
+        if not typed then return nil, grant_refused end
         if launch.workdir_policy.kind == "declared_resource" and workdir_name == launch.workdir_policy.resource_ref then
-            local ws_dir, ws_error = definition.workspace_folder(request.workspace_id, function(id: string): (unknown, string?)
-                local raw, err = funcs.call("bee.node.binding:read", {workspace_id = id})
-                if err then return nil, tostring(err) end
-                return raw, nil
-            end, resources_env.directory)
+            local ws_dir, ws_error = setup.workspace_folder(request.workspace_id)
             if not ws_dir then return nil, resolution.fail("DENIED", ws_error or "workspace folder unavailable") end
-            local grant_root_dir, root_error = resources_env.directory(typed.root_ref)
+            local grant_root_dir, root_error = folders.directory(typed.root_ref)
             if not grant_root_dir then return nil, resolution.fail("UNAVAILABLE", root_error or "workdir root unavailable") end
             local grant_dir = definition.join_subpath(grant_root_dir, typed.subpath)
             if not definition.contains_path(ws_dir, grant_dir) then
@@ -287,15 +284,10 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         working = workdir_name
     end
     local profile_grants: {placement_types.ProfileGrant} = {}
-    for index, file in ipairs(profile.bee.files or {}) do
-        local granted, refused = call(M.RESOURCES .. ":grant", {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath,
-            access = file.access, purpose = "project", audience = requester, attempt_id = ids.attempt_id,
-            idempotency_key = "launch:" .. request.request_id .. ":file:" .. tostring(index)})
-        if not granted then return nil, refused end
-        local grant_id, root = bounds.id(granted.grant_id), bounds.id(granted.root_ref)
-        if not grant_id or not root or granted.subpath ~= file.subpath or granted.workspace_id ~= file.workspace_id or granted.name ~= file.resource
-            or granted.access ~= file.access or granted.attempt_id ~= ids.attempt_id or granted.audience ~= requester then return nil, resolution.fail("UNAVAILABLE", "bee.files: owner returned a different grant") end
-        profile_grants[#profile_grants + 1] = {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath, access = file.access, grant_ref = grant_id}
+    for _, file in ipairs(profile.bee.files or {}) do
+        local folder, refused = place(file.workspace_id, file.resource, file.access, file.subpath)
+        if not folder then return nil, refused end
+        profile_grants[#profile_grants + 1] = {workspace_id = file.workspace_id, name = file.resource, root_ref = folder.root_ref, subpath = folder.subpath, access = file.access, grant_ref = ""}
     end
     local projections: {string} = {}
     local credentials = launch.credentials

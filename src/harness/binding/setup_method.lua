@@ -1,37 +1,14 @@
--- MIT. First-use resource setup authenticates the caller before entering the
--- fixed host setup scope; metadata never grants workspace management.
+-- MIT. Storing a person's key authenticates the caller before entering the
+-- fixed host setup scope.
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")
-local resolution = require("resolution")
-local setup = require("setup")
 local SCOPE = "bee.harness.launch:harness_setup_execution_scope"
 local function digest(value: unknown): string?
     local candidate = bounds.text(value, 64)
     if not candidate or #candidate ~= 64 or not candidate:match("^[0-9a-f]+$") then return nil end
     return candidate
 end
--- handle resolves what a caller is about to start and sets the host up for it.
-local function handle(raw: unknown): {[string]: unknown}
-    local request = bounds.object(raw)
-    if not request then return {ok = false, error = "request must be an object"} end
-    if bounds.fields(request, {"workspace_id", "definition_ref", "expected_plan_digest", "saved_profile_id", "saved_profile_revision", "workdir", "overrides", "mode"}) then return {ok = false, error = "unknown field"} end
-    local workspace, definition_ref = bounds.id(request.workspace_id), bounds.id(request.definition_ref)
-    if not workspace then return {ok = false, error = "workspace_id is not an identifier"} end
-    if not definition_ref then return {ok = false, error = "definition_ref is not an identifier"} end
-    if request.expected_plan_digest ~= nil and not digest(request.expected_plan_digest) then return {ok = false, error = "expected_plan_digest must be a lowercase SHA-256 hex digest"} end
-    if not security.can("bee.harness.setup", workspace) then return {ok = false, error = "setup is not authorized"} end
-    local saved_id, saved_revision = bounds.id(request.saved_profile_id), bounds.count(request.saved_profile_revision)
-    if (request.saved_profile_id ~= nil and not saved_id) or (request.saved_profile_revision ~= nil and (not saved_id or not saved_revision)) then return {ok = false, error = "saved profile needs identity and positive revision"} end
-    local plan, plan_error = resolution.resolve(definition_ref, bounds.id(request.mode), workspace, saved_id, saved_revision, request.overrides)
-    if not plan then
-        local fault = plan_error and plan_error.error
-        return {ok = false, error = fault and fault.message or "launch plan unavailable", code = fault and fault.code}
-    end
-    if request.expected_plan_digest and plan.plan_digest ~= request.expected_plan_digest then return {ok = false, error = "selected launch plan changed"} end
-    return setup.run(plan, workspace, request.workdir)
-end
-
 local function set_credential(raw: unknown): {[string]: unknown}
     local request = bounds.object(raw)
     if not request or bounds.fields(request, {"workspace_id", "definition_ref", "expected_definition_digest", "name", "value"}) then return {ok = false, error = {code = "INVALID", message = "credential request is malformed"}} end
@@ -47,4 +24,4 @@ local function set_credential(raw: unknown): {[string]: unknown}
     if call_error or not reply or reply.ok ~= true then return {ok = false, error = {code = "UNAVAILABLE", message = "credential could not be stored"}} end
     return reply
 end
-return {handle = handle, set_credential = set_credential}
+return {set_credential = set_credential}

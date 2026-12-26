@@ -234,16 +234,15 @@ local function define_tests()
             test.is_false((principals.reply(foreign)).ok)
             -- Current resource authority must approve again; the old grant
             -- and committed hook do not authorize a new attempt.
-            value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "read"}))
+            value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "read"}))
             request.request_id = fresh("revoked-resume")
             test.is_false(call("bee.tests.harness.launch:admit", request).ok)
-            value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
+            value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
             entry.data = original
             apply(entry)
             policy_entry.data = original_policy
             apply(policy_entry)
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

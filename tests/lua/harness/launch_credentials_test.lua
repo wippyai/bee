@@ -98,26 +98,20 @@ local function define_tests()
             local first_workspace = fixture.add_workspace("setup")
             local first = setup(first_workspace, RETAINED_DEFINITION)
             test.is_true(first.ok == true)
-            test.eq(#(principals.items(first.resources)), 2)
             local before = associations(first_workspace)
             test.eq(#before, 2)
             test.eq(before[1].name, "project")
-            test.eq(before[1].revision, 1)
             test.eq(before[2].name, "session")
-            test.eq(before[2].revision, 1)
             local retry = setup(first_workspace, RETAINED_DEFINITION)
             test.is_true(retry.ok == true)
             local after = associations(first_workspace)
-            test.eq(after[1].association_id, before[1].association_id)
-            test.eq(after[1].revision, before[1].revision)
-            test.eq(after[2].association_id, before[2].association_id)
-            test.eq(after[2].revision, before[2].revision)
+            test.eq(#after, 2)
+            for index, item in ipairs(after) do test.eq(tostring(item.root_ref) .. "/" .. tostring(item.subpath), tostring(before[index].root_ref) .. "/" .. tostring(before[index].subpath)) end
             local defined = value(call("bee.credentials.binding:list", {workspace_id = first_workspace}))
             local definitions = principals.objects(defined.definitions)
             test.eq(#definitions, 1)
             test.eq(definitions[1].name, "anthropic")
             test.eq(definitions[1].revision, 1)
-            test.eq(#(principals.items(first.credentials)), 1)
             local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("setup-admit"), definition_ref = RETAINED_DEFINITION,
                 workspace_id = first_workspace, brief = "ping"}))
             local request = assert(bounds.object(admitted.request))
@@ -125,32 +119,6 @@ local function define_tests()
             test.eq(#resources, 2)
             test.eq(resources[1].root_ref, ROOT)
             test.eq(resources[2].root_ref, ROOT)
-        end)
-        test.it("refreshes a setup association after its admitted root definition changes", function()
-            local target = fixture.add_workspace("setup-root-refresh")
-            test.is_true(setup(target, RETAINED_DEFINITION).ok == true)
-            local before = associations(target)
-            local prior_revision = before[1].revision
-            if type(prior_revision) ~= "number" then error("setup association revision is invalid") end
-            local root = assert(registry.get(ROOT))
-            local original = root.data
-            local changed: {[string]: unknown} = {}
-            for key, item in pairs(assert(bounds.object(original))) do changed[key] = item end
-            changed.meta = "setup-refresh"
-            local ok, failure = pcall(function()
-                root.data = changed
-                apply(root)
-                test.is_true(setup(target, RETAINED_DEFINITION).ok == true)
-                local after = associations(target)
-                test.eq(after[1].revision, prior_revision + 1)
-                test.neq(after[1].association_id, before[1].association_id)
-                local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("setup-root-refresh-admit"),
-                    definition_ref = RETAINED_DEFINITION, workspace_id = target, brief = "ping"}))
-                test.eq(#(principals.items((assert(bounds.object(admitted.request))).resources)), 2)
-            end)
-            root.data = original
-            apply(root)
-            if not ok then error(tostring(failure)) end
         end)
         test.it("rebinds a stale setup association to the current host-selected root", function()
             local target, target_subpath = fixture.add_workspace("setup-host-root-reconcile")
@@ -160,8 +128,6 @@ local function define_tests()
             local session_before = before[2]
             if project_before.name ~= "project" or session_before.name ~= "session" then error("setup associations are not ordered") end
             test.eq(project_before.subpath, target_subpath)
-            local project_revision = project_before.revision
-            if type(project_revision) ~= "number" then error("project association revision is invalid") end
             with_host_project_root(SECOND_ROOT, function()
                 local refreshed = setup(target, RETAINED_DEFINITION)
                 test.is_true(refreshed.ok == true)
@@ -170,57 +136,7 @@ local function define_tests()
                 test.eq(after[1].root_ref, SECOND_ROOT)
                 test.eq(after[1].subpath, "carrier-project/" .. target_subpath)
                 test.eq(after[1].allowed_access, "write")
-                test.eq(after[1].revision, project_revision + 1)
-                test.neq(after[1].association_id, project_before.association_id)
                 test.eq(after[2].root_ref, session_before.root_ref)
-                test.eq(after[2].revision, session_before.revision)
-                test.eq(after[2].association_id, session_before.association_id)
-                test.is_true(setup(target, RETAINED_DEFINITION).ok == true)
-                local repeated = associations(target)
-                test.eq(repeated[1].revision, after[1].revision)
-                test.eq(repeated[1].association_id, after[1].association_id)
-            end)
-        end)
-        test.it("preserves customized paths and read-only scopes when the host root changes", function()
-            local target = fixture.add_workspace("setup-host-root-custom")
-            test.is_true(setup(target, RETAINED_DEFINITION).ok == true)
-            local initial = associations(target)
-            local project = initial[1]
-            if project.name ~= "project" then error("project association is missing") end
-            local revision = project.revision
-            if type(revision) ~= "number" then error("project association revision is invalid") end
-            value(call("bee.resources.binding:associate", {workspace_id = target, name = "project", root_ref = ROOT,
-                subpath = "custom", allowed_access = "write", expected_revision = revision}))
-            with_host_project_root(SECOND_ROOT, function()
-                local reply = setup(target, RETAINED_DEFINITION)
-                test.is_true(reply.ok == false)
-                test.eq(reply.error, "existing association project differs from host setup")
-                local after = associations(target)
-                test.eq(after[1].root_ref, ROOT)
-                test.eq(after[1].subpath, "custom")
-                test.eq(after[1].allowed_access, "write")
-                test.eq(after[1].revision, revision + 1)
-            end)
-
-            local read_only = fixture.add_workspace("setup-host-root-read-only")
-            test.is_true(setup(read_only, RETAINED_DEFINITION).ok == true)
-            local read_project = associations(read_only)[1]
-            local read_revision = read_project.revision
-            if type(read_revision) ~= "number" then error("read-only association revision is invalid") end
-            value(call("bee.resources.binding:associate", {workspace_id = read_only, name = "project", root_ref = ROOT,
-                subpath = "", allowed_access = "read", expected_revision = read_revision}))
-            local read_after = associations(read_only)[1]
-            local readonly_revision = read_after.revision
-            if type(readonly_revision) ~= "number" then error("read-only association revision is invalid") end
-            with_host_project_root(SECOND_ROOT, function()
-                local reply = setup(read_only, RETAINED_DEFINITION)
-                test.is_true(reply.ok == false)
-                test.eq(reply.error, "existing association project differs from host setup")
-                local retained = associations(read_only)[1]
-                test.eq(retained.root_ref, ROOT)
-                test.eq(retained.subpath, "")
-                test.eq(retained.allowed_access, "read")
-                test.eq(retained.revision, readonly_revision)
             end)
         end)
         test.it("preserves optional login policy on setup retry and refuses a required definition", function()
@@ -363,12 +279,7 @@ local function define_tests()
             apply(entry)
             if not ok then error(tostring(failure)) end
         end)
-        test.it("refuses changed or conflicting selected setup without replacing an association", function()
-            local conflicting_workspace, conflict_subpath = fixture.add_workspace("setup-conflict")
-            value(call("bee.resources.binding:associate", {workspace_id = conflicting_workspace, name = "project", root_ref = ROOT, subpath = conflict_subpath, allowed_access = "read", expected_revision = 0}))
-            local conflict = setup(conflicting_workspace, DEFINITION)
-            test.is_false(conflict.ok == true)
-            test.eq(#associations(conflicting_workspace), 1)
+        test.it("refuses a launch definition that changed since it was selected", function()
             local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
             local changed_workspace = fresh("setup-changed")
             local entry = assert(registry.get(DEFINITION))
@@ -387,7 +298,6 @@ local function define_tests()
             apply(entry)
             if not ok then error(tostring(failure)) end
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

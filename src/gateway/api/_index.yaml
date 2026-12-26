@@ -132,6 +132,8 @@ entries:
   imports:
     app_tools: bee.node:app_tools
     profile_scope: bee.gateway.catalog:profile_scope
+    attempt_grants: bee.placement.native.persist:attempt_grants
+    database: bee.persist:database
     calls: bee.gateway.binding:calls
     surfaces: bee.gateway.binding:surfaces
     admission: bee.gateway.api:admission
@@ -144,7 +146,7 @@ entries:
     profile_proposals: bee.gateway.api:profile_proposals
   security:
     policies:
-    - bee.resources.security:resource_resolve_policy
+    - bee.node.security:folder_read_policy
     - bee.gateway.security:address_call_policy
     - bee.gateway.security:peer_access_call_policy
     - bee.gateway.security:store_policy

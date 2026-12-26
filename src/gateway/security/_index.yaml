@@ -222,7 +222,6 @@ entries:
     resources:
     - bee.gateway.security:access_call_policy
     - bee.gateway.security:elevation_policy
-    - bee.resources.security:resource_grant_thread_policy
     - bee.gateway.security:installation_policy
     - bee.gateway.security:installation_read_policy
     - bee.gateway.security:installation_apply_policy
@@ -274,8 +273,6 @@ entries:
     - bee.approvals.binding:read
     - bee.approvals.binding:grant
     - bee.approvals.binding:consume
-    - bee.resources.binding:check_grant
-    - bee.resources.binding:grant
     - bee.capability:catalog
     - bee.threads.binding:get
     - bee.threads.binding:read_after
@@ -289,10 +286,12 @@ entries:
   policy:
     expression: (action == "registry.get" && resource != "") || (action == "system.read"
       && resource == "cwd") || (action == "security.policy.get" && resource == "bee.node.security:workspace_folder_read_policy")
+      || (action == "funcs.call" && resource == "bee.node.binding:read")
       || (action == "exec.get" && resource == "bee.gateway.env:process_executor")
       || (action == "exec.run" && meta.executor == "bee.gateway.env:process_executor"
       && len(meta.env_names) == 0)
     actions:
+    - funcs.call
     - registry.get
     - system.read
     - security.policy.get
@@ -320,7 +319,7 @@ entries:
     bounds: bee.drivers.values:bounds
     quote: bee.drivers.binding:quote
     probe_capture: bee.drivers.locate:probe_capture
-    resources: bee.resources.env:resources
+    folders: bee.node:folders
     capabilities: bee.gov:capabilities
     subject_call: bee.gateway.security:subject_call
 - name: elevation

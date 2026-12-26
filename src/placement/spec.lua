@@ -39,4 +39,10 @@ function M.decode(encoded: unknown, row: {[string]: unknown}): (types.Spec?, str
     stored.delivery = delivery
     return stored :: types.Spec, nil
 end
+-- name says which grants a spec's folders will be, before they are written
+-- with its attempt.
+function M.name(spec: types.Spec)
+    for index, folder in ipairs(spec.resources) do folder.grant_ref = spec.attempt_id .. ":folder:" .. tostring(index) end
+    for index, file in ipairs(spec.profile_grants) do file.grant_ref = spec.attempt_id .. ":file:" .. tostring(index) end
+end
 return M

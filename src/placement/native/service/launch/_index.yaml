@@ -18,6 +18,7 @@ entries:
   - env
   - sql
   imports:
+    folders: bee.node:folders
     resources: bee.placement.native.env:resources
     workdir_preparers: bee.placement.native.service:workdir_preparers
     writable_roots: bee.drivers.descriptor:writable_roots

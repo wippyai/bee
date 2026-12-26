@@ -396,7 +396,9 @@ local function main(value: unknown)
             if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.stamp(grant.until_ms) end
             if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses" end
             local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
-            if access then lines[#lines + 1] = access
+            local folder = review_lines.folder_text(grant)
+            if folder then lines[1] = folder; lines[#lines + 1] = "Revoking it stops this agent."
+            elseif access then lines[#lines + 1] = access
             elseif grant.approval_id then
                 local source = owner:invoke("bee.approvals.binding:read", {approval_id = grant.approval_id})
                 local request = source and source.kind == "success" and wire.decode_view(source.value) or nil

@@ -12,12 +12,11 @@ writes them. A shared database does not share table authority.
 
 | Component | Tables |
 |---|---|
-| `bee.node` | `bee_node_workspaces`, `bee_node_desktops`, `bee_node_instances`, `bee_node_settings` |
+| `bee.node` | `bee_node_workspaces`, `bee_node_desktops`, `bee_node_instances`, `bee_node_settings`, `bee_node_folders` |
 | `bee.threads` | `bee_thread_*`, `bee_session_*` |
 | `bee.approvals` | `bee_approval_*` |
 | `bee.gov` | `bee_governance_*` |
 | `bee.gateway` | `bee_gateway_*` |
-| `bee.resources` | `bee_resource_*` |
 | `bee.credentials` | `bee_credential_*` |
 | `bee.placement` | `bee_attempts`, `bee_placement_*` |
 | `bee.sync` | `bee_sync_*` |

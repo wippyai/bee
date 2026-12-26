@@ -44,8 +44,7 @@ local function workspace_id(prefix: string): string
     return assert(hash.sha256(fresh(prefix))):sub(1, 32)
 end
 local scope_names = {"bee.tests.harness:saved_profile_test_policy", "bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_right_policy", "bee.tests.harness:launch_recovery_runtime_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
-    "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
-    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy", "bee.harness.security:interactive_session_policy", "bee.tests.harness:setup_client_policy",
+    "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy", "bee.harness.security:interactive_session_policy", "bee.tests.harness:setup_client_policy",
     "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
 local function scope(extra: {string}?): security.Scope
     local policies: {security.Policy} = {}
@@ -73,8 +72,8 @@ local function profile_call(request: unknown): {[string]: unknown}
 end
 local function call_setup(request: unknown): {[string]: unknown}
     local raw, err = funcs.new():with_actor(principals.actor(REQUESTER, principals.workspace(request)))
-        :with_scope(scope()):call("bee.harness.binding:setup", request)
-    if err then error("bee.harness.binding:setup: " .. tostring(err)) end
+        :with_scope(scope()):call("bee.tests.harness.launch:setup", request)
+    if err then error("bee.tests.harness.launch:setup: " .. tostring(err)) end
     local reply = assert(bounds.object(raw))
     assert(type(reply.ok) == "boolean" and (reply.error == nil or type(reply.error) == "string"))
     return reply
@@ -233,7 +232,7 @@ local function prepare_host(workspace: string, subpath: string)
     policy_data.executables = {claude = bin .. "/claude"}
     policy_data.environment = {BEE_FIXTURE_STREAM = streams .. "/claude/stream-json-2/plain.jsonl"}
     apply(policy_entry)
-    local roots_entry = registry.get("bee.resources.env:resource_roots")
+    local roots_entry = registry.get("bee.node:folder_roots")
     if not roots_entry then error("resource roots") end
     local roots_data = assert(bounds.object(roots_entry.data))
     local roots = principals.objects(roots_data.roots)
@@ -246,28 +245,12 @@ local function prepare_host(workspace: string, subpath: string)
         roots[#roots + 1] = {root_ref = ROOT, access = "write"}
         apply(roots_entry)
     end
-    local native_roots = registry.get("bee.placement.native.env:placement_admitted_roots")
-    if not native_roots then error("native admitted roots") end
-    local native_data = assert(bounds.object(native_roots.data))
-    local admitted = principals.objects(native_data.roots)
-    native_data.roots = admitted
-    local native_present = false
-    for _, root in ipairs(admitted) do if root.root_ref == ROOT then native_present = true end end
-    if not native_present then
-        admitted[#admitted + 1] = {root_ref = ROOT, access = "write"}
-        apply(native_roots)
-    end
     local setup_entry = registry.get("bee.harness.launch:harness_setup")
     if not setup_entry then error("harness setup") end
     local setup_data = assert(bounds.object(setup_entry.data))
     setup_data.roots = {project = ROOT, session = ROOT}
     setup_data.credentials = {anthropic = {provider = "claude", source = {kind = "env_variable", ref = SOURCE}}}
     apply(setup_entry)
-    local mode_entry = registry.get("bee.placement.native.env:placement_resource_mode")
-    if not mode_entry then error("resource mode") end
-    local mode_data = assert(bounds.object(mode_entry.data))
-    mode_data.mode = "granted"
-    apply(mode_entry)
     local sources_entry = registry.get("bee.credentials.env:credential_sources")
     if not sources_entry then error("credential sources") end
     local sources_data = assert(bounds.object(sources_entry.data))
@@ -278,8 +261,8 @@ local function prepare_host(workspace: string, subpath: string)
     sources[#sources + 1] = {ref = ALTERNATE_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     sources[#sources + 1] = {ref = ENTERED_SOURCE, workspace_id = "*", audience = REQUESTER, provider = "claude", projection_kinds = {"environment"}}
     apply(sources_entry)
-    value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"}))
-    value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
+    value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"}))
+    value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "session", root_ref = ROOT, subpath = "", allowed_access = "write"}))
     value(call("bee.credentials.binding:define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = SOURCE}}))
 end
 local function setup(workspace: string, definition_ref: string): {[string]: unknown}
@@ -288,11 +271,11 @@ local function setup(workspace: string, definition_ref: string): {[string]: unkn
     return reply
 end
 local function associations(workspace: string): {{[string]: unknown}}
-    local listed = value(call("bee.resources.binding:list", {workspace_id = workspace}))
+    local listed = value(call("bee.tests.resources:list", {workspace_id = workspace}))
     return principals.objects(listed.associations)
 end
 local function with_host_project_root(root_ref: string, body: () -> ())
-    local roots_entry = assert(registry.get("bee.resources.env:resource_roots"))
+    local roots_entry = assert(registry.get("bee.node:folder_roots"))
     local roots_original = roots_entry.data
     local roots_data: {[string]: unknown} = {}
     for key, item in pairs(assert(bounds.object(roots_original))) do roots_data[key] = item end
@@ -351,13 +334,6 @@ local function with_overrides(definition_overrides: {string}, policy_overrides: 
     apply(policy_entry)
     if not ok then error(tostring(failure)) end
 end
-local function restore_host()
-    local mode_entry = registry.get("bee.placement.native.env:placement_resource_mode")
-    if not mode_entry then error("resource mode") end
-    local mode_data = assert(bounds.object(mode_entry.data))
-    mode_data.mode = "host_configured"
-    apply(mode_entry)
-end
 -- The durable thread is the settlement oracle. launch:start returns the pid
 -- of a carrier it spawned unmonitored, which may have settled and exited
 -- before the caller could monitor it; the receipt and the ended checkpoint
@@ -388,8 +364,8 @@ end
 local count = shared_fixtures.count
 
 -- HOST_ENTRIES are the shared host entries prepare changes for its suite.
-local HOST_ENTRIES = {POLICY, "bee.resources.env:resource_roots", "bee.placement.native.env:placement_admitted_roots",
-    "bee.harness.launch:harness_setup", "bee.placement.native.env:placement_resource_mode", "bee.credentials.env:credential_sources"}
+local HOST_ENTRIES = {POLICY, "bee.node:folder_roots",
+    "bee.harness.launch:harness_setup", "bee.credentials.env:credential_sources"}
 
 -- prepare readies the host for a launch suite and restores the host entries
 -- it changed once the suite's cases finish. A suite block holds one after_all
@@ -414,7 +390,7 @@ function M.prepare(cleanup: (() -> ())?): string
             assert(changes:apply())
             if cleanup then cleanup() end
         end)
-        local roots_entry = assert(registry.get("bee.resources.env:resource_roots"))
+        local roots_entry = assert(registry.get("bee.node:folder_roots"))
         local roots_present = false
         for _, root in ipairs(principals.objects(roots_entry.data.roots)) do if root.root_ref == ROOT then roots_present = true end end
         if not roots_present then
@@ -460,7 +436,6 @@ M.kinds = kinds
 M.open_gateway = open_gateway
 M.profile_call = profile_call
 M.refusal_message = refusal_message
-M.restore_host = restore_host
 M.scope = scope
 M.setup = setup
 M.shell = shell

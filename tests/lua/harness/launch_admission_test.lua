@@ -44,16 +44,13 @@ local function define_tests()
                 value(call_as(foreign_owner, "bee.threads.binding:create", {thread_id = foreign_thread,
                     idempotency_key = fresh("foreign-create"), title = "Foreign"}))
                 local before = value(call_as(foreign_owner, "bee.threads.binding:read_after", {thread_id = foreign_thread, cursor = 0}))
-                local resources_before = value(call("bee.resources.binding:list", {workspace_id = workspace}))
                 local credentials_before = value(call("bee.credentials.binding:list", {workspace_id = workspace}))
                 local refused = call("bee.tests.harness.launch:admit", {request_id = fresh("foreign-agent"), definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "must not start", thread_id = foreign_thread})
                 test.eq(code(refused), "DENIED")
                 local after = value(call_as(foreign_owner, "bee.threads.binding:read_after", {thread_id = foreign_thread, cursor = 0}))
                 test.eq(#(principals.items(after.records)), #(principals.items(before.records)))
-                local resources_after = value(call("bee.resources.binding:list", {workspace_id = workspace}))
                 local credentials_after = value(call("bee.credentials.binding:list", {workspace_id = workspace}))
-                test.eq(#(principals.items(resources_after.grants)), #(principals.items(resources_before.grants)))
                 test.eq(#(principals.items(credentials_after.projections)), #(principals.items(credentials_before.projections)))
             end)
             entry.data = original
@@ -93,9 +90,9 @@ local function define_tests()
                     request.workspace_id = alias_workspace
                     value(call(target, request))
                 end
-                workspace_call("bee.resources.binding:associate", {name = "project", root_ref = ROOT,
+                workspace_call("bee.tests.resources:associate", {name = "project", root_ref = ROOT,
                     subpath = alias_subpath, allowed_access = "write"})
-                workspace_call("bee.resources.binding:associate", {name = "session", root_ref = ROOT,
+                workspace_call("bee.tests.resources:associate", {name = "session", root_ref = ROOT,
                     subpath = "", allowed_access = "write"})
                 workspace_call("bee.credentials.binding:define", {name = "anthropic", provider = "claude",
                     source = {kind = "env_variable", ref = SOURCE}})
@@ -288,7 +285,6 @@ local function define_tests()
             test.eq(code(refused), "INVALID")
             test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. request_id})), "NOT_FOUND")
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

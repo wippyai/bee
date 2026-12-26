@@ -9,6 +9,7 @@ local task = require("task")
 local daemon = require("daemon")
 local clock = require("clock")
 local time = require("time")
+local cdc = require("cdc")
 local logger = require("logger")
 local M = {}
 type Request = {sender: string, id: string}
@@ -56,12 +57,21 @@ function M.main()
     -- delay, when it ends.
     local container_events: channel.Channel<string> = channel.new(64)
     local close_events: (() -> ())? = nil
+    -- A revoked grant marks the attempts it ends; the pass it wakes stops
+    -- their containers.
+    local grant_changes: channel.Channel<unknown>? = nil
+    local close_grants: (() -> ())? = nil
     local reopen_ms = 1000
     local reopen_at: integer? = nil
     local live = service.pending()
     sweep.pending = live
     local function watch()
         if (stopping or not live) and close_events then close_events(); close_events = nil end
+        if (stopping or not live) and close_grants then close_grants(); close_grants, grant_changes = nil, nil end
+        if live and not stopping and not grant_changes then
+            local stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_grants"}, ops = {"update"}}))
+            grant_changes, close_grants = assert(stream:channel()), function() stream:close() end
+        end
         if stopping or not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end
         local closer, watch_error = daemon.events(container_events)
         if closer then
@@ -93,11 +103,16 @@ function M.main()
         if live and not stopping and not close_events and reopen_at then
             cases[#cases + 1] = time.after(tostring(math.max(1, reopen_at - clock.milliseconds())) .. "ms"):case_receive()
         end
+        local grant_updates = grant_changes
+        if grant_updates then cases[#cases + 1] = grant_updates:case_receive() end
         local build_retry, sweep_retry = task.deadline(build), task.deadline(sweep)
         if build_retry and not stopping then cases[#cases + 1] = build_retry:case_receive() end
         if sweep_retry and not stopping then cases[#cases + 1] = sweep_retry:case_receive() end
         local selected = channel.select(cases)
-        if not selected.ok or (selected.channel == events and selected.value.kind == process.event.CANCEL) then
+        if grant_updates and selected.channel == grant_updates then
+            if not selected.ok then grant_changes, close_grants = nil, nil end
+            task.wake(sweep)
+        elseif not selected.ok or (selected.channel == events and selected.value.kind == process.event.CANCEL) then
             if not stopping then
                 stopping = true
                 cancel:send(true)
@@ -138,6 +153,7 @@ function M.main()
         end
     end
     if close_events then close_events() end
+    if close_grants then close_grants() end
     process.registry.unregister(image.OWNER)
     process.unlisten(requests)
     process.unlisten(wakes)

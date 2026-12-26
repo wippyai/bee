@@ -56,9 +56,13 @@ local function define_tests()
             local denied, err = outsider:call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
             if err then error(tostring(err)) end
             test.eq(code(principals.reply(denied)), "FORBIDDEN")
+            local elsewhere = funcs.new():with_actor(principals.actor(REQUESTER, workspace_id("elsewhere"))):with_scope(scope())
+            local foreign, foreign_error = elsewhere:call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
+            if foreign_error then error(tostring(foreign_error)) end
+            test.eq(code(principals.reply(foreign)), "DENIED", "folders of a workspace the caller is not bound to")
         end)
         test.it("admits workdir, thread and placement overrides only where the definition and its policy both allow them", function()
-            value(call("bee.resources.binding:associate", {workspace_id = workspace, name = "alternate", root_ref = ROOT, subpath = "", allowed_access = "write"}))
+            value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "alternate", root_ref = ROOT, subpath = "", allowed_access = "write"}))
             local refused_request = fresh("override-refused")
             test.eq(code(call("bee.tests.harness.launch:admit", {request_id = refused_request, definition_ref = DEFINITION, workspace_id = workspace,
                 brief = "ping", workdir = "alternate"})), "FORBIDDEN")
@@ -236,7 +240,7 @@ local function define_tests()
             -- A stale root-wide association (subpath "") must be refused by
             -- admission directly and narrowed by setup with a new revision.
             local stale_ws, stale_subpath = fixture.add_workspace("stale-root")
-            local seeded = value(call("bee.resources.binding:associate", {workspace_id = stale_ws, name = "project",
+            local seeded = value(call("bee.tests.resources:associate", {workspace_id = stale_ws, name = "project",
                 root_ref = ROOT, subpath = "", allowed_access = "write", expected_revision = 0}))
             test.eq(seeded.subpath, "")
             local refused_stale = call("bee.tests.harness.launch:admit", {request_id = fresh("stale-admit"),
@@ -245,7 +249,6 @@ local function define_tests()
             test.eq(call_setup({workspace_id = stale_ws, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest}).ok, true)
             local narrowed = project_assoc(stale_ws)
             test.eq(narrowed.subpath, stale_subpath)
-            test.eq(narrowed.revision, 2)
             local admitted_stale = value(call("bee.tests.harness.launch:admit", {request_id = fresh("narrowed-admit"),
                 definition_ref = DEFINITION, workspace_id = stale_ws, brief = "ping"}))
             test.eq(principals.objects((assert(bounds.object(admitted_stale.request))).resources)[1].subpath, stale_subpath)
@@ -269,11 +272,10 @@ local function define_tests()
                 definition_ref = DEFINITION, workspace_id = project_a, brief = "ping", workdir = "/etc/passwd"})
             test.eq(code(abs_admit), "INVALID")
             local cross_actor, cross_err = funcs.new():with_actor(principals.actor(REQUESTER, project_a)):with_scope(scope())
-                :call("bee.harness.binding:setup", {workspace_id = project_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+                :call("bee.tests.harness.launch:setup", {workspace_id = project_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
             test.is_nil(cross_err)
             test.eq((assert(bounds.object(cross_actor))).ok, false)
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

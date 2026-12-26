@@ -545,7 +545,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     end
                     local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
                     if reason then refused = resolution.fail("DENIED", reason)
-                    else choice, refused = direct_launch.run(request) end
+                    else choice, refused = direct_launch.start(request) end
                 end)
                 if not ok then refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
                 -- A cancelled continuation may finish reconciliation after the UI
@@ -641,9 +641,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         request.progress_recipient = tostring(process.pid())
         local progress_events = assert(process.listen("bee.placement.image_progress", {message = true}))
         local completed = channel.new(1)
-        local refused: resolution.Reply? = nil
+        local answer: {value: direct_launch.Started?, refused: resolution.Reply?} = {}
         coroutine.spawn(function()
-            if supplied then started, refused = direct_launch.start(request) else started, refused = direct_launch.run(request, phase) end
+            answer.value, answer.refused = direct_launch.start(request)
             completed:send(true)
         end)
         while true do
@@ -659,8 +659,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             end
         end
         process.unlisten(progress_events)
+        started = answer.value
         if not started then
-            show_failure("Managed window admission: " .. failure(refused))
+            show_failure("Managed window admission: " .. failure(answer.refused))
             tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
             return
         end

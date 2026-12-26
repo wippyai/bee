@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 local process = require("process")
 local logger = require("logger")
-local cdc = require("cdc")
+local attempt_feed = require("attempt_feed")
 local security = require("security")
 local registry = require("registry")
 local funcs = require("funcs")
@@ -170,7 +170,7 @@ function M.record(request: types.Spec, digest: string, progress_recipient: strin
     if not encoded then return fail("INVALID", tostring(encode_error)) end
     return local_attempts.record(request, digest, {binding = spec_codec.BINDING, host_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
-        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true}, progress_recipient)
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)
@@ -219,6 +219,11 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
     end
     if absent then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
+        -- A runner that lives still owns the outcome of its creation.
+        if loaded.attempt.execution_state == "stopping" and local_attempts.runner_present(loaded.row) then
+            local_attempts.deliver_stop(loaded.attempt, loaded.row)
+            return succeed(loaded.attempt)
+        end
         -- Creation intent is not absence proof after a lost dispatch.
         return M.change(loaded.attempt.attempt_id, {change = "lose", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
     end
@@ -293,10 +298,11 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     if not stopped or stopped.state ~= "exited" then return fail("UNAVAILABLE", verify_error or "Docker stop is unproven") end
     local_attempts.retire_gateway(loaded.attempt, "container stopped")
     -- Supervision may have recorded the exit it observed first.
-    local now = M.load({attempt_id = loaded.attempt.attempt_id}, true)
-    local recorded = now ~= nil and now.attempt.execution_state == "exited"
-    return M.change(loaded.attempt.attempt_id, {change = recorded and "identify" or "prove", facts = {exit_code = stopped.exit_code, identity_json = json.encode(stopped)},
-        evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}})
+    local facts: store.Facts = {exit_code = stopped.exit_code, identity_json = json.encode(stopped)}
+    local evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}
+    local proven = M.change(loaded.attempt.attempt_id, {change = "prove", facts = facts, evidence = evidence})
+    if proven.ok then return proven end
+    return M.change(loaded.attempt.attempt_id, {change = "identify", facts = facts, evidence = evidence})
 end
 function M.cleanup_preparers(value: unknown): Reply
     return with_loaded(value, M.cleanup_preparers_loaded)
@@ -317,10 +323,8 @@ function M.cleanup(value: unknown): Reply
     if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
         return fail("CONFLICT", "cleanup requires proven container exit")
     end
-    local changes, subscribe_error = cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})
-    if not changes then return fail("UNAVAILABLE", tostring(subscribe_error)) end
+    local feed = attempt_feed.open()
     local called, result = pcall(function(): Reply
-        local source = assert(changes:channel())
         local requested = M.change(loaded.attempt.attempt_id, {change = "request_cleanup",
             evidence = {kind = "docker.cleanup_requested", detail = "authorized cleanup"}})
         if not requested.ok then return requested end
@@ -338,11 +342,11 @@ function M.cleanup(value: unknown): Reply
             end
             if current.attempt.cleanup_state == "complete" then return succeed(current.attempt) end
             seam.hold("bee.placement.docker.binding.methods.cleanup_observed", {attempt_id = current.attempt.attempt_id})
-            local _, open = source:receive()
-            if not open then return fail("UNAVAILABLE", "cleanup observation closed") end
+            local _, open = feed.updates:receive()
+            if not open then feed.renew() end
         end
     end)
-    changes:close()
+    feed.close()
     if not called then error(tostring(result)) end
     return result
 end
@@ -481,7 +485,7 @@ function M.capabilities(value: unknown): Reply
     local report: {[string]: unknown} = {capability = "contained_tree", exit_observation = "independent", stdin_close = true,
         detail = "digest-pinned Docker route; container stop and absence by exact container ID",
         executable_measurement = {streaming = false, read_only_volume = true, detail = "immutable runtime image"},
-        resource_authority = "granted", delegated_resource_grants = true, revocation_enforcement = "container_stop",
+        revocation_enforcement = "container_stop",
         credential_broker = true, credential_projections = {"file", "environment"}}
     local request = bounds.object(value)
     if request and request.placement_profile_ref ~= nil then

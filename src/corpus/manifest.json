@@ -123,9 +123,9 @@
       "topic": "docs"
     },
     {
-      "bytes": 9712,
+      "bytes": 9701,
       "id": "docs/agent_guide",
-      "sha256": "ce512448236d21f67547f8d84da2d0b73d075bd18efcac1a7c61819c36294a54",
+      "sha256": "093d75ab0932884ff7f7d42e682b8c1c171a9b7c224950ca1a3749445edd6c27",
       "source": "generated: src/corpus/docs/agent_guide.md",
       "title": "Working on Bee",
       "topic": "platform"
@@ -171,9 +171,9 @@
       "topic": "ui"
     },
     {
-      "bytes": 32373,
+      "bytes": 32050,
       "id": "docs/distributed_app_delivery",
-      "sha256": "a4dd0ccd67daa8179473603351d49e1c4e810dbf0306e074d59394873883118d",
+      "sha256": "993141277a7c8e39286acad6b2dbd5344051130af48ca056db0f838e952fbc29",
       "source": "generated: src/corpus/docs/distributed_app_delivery.md",
       "title": "Distributed overlay delivery",
       "topic": "application"
@@ -211,25 +211,25 @@
       "topic": "gateway"
     },
     {
-      "bytes": 4942,
+      "bytes": 4908,
       "id": "docs/package_boundaries",
-      "sha256": "d871d9a0a0ee7b1c4042e3d381a176623e3352538b37c300e31410b4cf28dd60",
+      "sha256": "4cf072ae6de8f49e9c87975b78af8372b61f351ba99ec7923ee08fa35c9ffa9b",
       "source": "generated: src/corpus/docs/package_boundaries.md",
       "title": "Package boundaries",
       "topic": "platform"
     },
     {
-      "bytes": 2805,
+      "bytes": 2766,
       "id": "docs/readme",
-      "sha256": "aa4bba657216dae9c7cd154cd9db6fc0e017b0d8b88f0163e1ebe3eaf6d6f4e1",
+      "sha256": "2a3588b1beb0e02d0b686b211e29ef087d71490c0edb36c0cc46aa3eff603dbc",
       "source": "generated: src/corpus/docs/readme.md",
       "title": "Documentation map",
       "topic": "platform"
     },
     {
-      "bytes": 2726,
+      "bytes": 2707,
       "id": "docs/storage",
-      "sha256": "1a70018dca7100f95379a606498709c3d2b44df000464434c1c87f9db325431a",
+      "sha256": "1fd50f3d200880639d22af5f77ab9d1e0a7afde533f4c003b995aa53e677b804",
       "source": "generated: src/corpus/docs/storage.md",
       "title": "Node storage",
       "topic": "storage"
@@ -243,9 +243,9 @@
       "topic": "cluster"
     },
     {
-      "bytes": 6937,
+      "bytes": 6855,
       "id": "docs/system_map",
-      "sha256": "92510803333630b1a21f7c457857a67d3a365f964cef46d83e6d6a7931e235cb",
+      "sha256": "ade439e6c10f346a79830b0ce791dae97d319754d833e2f2e123b187a28bd7c0",
       "source": "generated: src/corpus/docs/system_map.md",
       "title": "Bee ownership and boundaries",
       "topic": "platform"
@@ -299,9 +299,9 @@
       "topic": "component"
     },
     {
-      "bytes": 3795,
+      "bytes": 4019,
       "id": "component/approvals",
-      "sha256": "3fba10180a7bf09e4233d16758d05a3c7cf438e5b73715ba96626f32a0861207",
+      "sha256": "f87c6ab8ebfc7550ce65142b730e0bddd335c9e6690aed880eae842953f5870c",
       "source": "generated: src/approvals",
       "title": "Bee approvals",
       "topic": "component"
@@ -467,9 +467,9 @@
       "topic": "component"
     },
     {
-      "bytes": 10606,
+      "bytes": 10627,
       "id": "component/harness",
-      "sha256": "3bdcce5fd759cedd33c321b65240143478fd456d75899c6d50e419904aea5b63",
+      "sha256": "2f4052d612ca3d26013ab8061fac4ebf7b0e2b61e8dbb53e61ef80b2c1d987a7",
       "source": "generated: src/harness",
       "title": "bee.harness",
       "topic": "component"
@@ -491,9 +491,9 @@
       "topic": "component"
     },
     {
-      "bytes": 8215,
+      "bytes": 8500,
       "id": "component/node",
-      "sha256": "e4ec38101468608023d12dad947e77b044594a01056ec6432aec662769409f80",
+      "sha256": "19eb7acfc5675bd69c74c0438d40b05def7a2fd83c989bf97bc462f04c2e73e2",
       "source": "generated: src/node",
       "title": "bee.node",
       "topic": "component"
@@ -523,19 +523,11 @@
       "topic": "component"
     },
     {
-      "bytes": 27443,
+      "bytes": 27539,
       "id": "component/placement:native",
-      "sha256": "85a820f9b24061150ee5c772f11779503819e61a39a159706cf8eaa10af2f92d",
+      "sha256": "6bdf0afdea631f300163398e281d84ece05249478db835312d4bab03c4c725f5",
       "source": "generated: src/placement/native",
       "title": "bee.placement.native",
-      "topic": "component"
-    },
-    {
-      "bytes": 3632,
-      "id": "component/resources",
-      "sha256": "203a7137a9b75e864c9738a7e0870462a6b19ed5650ffd8bbf0a6c85f54a24ab",
-      "source": "generated: src/resources",
-      "title": "bee.resources",
       "topic": "component"
     },
     {
@@ -758,7 +750,7 @@
   "schema": "bee.docs-corpus@1",
   "selection_rule": "Runtime reference: only the Lua base and type system, channel, contract, errors, funcs, process, registry, time, JSON, HTTP client, security, UUID, filesystem, SQL, exec and TTY pages used by Bee app authors; the SQL reference includes sql.builder. Runtime tutorials, internals, general guides and platform material are excluded. Bee contracts: the docs pages that state an implemented callable boundary or the path a frozen artifact travels (application, threads, placement, gateway, carrier, storage, ui, harness, approvals, registry, platform). Component: one page per Bee component, written from the entries under src/<component>. Reference applications: one page per application source plus an index. Terminal toolkit: one page covering the tty module, bee.ui frame, viz, diagram and forms, and the bee.app client, checked against src/ui, src/app and tests/lua/ui. Reference drivers: generated by tools/corpus.py from src/driver. The corpus is digest-checked with make lint.",
   "totals": {
-    "bytes": 854915,
-    "documents": 94
+    "bytes": 851401,
+    "documents": 93
   }
 }

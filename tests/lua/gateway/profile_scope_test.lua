@@ -80,17 +80,20 @@ local function define_tests()
         test.it("revalidates admitted grant identities on every dispatch", function()
             local revoked = false
             local calls = 0
-            local function owner(target: string, raw: unknown): (unknown, unknown)
-                test.eq(target, "bee.resources.binding:resolve")
+            local function holder(grant: string): ({workspace_id: string, name: string, subpath: string, access: string}?, string?)
+                test.eq(grant, "g")
                 calls = calls + 1
-                if revoked then return {ok = false, error = {code = "REVOKED"}}, nil end
-                return {ok = true, value = {grant_id = "g", workspace_id = "home", name = "project", subpath = "src", access = "read"}}, nil
+                if revoked then return nil, "DENIED: grant is revoked" end
+                return {workspace_id = "home", name = "project", subpath = "src", access = "read"}, nil
             end
             local grants = {{grant_ref = "g", workspace_id = "home", name = "project", subpath = "src", access = "read", subject = "owner"}}
-            test.is_nil(scope.revalidate(grants, "attempt", owner))
+            test.is_nil(scope.revalidate(grants, holder))
+            grants[1].access = "write"
+            test.not_nil(scope.revalidate(grants, holder), "more than the grant gives")
+            grants[1].access = "read"
             revoked = true
-            test.not_nil(scope.revalidate(grants, "attempt", owner))
-            test.eq(calls, 2)
+            test.not_nil(scope.revalidate(grants, holder))
+            test.eq(calls, 3)
         end)
     end)
 end

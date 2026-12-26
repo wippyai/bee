@@ -29,8 +29,8 @@ type ExecutableCapability = {streaming: boolean, read_only_volume: boolean, deta
 local function executable_capability(value: unknown): (ExecutableCapability?, string?)
     local capabilities = bounds.object(value)
     if not capabilities then return nil, "capabilities must be an object" end
-    local capability_fields = bounds.fields(capabilities, {"capability", "exit_observation", "stdin_close", "detail", "executable_measurement", "resource_authority",
-        "delegated_resource_grants", "revocation_enforcement", "credential_broker", "credential_projections", "max_chunk_bytes", "gateway", "max_write_bytes",
+    local capability_fields = bounds.fields(capabilities, {"capability", "exit_observation", "stdin_close", "detail", "executable_measurement",
+        "revocation_enforcement", "credential_broker", "credential_projections", "max_chunk_bytes", "gateway", "max_write_bytes",
         "max_outstanding_chunks", "max_spool_bytes", "max_evidence_page", "canonical"})
     if capability_fields then return nil, "capabilities: " .. capability_fields end
     local report = bounds.object(capabilities.executable_measurement)
@@ -320,6 +320,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         descriptor_ref = binding.descriptor_ref, normalize_target = normalize_target, conversation = resume_ref, selection = choice.selection,
         prepare_options = launch_policy.prepare_options, profile_grants = request.profile_grants or {}, gateway_surface = launch_policy.gateway_surface,
         gateway_ttl_ms = launch_policy.gateway_ttl_ms, exchange = exchange, plan_digest = ""}
+    placement_spec.name(spec)
     local plan_digest, digest_error = placement_spec.digest(spec)
     if not plan_digest then return nil, digest_error end
     spec.plan_digest = plan_digest

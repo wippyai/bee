@@ -25,18 +25,6 @@ entries:
     type: bee.resource_ref
     comment: The linked read-only host filesystem; target_host_files fills resource_ref
   resource_ref: bee.placement.native.env:placement_host_files
-- name: admitted_roots_ref
-  kind: registry.entry
-  meta:
-    type: bee.resource_ref
-    comment: The linked host placement-roots policy; target_admitted_roots fills resource_ref
-  resource_ref: bee.placement.native.env:placement_admitted_roots
-- name: resource_mode_ref
-  kind: registry.entry
-  meta:
-    type: bee.resource_ref
-    comment: The linked host resource-mode policy; target_resource_mode fills resource_ref
-  resource_ref: bee.placement.native.env:placement_resource_mode
 - name: workdir_preparers_ref
   kind: registry.entry
   meta:
@@ -50,7 +38,7 @@ entries:
   - registry
   imports:
     bounds: bee.drivers.values:bounds
-    resource_authority: bee.resources.env:resources
+    folders: bee.node:folders
 - name: configuration
   kind: library.lua
   source: file://configuration.lua
@@ -88,18 +76,6 @@ entries:
   base: project
   auto_init: true
   mode: '0700'
-- name: placement_admitted_roots
-  kind: registry.entry
-  meta:
-    type: bee.placement_roots
-    comment: fs.directory entries a launch may name as resource roots on this host with the widest access allowed; host policy, not a delegated grant. The workspace folder and its children are admitted
-      so an agent can target a folder it chose, such as a git worktree, without a host step
-  data:
-    roots:
-    - root_ref: bee.env:workspace_root
-      access: write
-    - root_ref: bee.env:project_root
-      access: write
 - name: placement_executor
   kind: exec.native
   meta:
@@ -122,13 +98,6 @@ entries:
   variable: PATH
   default: /usr/local/bin:/usr/bin:/bin
   readonly: true
-- name: placement_resource_mode
-  kind: registry.entry
-  meta:
-    type: bee.placement_resource_mode
-    comment: host_configured or granted; selected by the host, never by a request
-  data:
-    mode: granted
 - name: placement_workdir_preparers
   kind: registry.entry
   meta:

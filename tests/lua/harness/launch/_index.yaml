@@ -55,6 +55,21 @@ entries:
     resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
     profiles: bee.harness.profiles:protocol
+- name: setup
+  kind: function.lua
+  source: file://setup_method.lua
+  method: handle
+  imports:
+    bounds: bee.drivers.values:bounds
+    setup: bee.harness.launch:setup
+    part_request: bee.harness.launch:request
+    resolution: bee.harness.launch:resolve
+  security:
+    policies:
+    - bee.harness.launch:setup_facade_policy
+    - bee.harness.launch:folder_consent_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_exec_policy
 - name: admit
   kind: function.lua
   source: file://admit_method.lua
@@ -63,6 +78,10 @@ entries:
     admission: bee.harness.launch:admission
     part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.node.security:folder_read_policy
 - name: open
   kind: function.lua
   source: file://admit_method.lua
@@ -71,3 +90,7 @@ entries:
     admission: bee.harness.launch:admission
     part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.node.security:folder_read_policy

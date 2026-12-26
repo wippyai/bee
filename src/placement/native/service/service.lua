@@ -43,7 +43,6 @@ M.authorize_materialization = part_preparation.authorize_materialization
 M.record = part_preparation.record
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
-M.SWEEPER_NAME = "bee.placement.sweeper"
 M.host_boot = store.host_boot
 -- No process outlives its boot: a child recorded under an earlier boot ended
 -- when the machine restarted, whether or not its runtime owner saw the exit.
@@ -110,16 +109,13 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
     end
     transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = detail}})
 end
--- renew_leases extends the leases a live attempt holds: its resource grants,
+-- renew_leases extends the leases a live attempt holds: its
 -- credential projections and gateway binding, each renewed by its authority
 -- for the term it was issued with. The first refusal is returned; otherwise
 -- the delay after which the earliest of those leases next needs renewing,
 -- when any.
 function M.renew_leases(row: store.Row, request: types.Spec): (Reply?, integer?)
     local renewals: {{target: string, input: {[string]: unknown}}} = {}
-    if #request.resources > 0 then
-        renewals[#renewals + 1] = {target = resources.RENEW, input = {attempt_id = request.attempt_id, subject = request.owner_id, audience = request.owner_id}}
-    end
     if #request.projections > 0 then
         renewals[#renewals + 1] = {target = resources.CREDENTIAL_RENEW, input = {attempt_id = request.attempt_id, subject = request.owner_id, audience = request.owner_id}}
     end
@@ -389,7 +385,7 @@ end
 -- reads its backlog when it starts, so a wake it cannot take is recorded on the
 -- attempt and served by that start.
 function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): boolean
-    local owner = kind == "docker" and resources.DOCKER_OWNER or M.SWEEPER_NAME
+    local owner = kind == "docker" and resources.DOCKER_OWNER or resources.SWEEPER
     local woke, problem = false, nil
     if kind == "docker" then
         local pid = process.registry.lookup(resources.DOCKER_OWNER, process.registry.LOCAL)
@@ -441,8 +437,6 @@ end
 function M.sweep(): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
-    local trust_error = trust_lifetime.reconcile(db)
-    if trust_error then logger:error("Folder trust of an ended consent not removed", {cause = trust_error}) end
     local rows, err = supervision.rows(db, "native", M.SWEEP_BOUND)
     if err or not rows then
         db:release()
@@ -471,7 +465,8 @@ function M.sweep(): Reply
             db:release()
             return fail("STORAGE", row_error or "read window ownership")
         end
-        if row.is_window == 1 then
+        if attempt.execution_state == "intended" then window_owners[attempt_id] = bounds.id(row.starter_pid)
+        elseif row.is_window == 1 then
             local owner, session = bounds.id(row.runner_pid), attempt.session_ref
             if owner then window_owners[attempt_id] = owner end
             if row.exit_reported == 0 and session and session:match("^bs:") then window_sessions[attempt_id] = session end
@@ -481,7 +476,7 @@ function M.sweep(): Reply
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
     local watched: {string} = {}
     local next_renewal: integer? = nil
-    local renewal_failed = trust_error ~= nil
+    local renewal_failed = false
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = window_owners[attempt.attempt_id]
@@ -489,9 +484,12 @@ function M.sweep(): Reply
         local present: boolean? = owner ~= nil
         if owner and (attempt.execution_state ~= "exited" or session) then
             local row = recorded_row(attempt.attempt_id)
-            if row then present = M.runner_present(row) else present = false end
+            if row then present = alive(attempt.execution_state == "intended" and row.starter_pid or row.runner_pid) else present = false end
         end
-        if attempt.execution_state == "exited" then
+        if attempt.execution_state == "intended" then
+            if owner and present then watched[#watched + 1] = owner; result = succeed(attempt)
+            else result = transition(attempt.attempt_id, {change = "abandon", evidence = {kind = "stop.before_start", detail = "the window that was to start it closed; no child was created"}}) end
+        elseif attempt.execution_state == "exited" or attempt.execution_state == "start_failed" then
             if owner and present then watched[#watched + 1] = owner end
             result = session and attempt.exit_source and present == false and report_window_exit(attempt, session) or succeed(attempt)
             local cleanup = M.cleanup_attempt(attempt, true)
@@ -531,6 +529,14 @@ local function completion_observed(attempt: types.Attempt, row: store.Row): (boo
     if proof and detail then return true, detail end
     return false, unproven_detail("runtime exit not observed", unobservable)
 end
+-- deliver_stop repeats a recorded stop to the runner, which acts on it once.
+function M.deliver_stop(attempt: types.Attempt, row: store.Row)
+    local runner = bounds.id(row.runner_pid)
+    if not runner then return end
+    local request = store.spec(row)
+    process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = "cooperative",
+        grace_ms = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS})
+end
 -- A live attempt keeps the authority it still holds: its leases are renewed.
 -- One whose grant does not resolve, or whose recorded request cannot be
 -- decoded so its grants cannot be verified, is stopped; enforcement stays
@@ -543,6 +549,9 @@ function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     local row = store.row(db, attempt.attempt_id)
     db:release()
     if not row then return fail("STORAGE", "live attempt " .. attempt.attempt_id .. " has no recorded row"), nil, true end
+    -- A stop was already recorded, by whoever asked or by a revoked grant:
+    -- what remains is to tell the process that owns the child.
+    if attempt.execution_state == "stopping" then M.deliver_stop(attempt, row); return nil, nil, false end
     local request, request_error = store.spec(row)
     if not request then
         local reason = tostring(request_error)
@@ -564,30 +573,6 @@ function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".revoked", detail = tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"}})
     if not noted.ok then return noted, nil, false end
     return M.stop_attempt(attempt, "cooperative"), nil, false
-end
--- A resource epoch advance reports attempts whose grants it fenced. The
--- resource owner alone may call this entry; recheck the recorded launch so
--- a stale or unrelated grant reference cannot stop an attempt.
-function M.stop_revoked(value: unknown): Reply
-    local id, invalid = named(value)
-    if not id then return invalid end
-    local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "open placement store") end
-    local attempt, read_error = store.attempt(db, id)
-    local row = attempt and store.row(db, id)
-    if row and row.placement_kind == "docker" then
-        -- The Docker supervision owner checks the grants and stops the container.
-        local woke = M.wake_supervision(db, id, "docker")
-        db:release()
-        if not woke then return fail("UNAVAILABLE", "Docker supervision could not be woken") end
-        return succeed(attempt)
-    end
-    db:release()
-    if read_error then return fail("STORAGE", read_error) end
-    if not attempt then return fail("NOT_FOUND", "attempt is not recorded") end
-    local stopped = M.supervise_grants(attempt)
-    if not stopped then return fail("CONFLICT", "attempt has no revoked resource grant") end
-    return stopped
 end
 -- Cleanup follows the runtime owner's completion record.
 function M.cleanup(value: unknown): Reply
@@ -616,6 +601,13 @@ function M.cleanup_attempt(attempt: types.Attempt, preparers_only: boolean?): Re
         if not noted.ok then return noted end
         return fail("CONFLICT", message)
     end
+    if row.trust_json ~= nil then
+        local db, open_error = store.open()
+        if not db then return fail("STORAGE", open_error or "open placement store") end
+        local trust_error = trust_lifetime.clear(db, attempt.attempt_id)
+        db:release()
+        if trust_error then return fail("UNAVAILABLE", "folder trust not removed: " .. trust_error) end
+    end
     local preparers_ok, preparers_err = workdir_preparers.cleanup(attempt)
     if preparers_only then
         if not preparers_ok then return fail("UNAVAILABLE", preparers_err or "workdir cleanup failed") end
@@ -637,12 +629,9 @@ end
 -- data, and no credential broker exists yet.
 function M.capabilities(): Reply
     local measured = capability.measure()
-    local mode, mode_error, mode_code = resources.resource_mode()
-    if not mode then return fail(mode_code or "UNAVAILABLE", "resource mode is unavailable: " .. tostring(mode_error)) end
     local measurement = executable.capabilities()
     return succeed({capability = measured.capability, exit_observation = measured.exit_observation, stdin_close = measured.stdin_close, detail = measured.detail,
         executable_measurement = {streaming = measurement.streaming, read_only_volume = measurement.read_only_volume, detail = measurement.detail},
-        resource_authority = mode, delegated_resource_grants = mode == "granted",
         revocation_enforcement = {mode = "stop_on_reconcile", reconcile_timeout_ms = M.RECONCILE_TIMEOUT_MS, stop_grace_ms = "per attempt", sweep_bound = M.SWEEP_BOUND},
         credential_broker = true, credential_projections = {"environment", "file"}, max_chunk_bytes = protocol.MAX_CHUNK_BYTES,
         gateway = {materialization = "placement_authorized_key", token_projection = "environment", takeover_grace_ms = protocol.TAKEOVER_GRACE_MS, seal_on = {"child_exit"}, revocation_on = {"refused_start", "carrier_loss_without_takeover", "reconcile_end", "carrier_close"},

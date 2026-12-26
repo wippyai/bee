@@ -31,12 +31,15 @@ type Options = {
     active: (() -> boolean)?,
     -- changes names the tables whose committed rows are the worker's work.
     changes: {string}?,
+    -- change_ops limits them to these operations; without it inserted and
+    -- updated rows are.
+    change_ops: {string}?,
     -- exits runs a pass when a process the worker monitors exits.
     exits: boolean?,
 }
 
-local function follow(tables: {string})
-    return assert(cdc.stream("bee:changes", {tables = tables, ops = {"insert", "update"}}))
+local function follow(tables: {string}, ops: {string}?)
+    return assert(cdc.stream("bee:changes", {tables = tables, ops = ops or {"insert", "update"}}))
 end
 function M.run(options: Options)
     local lifecycle = assert(process.events())
@@ -66,7 +69,7 @@ function M.run(options: Options)
     -- Subscribed before the pass that reads the tables, so no commit falls
     -- between the two.
     local tables = options.changes
-    local stream = tables and follow(tables) or nil
+    local stream = tables and follow(tables, options.change_ops) or nil
     local committed = stream and stream:channel() or nil
     local generation = 0
     local retry_ms = M.RETRY_FIRST_MS
@@ -92,7 +95,7 @@ function M.run(options: Options)
             -- A stream ends when a busy pass lets more commits pile up than it
             -- holds. The pass below reads what they left in the tables.
             if stream then stream:close() end
-            stream = tables and follow(tables) or nil
+            stream = tables and follow(tables, options.change_ops) or nil
             committed = stream and stream:channel() or nil
         elseif not selected.ok then break end
         if selected.channel == lifecycle then

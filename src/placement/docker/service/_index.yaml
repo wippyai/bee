@@ -78,6 +78,7 @@ entries:
   - channel
   - time
   - logger
+  - cdc
   imports:
     daemon: bee.placement.docker.service:daemon
     clock: bee.drivers.values:clock
@@ -114,7 +115,6 @@ entries:
       - bee.placement.docker.security:environment_listener_policy
       - bee.placement.docker.security:environment_attention_policy
       - bee.placement.native.security:placement_service_policy
-      - bee.resources.security:resource_resolve_policy
       - bee.credentials.security:credential_materialize_policy
       - bee.security.gateway:gateway_supervision_policy
       - bee.process:client_policy

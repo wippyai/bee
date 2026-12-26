@@ -128,7 +128,7 @@ protected without editing a list. Bee declares `bee` (namespace) and, as trees,
 `bee.credentials`, `bee.deps`, `bee.docs`, `bee.driver.descriptor`, `bee.env`,
 `bee.gateway`, `bee.git.worktree`, `bee.gov`, `bee.harness`, `bee.hive`,
 `bee.hub`, `bee.node`, `bee.persist`, `bee.placement`, `bee.process`,
-`bee.resources`, `bee.security`, `bee.sync`, `bee.threads` and `bee.ui`. The
+`bee.security`, `bee.sync`, `bee.threads` and `bee.ui`. The
 `bee/drivers` module declares `bee.drivers` (namespace) and its shared core
 trees `bee.drivers.binding`, `.codec`, `.credentials`, `.descriptor`,
 `.locate`, `.permission`, `.profiles`, `.records`, `.security`, `.transport`,
@@ -326,11 +326,10 @@ credential access, registry and scope management, approval decisions, core
 databases, and auto start. `bee.capability:model` expands templates into
 proposed operation/resource/scope values, compares grant scopes semantically,
 renders host-authored permission text with combined read-to-egress lines, and
-builds revocation reports for Governance registry grants, Resources SQL grants
-and Gateway MCP trait grants. Each component keeps its own grant store.
+builds revocation reports for Governance registry grants and Gateway MCP trait
+grants.
 Runtime elevation uses the same resolution before filing approval and refuses a
-capability whose resource source is a fixed host resolver, since it cannot be
-written as a workspace association grant.
+capability no gateway tool exercises, since only an application can hold it.
 For workspace application delivery, the host resolves these values before
 approval and shows the full set, changes from the installed grant, and any
 combined data flows in Approvals. `threads.read` with `scope: owned`,
@@ -502,13 +501,10 @@ its `menus` field names.
 
 Runtime agent elevation is implemented through the gateway `elevation` tool's
 `request` and `status` operations: an approval bound to the authenticated thread and
-attempt consumes once and writes one thread-actor resources grant the attempt's
-placement resolves. The host verifies the named resource association and
-requested access before approval and before consuming an approved decision.
-Active revocation fencing withdraws a fenced attempt's grants: Resources
-`revoke` and `revoke_all` pass their fenced attempt IDs to Placement, which
-rechecks each recorded grant and requests a cooperative stop when that attempt
-lost access.
+attempt becomes one grant for the time the person read, and each call of the
+gateway tool that exercises the capability is one use of it. Revoking a grant
+marks the attempts that hold it or rest on it in the same transaction; their
+processes are stopped from those rows.
 
 Destination migration execution requires a captured immutable registry view and
 is not supplied by ordinary overlay activation.

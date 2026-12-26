@@ -21,9 +21,8 @@ type Purpose = "project" | "output" | "cache" | "session"
 type StopMode = "cooperative" | "forced"
 type LoginNotice = {code: "LOGIN_REQUIRED", provider: string, command: string}
 type PreparationProgress = {version: integer, profile_ref: string, detail: string}
--- One admitted resource: an fs.directory root the host admits, a subpath
--- inside it, and the access the owner granted. grant_ref is the owner's
--- reference for that decision; placement records it, never interprets it.
+-- One folder an attempt holds: an fs.directory root the host admits, a
+-- subpath inside it, the access, and the grant written with the attempt.
 -- folder is the directory it named when the attempt was recorded.
 type FolderIdentity = {path: string, dev: string?, ino: string?}
 type ResourceGrant = {name: string, grant_ref: string, root_ref: string, subpath: string, access: Access, purpose: Purpose, folder: FolderIdentity?}
@@ -78,7 +77,7 @@ type Exchange = {
     approver_policy: string,
     ttl_ms: integer,
 }
-type ProfileGrant = {workspace_id: string, name: string, subpath: string, access: Access, grant_ref: string}
+type ProfileGrant = {workspace_id: string, name: string, root_ref: string, subpath: string, access: Access, grant_ref: string}
 -- The names a launch selects its host choices by.
 type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: Preferences?}
 -- What one attempt runs, as its launch resolved it, and the only thing any

@@ -32,8 +32,7 @@ local scope_names = {"bee.tests.harness:elevation_client_policy", "bee.tests.sup
     "bee.tests.support:gateway_admit_policy", "bee.threads.security:create",
     "bee.threads.security:lifecycle", "bee.threads.security:observe",
     "bee.tests.harness:approver_client_policy",
-    "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy",
-    "bee.resources.security:resource_resolve_policy", "bee.security.approvals:approval_decide_policy"}
+    "bee.security.approvals:approval_decide_policy"}
 local function scope(): security.Scope
     return shared_authority.scope(scope_names)
 end
@@ -79,48 +78,6 @@ local function ensure_approver_policy()
     list[#list + 1] = {name = APPROVER_POLICY, approvers = {APPROVER}, max_ttl_ms = 60000}
     apply(policies_entry)
 end
-local function admit_root()
-    local entry = registry.get("bee.resources.env:resource_roots")
-    if not entry then error("resource roots entry") end
-    local data = assert(bounds.object(entry.data))
-    local roots = principals.objects(data.roots)
-    data.roots = roots
-    for _, root in ipairs(roots) do
-        if tostring(root.root_ref) == ROOT then return end
-    end
-    roots[#roots + 1] = {root_ref = ROOT, access = "write"}
-    apply(entry)
-end
--- Temporarily map the installable database capability to a workspace
--- association so the runtime approval effect can be exercised end to end.
-local function set_database_source(source: string): string
-    local entry = registry.get("bee.capability:catalog")
-    if not entry then error("capability catalog entry") end
-    local rows = principals.objects((assert(bounds.object(entry.data))).capabilities)
-    for _, row in ipairs(rows) do
-        if row.id == "app.database" then
-            local resources = principals.objects(row.resources)
-            local previous = resources[1].source
-            resources[1].source = source
-            apply(entry)
-            return previous
-        end
-    end
-    error("application database capability missing")
-end
-local function restore_database_source(source: string)
-    local entry = registry.get("bee.capability:catalog")
-    if not entry then error("capability catalog entry") end
-    local rows = principals.objects((assert(bounds.object(entry.data))).capabilities)
-    for _, row in ipairs(rows) do
-        if row.id == "app.database" then
-            local resources = principals.objects(row.resources)
-            resources[1].source = source
-            break
-        end
-    end
-    apply(entry)
-end
 type Bound = {binding_id: string, thread_id: string, attempt_id: string}
 -- One admitted attempt on a fresh thread, bound to the gateway with these
 -- tools and the fixture approver policy for elevation.
@@ -161,80 +118,15 @@ local function approve(workspace: string, approval_id: unknown)
 end
 local function define_tests()
     test.describe("Capability elevation", function()
-        test.it("elevates one attempt through a thread-bound approval into a placement grant", function()
+        test.it("elevates no capability that no tool exercises", function()
             ensure_approver_policy()
-            admit_root()
             local workspace = fresh("elevation")
             local bound = attempt_binding(workspace, {"elevation"})
-            local binding_id, thread, attempt = bound.binding_id, bound.thread_id, bound.attempt_id
-            local unrealizable = raw_call(AGENT, workspace, "bee.gateway.binding:elevation",
-                {operation = "request", binding_id = binding_id, capability = "app.database", parameters = {name = "elevdb"}, ttl_ms = 60000})
-            test.is_false(unrealizable.ok)
-            test.eq((assert(bounds.object(unrealizable.error))).code, "INVALID")
-            test.is_true(tostring((assert(bounds.object(unrealizable.error))).message):find("fixed by its host resolver", 1, true) ~= nil)
-            local previous_source = set_database_source("$name")
-            local outcome = (function(): Object
-                local missing = raw_call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "request", binding_id = binding_id, capability = "app.database", parameters = {name = "missing"}, ttl_ms = 60000})
-                test.is_false(missing.ok)
-                test.eq(((assert(bounds.object(missing.error))).code), "NOT_FOUND")
-                call(MANAGER, workspace, "bee.resources.binding:associate", {workspace_id = workspace,
-                    name = "elevdb", root_ref = ROOT, subpath = "", allowed_access = "read"})
-                local insufficient = raw_call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "request", binding_id = binding_id, capability = "app.database", parameters = {name = "elevdb"}, ttl_ms = 60000})
-                test.is_false(insufficient.ok)
-                test.eq(((assert(bounds.object(insufficient.error))).code), "FORBIDDEN")
-                local association = call(MANAGER, workspace, "bee.resources.binding:associate", {workspace_id = workspace,
-                    name = "elevdb", root_ref = ROOT, subpath = "", allowed_access = "write"})
-                local association_revision = association.revision
-                local requested = call(AGENT, workspace, "bee.gateway.binding:elevation", {operation = "request", binding_id = binding_id,
-                    capability = "app.database", parameters = {name = "elevdb"}, ttl_ms = 60000})
-                local approval_id = requested.approval_id
-                test.is_nil(requested.grant_id)
-                local pending = call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "status", binding_id = binding_id, approval_id = approval_id})
-                test.eq(pending.status, "pending")
-                local read = call(APPROVER, workspace, "bee.approvals.binding:read", {approval_id = approval_id})
-                test.eq(read.requester_id, AGENT)
-                test.eq(read.thread_id, thread)
-                local proposal = assert(bounds.object((assert(bounds.object(read.proposal))).payload))
-                test.eq(proposal.capability, "app.database")
-                test.eq(proposal.attempt_id, attempt)
-                test.is_true(tostring(proposal.wording):find("Use an isolated application database named elevdb", 1, true) ~= nil)
-                call(APPROVER, workspace, "bee.approvals.binding:decide", {approval_id = approval_id,
-                    expected_revision = read.revision, decision = "approved", proposal_digest = read.proposal_digest, reviewed_digest = read.reviewed_digest})
-                if type(association_revision) ~= "number" then error("invalid fixture association_revision") end
-                call(MANAGER, workspace, "bee.resources.binding:associate", {workspace_id = workspace,
-                    name = "elevdb", root_ref = ROOT, subpath = "", allowed_access = "read",
-                    expected_revision = association_revision})
-                local blocked = raw_call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "status", binding_id = binding_id, approval_id = approval_id})
-                test.is_false(blocked.ok)
-                test.eq(((assert(bounds.object(blocked.error))).code), "FORBIDDEN")
-                if type(association_revision) ~= "number" then error("invalid fixture association_revision") end
-                call(MANAGER, workspace, "bee.resources.binding:associate", {workspace_id = workspace,
-                    name = "elevdb", root_ref = ROOT, subpath = "", allowed_access = "write",
-                    expected_revision = association_revision + 1})
-                local granted = call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "status", binding_id = binding_id, approval_id = approval_id})
-                test.eq(granted.status, "granted")
-                local grant_id = granted.grant_id
-                local replayed = call(AGENT, workspace, "bee.gateway.binding:elevation",
-                    {operation = "status", binding_id = binding_id, approval_id = approval_id})
-                test.eq(replayed.grant_id, grant_id)
-                local resolved = call(PLACEMENT, workspace, "bee.resources.binding:resolve",
-                    {grant_id = grant_id, subject = AGENT, audience = AGENT, attempt_id = attempt})
-                test.eq(resolved.name, "elevdb")
-                test.eq(resolved.access, "write")
-                test.eq(code(PLACEMENT, workspace, "bee.resources.binding:resolve",
-                    {grant_id = grant_id, subject = AGENT, audience = AGENT, attempt_id = "attempt-child"}), "DENIED")
-                call(AGENT, workspace, "bee.resources.binding:revoke", {grant_id = grant_id})
-                test.eq(code(PLACEMENT, workspace, "bee.resources.binding:resolve",
-                    {grant_id = grant_id, subject = AGENT, audience = AGENT, attempt_id = attempt}), "REVOKED")
-                return granted
-            end)()
-            restore_database_source(previous_source)
-            test.eq(outcome.status, "granted")
+            local refused = raw_call(AGENT, workspace, "bee.gateway.binding:elevation",
+                {operation = "request", binding_id = bound.binding_id, capability = "app.database", parameters = {name = "elevdb"}, ttl_ms = 60000})
+            test.is_false(refused.ok)
+            test.eq((assert(bounds.object(refused.error))).code, "INVALID")
+            test.is_true(tostring((assert(bounds.object(refused.error))).message):find("fixed by its host resolver", 1, true) ~= nil)
         end)
         test.it("runs the approved command for the attempt holding a process elevation, and nothing else", function()
             ensure_approver_policy()

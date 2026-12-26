@@ -14,6 +14,7 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local identity = require("identity")
 local admission = require("admission")
+local setup = require("setup")
 local part_request = require("part_request")
 local resolution = require("resolution")
 local planning = require("planning")
@@ -54,7 +55,7 @@ function M.record(caller: harness_types.IO, request: harness_types.Request, dige
     if not spec then return fail("UNAVAILABLE", plan_error or "the launch could not be planned") end
     local recorded: native.Reply
     if spec.placement_binding.placement_kind == "docker" then recorded = docker.record(spec, digest, progress)
-    else recorded = native.record(spec, digest) end
+    else recorded = native.record(spec, digest, nil, progress) end
     if not recorded.ok then
         local fault = recorded.error
         return fail(fault and fault.code or "UNAVAILABLE", fault and fault.message or "the attempt was not recorded")
@@ -71,7 +72,9 @@ end
 local function create(request: Request, digest: string): Reply?
     local plan, plan_refused = admission.resolve(request)
     if not plan then return plan_refused end
-    local admitted, refused = admission.admit(request, plan, request.session_key)
+    local workdir, setup_refused = setup.run(plan, request.workspace_id, request.workdir)
+    if setup_refused then return setup_refused end
+    local admitted, refused = admission.admit(request, plan, workdir, request.session_key)
     if not admitted then return refused or fail("UNAVAILABLE", "launch admission did not return a result") end
     local prompt: string? = nil
     if plan.mode == "window" then

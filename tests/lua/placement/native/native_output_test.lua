@@ -8,6 +8,8 @@ local time = require("time")
 local registry = require("registry")
 local service = require("service")
 local store = require("store")
+local attempt_grants = require("attempt_grants")
+local grants = require("grants")
 local protocol = require("protocol")
 local quote = require("quote")
 local native_fixture = require("native_fixture")
@@ -416,88 +418,36 @@ local function output_tests()
             claims:release()
             test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = asked.attempt_id})).execution_state, "uncertain")
         end)
-        test.it("resolves grants through the resource authority when the host selects granted mode", function()
-            local workspace = native_fixture.fresh("ws")
-            native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT, subpath = "", allowed_access = "write"})
-            native_fixture.resource_mode("granted")
-            local attempt_id = native_fixture.fresh("attempt")
-            local granted = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write", purpose = "project", audience = native_fixture.OWNER, attempt_id = attempt_id})
+        test.it("gives an attempt its folders as grants of its own, which end with it", function()
             local request = native_fixture.launch({"sh", "-c", "pwd"}, "direct_process")
-            request.attempt_id = attempt_id
-            local grant = (principals.objects(request.resources))[1]
-            grant.grant_ref = granted.grant_id
-            grant.root_ref = "bee.placement.native.env:root"
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-            test.eq(prepared.execution_state, "intended")
-            local reported = native_fixture.value(service.capabilities())
-            test.eq(reported.resource_authority, "granted")
-            test.is_true(reported.delegated_resource_grants == true)
-            local downgraded = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            local plain = (principals.objects(downgraded.resources))[1]
-            plain.grant_ref = "host"
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", downgraded)
-            test.eq(refused.error and refused.error.code, "NOT_FOUND")
-            local foreign = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            local borrowed = (principals.objects(foreign.resources))[1]
-            borrowed.grant_ref = granted.grant_id
-            local scoped = native_fixture.call(native_fixture.OWNER, "prepare", foreign)
-            test.eq(scoped.error and scoped.error.code, "DENIED")
-            local short_attempt = native_fixture.fresh("attempt")
-            local short = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "read", purpose = "project", audience = native_fixture.OWNER, attempt_id = short_attempt, ttl_ms = 300})
-            local expiring = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            expiring.attempt_id = short_attempt
-            local expiring_grant = (principals.objects(expiring.resources))[1]
-            expiring_grant.grant_ref = short.grant_id
-            expiring_grant.access = "read"
-            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", expiring))
-            time.sleep("400ms")
-            local late = native_fixture.call(native_fixture.OWNER, "start", {attempt_id = short_attempt})
-            test.eq(late.error and late.error.code, "EXPIRED")
-            test.is_true(native_fixture.has(native_fixture.kinds(short_attempt), "grant.refused"))
-            local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id}))
-            test.is_true(started.execution_state == "running" or started.execution_state == "exited")
-            native_fixture.resource_mode("host_configured")
-        end)
-        test.it("stops a running attempt whose grant is revoked, with enforcement pending until the exit is proven", function()
-            local workspace = native_fixture.fresh("ws")
-            native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT, subpath = "", allowed_access = "write"})
-            native_fixture.resource_mode("granted")
-            local attempt_id = native_fixture.fresh("attempt")
-            local granted = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write", purpose = "project", audience = native_fixture.OWNER, attempt_id = attempt_id})
-            local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "direct_process")
-            request.attempt_id = attempt_id
-            local grant = (principals.objects(request.resources))[1]
-            grant.grant_ref = granted.grant_id
-            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
-            local before = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = attempt_id}))
-            test.is_true(before.execution_state == "running" or before.execution_state == "uncertain")
-            local db = store.open()
-            if not db then error("store") end
-            local _, identify_error = db:execute("UPDATE bee_attempts SET pid = COALESCE(pid, 0) WHERE attempt_id = ?", {attempt_id})
+            local other = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.launch({"sh", "-c", "true"}, "direct_process")))
+            local grant_id = prepared.attempt_id .. ":folder:1"
+            local db = assert(store.open())
+            local held, refused = attempt_grants.check(db, prepared.attempt_id, grant_id)
+            test.eq(assert(held, refused).root_ref, native_fixture.ROOT)
+            test.eq(held and held.access, "write")
+            local borrowed, borrowed_refused = attempt_grants.check(db, other.attempt_id, grant_id)
+            test.is_nil(borrowed)
+            test.is_true(tostring(borrowed_refused):find("DENIED", 1, true) ~= nil)
+            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = prepared.attempt_id}))
+            test.is_nil((attempt_grants.check(db, prepared.attempt_id, grant_id)))
+            test.eq(assert(grants.read(db, grant_id)).state, "revoked")
             db:release()
-            if identify_error then error("identify: " .. tostring(identify_error)) end
-            local revoked = native_fixture.resource_call("revoke", {grant_id = granted.grant_id})
-            local fenced = (principals.strings((revoked.revocation).fenced_attempts))
-            local stop_results = principals.objects(revoked.stop_results)
-            test.eq(#fenced, 1)
-            test.eq(fenced[1], attempt_id)
-            test.eq(#stop_results, 1)
-            test.eq(stop_results[1].attempt_id, attempt_id)
-            test.is_true(stop_results[1].stopped == true, tostring(stop_results[1].error))
-            local enforced = native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = attempt_id})
-            local recorded = native_fixture.kinds(attempt_id)
-            if capability == "process_group" then
-                test.is_true(enforced.ok)
-                test.is_true(native_fixture.has(recorded, "grant.revoked"))
-                test.is_true(native_fixture.has(recorded, "stop.requested"))
-                if not native_fixture.wait_for(function()
-                    return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = attempt_id})).attempt).execution_state == "exited"
-                end, 8000) then error("revocation did not end the child: " .. table.concat(native_fixture.kinds(attempt_id), ",")) end
-            else
-                native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = attempt_id, mode = "forced"}))
-            end
-            native_fixture.resource_mode("host_configured")
+        end)
+        test.it("stops a running attempt whose folder is revoked, in the same transaction and then for real", function()
+            local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "process_group")
+            local attempt_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request)).attempt_id
+            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
+            native_fixture.resource_call("revoke", {grant_id = attempt_id .. ":folder:1"})
+            local db = assert(store.open())
+            local row = assert(store.row(db, attempt_id))
+            db:release()
+            test.is_true(row.execution_state == "stopping" or row.execution_state == "exited", tostring(row.execution_state))
+            test.is_true(tostring(row.stop_reason):find("access to folder project was revoked", 1, true) ~= nil, tostring(row.stop_reason))
+            if not native_fixture.wait_for(function()
+                return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = attempt_id})).attempt).execution_state == "exited"
+            end, 8000) then error("revocation did not end the child: " .. table.concat(native_fixture.kinds(attempt_id), ",")) end
         end)
         test.it("does not infer agent activity from native descendants", function()
             local function started(argv: {string}): string
@@ -516,72 +466,6 @@ local function output_tests()
             for _, attempt_id in ipairs({quiet, busy}) do
                 native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = attempt_id, mode = "forced"}))
             end
-        end)
-        test.it("keeps a running attempt past its grant's first term by renewing the lease while it supervises it", function()
-            local instant = assert(registry.get("bee.tests.resources:fixture_instant"))
-            local original = instant.data
-            local milliseconds = math.floor(time.now():unix_nano() / 1000000)
-            local function advance(duration: integer)
-                milliseconds = milliseconds + duration
-                instant.data = {milliseconds = milliseconds}
-                local changes = registry.snapshot():changes(); changes:update(instant); assert(changes:apply())
-            end
-            advance(0)
-            local ok, problem = pcall(function()
-                local workspace = native_fixture.fresh("ws")
-                native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT, subpath = "", allowed_access = "write"})
-                native_fixture.resource_mode("granted")
-                local attempt_id = native_fixture.fresh("attempt")
-                local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "direct_process")
-                request.attempt_id = attempt_id
-                local granted = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write", purpose = "project",
-                    audience = native_fixture.OWNER, attempt_id = attempt_id, ttl_ms = 2000})
-                local grant = (principals.objects(request.resources))[1]
-                grant.grant_ref = granted.grant_id
-                native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-                test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
-                for _ = 1, 2 do
-                    advance(1100)
-                    local current = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = attempt_id}))
-                    test.eq(current.execution_state, "running", table.concat(native_fixture.kinds(attempt_id), ","))
-                end
-                local recorded = native_fixture.kinds(attempt_id)
-                test.is_false(native_fixture.has(recorded, "grant.revoked"))
-                test.is_false(native_fixture.has(recorded, "lease.unrenewed"))
-                native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = attempt_id, mode = "forced"}))
-                native_fixture.resource_mode("host_configured")
-            end)
-            instant.data = original
-            local changes = registry.snapshot():changes(); changes:update(instant); assert(changes:apply())
-            if not ok then error(tostring(problem)) end
-        end)
-        test.it("stops a running attempt reported by revoke_all", function()
-            local workspace = native_fixture.fresh("epoch-stop")
-            native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT,
-                subpath = "", allowed_access = "write"})
-            native_fixture.resource_mode("granted")
-            local attempt_id = native_fixture.fresh("attempt")
-            local granted = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write",
-                purpose = "project", audience = native_fixture.OWNER, attempt_id = attempt_id})
-            local request = native_fixture.launch({"sh", "-c", "trap '' TERM; sleep 8"}, "direct_process")
-            request.attempt_id = attempt_id
-            local grant = (principals.objects(request.resources))[1]
-            grant.grant_ref = granted.grant_id
-            grant.root_ref = "bee.placement.native.env:root"
-            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
-            local revoked = native_fixture.resource_call("revoke_all", {workspace_id = workspace})
-            local fenced = principals.items(revoked.fenced_attempts)
-            local results = principals.objects(revoked.stop_results)
-            test.eq(#fenced, 1)
-            test.eq(fenced[1], attempt_id)
-            test.eq(#results, 1)
-            test.eq(results[1].attempt_id, attempt_id)
-            test.is_true(results[1].stopped == true, tostring(results[1].error))
-            if not native_fixture.wait_for(function()
-                return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = attempt_id})).attempt).execution_state == "exited"
-            end, 8000) then error("revoke_all did not stop the child: " .. table.concat(native_fixture.kinds(attempt_id), ",")) end
-            native_fixture.resource_mode("host_configured")
         end)
     end)
 end

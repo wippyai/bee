@@ -10,7 +10,7 @@ local types = require("types")
 local resources = require("resources")
 local store = require("store")
 local process = require("process")
-local cdc = require("cdc")
+local attempt_feed = require("attempt_feed")
 local channel = require("channel")
 local seam = require("seam")
 
@@ -221,18 +221,12 @@ function M.cleanup(attempt: types.Attempt): (boolean, string?)
     local after = bounds.count(row.evidence_count)
     local cleaned, cleanup_error, busy = locked(attempt, lock, after)
     if not busy then return cleaned == true, cleanup_error end
-    local changes, stream_error = cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})
-    if not changes then return false, "follow the attempt's cleanup: " .. tostring(stream_error) end
-    local feed, feed_error = changes:channel()
-    if not feed then
-        changes:close()
-        return false, "follow the attempt's cleanup: " .. tostring(feed_error)
-    end
+    local feed = attempt_feed.open()
     local events = assert(process.events())
     local own = tostring(process.pid())
     local watched: string? = nil
     local function finish(ok: boolean, problem: string?): (boolean, string?)
-        changes:close()
+        feed.close()
         if watched then process.unmonitor(watched) end
         return ok, problem
     end
@@ -255,10 +249,11 @@ function M.cleanup(attempt: types.Attempt): (boolean, string?)
         end
         if follow then
             seam.hold("bee.placement.native.service.workdir_preparers.cleanup_follow", {holder = holder_id})
-            local cases = {feed:case_receive()}
+            local cases = {feed.updates:case_receive()}
             if watched then cases[#cases + 1] = events:case_receive() end
             local selected = channel.select(cases)
-            if not selected.ok then return finish(false, "the attempt's cleanup could not be followed") end
+            if selected.channel == feed.updates then if not selected.ok then feed.renew() end
+            elseif not selected.ok then return finish(false, "the attempt's cleanup could not be followed") end
         end
     end
 end

@@ -187,7 +187,6 @@ local function define_tests()
             test.eq(count(retried_list, "attempt.started"), 1)
             test.eq(count(retried_list, "turn.request"), 1)
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

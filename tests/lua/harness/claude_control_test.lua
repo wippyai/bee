@@ -152,9 +152,6 @@ local function executable_digest(path: string): string
     return measure_executable(path).digest
 end
 local function prepare_host(claude: string, port: string, ttl_ms: integer)
-    local mode = assert(registry.get("bee.placement.native:resource_mode"))
-    mode.data = {mode = "host_configured"}
-    apply(mode)
     local pinned = real_adapter()
     local snapshot = assert(catalog.snapshot())
     local usable = assert(catalog.usable(snapshot))
@@ -189,7 +186,7 @@ local function prepare_host(claude: string, port: string, ttl_ms: integer)
         list[#list + 1] = {name = APPROVER_POLICY, approvers = {APPROVER}, max_ttl_ms = 60000}
         apply(policies_entry)
     end
-    local roots = registry.get("bee.placement.native.env:placement_admitted_roots")
+    local roots = registry.get("bee.node:folder_roots")
     if not roots then error("admitted roots entry") end
     local root_list_owner = assert(bounds.object(roots.data))
     local root_list = principals.objects(root_list_owner.roots)

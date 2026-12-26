@@ -1,103 +1,70 @@
+-- MIT. The folder trust one attempt was given: recorded with the attempt
+-- before it is published, published only while the person's consent stands,
+-- and removed from the provider's home when the attempt ended.
 local sql = require("sql")
 local json = require("json")
-local process = require("process")
-local protocol = require("protocol")
 local bounds = require("bounds")
 local homes = require("homes")
 local trust = require("trust")
 local grants = require("grants")
 local profile_grants = require("profile_grants")
+local store = require("store")
 local M = {}
 type Object = {[string]: unknown}
-function M.bind(db: sql.DB, attempt: string, grant: string, home: string, mapping: Object): string?
-    local tx, begin_error = db:begin()
-    if not tx then return tostring(begin_error) end
-    local rows, read_error = tx:query("SELECT runner_pid FROM bee_attempts WHERE attempt_id = ? AND execution_state = 'starting'", {attempt})
-    if not rows or read_error or #rows ~= 1 or not bounds.id(rows[1].runner_pid) then tx:rollback(); return "Folder trust requires a starting runner" end
-    local consent, consent_error = grants.read(tx, grant)
-    if consent_error then tx:rollback(); return consent_error end
-    local parameters = consent and bounds.object(consent.scope.parameters)
-    local parent = parameters and bounds.id(parameters.parent_grant_id)
-    local _, err = tx:execute("INSERT INTO bee_placement_trust(attempt_id,grant_id,parent_grant_id,home_path,mapping_json) VALUES (?,?,?,?,?)",
-        {attempt, grant, parent or sql.NULL, home, assert(json.encode(mapping))})
-    if err then tx:rollback(); return tostring(err) end
-    local committed, commit_error = tx:commit()
-    if not committed or commit_error then tx:rollback(); return tostring(commit_error) end
-    return nil
+type Trust = {home: string, mapping: Object, grant_id: string}
+local function recorded(row: store.Row): (Trust?, string?)
+    if row.trust_json == nil then return nil, nil end
+    local value = bounds.object((json.decode(tostring(row.trust_json))))
+    local mapping, home, grant_id = value and bounds.object(value.mapping), value and bounds.text(value.home, 512), value and bounds.id(value.grant_id)
+    if not mapping or not home or not grant_id then return nil, "Invalid recorded folder trust destination" end
+    return {mapping = mapping, home = home, grant_id = grant_id}, nil
 end
-
+function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object): string?
+    local parameters = bounds.object(consent.scope.parameters)
+    local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping})
+    local bound = store.transition(db, attempt, {change = "trust", facts = {trust_json = encoded}, evidence = {kind = "trust.recorded", detail = "consent " .. consent.grant_id}})
+    return not bound.ok and (bound.message or "Record folder trust") or nil
+end
+-- publish writes the trusted configuration while the attempt still starts
+-- and the consent stands; a revoke waits for it or stops it.
 function M.publish(db: sql.DB, attempt: string, content: string, created: {[string]: boolean}): (string?, string?, boolean?)
     local tx, begin_error = db:begin()
     if not tx then return nil, tostring(begin_error), false end
-    local _, lock_error = tx:execute("UPDATE bee_placement_trust SET grant_id = grant_id WHERE attempt_id = ?", {attempt})
-    if lock_error then tx:rollback(); return nil, tostring(lock_error), false end
-    local rows, read_error = tx:query([[SELECT t.home_path,t.mapping_json,t.grant_id FROM bee_placement_trust t
-        JOIN bee_attempts a ON a.attempt_id=t.attempt_id
-        WHERE t.attempt_id=? AND a.execution_state='starting']], {attempt})
-    if not rows or read_error or #rows ~= 1 then tx:rollback(); return nil, "Folder trust attempt or person consent is no longer active", false end
-    local grant, grant_error = grants.read(tx,tostring(rows[1].grant_id))
-    if not grant or grant_error or grant.state ~= "active" or grant.provenance.kind ~= "decision"
-        or profile_grants.live(tx, grant) then
-        tx:rollback(); return nil, grant_error or "Folder trust attempt or person consent is no longer active", false
+    local held = store.change(tx, attempt, {change = "run", evidence = {kind = "trust.publishing", detail = "folder trust"}})
+    local row = held.ok and store.row(tx, attempt) or nil
+    local trusted = row and recorded(row) or nil
+    local grant = trusted and grants.read(tx, trusted.grant_id) or nil
+    if not trusted or not grant or grant.provenance.kind ~= "decision" or profile_grants.live(tx, grant) then
+        tx:rollback(); return nil, "Folder trust attempt or person consent is no longer active", false
     end
-    local mapping = bounds.object(json.decode(tostring(rows[1].mapping_json)))
-    local file = mapping and bounds.subpath(mapping.file)
-    local home = bounds.text(rows[1].home_path, 512)
-    if not file or not home then tx:rollback(); return nil, "Invalid folder trust publication", false end
-    local written, write_error, uncertain = homes.publish_configuration(home, file, content, created, true)
+    local file = bounds.subpath(trusted.mapping.file)
+    if not file then tx:rollback(); return nil, "Invalid folder trust publication", false end
+    local written, write_error, uncertain = homes.publish_configuration(trusted.home, file, content, created, true)
     if not written then tx:rollback(); return nil, write_error, uncertain end
     local committed, commit_error = tx:commit()
     if not committed or commit_error then tx:rollback(); return nil, "Commit folder trust publication: " .. tostring(commit_error), true end
     return written, nil, false
 end
-local function clear_rows(rows: {Object}): string?
-    for _, row in ipairs(rows) do
-        local mapping = bounds.object(json.decode(tostring(row.mapping_json)))
-        local home = bounds.text(row.home_path, 512)
-        if not mapping or not home then return "Invalid recorded folder trust destination" end
-        if mapping.file then
-            local file = bounds.subpath(mapping.file)
-            if not file then return "Invalid recorded folder trust file" end
-            local source, read_error = homes.read_isolated_configuration(home, file)
-            if read_error then return read_error end
-            if source then
-                local content, render_error = trust.render(mapping, nil, source)
-                if not content then return render_error end
-                local written, write_error = homes.publish_configuration(home, file, content, {}, true)
-                if not written then return write_error end
-            end
-        elseif not bounds.line(mapping.flag, 128) then return "Invalid recorded folder trust mapping" end
-    end
-    return nil
-end
-function M.finish(db: sql.Transaction | sql.DB, attempt: string): string?
-    local rows, err = db:query("SELECT home_path,mapping_json FROM bee_placement_trust WHERE attempt_id = ?", {attempt})
-    if not rows or err then return "Read folder trust lifetime: " .. tostring(err) end
-    local invalid = clear_rows(rows)
-    if invalid then return invalid end
-    local _, removed = db:execute("DELETE FROM bee_placement_trust WHERE attempt_id = ?", {attempt})
-    return removed and tostring(removed) or nil
-end
--- reconcile removes the trust that rests on a consent the person ended and
--- stops the attempt it was given to. It returns the first that could not be.
-function M.reconcile(db: sql.DB): string?
-    local rows, err = db:query([[SELECT t.grant_id, t.home_path, t.mapping_json, a.runner_pid, a.control_token FROM bee_placement_trust t
-        JOIN bee_attempts a ON a.attempt_id = t.attempt_id]])
-    if not rows or err then return "read folder trust: " .. tostring(err) end
-    local problem: string? = nil
-    for _, row in ipairs(rows) do
-        local grant, read_error = grants.read(db, tostring(row.grant_id))
-        if read_error then problem = problem or read_error
-        elseif not grant or profile_grants.live(db, grant) then
-            local cause = clear_rows({row})
-            local runner, token = bounds.id(row.runner_pid), bounds.id(row.control_token)
-            if not cause and runner and token then
-                local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = token, mode = "forced", grace_ms = 0})
-                if not sent then cause = "Stop revoked trust: " .. tostring(send_error) end
-            end
-            problem = problem or cause
+-- clear takes the trust out of the provider's configuration, then off the
+-- attempt; a crash between the two clears it again.
+function M.clear(db: sql.DB, attempt: string): string?
+    local row, row_error = store.row(db, attempt)
+    if not row then return row_error or "attempt is not recorded" end
+    local trusted, invalid = recorded(row)
+    if not trusted then return invalid end
+    if trusted.mapping.file then
+        local file = bounds.subpath(trusted.mapping.file)
+        if not file then return "Invalid recorded folder trust file" end
+        local source, read_error = homes.read_isolated_configuration(trusted.home, file)
+        if read_error then return read_error end
+        if source then
+            local content, render_error = trust.render(trusted.mapping, nil, source)
+            if not content then return render_error end
+            local written, write_error = homes.publish_configuration(trusted.home, file, content, {}, true)
+            if not written then return write_error end
         end
-    end
-    return problem
+    elseif not bounds.line(trusted.mapping.flag, 128) then return "Invalid recorded folder trust mapping" end
+    local cleared = store.transition(db, attempt, {change = "untrust", evidence = {kind = "trust.removed", detail = "folder trust ended with its attempt"}})
+    return not cleared.ok and (cleared.message or "Remove folder trust") or nil
 end
 return M

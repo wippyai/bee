@@ -196,10 +196,6 @@ local function prepare_host(): string
     unpinned_data.executables = {claude = executable}
     unpinned_data.permission_exchange = {adapter_ref = ADAPTER, acceptance_ref = ACCEPTANCE, fixture_digest = fixture_digest, approver_policy = APPROVER_POLICY, ttl_ms = 60000}
     apply(unpinned)
-    local mode = registry.get("bee.placement.native.env:placement_resource_mode")
-    if not mode then error("placement resource mode entry") end
-    mode.data = {mode = "host_configured"}
-    apply(mode)
     local policies_entry = registry.get("bee.security.approvals:approver_policies")
     if not policies_entry then error("approver policies entry") end
     local list_owner = assert(bounds.object(policies_entry.data))
@@ -213,7 +209,7 @@ local function prepare_host(): string
         list[#list + 1] = {name = APPROVER_POLICY, approvers = {APPROVER}, max_ttl_ms = 60000}
         apply(policies_entry)
     end
-    local roots = registry.get("bee.placement.native.env:placement_admitted_roots")
+    local roots = registry.get("bee.node:folder_roots")
     if not roots then error("admitted roots entry") end
     local root_list_owner = assert(bounds.object(roots.data))
     local root_list = principals.objects(root_list_owner.roots)
@@ -789,7 +785,7 @@ return {run = function(options)
     local ok, result = pcall(cases, options)
     local changes = assert(registry.snapshot()):changes()
     for _, ref in ipairs({ACCEPTANCE, POLICY, PRODUCTION_ACCEPTANCE, PRODUCTION_POLICY, UNPINNED_POLICY,
-        "bee.placement.native.env:placement_resource_mode", "bee.security.approvals:approver_policies", "bee.placement.native.env:placement_admitted_roots"}) do
+        "bee.security.approvals:approver_policies", "bee.node:folder_roots"}) do
         changes:update(assert(before:get(ref)))
     end
     assert(changes:apply())

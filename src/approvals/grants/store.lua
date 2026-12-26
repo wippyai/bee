@@ -6,9 +6,12 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local clock = require("clock")
 local fencing = require("fencing")
+local revocation = require("revocation")
 local ended = require("ended")
 local M = {}
 type Object = {[string]: unknown}
+-- What an attempt holds; such a grant ends with the attempt.
+M.ATTEMPT = "attempt"
 type GrantState = "active" | "revoked" | "expired" | "exhausted"
 type Grant = {grant_id: string, domain: string, owner_node: string, workspace_id: string, requester_id: string,
     granted_by: string, granted_definition: string?, subject: Object, scope: Object, terms: Object, provenance: Object,
@@ -91,9 +94,15 @@ function M.read(tx: sql.Transaction | sql.DB, id: string): (Grant?, string?)
     if context_error then return nil,context_error end
     return grant,nil
 end
--- observe reads a grant given to one agent connection as that connection
--- stands: it ends with the connection.
+-- observe reads a grant given to one agent connection or to one attempt as
+-- its holder stands: it ends with the holder.
 function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
+    if grant.domain == M.ATTEMPT then
+        local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN ('stopping','exited','start_failed')",{grant.requester_id})
+        if not rows or err then return "read grant attempt: " .. tostring(err) end
+        if #rows == 0 then grant.state = "revoked" end
+        return nil
+    end
     if grant.terms.kind ~= "binding" then return nil end
     local rows, err = tx:query("SELECT expires_at,revoked_at,sealed_at FROM bee_gateway_bindings WHERE binding_id = ?",{grant.metadata.binding_id or sql.NULL})
     if not rows or err then return "read grant connection: " .. tostring(err) end
@@ -166,8 +175,14 @@ local function fence_traits(tx: sql.Transaction | sql.DB, grant: Grant, at: stri
     if grant.domain ~= "gateway_access" or #(payload and bounds.array(payload.declarations, 16) or {}) == 0 then return nil end
     return fencing.revoke(tx, grant.grant_id, at)
 end
--- revoke ends a grant once. An owner whose work rests on it follows the
--- committed row; nothing outside the transaction happens here.
+-- title says in a few words what a grant gave.
+function M.title(grant: Grant): string
+    local parameters = bounds.object(grant.scope.parameters)
+    if grant.domain == M.ATTEMPT and parameters then return "access to folder " .. tostring(parameters.name) end
+    return "an approval this agent rests on"
+end
+-- revoke ends a grant once and marks what rests on it, all in the caller's
+-- transaction; its owners act on the committed rows.
 function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer, actor: string, now: integer): string?
     local rows, query_error = tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?",{grant.grant_id})
     if not rows or query_error then return "read grant revocation: " .. tostring(query_error) end
@@ -186,7 +201,7 @@ function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer,
     local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET state = 'revoked',revision = revision + 1,revoked_at = ?,revoked_by = ?,revoked_definition = ? WHERE grant_id = ? AND revision = ? AND state <> 'revoked'",{at,actor,definition or sql.NULL,grant.grant_id,expected})
     if update_error then return update_error end
     if not updated then return "CONFLICT: grant revision differs" end
-    local err = fence_traits(tx, grant, at)
+    local err = fence_traits(tx, grant, at) or revocation.revoked(tx, grant.grant_id, M.title(grant))
     if err then return err end
     grant.state,grant.revision,grant.revoked_at,grant.revoked_by,grant.revoked_definition = "revoked",grant.revision + 1,at,actor,definition
     return nil
@@ -271,6 +286,14 @@ end
 function M.forget_ended(tx: sql.Transaction, horizon: integer): string?
     return execute(tx,[[DELETE FROM bee_approval_grants WHERE domain IN ('decision','approval_window','session_access','capability','runtime_lease') AND until_ms < ?
         AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.approval_id = bee_approval_grants.approval_id OR r.window_grant_id = bee_approval_grants.grant_id)]],{horizon})
+end
+-- forget_attempts deletes up to limit folder grants of attempts that ended,
+-- and counts them.
+function M.forget_attempts(tx: sql.Transaction, limit: integer): (integer?, string?)
+    local result, err = tx:execute([[DELETE FROM bee_approval_grants WHERE grant_id IN (SELECT grant_id FROM bee_approval_grants WHERE domain = ?
+        AND requester_id NOT IN (SELECT attempt_id FROM bee_attempts WHERE execution_state NOT IN ('exited','start_failed')) LIMIT ?)]],{M.ATTEMPT,limit})
+    local info = not err and bounds.object(result) or nil
+    return info and bounds.count(info.rows_affected), err and tostring(err) or nil
 end
 -- forget_requester deletes the grants of one domain a requester holds, with
 -- their uses.

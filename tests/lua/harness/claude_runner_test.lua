@@ -131,16 +131,13 @@ end
 -- policy environment, admit the root and the sentinel source. Nothing here
 -- is chosen by the launch request.
 local function prepare_host(port: string, claude: string)
-    local mode = assert(registry.get("bee.placement.native:resource_mode"))
-    mode.data = {mode = "host_configured"}
-    apply(mode)
     local entry = registry.get(POLICY)
     if not entry then error(POLICY) end
     local data = assert(bounds.object(entry.data))
     data.executables = {claude = claude}
     data.environment = {ANTHROPIC_BASE_URL = "http://127.0.0.1:" .. port}
     apply(entry)
-    admit("bee.placement.native.env:placement_admitted_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
+    admit("bee.node:folder_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
     admit("bee.credentials.env:credential_sources", "sources", {ref = SOURCE, workspace_id = "*", audience = ACTOR, provider = "claude", projection_kinds = {"environment"}}, function(item: Object): boolean return item.ref == SOURCE end)
 end
 local function thread(): string

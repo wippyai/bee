@@ -6,6 +6,7 @@ local bounds = require("bounds")
 local resolution = require("resolution")
 local profiles = require("profiles")
 local resources = require("resources")
+local folders = require("folders")
 local trust = require("trust")
 local database = require("database")
 local ask = require("ask")
@@ -18,7 +19,7 @@ local function invoke(target: string, request: Object): (unknown, unknown) retur
 function M.prompt(driver: string, profile: string, folder: string): string
     return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder .. "\nBee remembers your approval for this profile and folder until you revoke it."
 end
-function M.run(plan: resolution.Plan, workspace: string, workdir: string?, executor: funcs.Executor): string?
+function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpath: string): string?
     local placement = plan.effective_profile.placement
     if plan.mode ~= "window" or not plan.saved_profile_id or not placement or placement.kind ~= "native" or placement.home ~= "private" then return nil end
     local actor = security.actor()
@@ -30,28 +31,11 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: string?, execu
     local field = fields and bounds.object(fields.folder_trust)
     local mapping = field and bounds.object(field.trust)
     if not mapping or mapping.unsupported == true then return nil end
-    local launch = plan.definition
-    local name = workdir or (launch.workdir_policy.kind == "declared_resource" and launch.workdir_policy.resource_ref or nil)
-    if not name then return nil end
-    local raw, list_error = executor:call("bee.resources.binding:list", {workspace_id = workspace})
-    local listed = bounds.object(raw)
-    local value = listed and bounds.object(listed.value)
-    local associations = value and bounds.array(value.associations, 128)
-    if list_error or not listed or listed.ok ~= true or not associations then return "Folder consent resources are unavailable" end
-    local root: string? = nil
-    local path: string? = nil
-    for _, item in ipairs(associations) do
-        local association = bounds.object(item)
-        local ref = association and bounds.id(association.root_ref)
-        if association and association.name == name and ref then
-            root = resources.directory(ref)
-            path = bounds.subpath(association.subpath)
-        end
-    end
-    if not root or not path then return "Folder consent requires an admitted working folder" end
+    local root = folders.directory(root_ref)
+    if not root then return "Folder consent requires an admitted working folder" end
     local native_executor, executor_error = resources.executor()
     if not native_executor then return executor_error end
-    local physical, physical_error = trust.admit(root .. (path ~= "" and ("/" .. path) or ""), {root}, native_executor,
+    local physical, physical_error = trust.admit(root .. (subpath ~= "" and ("/" .. subpath) or ""), {root}, native_executor,
         mapping.repository_root == true, bounds.ids(mapping.project_config, true))
     if not physical then return physical_error end
     local reply, save_error = funcs.call("bee.harness.binding:call", {operation = "get", workspace_id = workspace, profile_id = plan.saved_profile_id})

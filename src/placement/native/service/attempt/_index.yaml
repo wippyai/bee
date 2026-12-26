@@ -14,12 +14,12 @@ entries:
   kind: library.lua
   source: file://operations.lua
   modules:
-  - cdc
   - channel
   - process
   - sql
   - uuid
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
     transitions: bee.placement:transitions

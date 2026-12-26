@@ -13,6 +13,7 @@ entries:
     - funcs.call
     - db.get
     - cdc.subscribe
+    - process.registry.lookup
     - registry.get
     - fs.get
     - exec.get
@@ -22,21 +23,23 @@ entries:
     - bee.placement.attempt.supervise
     resources:
     - placement
+    - node
     - bee.gov:driver_bindings
     - bee:db
     - bee:changes
+    - bee.hive.supervisor
     - bee.placement.native.env:root_ref
     - bee.placement.native.env:runner_host_ref
     - bee.placement.native.env:executor_ref
     - bee.placement.native.env:host_files_ref
-    - bee.placement.native.env:admitted_roots_ref
-    - bee.placement.native.env:resource_mode_ref
     - bee.placement.native.service:workdir_preparers_ref
     - bee.placement.native.env:placement_workdir_preparers
     - custom
     - security
     - hosts
-    - bee.placement.native.env:placement_admitted_roots
+    - bee.node:folder_roots
+    - bee.env:workspace_root
+    - bee.env:project_root
     - bee.placement.native.env:root
     - bee.placement.native.env:account_homes
     - bee.placement.native.env:user_home_files

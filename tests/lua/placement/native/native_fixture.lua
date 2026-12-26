@@ -12,7 +12,7 @@ local security = require("security")
 local process = require("process")
 local channel = require("channel")
 local await_changes = require("await_changes")
-local cdc = require("cdc")
+local attempt_feed = require("attempt_feed")
 local time = require("time")
 local registry = require("registry")
 local exec = require("exec")
@@ -31,6 +31,7 @@ local placement_profiles = require("placement_profiles")
 local profile_values = require("profile_values")
 local json = require("json")
 local store = require("store")
+local arrange = require("arrange")
 local resources = require("resources")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
@@ -60,7 +61,7 @@ end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown, extra: {string}?)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
@@ -189,18 +190,12 @@ local function admit_grok_login_source(source: string)
     local applied, apply_error = changes:apply()
     if not applied then error("admit Grok login source: " .. tostring(apply_error)) end
 end
-local function resource_mode(mode: string)
-    local entry = registry.get("bee.placement.native.env:placement_resource_mode")
-    if not entry then error("resource mode entry") end
-    local data = assert(bounds.object(entry.data))
-    data.mode = mode
-    local changes = registry.snapshot():changes()
-    changes:update(registry_input(entry))
-    local applied, err = changes:apply()
-    if not applied then error("set resource mode: " .. tostring(err)) end
-end
+-- resource_call names a folder, revokes one an attempt holds, or tells which
+-- grant the first folder of an attempt will be.
 local function resource_call(method: string, value: unknown): {[string]: unknown}
-    local reply, err = caller(OWNER, principals.workspace(value)):call("bee.resources.binding:" .. method, value)
+    local asked = assert(bounds.object(value))
+    if method == "grant" then return {grant_id = tostring(asked.attempt_id) .. ":folder:1"} end
+    local reply, err = caller(OWNER, principals.workspace(value)):call("bee.tests.resources:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     local typed = principals.reply(reply)
     if not typed.ok then error(method .. ": " .. tostring(typed.error and typed.error.code) .. ": " .. tostring(typed.error and typed.error.message)) end
@@ -222,28 +217,28 @@ local function call(actor: string, method: string, value: unknown): service.Repl
         end
         value = {spec = spec}
     end
-    local changes = method == "start" and assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})) or nil
-    local updates = changes and assert(changes:channel()) or nil
+    local feed = method == "start" and attempt_feed.open() or nil
     local raw, err = client:call(method == "prepare" and "bee.tests.placement:record" or "bee.placement.native.binding:" .. method, value)
     if err then
-        if changes then changes:close() end
+        if feed then feed.close() end
         error(method .. ": " .. tostring(err))
     end
     local reply = principals.reply(raw)
     if method ~= "start" or not reply.ok then
-        if changes then changes:close() end
+        if feed then feed.close() end
         return reply
     end
     local attempt = assert(placement_decode.attempt(reply.value))
     while attempt.execution_state == "starting" do
-        assert((assert(updates):receive()), "placement change stream closed during startup")
+        local _, open = assert(feed).updates:receive()
+        if not open then assert(feed).renew() end
         local status_value, status_error = client:call("bee.placement.native.binding:status", {attempt_id = attempt.attempt_id})
         assert(not status_error, tostring(status_error))
         local status = principals.reply(status_value)
         assert(status.ok, status.error and status.error.message)
         attempt = assert(placement_decode.status(status.value)).attempt
     end
-    assert(changes):close()
+    assert(feed).close()
     return {ok = true, value = attempt}
 end
 
@@ -381,7 +376,7 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
     return value
 end
 local function intend_materialization(db, request: types.Spec)
-    local intended = store.intend(db, request, assert(spec_codec.digest(request)),
+    local intended = arrange.intend(db, request, assert(spec_codec.digest(request)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
 end
@@ -493,10 +488,8 @@ local function suite(define_tests: () -> ())
     return function(options)
         local retire = processes.native()
         local originals: {{[string]: unknown}} = {}
-        for _, ref in ipairs({"bee.placement.native.env:placement_resource_mode", "bee.placement.native.env:placement_admitted_roots", "bee.resources.env:resource_roots", "bee.credentials.env:credential_sources", "bee.credentials.security:credential_file_policy", "bee.credentials.security:credential_file_write_policy", "bee.harness.launch:harness_activation", "bee.tests.placement.native:codex_test_provider"}) do originals[#originals + 1] = assert(registry.get(ref)) end
-        resource_mode("host_configured")
-        admit_root("bee.placement.native.env:placement_admitted_roots")
-        admit_root("bee.resources.env:resource_roots")
+        for _, ref in ipairs({"bee.node:folder_roots", "bee.credentials.env:credential_sources", "bee.credentials.security:credential_file_policy", "bee.credentials.security:credential_file_write_policy", "bee.harness.launch:harness_activation", "bee.tests.placement.native:codex_test_provider"}) do originals[#originals + 1] = assert(registry.get(ref)) end
+        admit_root("bee.node:folder_roots")
         activate_fixture_binding()
         local cases = test.run_cases(define_tests)
         local ok, result = pcall(cases, options)
@@ -518,7 +511,6 @@ return {
     admit_login_source = admit_login_source,
     admit_claude_login_source = admit_claude_login_source,
     admit_grok_login_source = admit_grok_login_source,
-    resource_mode = resource_mode,
     resource_call = resource_call,
     call = call,
     value = value,

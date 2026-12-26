@@ -9,7 +9,7 @@ local exec = require("exec")
 local bounds = require("bounds")
 local quote = require("quote")
 local probe_capture = require("probe_capture")
-local resources = require("resources")
+local folders = require("folders")
 local capabilities = require("capabilities")
 local subject_call = require("subject_call")
 local M = {}
@@ -44,7 +44,7 @@ local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
     if not root_ref or type(workspace_subpath) ~= "string" then
         return nil, fail("UNAVAILABLE", "the workspace catalog returned no folder")
     end
-    local directory, directory_error = resources.directory(root_ref)
+    local directory, directory_error = folders.directory(root_ref)
     if not directory then return nil, fail("UNAVAILABLE", tostring(directory_error)) end
     local path = directory
     local function under(child: string)

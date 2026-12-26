@@ -694,7 +694,7 @@ local function home_tests()
             test.eq(denied.error and denied.error.code, "FORBIDDEN")
             local elsewhere = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             local grant = (principals.objects(elsewhere.resources))[1]
-            grant.root_ref = "bee.placement.native.env:root"
+            grant.root_ref = "bee.tests.resources:unadmitted_fixture"
             local refused = native_fixture.call(native_fixture.OWNER, "prepare", elsewhere)
             test.eq(refused.error and refused.error.code, "FORBIDDEN")
             local narrow = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
@@ -705,8 +705,6 @@ local function home_tests()
             narrow_grant.access = "read"
             local narrowed = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", narrow))
             test.eq(narrowed.execution_state, "intended")
-            test.eq(measured.resource_authority, "host_configured")
-            test.is_false(measured.delegated_resource_grants == true)
             test.is_true(measured.credential_broker == true)
             if observation == "eof_gated" then
                 local managed = native_fixture.launch({"sh", "-c", "true"}, "direct_process")

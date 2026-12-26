@@ -14,6 +14,7 @@ local profiles = require("profiles")
 local spec_fixture = require("spec_fixture")
 local store = require("store")
 local arrange = require("arrange")
+local await_changes = require("await_changes")
 local types = require("types")
 local placement_decode = require("placement_decode")
 local spec = require("spec")
@@ -62,9 +63,7 @@ local function running(id: string, allow_failure: boolean?): types.Attempt
 end
 local function configure()
     local changes = registry.snapshot():changes()
-    local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-    mode.data.mode = "host_configured"; changes:update(mode)
-    local roots = assert(registry.get("bee.placement.native.env:placement_admitted_roots"))
+    local roots = assert(registry.get("bee.node:folder_roots"))
     roots.data.roots = {{root_ref = ROOT, access = "write"}}; changes:update(roots)
     local policy = assert(registry.get(POLICY))
     policy.data.placement_profiles = {PROFILE, REFUSED_PROFILE}; changes:update(policy)
@@ -282,6 +281,20 @@ local function run()
             call("cleanup", {attempt_id = id})
             completion.join(started.runner)
             if not ok then error(tostring(failure)) end
+        end)
+        test.it("stops a live container whose folder was revoked", function()
+            local id = "docker-revoked-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            value(call("prepare", {spec = request(id)}))
+            test.eq(running(id).execution_state, "running")
+            local client = funcs.new():with_actor(principals.actor(OWNER, "workspace-1")):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.docker:client_policy"))}))
+            local raw, call_error = client:call("bee.tests.resources:revoke", {grant_id = id .. ":folder:1"})
+            assert(not call_error and assert(bounds.object(raw)).ok == true, tostring(call_error))
+            local db = assert(store.open())
+            local ended = await_changes.until_changed({"bee_attempts"}, function(): boolean return assert(store.attempt(db, id)).execution_state == "exited" end, 30000)
+            db:release()
+            local cleaned = value(call("cleanup", {attempt_id = id}))
+            test.is_true(ended)
+            test.eq(cleaned.cleanup_state, "complete")
         end)
         test.it("stops a live container whose stored request cannot be decoded, naming the decode failure", function()
             local id = "docker-unreadable-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
@@ -712,7 +725,7 @@ local function isolated_cases(definition: () -> ())
     local cases = test.run_cases(definition)
     return function(options)
         local originals: {[string]: unknown} = {}
-        for _, ref in ipairs({"bee.placement.native.env:placement_resource_mode", "bee.placement.native.env:placement_admitted_roots",
+        for _, ref in ipairs({"bee.node:folder_roots",
             POLICY, "bee.harness.launch:harness_activation", "bee.tests.placement.docker:executor", "bee.credentials.env:credential_sources",
             "bee.credentials.security:credential_file_policy", "bee.credentials.security:credential_file_write_policy", "bee.drivers.codex.credentials:credential_format"}) do
             originals[ref] = assert(registry.get(ref)).data

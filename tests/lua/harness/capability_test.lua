@@ -1,9 +1,8 @@
 -- MIT. Runtime capability elevation: an agent asks for one catalog
 -- capability with bounded parameters and a TTL; the request is measured
 -- against the host catalog, worded for approval in the catalog's own text,
--- and bound to the thread and attempt that asked. Consumption writes one
--- resources grant row for the authenticated thread actor; a different
--- attempt, including any child, cannot consume or inherit it.
+-- and bound to the thread and attempt that asked. A different attempt,
+-- including any child, cannot consume or inherit it.
 local test = require("test")
 local principals = require("principals")
 local capability = require("capability")
@@ -20,7 +19,7 @@ local function fixture(): {[string]: unknown}
                     resources = {{kind = "fs.directory", mode = "readonly", source = "verified_workspace_subroot"}}},
                 {id = "app.database", revision = 1, confirm = "standard",
                     parameters = {name = "name"},
-                    text = "Use an isolated application database named {name}",
+                    text = "Use an isolated application database named {name}", tools = {"database_use"},
                     policies = {{operation = "database.use", resource = "$name", scope = {name = "$name"}}},
                     resources = {{kind = "db.sql.sqlite", mode = "dedicated", source = "$name"}}},
                 {id = "process.exec", revision = 1, confirm = "explicit",
@@ -108,39 +107,19 @@ local function define_tests()
             local same = assert(capability.request(decoded, CONTEXT,
                 {capability = "app.database", parameters = {name = "journal"}, idempotency_key = "req-1"}))
             test.eq(capability.request_key(same), capability.request_key(request))
-            test.eq(capability.effect_key(same), capability.effect_key(request))
             local child = assert(capability.request(decoded,
                 {thread_id = "thread-1", attempt_id = "attempt-2", action_id = "action-9"},
                 {capability = "app.database", parameters = {name = "journal"}, idempotency_key = "req-1"}))
             test.neq(capability.request_key(child), capability.request_key(request))
-            test.neq(capability.effect_key(child), capability.effect_key(request))
         end)
-        test.it("encodes a thread-actor grant write only for resource-backed capabilities", function()
+        test.it("elevates only what a gateway tool exercises", function()
             local decoded = fixture()
-            local _, fixed_resource = capability.request(decoded, CONTEXT,
-                {capability = "workspace.files.read", parameters = {subpath = "docs"}, idempotency_key = "req-1"})
-            test.is_true(tostring(fixed_resource):find("fixed by its host resolver", 1, true) ~= nil)
-            local database = assert(capability.request(decoded, CONTEXT,
-                {capability = "app.database", parameters = {name = "journal"}, ttl_ms = 60000, idempotency_key = "req-2"}))
-            local write = assert(capability.grant_write(database, "ws-1", "thread-actor-1"))
-            test.eq(write.subject, "thread-actor-1")
-            test.eq(write.thread_id, "thread-1")
-            test.eq(write.attempt_id, "attempt-1")
-            test.eq(write.workspace_id, "ws-1")
-            test.eq(write.name, "journal")
-            test.eq(write.ttl_ms, 60000)
-            test.eq(write.purpose, "session")
-            test.eq(write.audience, "thread-actor-1")
-        end)
-        test.it("realizes a tool-exercised capability as the approval itself, with no resource row", function()
-            local decoded = fixture()
+            local _, untooled = capability.request(decoded, CONTEXT, {capability = "workspace.files.read", parameters = {subpath = "docs"}, idempotency_key = "req-1"})
+            test.is_true(tostring(untooled):find("fixed by its host resolver", 1, true) ~= nil)
             local request = assert(capability.request(decoded, CONTEXT,
                 {capability = "process.exec", parameters = {command = "/usr/bin/make test", directory = "src"}, ttl_ms = 60000}))
             test.eq(table.concat(request.tools, ","), "process_run")
-            test.is_nil(request.grant_source)
             test.is_true(capability.wording(request):find("Run /usr/bin/make test in workspace folder src", 1, true) ~= nil)
-            local _, no_row = capability.grant_write(request, "ws-1", "thread-actor-1")
-            test.eq(no_row, "capability names no workspace resource grant")
         end)
         test.it("rejects capabilities that the install-time generator cannot realize", function()
             local decoded = fixture()

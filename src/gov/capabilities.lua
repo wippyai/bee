@@ -53,7 +53,7 @@ type Proposal = {capabilities: {capability_model.Grant}, policies: {Object}, vol
 type Installed = {schema_revision: string, overlay_owner: string, workspace_id: string, application: string, capabilities: {capability_model.Grant}, policies: {Object}, thread_access: string, digest: string, approval_id: string, revision: integer, artifact_digest: string?, version: string?, volumes: {Object}?, databases: {Object}?, executors: {Object}?, folder: FolderRoot?, record_digest: string}
 type Change = {before: capability_model.Grant?, after: capability_model.Grant?}
 type DiffReview = {added: {Change}, widened: {Change}, narrowed: {Change}, removed: {Change}, changed: {Change}, requires_approval: boolean, revocation: capability_model.Revocation, lines: {string}, resolved: {string}, delta: {string}}
-type ElevationRequest = {capability: string, template_revision: integer, parameters: capability_model.Parameters, parameters_digest: string, ttl_ms: integer, idempotency_key: string?, operations: {capability_model.Grant}, wording: string, thread_id: string, attempt_id: string, action_id: string, grant_source: string?, grant_access: string?, tools: {string}}
+type ElevationRequest = {capability: string, template_revision: integer, parameters: capability_model.Parameters, parameters_digest: string, ttl_ms: integer, idempotency_key: string?, operations: {capability_model.Grant}, wording: string, thread_id: string, attempt_id: string, action_id: string, tools: {string}}
 type RequestItem = {application: string, package: string, capability: string, parameters: {[string]: string | {string}}, reason: string, catalog_revision: integer, template_revision: integer}
 local function fail(code: string, message: string): Reply return {ok = false, error = {code = code, message = message}, value = nil} end
 local function succeed(value: unknown): Reply return {ok = true, error = nil, value = value} end
@@ -359,7 +359,7 @@ end
 
 function M.installable(operations: {capability_model.Grant}): (boolean?, string?)
     if #operations ~= 1 then return nil, "capability template needs unsupported policy count" end
-    local folder: FolderRoot = {root_ref = "bee.resources:capability_check", directory = ".", subpath = ""}
+    local folder: FolderRoot = {root_ref = "bee.gov:capability_check", directory = ".", subpath = ""}
     local gen, err = M.realize("capability_check", operations[1], M.PREFIX .. "policy.check", folder, "capability_check:app")
     if not gen then return nil, err or "capability has no application-installable enforcement" end
     return true, nil
@@ -898,20 +898,6 @@ function M.granted_resources(_request: unknown): Reply
     return succeed({databases = databases, executors = executors})
 end
 -- Agent attempt capability elevation (used by gateway/security/elevation.lua).
-local function grant_mapping(template: capability_model.Template, params: capability_model.Parameters): (string?, string?, string?)
-    local res_list = template.resources
-    if type(res_list) ~= "table" or #res_list ~= 1 then return nil, nil, "capability names no workspace resource grant" end
-    local res = bounds.object(res_list[1])
-    local pname = res and type(res.source) == "string" and (res.source :: string):match("^%$([a-z_]+)$") or nil
-    if not pname then return nil, nil, "capability resource is fixed by its host resolver" end
-    local val = params[pname]
-    local name = type(val) == "string" and bounds.id(val) or nil
-    if not name then return nil, nil, "capability resource cannot be elevated as a workspace association" end
-    local access = res.mode == "readonly" and "read" or ((res.mode == "readwrite" or res.mode == "write" or res.mode == "dedicated") and "write" or nil)
-    if not access then return nil, nil, "capability resource mode is not grantable" end
-    return name, access, nil
-end
-
 function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (ElevationRequest?, string?)
     local obj = bounds.object(raw)
     if not obj then return nil, "capability request must be an object" end
@@ -946,12 +932,7 @@ function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (Elevati
     if ierr then return nil, ierr end
     local lines, lerr = capability_model.render(voc, ops)
     if not lines then return nil, lerr end
-    local source: string?, access: string? = nil, nil
-    if #tmpl.tools == 0 then
-        local ms, ma, merr = grant_mapping(tmpl, params)
-        if not ms or not ma then return nil, merr or "capability cannot be realized as a workspace resource grant" end
-        source, access = ms, ma
-    end
+    if #tmpl.tools == 0 then return nil, "no tool exercises this capability; it is fixed by its host resolver, and an application declares it instead" end
     local pdig = canonical.digest(params)
     if not pdig then return nil, "capability parameters are not measurable" end
     local wording = table.concat(lines, "\n") .. "\nFor attempt " .. aid .. " in thread " .. tid .. " for " .. tostring(ttl) .. "ms"
@@ -959,7 +940,7 @@ function M.request(entry_raw: unknown, ctx_raw: unknown, raw: unknown): (Elevati
         capability = name, template_revision = tmpl.revision, parameters = params, parameters_digest = pdig,
         ttl_ms = ttl, idempotency_key = key, operations = ops, wording = wording,
         thread_id = tid, attempt_id = aid, action_id = act,
-        grant_source = source, grant_access = access, tools = tmpl.tools,
+        tools = tmpl.tools,
     }, nil
 end
 
@@ -976,15 +957,6 @@ local function elev_key(pfx: string, req: ElevationRequest): string
     return pfx .. "-" .. tostring(hash.sha256(pfx .. "\n" .. req.thread_id .. "\n" .. req.attempt_id .. "\n" .. req.capability .. "\n" .. req.parameters_digest))
 end
 function M.request_key(req: ElevationRequest): string return elev_key("capability-request", req) end
-function M.effect_key(req: ElevationRequest): string return elev_key("capability-effect", req) end
-function M.grant_write(req: ElevationRequest, ws_raw: unknown, actor_raw: unknown): (Object?, string?)
-    if not req.grant_source or not req.grant_access then return nil, "capability names no workspace resource grant" end
-    local ws, actor = bounds.id(ws_raw), bounds.id(actor_raw)
-    if not ws or not actor then return nil, "grant workspace and thread actor are required" end
-    return {workspace_id = ws, name = req.grant_source, access = req.grant_access, purpose = "session",
-        audience = actor, subject = actor, thread_id = req.thread_id, attempt_id = req.attempt_id,
-        ttl_ms = req.ttl_ms, idempotency_key = M.effect_key(req)}, nil
-end
 function M.check_consumption(req: ElevationRequest, appr_raw: unknown): (boolean?, string?)
     local a = bounds.object(appr_raw)
     if not a then return nil, "approval is invalid" end

@@ -50,35 +50,18 @@ entries:
   source: file://setup_backend.lua
   method: handle
   modules:
-  - hash
   - funcs
   - registry
   - security
   imports:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
-    resources: bee.resources.env:resources
     sources: bee.credentials.binding:sources
     formats: bee.drivers.credentials:format
     canonical: bee.drivers.values:canonical
   security:
     policies:
     - bee.credentials.security:credential_login_admission_policy
-- name: setup
-  kind: function.lua
-  source: file://setup_method.lua
-  method: handle
-  modules:
-  - funcs
-  - security
-  imports:
-    bounds: bee.drivers.values:bounds
-    resolution: bee.harness.launch:resolve
-    setup: bee.harness.launch:setup
-  security:
-    policies:
-    - bee.harness.launch:setup_facade_policy
-    - bee.harness.launch:folder_consent_policy
 - name: present
   kind: function.lua
   source: file://presentation_method.lua
@@ -164,14 +147,12 @@ entries:
   source: file://setup_backend.lua
   method: set_credential
   modules:
-  - hash
   - funcs
   - registry
   - security
   imports:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
-    resources: bee.resources.env:resources
     sources: bee.credentials.binding:sources
     formats: bee.drivers.credentials:format
     canonical: bee.drivers.values:canonical
@@ -187,9 +168,7 @@ entries:
   - funcs
   - security
   imports:
-    resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
-    setup: bee.harness.launch:setup
   security:
     policies:
     - bee.harness.launch:setup_facade_policy

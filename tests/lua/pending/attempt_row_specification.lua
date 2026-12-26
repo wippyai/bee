@@ -21,22 +21,6 @@ local function start(attempt_id: string): string
     return native_fixture.attempt_of(native_fixture.call(OWNER, "start", {attempt_id = attempt_id})).execution_state
 end
 
--- granted runs one case with folders granted per attempt.
-local function granted(run: (workspace: string, request: (command: string) -> (Object, string)) -> ())
-    local workspace = native_fixture.fresh("ws")
-    native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT, subpath = "", allowed_access = "write"})
-    native_fixture.resource_mode("granted")
-    local ok, problem = pcall(run, workspace, function(command: string): (Object, string)
-        local request = native_fixture.launch({"sh", "-c", command}, "process_group")
-        local grant = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write", purpose = "project",
-            audience = OWNER, attempt_id = request.attempt_id})
-        assert(principals.objects(request.resources)[1]).grant_ref = grant.grant_id
-        return request, tostring(grant.grant_id)
-    end)
-    native_fixture.resource_mode("host_configured")
-    if not ok then error(tostring(problem)) end
-end
-
 local function define_tests()
     test.describe("Attempt row", function()
         test.it("L2 keeps a process-group attempt open while its group has members after the child it started exits", function()
@@ -64,16 +48,6 @@ local function define_tests()
             local after = status(attempt_id)
             native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "forced"})
             test.is_true(after == "stopping" or after == "exited", after)
-        end)
-
-        test.it("L5 ends an attempt that has not started when its folder is revoked", function()
-            granted(function(_workspace, request)
-                local wanted, grant_id = request("true")
-                local attempt_id = prepare(wanted)
-                native_fixture.resource_call("revoke", {grant_id = grant_id})
-                test.eq(status(attempt_id), "start_failed")
-                test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "child.not_started"))
-            end)
         end)
 
         test.it("L6 shares only login and conversations between two sessions of one named account", function()

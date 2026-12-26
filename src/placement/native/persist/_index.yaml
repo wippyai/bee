@@ -1,6 +1,10 @@
 version: '1.0'
 namespace: bee.placement.native.persist
 entries:
+- name: attempt_feed
+  kind: library.lua
+  source: file://attempt_feed.lua
+  modules: [cdc, channel]
 - name: store
   kind: library.lua
   source: file://store.lua
@@ -15,12 +19,28 @@ entries:
   imports:
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
-    trust_lifetime: bee.placement.native.service:trust_lifetime
     node_database: bee.persist:database
     types: bee.placement:types
     placement_decode: bee.placement:decode
     transitions: bee.placement:transitions
-    seam: bee.process:seam
+- name: revocation
+  kind: library.lua
+  source: file://revocation.lua
+  modules: [sql]
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+- name: attempt_grants
+  kind: library.lua
+  source: file://attempt_grants.lua
+  modules: [sql]
+  imports:
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
+    grants: bee.approvals.grants:store
+    folders: bee.node:folders
+    identity: bee.security.identity:identity
+    types: bee.placement:types
 - name: supervision
   kind: library.lua
   source: file://supervision.lua

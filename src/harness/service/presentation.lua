@@ -14,6 +14,7 @@ local admission = require("admission")
 local part_request = require("part_request")
 local resolution = require("resolution")
 local setup = require("setup")
+local profiles = require("profiles")
 local canonical = require("canonical")
 local recovery = require("recovery")
 local principal = require("principal")
@@ -67,13 +68,18 @@ function M.open(value: unknown): Object
     local plan, refused = resolution.resolve(tostring(spec.definition), "window", workspace,
         profile and bounds.id(profile.id), profile and bounds.integer(profile.revision), spec.overrides)
     if not plan then return refused or fail("window plan unavailable") end
-    local prepared = setup.run(plan, workspace, spec.workdir)
-    if prepared.ok ~= true then return fail(tostring(prepared.error or "window setup failed")) end
+    local workdir = spec.workdir ~= nil and profiles.workdir(spec.workdir) or nil
+    if spec.workdir ~= nil and not workdir then return fail("workdir must be {root_ref, path} with a path inside the root") end
+    -- Whoever opens the session answers for its folder now; the agent may
+    -- start long after, when nobody watches.
+    local place, place_refused = setup.work_place(plan, workspace, workdir)
+    local untrusted = place_refused or setup.consent(plan, workspace, place)
+    if untrusted then return untrusted end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil
     -- The request names what the caller asked for, which a retry of its key
     -- must repeat; the agent it starts is resolved when it is first needed.
     local request: part_request.Request = {request_id = digest, definition_ref = plan.definition_ref, workspace_id = workspace, brief = "", mode = "window",
-        workdir = bounds.id(prepared.workdir), saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
+        workdir = workdir, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
         overrides = plan.spawn_overrides, requester_session = requester_session, session_key = operation_key}
     local name = OWNER .. digest
     local owner = process.registry.lookup(name)

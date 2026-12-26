@@ -2,6 +2,7 @@
 -- leads with the proposed effect, and lets no control sequence from a
 -- request through.
 local test = require("test")
+local review_lines = require("review_lines")
 local registry = require("registry")
 local bounds = require("bounds")
 local tty = require("tty")
@@ -38,6 +39,12 @@ local function by_person(item: Object)
 end
 local function define_tests()
     test.describe("Inbox frame", function()
+        test.it("words a folder an agent holds and that revoking it stops the agent", function()
+            local text = review_lines.folder_text({domain = "attempt", metadata = {title = "Fix the build"}, scope = {type = "folder",
+                parameters = {name = "project", directory = "/home/me/code", subpath = "app", access = "write", root_ref = "bee.env:workspace_root"}}})
+            test.eq(text, "Fix the build works in /home/me/code/app")
+            test.is_nil(review_lines.folder_text({domain = "capability", metadata = {}, scope = {}}))
+        end)
         test.it("separates an access question into labelled facts and a local deadline", function()
             local state = new_state({"ws-1"})
             local item = request("access-card", "pending", "Misleading legacy prompt must not supply card facts")

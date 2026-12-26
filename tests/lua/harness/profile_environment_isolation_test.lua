@@ -35,8 +35,7 @@ local function fresh(prefix: string): string
 end
 
 local scope_names = {"bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_right_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
-    "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
-    "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy",
+    "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy",
     "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
 local function scope(): security.Scope
     return shared_authority.scope(scope_names)
@@ -152,31 +151,18 @@ local function define_tests()
             local original: {Original} = {}
             local policy_alpha = assert(registry.get(ALPHA_POLICY))
             local policy_beta = assert(registry.get(BETA_POLICY))
-            local resource_roots = assert(registry.get("bee.resources.env:resource_roots"))
-            local roots = assert(registry.get("bee.placement.native.env:placement_admitted_roots"))
-            local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
+            local roots = assert(registry.get("bee.node:folder_roots"))
             local sources = assert(registry.get("bee.credentials.env:credential_sources"))
             original = {
                 {entry = policy_alpha, data = policy_alpha.data},
                 {entry = policy_beta, data = policy_beta.data},
-                {entry = resource_roots, data = resource_roots.data},
                 {entry = roots, data = roots.data},
-                {entry = mode, data = mode.data},
                 {entry = sources, data = sources.data},
             }
             local attempts: {string} = {}
             local ok, failure = pcall(function()
                 policy_alpha.data = profile_policy(policy_alpha, paths.bin, paths.streams)
                 policy_beta.data = profile_policy(policy_beta, paths.bin, paths.streams)
-                local resource_data = assert(bounds.object(resource_roots.data))
-                local copied_resources: {{[string]: unknown}} = {}
-                local resource_found = false
-                for index, item in ipairs(principals.objects(resource_data.roots)) do
-                    copied_resources[index] = item
-                    if item.root_ref == ROOT then resource_found = true end
-                end
-                if not resource_found then copied_resources[#copied_resources + 1] = {root_ref = ROOT, access = "write"} end
-                resource_roots.data = {roots = copied_resources}
                 local roots_data = assert(bounds.object(roots.data))
                 local copied_roots: {{[string]: unknown}} = {}
                 local found_root = false
@@ -186,7 +172,6 @@ local function define_tests()
                 end
                 if not found_root then copied_roots[#copied_roots + 1] = {root_ref = ROOT, access = "write"} end
                 roots.data = {roots = copied_roots}
-                mode.data = {mode = "granted"}
                 local sources_data = assert(bounds.object(sources.data))
                 local copied_sources: {{[string]: unknown}} = {}
                 for index, item in ipairs(principals.objects(sources_data.sources)) do copied_sources[index] = item end
@@ -195,9 +180,7 @@ local function define_tests()
                 local changes = registry.snapshot():changes()
                 changes:update(policy_alpha)
                 changes:update(policy_beta)
-                changes:update(resource_roots)
                 changes:update(roots)
-                changes:update(mode)
                 changes:update(sources)
                 local applied, apply_error = changes:apply()
                 if not applied then error("configure profile fixtures: " .. tostring(apply_error)) end
@@ -212,7 +195,7 @@ local function define_tests()
                 test.neq(alpha_plan.plan_digest, beta_plan.plan_digest)
 
                 local workspace, subpath = fixture.add_workspace("profile-workspace")
-                call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"})
+                call("bee.tests.resources:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"})
                 call("bee.credentials.binding:define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = SOURCE}})
                 local events = assert(process.events())
                 local alpha = call("bee.harness.launch:start", {request_id = fresh("profile-alpha"), definition_ref = ALPHA, workspace_id = workspace, brief = "ping"})

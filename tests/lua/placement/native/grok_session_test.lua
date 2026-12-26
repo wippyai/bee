@@ -127,10 +127,10 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
     local file = assert(configuration.projection({endpoint = "127.0.0.1:4312", action_id = attempt_id,
         tools = {}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}))
     local resources: {types.ResourceGrant} = {
-        {name = "project", grant_ref = "project-grant", root_ref = "bee.tests.placement.native:project_fixture", subpath = "", access = "write", purpose = "project"},
+        {name = "project", grant_ref = "project-grant", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"},
     }
     if session_ref then resources[#resources + 1] = {name = "session", grant_ref = "session-grant",
-        root_ref = "bee.tests.placement.native:project_fixture", subpath = "", access = "write", purpose = "session"} end
+        root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "session"} end
     local request = spec_fixture.spec({
         delivery = {arguments = {}, files = {file}}, idempotency_key = fresh("key"), owner_id = OWNER, owner_incarnation = 1, action_id = fresh("action"), attempt_id = attempt_id,
         binding_ref = "bee.drivers.grok.binding:binding", policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider",
@@ -139,7 +139,7 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
         required_cleanup = "direct_process", required_exit_observation = "eof_gated",
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},
     })
-    local intended = store.intend(db, request, assert(spec_codec.digest(request)),
+    local intended = arrange.intend(db, request, assert(spec_codec.digest(request)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     test.is_true(intended.ok)
     local runner = runner_fixture.claim("bee.tests.placement.native:materialization_runner_process", request, 0)
@@ -170,11 +170,6 @@ end
 local function define_tests()
     test.describe("Grok session login homes", function()
         admit_source()
-        local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-        mode.data = {mode = "host_configured"}
-        local changes = assert(registry.snapshot()):changes()
-        changes:update(mode)
-        assert(changes:apply())
         local window = assert(registry.get("bee.driver.grok.profiles:default_window"))
         local definition = window.data
         test.eq(definition.credentials[1], "grok_login")
@@ -212,7 +207,7 @@ return {run = function(options)
     local ok, result = pcall(cases, options)
     process.registry.unregister("bee.test.materialization.wake")
     local changes = assert(registry.snapshot()):changes()
-    for _, ref in ipairs({"bee.placement.native.env:placement_resource_mode", "bee.credentials.env:credential_sources",
+    for _, ref in ipairs({"bee.credentials.env:credential_sources",
         "bee.credentials.security:credential_file_policy", "bee.credentials.security:credential_file_write_policy"}) do
         changes:update(assert(before:get(ref)))
     end

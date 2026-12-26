@@ -28,6 +28,14 @@ CHANGES.name_runner = {from = {"starting", "stopping"}, by = {"supervisor"}, wri
 CHANGES.run = {from = {"starting"}, by = {"runner"}, writes = {}}
 CHANGES.home = {from = {"starting"}, by = {"runner"}, writes = {"home_key"}}
 CHANGES.prepare = {from = ANY, by = {"runner", "supervision"}, writes = {"prepared_json"}}
+-- The process that was to start the attempt ended first.
+CHANGES.abandon = {from = {"intended"}, to = "exited", cleanup = "complete", by = {"supervision"}, reason = true, writes = {}}
+-- A grant the attempt holds or rests on ended: made with that revocation, in
+-- its transaction, for whoever may revoke it.
+CHANGES.revoke_unstarted = {from = {"intended"}, to = "start_failed", cleanup = "complete", reason = true, writes = {}}
+CHANGES.revoke = {from = {"starting", "running"}, to = "stopping", reason = true, writes = {}}
+CHANGES.trust = {from = {"starting"}, by = {"runner"}, writes = {"trust_json"}}
+CHANGES.untrust = {from = ANY, by = {"runner", "supervision"}, clears = {"trust_json"}, writes = {}}
 CHANGES.attach = {from = {"intended", "starting", "running", "stopping", "exited"}, by = {"carrier"}, writes = {"attachment_generation", "recipient"}}
 CHANGES.ask_child = {from = {"starting"}, by = {"runner"}, spawn_from = "none", spawn = "intended", writes = {}}
 -- The executor itself answered that no child exists.
@@ -42,7 +50,7 @@ CHANGES.withdraw = {from = {"intended"}, to = "exited", cleanup = "complete", by
 CHANGES.stop = {from = LIVE, to = "stopping", by = {"owner", "supervision", "runner"}, reason = true, writes = {}}
 CHANGES.unreadable = {from = ANY, by = {"supervision"}, reason = true, writes = {}}
 CHANGES.identify = {from = {"starting", "running", "stopping", "exited", "start_failed", "uncertain"}, by = {"supervision"}, writes = {"identity_json", "exit_code", "exit_source"}}
-CHANGES.lose = {from = LIVE, to = "uncertain", by = {"runner", "supervisor", "supervision"}, writes = {}}
+CHANGES.lose = {from = {"starting", "running", "stopping", "uncertain"}, to = "uncertain", by = {"runner", "supervisor", "supervision"}, writes = {}}
 -- What placement itself observed proves the end.
 CHANGES.prove = {from = {"starting", "running", "stopping", "uncertain"}, to = "exited", by = {"supervision"}, sets = {exit_source = "reconcile"}, writes = {"exit_code", "identity_json"}}
 CHANGES.clear = {from = {"uncertain"}, to = "exited", by = {"person"}, sets = {exit_source = "person"}, writes = {}}

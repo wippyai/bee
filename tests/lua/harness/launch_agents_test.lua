@@ -126,7 +126,6 @@ local function define_tests()
                 test.eq(refused.code, "DENIED")
             end
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

@@ -242,7 +242,6 @@ local function define_tests()
             end)
             end)
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

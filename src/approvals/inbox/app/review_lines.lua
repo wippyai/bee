@@ -274,6 +274,13 @@ function M.allowance_text(value: unknown, machines: {[string]: string}): string?
     if not view or view.policy ~= "hive-session-agents" then return nil end
     return M.access_text(view.proposal, view.request_kind == "question", machines)
 end
+-- folder_text words a folder one agent holds.
+function M.folder_text(grant: {domain: string, scope: {[string]: unknown}, metadata: {[string]: unknown}}): string?
+    local folder = grant.domain == "attempt" and bounds.object(grant.scope.parameters) or nil
+    if not folder or type(folder.directory) ~= "string" then return nil end
+    local path = folder.directory .. (type(folder.subpath) == "string" and folder.subpath ~= "" and "/" .. folder.subpath or "")
+    return wire.text(titles.clean(tostring(grant.metadata.title)), 80) .. (folder.access == "write" and " works in " or " reads ") .. wire.text(path, 200)
+end
 -- access_text words the access a session allowance asks for or grants.
 function M.access_text(raw: unknown, asking: boolean, machines: {[string]: string}): string?
     local proposal = bounds.object(raw)

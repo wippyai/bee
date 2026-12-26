@@ -37,7 +37,7 @@ local function launch(session: string): types.Spec
     return value
 end
 local function intend(db: sql.DB, value: types.Spec): store.Result
-    return store.intend(db, value, assert(spec_codec.digest(value)), {kind = "native", capability = "process_group", exit_observation = "independent"})
+    return arrange.intend(db, value, assert(spec_codec.digest(value)), {kind = "native", capability = "process_group", exit_observation = "independent"})
 end
 -- A hosted runner claims the attempt, as its own runner or recording
 -- claim_as; a sweep inside the window leaves a present runner's claim.

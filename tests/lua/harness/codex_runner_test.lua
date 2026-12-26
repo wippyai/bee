@@ -136,9 +136,6 @@ local function measured(): (string, string, string)
     error("the Codex binding is not usable on this host")
 end
 local function prepare_host(port: string, codex: string)
-    local mode = assert(registry.get("bee.placement.native:resource_mode"))
-    mode.data = {mode = "host_configured"}
-    apply(mode)
     local provider = registry.get(PROVIDER)
     if not provider then error("provider entry") end
     local provider_data = assert(bounds.object(provider.data))
@@ -151,7 +148,7 @@ local function prepare_host(port: string, codex: string)
         policy_data.executables = {codex = codex}
         apply(entry)
     end
-    admit("bee.placement.native.env:placement_admitted_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
+    admit("bee.node:folder_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
     admit("bee.credentials.env:credential_sources", "sources", {ref = SOURCE, workspace_id = "*", audience = ACTOR, provider = "codex", projection_kinds = {"environment"}}, function(item: Object): boolean return item.ref == SOURCE end)
 end
 local function thread(): string

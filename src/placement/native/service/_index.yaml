@@ -24,12 +24,6 @@ entries:
   source: file://output_buffer.lua
   imports:
     protocol: bee.placement.native:protocol
-- name: resource_resolution
-  kind: library.lua
-  source: file://resource_resolution.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-    types: bee.placement:types
 - name: capability
   kind: library.lua
   source: file://capability.lua
@@ -66,7 +60,6 @@ entries:
   kind: library.lua
   source: file://workdir_preparers.lua
   modules:
-  - cdc
   - channel
   - process
   - registry
@@ -74,6 +67,7 @@ entries:
   - sql
   - json
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
     resources: bee.placement.native.env:resources
     types: bee.placement:types
     bounds: bee.drivers.values:bounds
@@ -149,7 +143,6 @@ entries:
   - process
   - channel
   - time
-  - sql
   - exec
   - funcs
   imports:
@@ -185,7 +178,6 @@ entries:
   - security
   - funcs
   imports:
-    attempt_access: bee.placement.native.service.attempt:access
     protocol: bee.placement.native:protocol
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
@@ -204,6 +196,7 @@ entries:
   modules:
   - process
   imports:
+    resources: bee.placement.native.env:resources
     bounds: bee.drivers.values:bounds
     worker: bee.process:worker
     service: bee.placement.native.service:service
@@ -228,7 +221,6 @@ entries:
       - bee.placement.native.security:placement_preparer_lock_policy
       - bee.placement.native.security:placement_exec_policy
       - bee.placement.native.security:placement_service_policy
-      - bee.resources.security:resource_resolve_policy
       - bee.credentials.security:credential_materialize_policy
       - bee.placement.native.security:placement_sweeper_policy
       - bee.security.gateway:gateway_supervision_policy
@@ -298,7 +290,6 @@ entries:
   - process
   - channel
   - time
-  - sql
   - exec
   - funcs
   imports:
@@ -322,7 +313,6 @@ entries:
   modules:
   - process
   - channel
-  - sql
   imports:
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
@@ -335,7 +325,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_supervision_policy
 - name: observer
@@ -367,9 +356,8 @@ entries:
   modules:
   - sql
   - json
-  - process
   imports:
-    protocol: bee.placement.native:protocol
+    store: bee.placement.native.persist:store
     grants: bee.approvals.grants:store
     profile_grants: bee.harness.profiles:grants
     bounds: bee.drivers.values:bounds
@@ -381,6 +369,8 @@ entries:
   modules:
   - funcs
   imports:
+    demand: bee.process:demand
+    attempt_grants: bee.placement.native.persist:attempt_grants
     configuration_types: bee.drivers:configuration_types
     configuration: bee.drivers.binding:configuration
     placement_resolver: bee.placement.binding:resolver
@@ -395,7 +385,6 @@ entries:
     gateway_protocol: bee.gateway:protocol
     service_reply: bee.drivers.values:reply
     credential_protocol: bee.credentials:protocol
-    resource_resolution: bee.placement.native.service:resource_resolution
     identity: bee.security.identity:identity
 - name: hook_files
   kind: library.lua

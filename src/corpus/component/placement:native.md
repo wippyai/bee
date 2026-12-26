@@ -6,8 +6,8 @@ SQLite store in `bee:db` (`bee.persist`); attempt homes and retained session
 directories live under `bee.placement.native.env:root` (`BEE_PLACEMENT_ROOT`,
 default `.wippy/placement`, mode `0700`), which the `root_ref` entry links.
 The other host references are the `bee.resource_ref` entries `runner_host_ref`
-(`bee:workers`), `executor_ref`, `host_files_ref`, `admitted_roots_ref`,
-`resource_mode_ref` and `workdir_preparers_ref`; replacing one's target
+(`bee:workers`), `executor_ref`, `host_files_ref` and
+`workdir_preparers_ref`; replacing one's target
 selects a different resource.
 
 | Namespace | Responsibility |
@@ -17,7 +17,7 @@ selects a different resource.
 | `bee.placement.native.service` | `service` (operations), `runner`, `startup` supervision, `window`, `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
 | `bee.placement.native.persist` | `store`: `bee_attempts`, its transitions and its log |
 | `bee.placement.native.migrations` | Schema migrations (`attempt_row`, `executable_measurements`) |
-| `bee.placement.native.env` | Root, executor, host files, admitted roots, resource mode and preparer entries; `resources` and `configuration` libraries |
+| `bee.placement.native.env` | Root, executor, host files and preparer entries; `resources` and `configuration` libraries |
 | `bee.placement.native.security` | Permission policies (`placement_store_policy`, `placement_exec_policy`, `placement_service_policy`, `placement_sweeper_policy`, `placement_runner_policy`) |
 
 ## Order of a start
@@ -259,24 +259,30 @@ all native identity fields are absent. Missing identity without this evidence,
 partial identity, a foreign runner or uncertain execution does not authorize
 cleanup. Retained session homes remain available for a subsequent admitted attempt.
 
-## Resource modes
+## Folders
 
-The host selects the mode in `bee.placement.native.env:placement_resource_mode`; a
-request cannot. The shipped default is `granted`, so managed Agent resources
-are validated through their authority on use. In `host_configured` mode
-`bee.placement.native.env:placement_admitted_roots`
-lists the `fs.directory` roots a launch may name with the widest access the
-host allows, a start checks the caller, the root, the subpath and the
-access mode against that list, and a request's `grant_ref` is correlation
-data only. In `granted` mode every `grant_ref` is a grant id resolved
-through `bee.resources.binding:resolve` for the owner this placement admitted, with
-the attempt as scope; the spec takes the authority's root and subpath, `start` resolves them
-again before spawning the runner (`grant.refused` evidence and the
-authority's code otherwise), and `reconcile` resolves them for a live
-attempt and stops it cooperatively when one no longer holds
-(`grant.revoked` evidence; enforcement is pending until the exit is
-proven). `capabilities` reports the mode, `delegated_resource_grants`,
-`revocation_enforcement: stop_on_reconcile` and `credential_broker: true`.
+`bee.node:folder_roots` lists the `fs.directory` roots a launch may name with
+the widest access the host allows. A start looks up the folders its definition
+and profile name, and records them with the attempt: each is one row of
+`bee_approval_grants` in the domain `attempt`, held by the attempt alone and
+written in the transaction that inserts it. The row names the root, the
+subpath, the access and the directory. A project folder is also recorded by
+path, device and inode and compared directly before the child exists.
+
+`bee.placement.native.persist:attempt_grants` checks a folder wherever it is
+used: when the attempt starts, while it is supervised and before every gateway
+tool call that carries it. A grant ends with its attempt.
+
+Revoking a grant changes its attempts in the same transaction. One that has not
+started is recorded as never started and frees its session; a running one moves
+to `stopping` with the reason, and supervision, which follows the grants'
+changes, tells its runner or stops its container. The same holds for the
+consent an attempt's folder trust rests on and for the saved profile whose file
+scopes it holds. A revoke committed by a node that stops right after is carried
+out by the next pass.
+
+An attempt a window was to start names that window. When the window ends first,
+supervision ends the attempt; nothing was created.
 
 ## Input uncertainty
 
@@ -298,8 +304,7 @@ destination and nonsecret definition identity, then writes its opaque bytes
 before immutable driver configuration. One file projection may select a
 retained home; matching later resumes preserve provider-refreshed bytes.
 Evidence carries only the projection id and outcome, and the stored request
-never carries a value. `start` and `reconcile` re-check the bindings like
-resource grants.
+never carries a value. `start` and `reconcile` re-check the bindings.
 
 ## Supervision
 
@@ -375,8 +380,8 @@ container's attached stdin lifetime cannot keep a one-turn provider waiting.
 Reading an intent decodes the stored request and its private delivery again,
 including file digests, paths and argument bounds, before creating a home or
 starting a child. Malformed stored content is a storage failure. Its retry
-digest still identifies the original caller request; resolved resource grants
-in the stored request do not redefine that identity.
+digest still identifies the original caller request; the folder grants
+named in the stored request do not redefine that identity.
 
 ## Managed terminal supervision
 

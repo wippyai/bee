@@ -3,7 +3,7 @@ local process = require("process")
 local seam = require("seam")
 local channel = require("channel")
 local sql = require("sql")
-local cdc = require("cdc")
+local attempt_feed = require("attempt_feed")
 local uuid = require("uuid")
 local bounds = require("bounds")
 local types = require("types")
@@ -216,23 +216,22 @@ function M.attach(value: unknown): Reply
     if type(runner) == "string" and runner ~= "" then
         -- Startup is supervised and unbounded. The fence protocol begins
         -- only once the runner can receive controls after materialization.
-        local changes = assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}}))
-        local updates, updates_error = changes:channel()
-        if not updates then changes:close(); return fail("UNAVAILABLE", "attachment cannot follow the attempt: " .. tostring(updates_error)) end
+        local feed = attempt_feed.open()
         local events = assert(process.events())
         local monitored, monitor_error = process.monitor(runner)
-        if not monitored then changes:close(); return fail("CONFLICT", "attachment cannot monitor runner: " .. tostring(monitor_error)) end
+        if not monitored then feed.close(); return fail("CONFLICT", "attachment cannot monitor runner: " .. tostring(monitor_error)) end
         local current, current_error = load(attempt.attempt_id)
         local awaiting_start = current ~= nil and current.execution_state == "starting"
         local failure: string? = nil
         if awaiting_start then seam.call("bee.placement.native.service.service.attach_startup", {attempt_id = attempt.attempt_id}) end
         while awaiting_start do
-            local selected = channel.select({updates:case_receive(), events:case_receive()})
-            if not selected.ok then failure = "attachment startup observation closed"; break end
-            if selected.channel == events and selected.value.kind == process.event.EXIT and tostring(selected.value.from) == runner then
+            local selected = channel.select({feed.updates:case_receive(), events:case_receive()})
+            if selected.channel == feed.updates then if not selected.ok then feed.renew() end
+            elseif not selected.ok then failure = "attachment startup observation closed"; break
+            elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == runner then
                 failure = "runner exited before attachment startup completed"
                 break
-            elseif selected.channel == events and selected.value.kind == process.event.CANCEL then
+            elseif selected.value.kind == process.event.CANCEL then
                 failure = "attachment startup observer cancelled"
                 break
             end
@@ -240,7 +239,7 @@ function M.attach(value: unknown): Reply
             awaiting_start = current ~= nil and current.execution_state == "starting"
         end
         process.unmonitor(runner)
-        changes:close()
+        feed.close()
         if failure then return fail("CONFLICT", failure) end
         if not current then return assert(current_error) end
         if not transitions.live(current.execution_state) and current.execution_state ~= "exited" then

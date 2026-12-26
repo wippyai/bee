@@ -582,7 +582,7 @@ function M.capabilities(): {[string]: unknown}
     return {max_frame_bytes = M.MAX_FRAME_BYTES, max_records_per_commit = M.MAX_RECORDS_PER_COMMIT, max_checkpoint_bytes = 65536,
         max_pending_writes = checkpoint.MAX_PENDING_WRITES, max_pending_write_bytes = checkpoint.MAX_PENDING_WRITE_BYTES,
         max_permissions = checkpoint.MAX_PERMISSIONS, permission_exchange = "host_policy_with_acceptance_record",
-        takeover = "claim", resource_authority = "host_configured", delegated_resource_grants = false, credential_broker = false}
+        takeover = "claim", credential_broker = false}
 end
 inbox_context_value = {threads = M.THREADS, delivery = M.DELIVERY, must = must, commit = M.commit, step = step,
     thread_call = part_launch.thread_call, write = M.write}

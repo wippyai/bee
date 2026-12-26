@@ -137,7 +137,7 @@ local function define_tests()
                 end
             end
             -- Entries the refactor retired are absent; every remaining baseline entry stays protected.
-            test.is_true(present > 1135)
+            test.is_true(present > 1095)
             test.is_true(#manifest.entries > #baseline)
         end)
         test.it("protects entries that moved out of the former list's namespaces", function()

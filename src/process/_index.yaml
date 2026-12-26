@@ -41,8 +41,6 @@ entries:
     path: .imports.seam
   - entry: bee.credentials.binding:configuration
     path: .imports.seam
-  - entry: bee.resources.persist:authority
-    path: .imports.seam
   - entry: bee.gateway.security:hub_change
     path: .imports.seam
   - entry: bee.approvals.binding:values
@@ -122,8 +120,6 @@ entries:
   - entry: bee.gateway.service:backlog
     path: .imports.seam
   - entry: bee.harness.service:carrier
-    path: .imports.seam
-  - entry: bee.placement.native.persist:store
     path: .imports.seam
   - entry: bee.placement.native.service:runner
     path: .imports.seam

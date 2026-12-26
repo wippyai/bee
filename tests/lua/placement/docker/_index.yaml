@@ -84,6 +84,7 @@ entries:
     resources:
     - bee.placement.docker.binding:*
     - bee.tests.placement:record
+    - bee.tests.resources:revoke
     effect: allow
 - name: lifecycle_test
   kind: function.lua
@@ -92,7 +93,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 300s
   modules:
@@ -104,6 +104,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -134,7 +135,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 60s
   modules:
@@ -146,6 +146,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -177,7 +178,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 60s
   modules:
@@ -189,6 +189,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -221,7 +222,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 60s
   modules:
@@ -233,6 +233,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -341,6 +342,7 @@ entries:
   - security
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -376,6 +378,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -466,7 +469,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 180s
   modules:
@@ -478,6 +480,7 @@ entries:
   - channel
   - cdc
   imports:
+    await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
@@ -562,7 +565,6 @@ entries:
   meta:
     type: test
     suite: bee_docker
-    resources: [docker_daemon]
     latency: external
     timeout: 120s
   modules: [sql]

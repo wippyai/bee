@@ -71,7 +71,8 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
             local context_error = grants.observe(tx,record)
             if context_error then return storage(context_error) end
             record.state = grants.state(record,now)
-            records[#records + 1] = record
+            -- A folder of an agent that ended by itself is over, not refused.
+            if record.domain ~= grants.ATTEMPT or record.state == "active" or record.revoked_at then records[#records + 1] = record end
         end
         return success({grants = records,more = more,next_id = more and rows[#rows].grant_id or nil},false)
     end

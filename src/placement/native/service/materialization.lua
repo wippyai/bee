@@ -475,8 +475,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if guest_home then return refused("Folder trust requires a canonical native launch workdir") end
         local provider_home = request.launch.provider_home
         if not provider_home or not provider_home.private then return refused("Folder trust requires an isolated provider home") end
-        local grant_id = consent.grant_id
-        if not consent or consent.provenance.kind ~= "decision" or profile_grants.live(db, consent) then return refused("Folder trust requires active person consent") end
+        if consent.provenance.kind ~= "decision" or profile_grants.live(db, consent) then return refused("Folder trust requires active person consent") end
         local parameters = bounds.object(consent.scope.parameters)
         local approved = parameters and bounds.object(parameters.configuration)
         local provider = approved and bounds.object(approved.provider)
@@ -494,7 +493,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true))
         if not physical then return refused(trust_error or "Folder trust scope refused") end
         trust_mapping, trusted_path, work_dir = mapping, physical, physical
-        local lifetime_error = trust_lifetime.bind(db, attempt_id, assert(grant_id), selected_home_path, mapping)
+        local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping)
         if lifetime_error then return refused(lifetime_error) end
         local flag = bounds.line(mapping.flag, 128)
         if flag then arguments[#arguments + 1] = flag; trust_written = true end
@@ -610,7 +609,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     if trusted_path and authority then
         local consent = grants.read(db, authority)
         if not owns_attempt() or not consent or profile_grants.live(db, consent) then
-            local clear_error = trust_lifetime.finish(db, attempt_id)
+            local clear_error = trust_lifetime.clear(db, attempt_id)
             return refused(clear_error or "Folder trust consent ended during materialization")
         end
     end

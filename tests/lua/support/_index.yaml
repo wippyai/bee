@@ -149,7 +149,6 @@ entries:
     sync: bee.tests.sync:seams
     gateway: bee.tests.gateway:seams
     credentials: bee.tests.credentials:seams
-    resources: bee.tests.resources:seams
     hub: bee.tests.hub:seams
     threads: bee.tests.threads:seams
 - name: seam_binding_test

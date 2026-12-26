@@ -167,7 +167,6 @@ entries:
     - bee.gateway.security:elevation_policy
     - bee.gateway.security:access_reference_policy
     - bee.gateway.security:access_policy_read_policy
-    - bee.resources.security:resource_grant_thread_policy
 - name: process_run
   kind: function.lua
   source: file://methods.lua
@@ -184,7 +183,7 @@ entries:
     - bee.gateway.security:access_reference_policy
     - bee.gateway.security:access_policy_read_policy
     - bee.gateway.security:process_use_policy
-    - bee.resources.security:resource_environment_policy
+    - bee.node.security:folder_read_policy
 - name: http_request
   kind: function.lua
   source: file://methods.lua

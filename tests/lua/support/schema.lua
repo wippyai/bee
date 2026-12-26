@@ -26,8 +26,11 @@ local function migrations(namespace: string): {Migration}
     return selected
 end
 
+-- A revoked grant marks the attempts it ends, so the grants need their table.
+local WITH: {[string]: string} = {["bee.approvals.migrations"] = "bee.placement.native.migrations"}
 -- open applies the namespace's node migrations to database_id once and opens it.
 function M.open(database_id: string, namespace: string): sql.DB
+    if WITH[namespace] then M.open(database_id, WITH[namespace]):release() end
     for _, migration in ipairs(migrations(namespace)) do
         local result, call_error = funcs.call(migration.id, {target_db = M.NODE_DATABASE, database_id = database_id,
             direction = "up", id = migration.id})

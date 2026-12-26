@@ -127,7 +127,6 @@ entries:
         "bee.placement.profiles:context",
         "bee.threads.sessions.binding:catalog",
         "bee.threads.sessions.binding:attach",
-        "bee.resources.binding:grant",
         "bee.threads.binding:create",
         "bee.approvals.binding:grant"
       ])
@@ -146,13 +145,13 @@ entries:
     - bee.hive.security:caller
     - bee.hive.security:messaging
   imports: &catalog_consumers_imports
+    setup: bee.harness.launch:setup
     form: bee.harness.app:profile_form
-    direct: bee.harness.app:direct
     admission: bee.harness.launch:admission
     part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     definition: bee.harness.launch:definitions
-    resources: bee.resources.env:resources
+    resources: bee.node:folders
     node_client: bee.node:client
     shared_authority: bee.tests.support:authority
     test: wippy.test:test
@@ -168,6 +167,12 @@ entries:
   meta: {type: test_support}
   modules: *catalog_consumers_modules
   imports: *catalog_consumers_imports
+  security:
+    policies:
+    - bee.harness.launch:setup_facade_policy
+    - bee.harness.launch:folder_consent_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.node.security:folder_read_policy
 - name: fake_owner
   kind: contract.binding
   meta: {type: test_support}
@@ -656,7 +661,7 @@ entries:
   source: file://peer_directory_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [events]
+  modules: [events, sql]
   imports:
     test: wippy.test:test
     point_count: bee.tests.support:point_count

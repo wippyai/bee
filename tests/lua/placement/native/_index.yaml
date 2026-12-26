@@ -98,15 +98,13 @@ entries:
     - bee.placement.native.binding:evidence
     - bee.placement.native.binding:attach
     - bee.placement.native.binding:clear
-    - bee.resources.binding:associate
-    - bee.resources.binding:grant
-    - bee.resources.binding:revoke
+    - bee.tests.resources:associate
+    - bee.tests.resources:revoke
     - bee.credentials.binding:define
     - bee.credentials.binding:issue_projection
     - bee.credentials.binding:revoke
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
-    - bee.tests.placement.native:fixture_read_attempt
     effect: allow
 - name: any_function_policy
   kind: security.policy
@@ -163,7 +161,6 @@ entries:
     store: bee.placement.native.persist:store
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
-    resource_resolution: bee.placement.native.service:resource_resolution
     types: bee.placement:types
 - name: cleanup_caller
   kind: process.lua
@@ -233,26 +230,6 @@ entries:
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
-- name: fixture_read_attempt
-  kind: function.lua
-  source: file://startup_runner.lua
-  method: read_attempt
-  meta:
-    type: test_support
-  modules:
-  - process
-  - channel
-  security:
-    policies:
-    - bee.placement.native.security:placement_store_policy
-    - bee.placement.native.security:placement_preparer_lock_policy
-    - bee.placement.native.security:placement_service_policy
-  imports:
-    arrange: bee.tests.placement:arrange
-    bounds: bee.drivers.values:bounds
-    protocol: bee.placement.native:protocol
-    service: bee.placement.native.service:service
-    store: bee.placement.native.persist:store
 - name: preparer_temp_root
   kind: env.variable
   meta:
@@ -289,6 +266,7 @@ entries:
     - bee.placement.native.security:placement_runner_policy
     - bee.git.worktree.security:worktree_policy
   imports:
+    resources: bee.placement.native.env:resources
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
@@ -486,12 +464,13 @@ entries:
   - security
   - process
   - channel
-  - cdc
   - time
   - registry
   - exec
   - json
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
     processes: bee.tests.support:processes
@@ -542,9 +521,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     spec_fixture: bee.tests.placement:spec_fixture
@@ -582,9 +560,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     placement_decode: bee.placement:decode
@@ -616,9 +593,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     arrange: bee.tests.placement:arrange
@@ -651,9 +627,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     arrange: bee.tests.placement:arrange
@@ -691,9 +666,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     grants: bee.approvals.grants:store
@@ -735,11 +709,12 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    attempt_grants: bee.placement.native.persist:attempt_grants
+    grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
@@ -771,9 +746,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     arrange: bee.tests.placement:arrange
@@ -816,11 +790,11 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_sweeper_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    resources: bee.placement.native.env:resources
     arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
@@ -842,7 +816,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.process:client_policy
   imports:
@@ -865,9 +838,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     test: wippy.test:test
@@ -1068,9 +1040,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.tests.placement.native:builder_test_caller_policy
   imports:
@@ -1248,9 +1219,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     test: wippy.test:test
@@ -1273,9 +1243,8 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_store_policy
+    - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
     spec_fixture: bee.tests.placement:spec_fixture

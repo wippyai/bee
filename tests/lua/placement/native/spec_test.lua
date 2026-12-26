@@ -9,7 +9,6 @@ local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
 local transitions = require("transitions")
 local protocol = require("protocol")
-local resource_resolution = require("resource_resolution")
 local types = require("types")
 local DIGEST = string.rep("a", 64)
 local function launch(): {[string]: unknown}
@@ -33,31 +32,6 @@ local function rejects(mutate: ({[string]: unknown}) -> (), message: string)
 end
 local function define_tests()
     test.describe("Placement specs", function()
-        test.it("decodes resource authority replies exactly", function()
-            local reply: {[string]: unknown} = {grant_id = "grant-1", workspace_id = "workspace-1", name = "project",
-                root_ref = "app:project", root_digest = string.rep("a", 64), directory = "/workspace/project", subpath = "src/app",
-                access = "write", purpose = "project", association_id = "association-1", association_revision = 2,
-                expires_at = "2025-01-01T00:00:00.000Z", authorization_epoch = 0}
-            local decoded, decode_error = resource_resolution.decode(reply)
-            if not decoded then error(tostring(decode_error)) end
-            test.eq(decoded.grant_id, "grant-1")
-            test.eq(decoded.root_ref, "app:project")
-            test.eq(decoded.access, "write")
-            test.eq(decoded.association_revision, 2)
-
-            local malformed: {[string]: unknown} = {}
-            for key, value in pairs(reply) do malformed[key] = value end
-            malformed.access = true
-            test.is_nil(resource_resolution.decode(malformed))
-            malformed.access = "write"
-            malformed.extra = "unexpected"
-            local _, unknown_error = resource_resolution.decode(malformed)
-            test.eq(unknown_error, "resource resolution: unknown field extra")
-            malformed.extra = nil
-            malformed.association_revision = nil
-            local _, missing_error = resource_resolution.decode(malformed)
-            test.eq(missing_error, "resource resolution has invalid or missing fields")
-        end)
         test.it("decodes bounded login evidence and refuses unsafe paths", function()
             local value = launch()
             value.login = {provider = "claude", command = "claude", files = {

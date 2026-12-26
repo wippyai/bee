@@ -3,6 +3,7 @@ local test = require("test")
 local registry = require("registry")
 local security = require("security")
 local service = require("service")
+local resources = require("resources")
 local time = require("time")
 local exec = require("exec")
 local json = require("json")
@@ -103,7 +104,7 @@ local function claim_attempt(db, request: types.Spec)
     attempts[#attempts + 1] = request.attempt_id
     local owner = assert(process.spawn("bee.tests.placement.native:preparer_owner", "bee:workers"))
     owners[#owners + 1] = tostring(owner)
-    local intended = store.intend(db, request, assert(spec_codec.digest(request)),
+    local intended = arrange.intend(db, request, assert(spec_codec.digest(request)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
     local starting = arrange.put(db, request.attempt_id, {        execution = "starting",
@@ -118,7 +119,7 @@ end
 local function hold_sweeper_name(): string
     local events = assert(process.events())
     while true do
-        local running = process.registry.lookup(service.SWEEPER_NAME, process.registry.LOCAL)
+        local running = process.registry.lookup(resources.SWEEPER, process.registry.LOCAL)
         if running and process.monitor(tostring(running)) then
             assert(eventbus.send("supervisor", "service.stop", "bee.placement.native.service:sweeper_service"))
             while true do
@@ -127,7 +128,7 @@ local function hold_sweeper_name(): string
             end
         end
         local acks = assert(process.listen("bee.test.name.held", {message = true}))
-        local holder = tostring(assert(process.spawn("bee.tests.placement.native:name_holder", "bee:workers", service.SWEEPER_NAME, tostring(process.pid()))))
+        local holder = tostring(assert(process.spawn("bee.tests.placement.native:name_holder", "bee:workers", resources.SWEEPER, tostring(process.pid()))))
         local message = assert((acks:receive()))
         process.unlisten(acks)
         local held = assert(message:payload():data())

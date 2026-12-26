@@ -25,6 +25,7 @@ entries:
   source: file://methods.lua
   method: prepare_environment
   imports: &id001
+    attempt_feed: bee.placement.native.persist:attempt_feed
     bounds: bee.drivers.values:bounds
     profiles: bee.placement.profiles:profiles
     spec: bee.placement.docker.binding:spec
@@ -49,7 +50,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_supervision_policy
     - bee.placement.docker.security:docker_policy
@@ -62,8 +62,6 @@ entries:
   - registry
   - funcs
   - json
-  - sql
-  - cdc
   - logger
 - name: start
   kind: function.lua
@@ -76,7 +74,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_supervision_policy
     - bee.placement.docker.security:docker_policy
@@ -126,7 +123,6 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_supervision_policy
     - bee.placement.docker.security:docker_policy

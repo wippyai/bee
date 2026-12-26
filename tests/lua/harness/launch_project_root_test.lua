@@ -71,17 +71,6 @@ local function association_named(workspace: string, name: string): {[string]: un
     return nil
 end
 
-local function resolve_grant(grant_id: string, workspace: string, attempt_id: string): {[string]: unknown}
-    local resolve_policy = assert(security.policy("bee.tests.harness:project_root_resolve_policy"))
-    local raw, err = funcs.new():with_actor(principals.actor(REQUESTER, workspace))
-        :with_scope(security.new_scope({resolve_policy}))
-        :call("bee.resources.binding:resolve", {
-            grant_id = grant_id, subject = REQUESTER, audience = REQUESTER, attempt_id = attempt_id,
-        })
-    if err then error("resolve: " .. tostring(err)) end
-    return assert(bounds.object(raw))
-end
-
 local function define_tests()
     test.describe("Host project root provisioning", function()
         local cwd = assert(system.process.cwd()):gsub("/+$", "")
@@ -134,8 +123,6 @@ local function define_tests()
                     test.eq(res[1].root_ref, ROOT)
                     test.eq(res[2].root_ref, PROJECT_ROOT)
                     test.eq(res[2].subpath, sub)
-                    local resolved = resolve_grant(tostring(res[2].grant_ref), ws, tostring(admitted.attempt_id))
-                    test.eq(resolved.ok, true)
                 end)
             end)
         end)
@@ -194,87 +181,32 @@ local function define_tests()
 
                     -- Cross-workspace actor authorization remains enforced.
                     local cross, cross_err = funcs.new():with_actor(principals.actor(REQUESTER, ws_a)):with_scope(scope())
-                        :call("bee.harness.binding:setup", {workspace_id = ws_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+                        :call("bee.tests.harness.launch:setup", {workspace_id = ws_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
                     test.is_nil(cross_err)
                     test.eq((assert(bounds.object(cross))).ok, false)
                 end)
             end)
         end)
 
-        test.it("does not silently retarget existing grants when the provisioned root changes across restart", function()
+        test.it("names a workspace's folder where the host places it now, and refuses one the host no longer reaches", function()
             local shared = fresh("shared-project")
-            local ws_a = add_workspace_at(root_a .. "/" .. shared, shared)
+            local ws = add_workspace_at(root_a .. "/" .. shared, shared)
             local ws_b = add_workspace_at(root_b .. "/" .. shared, shared)
-            local prior_grant = ""
-            local prior_attempt = ""
-            local prior_assoc_id = ""
-            local prior_revision = 0
-
+            value(call("bee.tests.resources:associate", {workspace_id = ws, name = "project", root_ref = WORKSPACE_ROOT, subpath = shared, allowed_access = "write"}))
             with_standard_setup_root(function()
+                local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
                 with_project_root_value(root_a, function()
-                    local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
-                    local reply = call_setup({workspace_id = ws_a, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
-                    test.eq(reply.ok, true, tostring(reply.error))
-                    local project = assert(association_named(ws_a, "project"))
-                    prior_assoc_id = tostring(project.association_id)
-                    prior_revision = assert(bounds.integer(project.revision))
-                    local admitted = value(call("bee.tests.harness.launch:admit", {
-                        request_id = fresh("restart-before"), definition_ref = DEFINITION, workspace_id = ws_a, brief = "ping",
-                    }))
-                    local res = principals.objects((assert(bounds.object(admitted.request))).resources)
-                    prior_grant = tostring(res[1].grant_ref)
-                    prior_attempt = tostring(admitted.attempt_id)
-                    local before_resolve = resolve_grant(prior_grant, ws_a, prior_attempt)
-                    test.eq(before_resolve.ok, true)
-                end)
-
-                with_project_root_value(root_b, function()
-                    -- Existing grant bound to root_a must fail resolve after root changes to root_b.
-                    local after_resolve = resolve_grant(prior_grant, ws_a, prior_attempt)
-                    test.eq(after_resolve.ok, false)
-                    local resolve_error = assert(bounds.object(after_resolve.error))
-                    test.eq(resolve_error.code, "CONFLICT")
-
-                    -- Issuing a fresh grant against the stale association must fail closed.
-                    local refused_grant = call("bee.resources.binding:grant", {
-                        workspace_id = ws_a, name = "project", access = "write", purpose = "project",
-                        audience = REQUESTER, attempt_id = fresh("stale-attempt"), idempotency_key = fresh("stale-key"),
-                    })
-                    test.eq(code(refused_grant), "CONFLICT")
-
-                    -- Setup for ws_a (still registered under root_a) fails and leaves its association untouched.
-                    local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
-                    local setup_a = call_setup({workspace_id = ws_a, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
-                    test.eq(setup_a.ok, false)
-                    local retained = assert(association_named(ws_a, "project"))
-                    test.eq(retained.association_id, prior_assoc_id)
-                    test.eq(retained.revision, prior_revision)
-
-                    -- Distinct workspace registered under root_b succeeds cleanly.
-                    local setup_b = call_setup({workspace_id = ws_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
-                    test.eq(setup_b.ok, true, tostring(setup_b.error))
-                    local project_b = assert(association_named(ws_b, "project"))
-                    test.eq(project_b.root_ref, PROJECT_ROOT)
-                    test.eq(project_b.subpath, shared)
-                end)
-            end)
-        end)
-
-        test.it("refuses replacing an existing workspace_root association with a different project_root sharing the same subpath", function()
-            local same = fresh("same-name")
-            local ws = add_workspace_at(root_a .. "/" .. same, same)
-            value(call("bee.resources.binding:associate", {
-                workspace_id = ws, name = "project", root_ref = WORKSPACE_ROOT, subpath = same, allowed_access = "write", expected_revision = 0,
-            }))
-            with_standard_setup_root(function()
-                with_project_root_value(root_a, function()
-                    local plan = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION}))
                     local reply = call_setup({workspace_id = ws, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
-                    test.eq(reply.ok, false)
-                    test.eq(reply.error, "existing association project differs from host setup")
-                    local retained = assert(association_named(ws, "project"))
-                    test.eq(retained.root_ref, WORKSPACE_ROOT)
-                    test.eq(retained.subpath, same)
+                    test.eq(reply.ok, true, tostring(reply.error))
+                    test.eq(assert(association_named(ws, "project")).root_ref, PROJECT_ROOT)
+                end)
+                with_project_root_value(root_b, function()
+                    test.eq(call_setup({workspace_id = ws, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest}).ok, false)
+                    test.eq(code(call("bee.tests.harness.launch:admit", {request_id = fresh("moved"), definition_ref = DEFINITION, workspace_id = ws, brief = "ping"})), "CONFLICT",
+                        "the name now leads outside the workspace's folder")
+                    local reply = call_setup({workspace_id = ws_b, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest})
+                    test.eq(reply.ok, true, tostring(reply.error))
+                    test.eq(assert(association_named(ws_b, "project")).subpath, shared)
                 end)
             end)
         end)

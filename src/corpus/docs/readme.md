@@ -19,13 +19,13 @@ checks that they match the files.
 | Delivering an application or driver as a governed overlay | `docs/distributed_app_delivery`, `component/gov` |
 | Threads, timeline, subscriptions and delivery | `docs/threads`, `component/threads`, `component/sessions` |
 | Managed agents: harness, carrier, gateway, hooks and MCP configuration | `docs/carrier`, `docs/gateway`, `docs/gateway_hooks`, `docs/mcp_configuration`, `component/harness`, `component/gateway` |
-| Placement, resources, credentials and drivers | `component/placement`, `component/placement:native`, `component/placement:docker`, `component/resources`, `component/credentials`, `component/driver` |
+| Placement, credentials and drivers | `component/placement`, `component/placement:native`, `component/placement:docker`, `component/credentials`, `component/driver` |
 | Approvals and the approval inbox | `docs/approvals`, `docs/sync_and_inbox`, `component/approvals` |
 | Hub package inspection and installation | `docs/hub_inspection`, `component/hub` |
 | Node state, sync and the hive | `component/node`, `component/sync`, `component/hive`, `docs/sync_and_inbox` |
 | Shared bounds, canonical JSON and reply decoding | `component/values` |
 | Stock applications and the application menu | `component/apps:help`, `component/apps:library`, `component/apps:processes`, `component/apps:settings`, `component/apps:terminal`, `component/shell` |
-| Environment and resource entries | `component/env`, `component/resources` |
+| Environment and resource entries | `component/env`, `component/node` |
 | Lua runtime modules (process, channel, registry, sql, fs, http, tty and others) | `runtime/lua/...` |
 
 Use the component sources and their tests under `src/<component>` and

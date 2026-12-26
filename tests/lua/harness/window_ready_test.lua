@@ -100,10 +100,6 @@ local function define_tests()
             "announces direct launch readiness before opening the terminal", function()
             local ref = "bee.drivers.claude.descriptor:cli"
             local original = assert(registry.get(ref))
-            local original_mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-            local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-            mode.data = {mode = "granted"}
-            apply(mode)
             local fixture = assert(registry.get(ref))
             local data = assert(bounds.object(fixture.data))
             -- This fixture tests the file advisory and its Enter continuation,
@@ -242,7 +238,6 @@ local function define_tests()
             view:close()
             end)
             apply(original)
-            apply(original_mode)
             if not ok then error(tostring(failure)) end
         end)
         end

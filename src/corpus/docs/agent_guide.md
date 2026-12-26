@@ -45,7 +45,7 @@ contracts such as `bee.app:client`; they do not import private broker or
 store modules.
 
 Each store belongs to one component. Registry configuration, thread records,
-approvals, resources, credentials and node state remain owned by their
+approvals, credentials and node state remain owned by their
 components even when stores share a SQLite file. Never edit an applied
 migration, alter a migration checksum, query another component's tables, or
 reset a database to hide a migration failure. Use the owner's operation for

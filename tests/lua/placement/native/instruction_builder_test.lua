@@ -26,8 +26,7 @@ local PROVIDER = "bee.tests.placement.native:fixture_agent_provider"
 local BINDING = "bee.tests.placement.native:fixture_agent_binding"
 local BUILDER = "bee.tests.placement.native:fixture_builder_build"
 local ACTIVATION = "bee.harness.launch:harness_activation"
-local MODE = "bee.placement.native.env:placement_resource_mode"
-local ROOTS = "bee.placement.native.env:placement_admitted_roots"
+local ROOTS = "bee.node:folder_roots"
 local TEST_MARKER = "ctx_marker_unique_42"
 local FAILING_BUILDER_SOURCE = [[
 local M = {}
@@ -38,7 +37,7 @@ return M
 ]]
 
 local counter = 0
-type RegistryState = {activation: {[string]: unknown}, roots: {[string]: unknown}, mode: {[string]: unknown}, builder: {[string]: unknown}}
+type RegistryState = {activation: {[string]: unknown}, roots: {[string]: unknown}, builder: {[string]: unknown}}
 
 local function fresh(prefix: string): string
     counter = counter + 1
@@ -48,7 +47,7 @@ end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.tests.placement.native:builder_test_caller_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.tests.placement.native:builder_test_caller_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
@@ -68,13 +67,6 @@ local function call(actor: string, method: string, value: unknown): service.Repl
 end
 
 local function admit_root()
-    local mode = registry.get(MODE)
-    if not mode then error("resource mode entry") end
-    mode.data = {mode = "host_configured"}
-    local modes = registry.snapshot():changes()
-    modes:update(mode)
-    local mode_ok, mode_error = modes:apply()
-    if not mode_ok then error(tostring(mode_error)) end
     local entry = registry.get(ROOTS)
     if not entry then error("admitted roots entry") end
     local data = assert(bounds.object(entry.data))
@@ -101,24 +93,20 @@ end
 local function registry_state(): RegistryState
     local activation = registry.get(ACTIVATION)
     local roots = registry.get(ROOTS)
-    local mode = registry.get(MODE)
     local builder = registry.get(BUILDER)
-    if not activation or not roots or not mode or not builder then error("registry state entries") end
-    return {activation = clone_object(activation.data), roots = clone_object(roots.data), mode = clone_object(mode.data), builder = clone_object(builder.data)}
+    if not activation or not roots or not builder then error("registry state entries") end
+    return {activation = clone_object(activation.data), roots = clone_object(roots.data), builder = clone_object(builder.data)}
 end
 
 local function restore_registry_state(state: RegistryState)
     local activation = registry.get(ACTIVATION)
     local roots = registry.get(ROOTS)
-    local mode = registry.get(MODE)
     local builder = registry.get(BUILDER)
-    if not activation or not roots or not mode or not builder then error("registry state entries disappeared") end
-    mode.data = clone_object(state.mode)
+    if not activation or not roots or not builder then error("registry state entries disappeared") end
     activation.data = clone_object(state.activation)
     roots.data = clone_object(state.roots)
     builder.data = clone_object(state.builder)
     local changes = registry.snapshot():changes()
-    changes:update(mode)
     changes:update(activation)
     changes:update(roots)
     changes:update(builder)

@@ -279,9 +279,6 @@ type Harness = {name: string, bin: string, binding: string, policy: string, sour
 -- loopback model endpoint selected by the host, the root and the sentinel
 -- source admitted. The gateway endpoint is the composition's own.
 local function prepare_host(harness: Harness, port: string)
-    local mode = assert(registry.get("bee.placement.native:resource_mode"))
-    mode.data = {mode = "host_configured"}
-    apply(mode)
     local entry = registry.get(harness.policy)
     if not entry then error(harness.policy) end
     local data = assert(bounds.object(entry.data))
@@ -294,7 +291,7 @@ local function prepare_host(harness: Harness, port: string)
         (assert(bounds.object(provider.data))).base_url = "http://127.0.0.1:" .. port .. "/v1"
         apply(provider)
     end
-    admit("bee.placement.native.env:placement_admitted_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
+    admit("bee.node:folder_roots", "roots", {root_ref = ROOT, access = "write"}, function(item: Object): boolean return item.root_ref == ROOT end)
     -- The source is admitted for this suite's audience; other suites admit
     -- the same source for theirs.
     admit("bee.credentials.env:credential_sources", "sources", {ref = harness.source, workspace_id = "*", audience = ACTOR, provider = harness.provider, projection_kinds = {"environment"}}, function(item: Object): boolean return item.ref == harness.source and item.audience == ACTOR end)

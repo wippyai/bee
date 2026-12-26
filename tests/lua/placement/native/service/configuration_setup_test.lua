@@ -5,6 +5,7 @@ local cdc = require("cdc")
 local json = require("json")
 local hash = require("hash")
 local store = require("store")
+local arrange = require("arrange")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
 local types = require("types")
@@ -49,7 +50,7 @@ local function cases()
                 timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
                 delivery = delivery})
             local db = assert(store.open())
-            local intended = store.intend(db, value, assert(spec_codec.digest(value)),
+            local intended = arrange.intend(db, value, assert(spec_codec.digest(value)),
                 {kind = "native", capability = "process_group", exit_observation = "independent"})
             test.is_true(intended.ok)
             local runner = runner_fixture.claim("bee.tests.placement.native.service:materialization_runner_process", value, 0)

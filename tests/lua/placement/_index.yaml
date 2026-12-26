@@ -24,6 +24,9 @@ entries:
   source: file://arrange.lua
   modules: [sql]
   imports:
+    types: bee.placement:types
+    attempt_grants: bee.placement.native.persist:attempt_grants
+    spec: bee.placement:spec
     store: bee.placement.native.persist:store
 - name: record
   kind: function.lua
@@ -43,7 +46,6 @@ entries:
     - bee.harness.security:carrier_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_exec_policy
-    - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.docker.security:docker_policy
     - bee.placement.docker.security:host_user_policy

@@ -2,12 +2,10 @@
 -- resumes: one child per key, a revoke that reaches the child whatever became
 -- of its notice, and a sign-out that lasts.
 local test = require("test")
-local sql = require("sql")
 local bounds = require("bounds")
 local principals = require("principals")
 local service = require("service")
 local homes = require("homes")
-local clock = require("clock")
 local channel = require("channel")
 local funcs = require("funcs")
 local process = require("process")
@@ -86,28 +84,38 @@ local function define_tests()
         end)
 
         test.it("stops an attempt whose folder was revoked by a Bee that died before telling placement", function()
-            local workspace = native_fixture.fresh("ws")
-            native_fixture.resource_call("associate", {workspace_id = workspace, name = "project", root_ref = native_fixture.ROOT, subpath = "", allowed_access = "write"})
-            native_fixture.resource_mode("granted")
-            local ok, problem = pcall(function()
-                local attempt_id = native_fixture.fresh("attempt")
-                local granted = native_fixture.resource_call("grant", {workspace_id = workspace, name = "project", access = "write",
-                    purpose = "project", audience = OWNER, attempt_id = attempt_id})
-                local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group")
-                request.attempt_id = attempt_id
-                assert(principals.objects(request.resources)[1]).grant_ref = granted.grant_id
-                native_fixture.attempt_of(native_fixture.call(OWNER, "prepare", request))
-                test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
-                -- The committed revoke alone, as a crash right after it leaves it.
-                local db = assert(sql.get("bee:db"))
-                assert(db:execute("UPDATE bee_resource_grants SET revoked_at = ? WHERE grant_id = ?", {clock.stamp(clock.milliseconds()), granted.grant_id}))
-                db:release()
-                native_fixture.value(service.sweep())
-                test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "grant.revoked"), table.concat(native_fixture.kinds(attempt_id), ","))
-                ended(attempt_id)
-            end)
-            native_fixture.resource_mode("host_configured")
-            if not ok then error(tostring(problem)) end
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group"))
+            test.eq(start(attempt_id), "running")
+            native_fixture.resource_call("revoke", {grant_id = attempt_id .. ":folder:1"})
+            native_fixture.value(service.sweep())
+            test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "grant.revoked"), table.concat(native_fixture.kinds(attempt_id), ","))
+            ended(attempt_id)
+        end)
+
+        test.it("ends an attempt that has not started when its folder is revoked, and frees its session", function()
+            local session_ref = native_fixture.fresh("revoked-session")
+            local attempt_id = prepare(native_fixture.retained_launch(OWNER, session_ref, "first"))
+            native_fixture.resource_call("revoke", {grant_id = attempt_id .. ":folder:1"})
+            test.eq(state_of(attempt_id), "start_failed")
+            test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "child.not_started"))
+            test.eq(start(attempt_id), "start_failed", "nothing starts it again")
+            prepare(native_fixture.retained_launch(OWNER, session_ref, "second"))
+        end)
+
+        test.it("ends an attempt whose window closed before it started it, once that window is gone", function()
+            local request = assert((native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))))
+            request.mode = "window"
+            local function waiting(starter: string): string
+                request.attempt_id, request.idempotency_key, request.action_id = native_fixture.fresh("attempt"), native_fixture.fresh("key"), native_fixture.fresh("action")
+                local raw, call_error = native_fixture.caller(OWNER, nil):call("bee.tests.placement:record", {spec = request, starter = starter})
+                test.is_nil(call_error)
+                return native_fixture.attempt_of(principals.reply(raw)).attempt_id
+            end
+            local open = waiting(tostring(process.pid()))
+            local closed = waiting((tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")))
+            ended(closed)
+            test.eq(state_of(open), "intended")
+            native_fixture.call(OWNER, "stop", {attempt_id = open})
         end)
 
         test.it("keeps a session signed out after the person signs out of its private home", function()

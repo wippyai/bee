@@ -596,18 +596,6 @@ function M.traits(resource_raw: unknown, traits_raw: unknown): (Value?, string?)
     return {capability = "mcp.access", template_revision = 1, operation = "mcp.traits",
         resource = resource, scope = {traits = traits}}, nil
 end
-function M.resource(workspace_raw: unknown, name_raw: unknown, subpath_raw: unknown, access_raw: unknown): (Value?, string?)
-    local workspace, name = word(workspace_raw, 160), word(name_raw, 160)
-    local subpath, access = subpath_raw, access_raw
-    if not workspace or not name or type(subpath) ~= "string" or #subpath > 160 or subpath:find("%c")
-        or (access ~= "read" and access ~= "write") then
-        return nil, "resource capability scope is malformed"
-    end
-    local scope, scope_error = normalize_scope({workspace_id = workspace, name = name, subpath = subpath, access = access})
-    if not scope then return nil, scope_error end
-    return {capability = "workspace.resource", template_revision = 1, operation = "resource.access",
-        resource = workspace, scope = scope}, nil
-end
 -- Revocation reports carry the removed capability meanings and unique live
 -- attempt IDs. Each owner can report effects without sharing its ledger.
 function M.revocation_report(grants_raw: unknown, attempts_raw: unknown): (Revocation?, string?)

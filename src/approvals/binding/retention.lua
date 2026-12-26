@@ -52,7 +52,10 @@ local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, 
     end
     local grant_error = grants.forget_ended(tx, horizon)
     if grant_error then return storage(grant_error) end
-    return success({expired = expired, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or #ending == part_model.EXPIRE_BOUND or #stale == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0 and #ending == 0)
+    local released, release_error = grants.forget_attempts(tx, part_model.EXPIRE_BOUND)
+    if not released then return storage(release_error or "forget ended attempts") end
+    return success({expired = expired, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or #ending == part_model.EXPIRE_BOUND or #stale == part_model.EXPIRE_BOUND
+        or released == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0 and #ending == 0 and released == 0)
 end
 M.op_reconcile = op_reconcile
 return M

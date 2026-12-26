@@ -9,13 +9,11 @@ local security = require("security")
 local time = require("time")
 local env = require("env")
 local node_database = require("node_database")
-local trust_lifetime = require("trust_lifetime")
 local types = require("types")
 local placement_decode = require("placement_decode")
 local transitions = require("transitions")
 local spec_codec = require("spec")
 local bounds = require("bounds")
-local seam = require("seam")
 local M = {}
 M.MAX_EVIDENCE_PAGE = 64
 -- An attempt keeps the last lines of its log; thread records tell the rest.
@@ -36,7 +34,7 @@ type Preparer = {binding_id: string, plan: string, setup: string, cleanup: strin
     outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
 -- The facts a change may carry; the state machine names which of them.
 type Facts = {runner_pid: string?, home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
-    identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, cleanup_error: string?}
+    identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, cleanup_error: string?, trust_json: string?}
 -- Update names one change of the state machine, its facts and its log line.
 type Update = {
     change: string,
@@ -44,10 +42,11 @@ type Update = {
     preparers: (({Preparer}, integer) -> string?)?,
     evidence: {kind: string, detail: string},
 }
-type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
+type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?, replayed: boolean?}
 -- What a placement adds to the spec it records: the driver configuration it
--- rendered, what it can promise, and the container a Docker attempt runs in.
-type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?}
+-- rendered, what it can promise, the container a Docker attempt runs in, and
+-- the process that is to start it, when one waits to.
+type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?, starter: string?}
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
 end
@@ -127,10 +126,9 @@ end
 function M.attempt(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, string?)
     local row, err = M.row(db, attempt_id)
     if not row then return nil, err end
-    seam.hold("bee.placement.native.persist.store.attempt_read", {attempt_id = attempt_id})
     return project(row)
 end
-function M.by_key(db: sql.DB, owner_id: string, key: string): (Row?, string?)
+function M.by_key(db: sql.DB | sql.Transaction, owner_id: string, key: string): (Row?, string?)
     local rows, err = db:query("SELECT * FROM bee_attempts WHERE owner_id = ? AND request_key = ?", {owner_id, key})
     if err or not rows then return nil, "read attempt by key" end
     if #rows == 0 then return nil, nil end
@@ -231,7 +229,7 @@ end
 -- before anything external does. The session home is writable state with one
 -- unfinished holder, released only by a completed cleanup, so the same
 -- statement refuses a second holder.
-function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: Placed): Result
+function M.intend(db: sql.DB | sql.Transaction, spec: types.Spec, digest: string, placed: Placed): Result
     local encoded, encode_error = spec_codec.encode(spec)
     if not encoded then return {ok = false, code = "INVALID", message = encode_error} end
     local token, token_error = uuid.v4()
@@ -241,22 +239,22 @@ function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: Placed):
     log(first, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
     local inserted, insert_error = db:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, action_id, request_key,
         request_digest, spec_json, placement_kind, host_json, capability, required_cleanup, exit_observation, session_ref, control_token,
-        log_json, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        starter_pid, log_json, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE ? IS NULL OR NOT EXISTS (
             SELECT 1 FROM bee_attempts
             WHERE session_ref = ? AND owner_id = ?
               AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
         )]],
         {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.action_id, spec.idempotency_key, digest, encoded, placed.kind, placed.host_json,
-            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, first.log_json, at, at,
+            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, placed.starter, first.log_json, at, at,
             spec.session_ref, spec.session_ref, spec.owner_id})
     if inserted and not insert_error and integer(inserted.rows_affected) == 1 then return {ok = true, attempt = M.attempt(db, spec.attempt_id)} end
     -- Another start under the same key may have won since the caller looked.
     local existing, existing_error = M.by_key(db, spec.owner_id, spec.idempotency_key)
     if existing_error then return {ok = false, code = "STORAGE", message = existing_error} end
     if existing then
-        if existing.request_digest == digest then return {ok = true, attempt = project(existing)} end
+        if existing.request_digest == digest then return {ok = true, replayed = true, attempt = project(existing)} end
         return {ok = false, code = "CONFLICT", message = "idempotency key reused with a different request"}
     end
     local recorded, recorded_error = M.row(db, spec.attempt_id)
@@ -281,7 +279,7 @@ end
 -- change makes one named change in the caller's transaction: the state
 -- machine decides whether this caller may make it now and what it writes,
 -- and the row is written only as it was read.
-function M.change(tx: sql.Transaction, attempt_id: string, update: Update): Result
+function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Update): Result
     local function refuse(code: string, message: string): Result return {ok = false, code = code, message = message} end
     local row, read_err = M.row(tx, attempt_id)
     if read_err then return refuse("STORAGE", read_err) end
@@ -306,10 +304,6 @@ function M.change(tx: sql.Transaction, attempt_id: string, update: Update): Resu
     if plan.own then fields[plan.own] = process.pid() end
     if plan.reason and row.stop_reason == nil then fields.stop_reason = (update.evidence.kind .. ": " .. update.evidence.detail):sub(1, M.MAX_DETAIL_BYTES) end
     local after, cleaned = plan.to or execution, plan.cleanup or cleanup
-    if after == "exited" or after == "start_failed" or cleaned == "complete" then
-        local trust_error = trust_lifetime.finish(tx, attempt_id)
-        if trust_error then return refuse("STORAGE", trust_error) end
-    end
     -- The claim of a native attempt names the boot it starts in, before any
     -- child exists: a later boot then proves that whatever ran has ended.
     if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
@@ -342,8 +336,6 @@ function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
     if not changed.ok then tx:rollback(); return changed end
     local committed, commit_err = tx:commit()
     if commit_err or committed ~= true then tx:rollback(); return {ok = false, code = "STORAGE", message = "commit transition"} end
-    seam.call("bee.placement.native.persist.store.transition_committed", {attempt_id = attempt_id, evidence = update.evidence,
-        transition = function(next: Update): Result return M.transition(db, attempt_id, next) end})
     return changed
 end
 -- fail_start ends a start that made no child. One that asked for a child

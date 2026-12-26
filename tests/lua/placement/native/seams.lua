@@ -118,23 +118,6 @@ points["bee.placement.native.service.service.fence_timer"] = function(): unknown
     return {controller = controller, report = "bee.test.attach.held", release = "bee.test.attach.timeout", payload = {phase = "waiting"}}
 end
 
-points["bee.placement.native.persist.store.attempt_read"] = function(payload: unknown?): unknown
-    local controller = ctx.get("bee.test.attempt.snapshot")
-    if type(controller) ~= "string" then return nil end
-    return {controller = controller, report = "bee.test.attempt.snapshot", release = "bee.test.attempt.release", payload = {attempt_id = attempt_of(payload)}}
-end
-
-points["bee.placement.native.persist.store.transition_committed"] = function(payload: unknown?): unknown
-    local point = assert(bounds.object(payload))
-    local evidence = bounds.object(point.evidence)
-    if evidence and evidence.kind == "test.transition_snapshot" then
-        local transition = point.transition :: ((unknown) -> {ok: boolean})
-        assert(transition({change = "clean",
-            evidence = {kind = "test.transition_advanced", detail = "subsequent committed transition"}}).ok)
-    end
-    return nil
-end
-
 points["bee.placement.native.service.workdir_preparers.cleanup_attempted"] = function(): unknown
     local observer = fixture().cleanup_observer
     if type(observer) == "string" then assert(process.send(observer, "bee.test.preparer.observed", {})) end

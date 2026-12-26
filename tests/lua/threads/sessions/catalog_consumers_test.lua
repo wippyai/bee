@@ -13,7 +13,7 @@ local agents = require("agents")
 local session_tools = require("session_tools")
 local protocol = require("protocol")
 local form = require("form")
-local direct = require("direct")
+local setup = require("setup")
 local resolution = require("resolution")
 local admission = require("admission")
 local part_request = require("part_request")
@@ -28,7 +28,6 @@ local PROBE_POLICIES = {
     "bee.harness.security:carrier_environment_policy",
     "bee.harness.security:profile_workspace_policy",
     "bee.harness.security:interactive_session_policy",
-    "bee.resources.security:resource_grant_policy",
     "bee.threads.security:create",
     "bee.node.security:application_catalog_reader",
     "bee.node.security:application_catalog_node",
@@ -38,14 +37,11 @@ local PROBE_POLICIES = {
 -- admitted sets up and admits one launch, starting nothing, and answers its mode.
 local function admitted(workspace: string, definition_ref: string, brief: string): (string?, resolution.Reply?)
     local request: part_request.Request = {request_id = assert(uuid.v7()), workspace_id = workspace, definition_ref = definition_ref, brief = brief}
-    local refused = direct.setup(function(target: string, input: unknown): (unknown, string?)
-        local reply, err = funcs.call(target, input)
-        return reply, err and tostring(err) or nil
-    end, request)
-    if refused then return nil, refused end
     local plan, plan_refused = admission.resolve(request)
     if not plan then return nil, plan_refused end
-    local value, value_refused = admission.admit(request, plan)
+    local workdir, setup_refused = setup.run(plan, workspace, nil)
+    if setup_refused then return nil, setup_refused end
+    local value, value_refused = admission.admit(request, plan, workdir)
     return value and plan.mode or nil, value_refused
 end
 

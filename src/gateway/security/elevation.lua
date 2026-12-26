@@ -2,9 +2,8 @@
 -- Runtime capability elevation through the approval owner. An agent attempt
 -- asks for one host catalog capability; the person decides on the catalog's
 -- own wording bound to that thread and attempt, and the decision gives the
--- attempt a grant for the time the person read. What the capability opens is
--- one use of that grant: the resources row written for the thread actor, or
--- each call of a gateway tool that exercises it.
+-- attempt a grant for the time the person read. Each call of a gateway tool
+-- that exercises the capability is one use of that grant.
 local hash = require("hash")
 local registry = require("registry")
 local uuid = require("uuid")
@@ -17,11 +16,8 @@ local ended = require("ended")
 local grants = require("grants")
 local M = {}
 M.ELEVATION_CALL_POLICY = "bee.gateway.security:elevation_policy"
-M.GRANT_THREAD_POLICY = "bee.resources.security:resource_grant_thread_policy"
-M.RESOURCE_CHECK = "bee.resources.binding:check_grant"
 M.CATALOG_ENTRY = "bee.capability:catalog"
 M.OPERATION = capability.OPERATION
-M.GRANT_CALL = "bee.resources.binding:grant"
 type Object = {[string]: unknown}
 type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, workspace_id: string?}
 type Reply = {ok: boolean, value: unknown, error: {code: string, message: string}?}
@@ -31,23 +27,7 @@ local fail = subject_call.fail
 -- The approval bound to this thread and attempt is the authority for every
 -- effect; the scope is server-side plumbing.
 local function approvals(binding: Binding): Approvals
-    return subject_call.approvals(binding, M.ELEVATION_CALL_POLICY, {M.GRANT_THREAD_POLICY})
-end
-local function grant(binding: Binding, value: Object): Reply
-    local linked, link_error = subject_call.approval_policies()
-    if not linked then return link_error end
-    return subject_call.call(binding, {M.ELEVATION_CALL_POLICY, linked[1], linked[2], M.GRANT_THREAD_POLICY},
-        M.GRANT_CALL, value)
-end
--- A resource-backed capability needs a grantable workspace association; a
--- tool-exercised one names none.
-local function check_resource(binding: Binding, request: capability.ElevationRequest): Reply
-    local workspace_id = binding.workspace_id
-    if not workspace_id then return fail("DENIED", "this binding names no workspace to elevate a capability in") end
-    local source, access = request.grant_source, request.grant_access
-    if not source or not access then return {ok = true, value = nil} end
-    return subject_call.call(binding, {M.ELEVATION_CALL_POLICY, M.GRANT_THREAD_POLICY}, M.RESOURCE_CHECK,
-        {workspace_id = workspace_id, name = source, access = access})
+    return subject_call.approvals(binding, M.ELEVATION_CALL_POLICY, {})
 end
 local function catalog_entry(): (unknown?, Reply?)
     local entry, entry_error = registry.get(M.CATALOG_ENTRY)
@@ -71,8 +51,6 @@ function M.request(binding: Binding, policy_name: string, raw: unknown): Reply
     if not entry then return entry_error end
     local request, measure_error = measured(entry, binding, raw)
     if not request then return measure_error end
-    local resource = check_resource(binding, request)
-    if not resource.ok then return resource end
     return approvals(binding)("request", {workspace_id = workspace_id, idempotency_key = "capability:" .. capability.request_key(request),
         request_kind = "permission", policy = policy_name, proposal = capability.proposal(request),
         prompt = {text = capability.wording(request)}, thread_id = binding.thread_id})
@@ -142,36 +120,18 @@ end
 local function spend(binding: Binding, view: Object, operation: string): Reply
     return approvals(binding)("consume", {approval_id = view.approval_id, proposal_digest = view.proposal_digest, effect_key = operation})
 end
--- status: report the decision, and on approval write the thread-actor grant
--- row the attempt's placement resolves. A replayed status replays the same grant instead of writing a second row:
--- the grant carries the deterministic effect key as its idempotency key.
+-- status reports the decision and, once approved, until when the grant stands.
 function M.status(binding: Binding, policy_name: string, approval_id_raw: unknown): Reply
     local request, view, refused = approved(binding, policy_name, approval_id_raw)
     if not request or not view then return assert(refused) end
     if view.state ~= "decided" or view.decision ~= "approved" then
         return {ok = true, value = {approval_id = view.approval_id, status = view.decision or view.state}}
     end
-    local resource = check_resource(binding, request)
-    if not resource.ok then return resource end
-    if not request.grant_source then
-        local checked = approvals(binding)("grant", {operation = "check", workspace_id = binding.workspace_id, grant_id = tostring(view.approval_id) .. ":grant"})
-        local held = checked.ok and bounds.object(checked.value) or nil
-        local expires = held and bounds.integer(held.until_ms)
-        if not expires then return checked.ok and fail("UNAVAILABLE", "the capability grant has no end") or checked end
-        return {ok = true, value = {approval_id = view.approval_id, status = "granted", expires_at = clock.stamp(expires),
-            tools = request.tools}}
-    end
-    local write, write_error = capability.grant_write(request, binding.workspace_id, binding.subject)
-    if not write then return fail("DENIED", write_error or "approved capability writes no grant") end
-    local spent = spend(binding, view, capability.effect_key(request))
-    if not spent.ok then return spent end
-    local granted = grant(binding, write)
-    if not granted.ok then return granted end
-    local row = bounds.object(granted.value)
-    local grant_id = row and bounds.id(row.grant_id)
-    if not grant_id then return fail("UNAVAILABLE", "grant write returned no grant") end
-    return {ok = true, value = {approval_id = view.approval_id, status = "granted", grant_id = grant_id,
-        expires_at = row.expires_at, authorization_epoch = row.authorization_epoch}}
+    local checked = approvals(binding)("grant", {operation = "check", workspace_id = binding.workspace_id, grant_id = tostring(view.approval_id) .. ":grant"})
+    local held = checked.ok and bounds.object(checked.value) or nil
+    local expires = held and bounds.integer(held.until_ms)
+    if not expires then return checked.ok and fail("UNAVAILABLE", "the capability grant has no end") or checked end
+    return {ok = true, value = {approval_id = view.approval_id, status = "granted", expires_at = clock.stamp(expires), tools = request.tools}}
 end
 -- held: the approved capability one tool call exercises, re-measured against
 -- the current catalog; the call is one use of its grant.

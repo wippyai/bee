@@ -15,3 +15,4 @@ entries:
     canonical: bee.drivers.values:canonical
     clock: bee.drivers.values:clock
     fencing: bee.threads.delivery:fencing
+    revocation: bee.placement.native.persist:revocation

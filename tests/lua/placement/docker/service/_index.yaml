@@ -28,7 +28,7 @@ entries:
   kind: process.lua
   source: file://image_owner.lua
   method: main
-  modules: [process, channel, time, logger]
+  modules: [process, channel, time, logger, cdc]
   meta: {type: test_support}
   imports:
     daemon: bee.tests.placement.docker.service:daemon_fixture

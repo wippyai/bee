@@ -6,6 +6,9 @@ local profiles = require("profiles")
 local M = {}
 M.MAX_BRIEF_BYTES = 16384
 type Overrides = profiles.Overrides
+-- A folder under a root the host admits, or the name the workspace gives one.
+type Folder = {root_ref: string, path: string}
+type Workdir = string | Folder
 type OriginView = {view_id: string, instance_id: string}
 type Continuation = {origin_request_id: string, previous_attempt_id: string, thread_id: string}
 type Request = {overrides: profiles.Overrides?,
@@ -16,7 +19,7 @@ type Request = {overrides: profiles.Overrides?,
     workspace_id: string,
     brief: string,
     mode: string?,
-    workdir: string?,
+    workdir: Workdir?,
     thread_id: string?,
     thread_title: string?,
     expected_plan_digest: string?,
@@ -60,10 +63,10 @@ function M.decode_request(value: unknown): (Request?, string?)
         mode = bounds.member(object.mode, definition.MODES)
         if not mode then return nil, "mode must be window, session or batch" end
     end
-    local workdir: string? = nil
+    local workdir: Workdir? = nil
     if object.workdir ~= nil then
-        workdir = definition.resource_name(object.workdir)
-        if not workdir then return nil, "workdir is not an identifier" end
+        workdir = definition.resource_name(object.workdir) or profiles.workdir(object.workdir)
+        if not workdir then return nil, "workdir must be a folder name or {root_ref, path} with a path inside the root" end
     end
     local thread_id: string? = nil
     if object.thread_id ~= nil then

@@ -23,6 +23,13 @@ local CHANGES = "bee:changes"
 
 type Reader = {from: string, topic: string}
 
+local GRANTS = {"bee_approval_grants"}
+local SESSIONS = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_thread_records"}
+
+local function follow(tables: {string})
+    return assert(cdc.stream(CHANGES, {tables = tables}))
+end
+
 local function main()
     if env.get("bee:role") == "client" then return worker.idle() end
     local local_node = assert(system.node.id())
@@ -35,9 +42,9 @@ local function main()
     local leaves = leave_subscription:channel()
     local commit_subscription = assert(events.subscribe("registry", "registry.commit"))
     local commits = commit_subscription:channel()
-    local stream = assert(cdc.stream(CHANGES, {tables = {"bee_approval_grants"}}))
+    local stream = follow(GRANTS)
     local grants = assert(stream:channel())
-    local session_stream = assert(cdc.stream(CHANGES, {tables = {"bee_sessions", "bee_session_work", "bee_session_turns", "bee_thread_records"}}))
+    local session_stream = follow(SESSIONS)
     local session_changes = assert(session_stream:channel())
     local sessions_notices = assert(process.listen(listing.SESSIONS, {message = true}))
     local finished = channel.new(64)
@@ -102,8 +109,21 @@ local function main()
         local selected = channel.select({lifecycle:case_receive(), reads:case_receive(), notices:case_receive(), joins:case_receive(),
             leaves:case_receive(), commits:case_receive(), grants:case_receive(), finished:case_receive(),
             session_changes:case_receive(), sessions_notices:case_receive()})
-        if not selected.ok then break end
         local source = selected.channel
+        if not selected.ok then
+            -- A stream ends when more commits pile up than it holds; what
+            -- they changed is told as one change.
+            if source == grants then
+                stream:close()
+                stream = follow(GRANTS)
+                grants = assert(stream:channel())
+            elseif source == session_changes then
+                session_stream:close()
+                session_stream = follow(SESSIONS)
+                session_changes = assert(session_stream:channel())
+                source = session_changes
+            else break end
+        end
         if source == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
         elseif source == reads then

@@ -10,10 +10,8 @@ local store = require("store")
 local arrange = require("arrange")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
-local json = require("json")
 local principals = require("principals")
 local decode = require("decode")
-local registry = require("registry")
 local protocol = require("protocol")
 local counter = 0
 local OWNER = "bee.test.startup"
@@ -31,11 +29,11 @@ local function begin(mode: string)
         policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider", profile_id = "batch",
         binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64),
         launch = {executable = "sh", argv = {mode}, environment = {}, working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = "bee.tests.placement.native:project_fixture", subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", grant_ref = "grant-1", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
     local db = assert(store.open())
-    assert(store.intend(db, launch, assert(spec_codec.digest(launch)),
+    assert(arrange.intend(db, launch, assert(spec_codec.digest(launch)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"}).ok)
     assert(arrange.put(db, id, {fields = {recipient = process.pid(), attachment_generation = 1}, evidence = {kind = "test.attached", detail = "controllable runner"}}).ok)
     db:release()
@@ -80,36 +78,6 @@ local function await_state(id: string, runner: string, expected: string)
 end
 local function run()
     test.describe("Monitored asynchronous startup", function()
-        test.it("reads attempt state and failure evidence from the same committed snapshot", function()
-            local snapshots = assert(process.listen("bee.test.attempt.snapshot", {message = true}))
-            local id, runner = begin("slow")
-            local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy")), assert(security.policy("bee.harness.security:attempt_run_policy"))}))
-            local reading = assert(client:with_context({["bee.test.attempt.snapshot"] = process.pid()}):async("bee.tests.placement.native:fixture_read_attempt", id))
-            local selected = channel.select({snapshots:case_receive(), reading:response():case_receive()})
-            if selected.channel ~= snapshots then
-                local result, err = reading:result()
-                error("snapshot reader finished before its barrier: " .. tostring(err) .. ": " .. tostring(result and result:data()))
-            end
-            local captured = selected.value
-            local data: unknown = captured:payload():data()
-            assert(type(data) == "table" and data.attempt_id == id, "attempt snapshot identity")
-            local db = assert(store.open())
-            local cause = "fixture failure committed after the snapshot"
-            assert(arrange.put(db, id, {execution = "start_failed", evidence = {kind = "child.start_failed", detail = cause}}).ok)
-            db:release()
-            assert(process.send(tostring(captured:from()), "bee.test.attempt.release", {}))
-            assert(reading:response():receive(), "attempt snapshot response closed")
-            local payload, err = reading:result()
-            assert(not err, tostring(err))
-            local before = assert(decode.attempt(assert(payload):data()))
-            test.eq(before.execution_state, "starting")
-            test.is_nil(before.start_failure)
-            local after = state(id)
-            test.eq(after.execution_state, "start_failed")
-            test.eq(after.start_failure, cause)
-            process.unlisten(snapshots)
-            completion.cancel(runner)
-        end)
         test.it("decodes bounded preparation progress without flattening build output", function()
             local detail = "Building image\nStep 3/6 : COPY bin/ /usr/local/bin/"
             local value = assert(decode.preparation_progress({version = 1, profile_ref = "bee.placement.docker.profiles:coding", detail = detail}))
@@ -202,15 +170,4 @@ local function run()
         end)
     end)
 end
-local cases = test.run_cases(run)
-return {run = function(options)
-    local mode = assert(registry.get("bee.placement.native.env:placement_resource_mode"))
-    local original = mode.data
-    mode.data = {mode = "host_configured"}
-    local changes = registry.snapshot():changes(); changes:update(mode); assert(changes:apply())
-    local ok, result = pcall(cases, options)
-    mode.data = original
-    local restore = registry.snapshot():changes(); restore:update(mode); assert(restore:apply())
-    if not ok then error(result) end
-    return result
-end}
+return {run = test.run_cases(run)}

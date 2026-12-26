@@ -1,6 +1,5 @@
--- MIT. bee_attempts, where one row is one execution, with the files kept in a
--- retained session home and the folder trust an attempt was given. What an
--- earlier schema stored is dropped with it.
+-- MIT. bee_attempts, where one row is one execution, and the files kept in a
+-- retained session home. What an earlier schema stored is dropped with it.
 local RETIRED = {"bee_placement_trust", "bee_placement_session_files", "bee_placement_runner_authorities",
     "bee_placement_preparer_states", "bee_placement_evidence", "bee_placement_attempts"}
 local STATEMENTS = {
@@ -40,6 +39,8 @@ local STATEMENTS = {
   pid INTEGER,
   pgid INTEGER,
   boot_id TEXT,
+  starter_pid TEXT,
+  trust_json TEXT,
   prepared_json TEXT NOT NULL DEFAULT '[]',
   log_json TEXT NOT NULL DEFAULT '[]',
   evidence_count INTEGER NOT NULL DEFAULT 1 CHECK (evidence_count >= 0),
@@ -57,15 +58,6 @@ local STATEMENTS = {
   created_at TEXT NOT NULL,
   PRIMARY KEY (owner_id, session_ref, path)
 )]],
-    [[CREATE TABLE bee_placement_trust (
-  attempt_id TEXT PRIMARY KEY REFERENCES bee_attempts (attempt_id),
-  grant_id TEXT NOT NULL,
-  parent_grant_id TEXT,
-  home_path TEXT NOT NULL UNIQUE,
-  mapping_json TEXT NOT NULL
-)]],
-    [[CREATE INDEX bee_placement_trust_grant ON bee_placement_trust (grant_id)]],
-    [[CREATE INDEX bee_placement_trust_parent ON bee_placement_trust (parent_grant_id)]],
 }
 return require("migration").define(function()
     migration("Record one attempt as one row", function()
@@ -75,7 +67,7 @@ return require("migration").define(function()
                 for _, statement in ipairs(STATEMENTS) do assert(db:execute(statement)) end
             end)
             down(function(db)
-                for _, name in ipairs({"bee_placement_trust", "bee_placement_session_files", "bee_attempts"}) do
+                for _, name in ipairs({"bee_placement_session_files", "bee_attempts"}) do
                     assert(db:execute("DROP TABLE IF EXISTS " .. name))
                 end
             end)

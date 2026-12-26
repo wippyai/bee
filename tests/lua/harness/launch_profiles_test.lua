@@ -73,7 +73,7 @@ local function define_tests()
                 local prepared = call_setup({workspace_id = target, definition_ref = DEFINITION, expected_plan_digest = plan.plan_digest,
                     saved_profile_id = saved_id, saved_profile_revision = 1})
                 test.is_true(prepared.ok, tostring(prepared.error))
-                test.eq(assert(bounds.array(prepared.credentials, 64))[1], "anthropic")
+                test.eq(principals.objects(value(call("bee.credentials.binding:list", {workspace_id = target})).definitions)[1].name, "anthropic")
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("private-provider-admit"),
                     definition_ref = DEFINITION, workspace_id = target, brief = "Fixture", expected_plan_digest = plan.plan_digest,
                     saved_profile_id = saved_id, saved_profile_revision = 1}))
@@ -215,7 +215,6 @@ local function define_tests()
                 saved_profile_id = saved_id, saved_profile_revision = 2}))
             test.eq(unchanged.plan_digest, updated.plan_digest)
         end)
-        fixture.restore_host()
     end)
 end
 return test.run_cases(define_tests)

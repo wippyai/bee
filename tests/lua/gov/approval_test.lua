@@ -33,6 +33,7 @@ local function define_tests()
         test.it("raises an approval naming the title, version, and migrations, and fences generation ", function()
             local migs: {admission.Migration} = {{id = "app.apprdemo:create_notes", database = "notes", ordinal = 1, checksum = string.rep("a", 64), source = "return true", dependencies = {}}}
             local art, review = sample_review(migs)
+            review.reads = {"the login ~/.gem/creds.json"}
             local seen_prompt = ""
             local fake: any = {
                 call = function(_self: any, method: string, request: unknown): (unknown?, unknown?)
@@ -59,6 +60,7 @@ local function define_tests()
             test.contains(seen_prompt, "Approval Demo")
             test.contains(seen_prompt, "1.0.0")
             test.contains(seen_prompt, "app.apprdemo:create_notes")
+            test.contains(seen_prompt, "It reads the login ~/.gem/creds.json in your home folder.")
             test.contains(seen_prompt, "notes")
 
             -- Stale generation is refused (G1 fence).

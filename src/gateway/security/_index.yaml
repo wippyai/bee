@@ -429,6 +429,16 @@ entries:
     - security.policy.get
     resources:
     - bee.gateway.security:session_boundary_policy
+    - bee.gateway.security:hook_reader_policy
+    effect: allow
+- name: hook_reader_policy
+  kind: security.policy
+  meta:
+    comment: The hook endpoint lends a driver's hook reader the read of the calling attempt's own hook files; placement checks the attempt the endpoint names
+  policy:
+    actions:
+    - bee.placement.hook_file.read
+    resources: '*'
     effect: allow
 - name: directory_projection_policy
   kind: security.policy.expr

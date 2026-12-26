@@ -3,11 +3,14 @@ local exec = require("exec")
 local quote = require("quote")
 local M = {}
 
-function M.resolve(path: string, executor_ref: string): (string?, string?)
-    if path:sub(1, 1) ~= "/" or #path > 8192 or path:find("[%c]") then return nil, "invalid absolute directory" end
+-- run executes one shell script with positional arguments and returns what it
+-- wrote when it succeeds.
+local function run(script: string, arguments: {string}, executor_ref: string): (string?, string?)
     local executor, err = exec.get(executor_ref)
     if not executor then return nil, tostring(err) end
-    local proc, command_error = executor:exec(quote.line({"sh", "-c", 'CDPATH= cd -P -- "$1" && pwd -P', "bee-path", path}))
+    local argv: {string} = {"sh", "-c", script, "bee-path"}
+    for _, argument in ipairs(arguments) do argv[#argv + 1] = argument end
+    local proc, command_error = executor:exec(quote.line(argv))
     if not proc then executor:release(); return nil, tostring(command_error) end
     local stdout = proc:stdout_stream()
     local started, start_error = proc:start()
@@ -16,10 +19,34 @@ function M.resolve(path: string, executor_ref: string): (string?, string?)
     stdout:close()
     local code, wait_error = proc:wait()
     executor:release()
-    if code ~= 0 or wait_error or type(output) ~= "string" then return nil, "cannot resolve directory " .. path end
-    local physical = (output):gsub("\n$", "")
+    if code ~= 0 or wait_error then return nil, tostring(wait_error or "exit " .. tostring(code)) end
+    return type(output) == "string" and output or "", nil
+end
+
+local function absolute(path: string): boolean
+    return path:sub(1, 1) == "/" and #path <= 8192 and not path:find("[%c]")
+end
+
+function M.resolve(path: string, executor_ref: string): (string?, string?)
+    if not absolute(path) then return nil, "invalid absolute directory" end
+    local output = run('CDPATH= cd -P -- "$1" && pwd -P', {path}, executor_ref)
+    if not output then return nil, "cannot resolve directory " .. path end
+    local physical = output:gsub("\n$", "")
     if physical:sub(1, 1) ~= "/" or physical:find("[%c]") then return nil, "invalid physical directory" end
     return physical, nil
+end
+
+-- regular_file reports why path is not a regular file physically below root:
+-- the file itself is no link and no directory on its way leaves root.
+function M.regular_file(root: string, path: string, executor_ref: string): string?
+    if not absolute(root) or not absolute(path) then return "invalid absolute path" end
+    local output = run([[
+set -eu
+[ -f "$2" ] && [ ! -L "$2" ]
+root=$(CDPATH= cd -P -- "$1" && pwd -P)
+held=$(CDPATH= cd -P -- "${2%/*}" && pwd -P)
+case "$held/" in "$root"/*) ;; *) exit 1 ;; esac]], {root, path}, executor_ref)
+    return output == nil and "the file is not a regular file below its declared directory" or nil
 end
 
 function M.contains(root: string, path: string): boolean

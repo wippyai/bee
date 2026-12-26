@@ -248,6 +248,7 @@ entries:
   - uuid
   - json
   imports:
+    credential_sources: bee.credentials.binding:sources
     app_traits: bee.node:app_traits
     validation: bee.harness.profiles.binding:validation
     trait_access: bee.gateway.security:traits

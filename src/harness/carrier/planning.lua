@@ -368,7 +368,8 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
     end
     local runtime_name = launch.executable
     local bound = launch_policy.executables[runtime_name]
-    if bound then launch.executable = bound end
+    if not bound then return nil, "launch policy " .. launch_policy.ref .. " binds no executable " .. runtime_name end
+    launch.executable = bound
     if placement_binding.placement_kind == "docker" then
         local name = runtime_name:match("^([A-Za-z0-9_.%-]+)$")
         if not name or not name:match("^[A-Za-z0-9_.%-]+$") then return nil, "Docker executable has no runtime name" end

@@ -1,6 +1,7 @@
 -- MIT. Recovery launch behaviour.
 local test = require("test")
 local principals = require("principals")
+local funcs = require("funcs")
 local process = require("process")
 local channel = require("channel")
 local registry = require("registry")
@@ -109,6 +110,26 @@ local function define_tests()
             test.eq(count(after, "attempt.started"), 1)
             test.eq(count(after, "turn.request"), 1)
             test.eq(count(after, "receipt"), 1)
+        end)
+        test.it("starts one attempt when the same start arrives twice at once, and refuses its key for other work", function()
+            local request = {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
+            local client = funcs.new():with_actor(principals.actor(REQUESTER, workspace)):with_scope(scope())
+            local starts = {assert(client:async("bee.tests.harness.launch:start", request)), assert(client:async("bee.tests.harness.launch:start", request))}
+            local attempts: {string} = {}
+            for _, future in ipairs(starts) do
+                local _, open = future:response():receive()
+                assert(open, "a start ended without a reply")
+                local payload, start_error = future:result()
+                assert(payload, tostring(start_error))
+                attempts[#attempts + 1] = tostring(value(principals.reply(payload:data())).attempt_id)
+            end
+            test.eq(attempts[1], attempts[2])
+            local thread_id = "thread:" .. request.request_id
+            test.eq(await_settled(thread_id, attempts[1]).answer, "pong")
+            local list = kinds(thread_id)
+            for _, kind in ipairs({"action.admitted", "attempt.prepared", "attempt.started", "turn.request", "receipt"}) do test.eq(count(list, kind), 1, kind) end
+            request.brief = "other work"
+            test.is_false(call("bee.tests.harness.launch:start", request).ok)
         end)
         test.it("starts the carrier to settlement and a retried start recovers the same attempt", function()
             local request_id = fresh("request")

@@ -51,6 +51,8 @@ Codex declares an API-key destination and a JSON login file. Agy declares an
 opaque file. File sources name a host-selected `fs.directory`
 using `source.kind: fs_directory`. The host source row selects the source path;
 when omitted, it uses the declared login basename.
+`data.declared` names, by exact id, the entries that carry their own source
+declaration in `meta.credential`; an entry nobody lists there is no source.
 Callers cannot choose a path, filename or mount. A file source may also carry one
 host-selected setup declaration: `setup_path`, an optional retained
 `setup_destination`, and `setup_content_format` (`json` or `opaque`). The

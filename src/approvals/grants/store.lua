@@ -92,7 +92,7 @@ function M.read(tx: sql.Transaction | sql.DB, id: string): (Grant?, string?)
     return grant,nil
 end
 -- observe reads a grant given to one agent connection as that connection
--- stands: it ends with the connection and lasts no longer.
+-- stands: it ends with the connection.
 function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if grant.terms.kind ~= "binding" then return nil end
     local rows, err = tx:query("SELECT expires_at,revoked_at,sealed_at FROM bee_gateway_bindings WHERE binding_id = ?",{grant.metadata.binding_id or sql.NULL})
@@ -125,7 +125,7 @@ function M.issue(tx: sql.Transaction | sql.DB, request: ended.Ended): Issue
     end
 end
 -- Consent is a grant no pending request ends in: what the person or the host
--- does now, a request the person already approved, or a holder's delegation
+-- does, a request the person already approved, or a holder's delegation
 -- under the grant it holds. consent writes who granted it from that basis.
 type Decided = {approval_id: string, decision_id: string, decider_id: string, decider_definition: string?}
 type Consent = {grant_id: string, domain: string, owner_node: string, workspace_id: string, holder: string?, actor: string, subject: Object, scope: Object,

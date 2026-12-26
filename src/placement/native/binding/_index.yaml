@@ -174,4 +174,5 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.resources.security:resource_resolve_policy
     - bee.placement.native.security:hook_file_policy
+    - bee.placement.native.security:placement_exec_policy
     - bee.threads.sessions.security:owner_registry_read_policy

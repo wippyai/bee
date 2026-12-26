@@ -1,10 +1,14 @@
 -- MIT. A hook reader's read of one file a native attempt's CLI wrote under
--- its HOME. The attempt's CLI descriptor declares, in hook_files, the
--- directories under HOME whose files a hook reader may read; a path outside
--- them, or outside the attempt's own HOME, is refused. An isolated HOME is
--- read through the placement root, a machine HOME through a read-only volume
--- rooted at it; neither volume follows a link out of its root.
+-- its HOME. The caller is the hook endpoint's reader for that same attempt.
+-- The attempt's CLI descriptor declares, in hook_files, the directories under
+-- HOME whose files a hook reader may read; a path outside them, or outside
+-- the attempt's own HOME, is refused, and so is a link inside an isolated
+-- HOME that leads out of it. An isolated HOME is read through the placement
+-- root, a machine HOME through a read-only volume rooted at it; neither
+-- volume follows a link out of its root.
+local ctx = require("ctx")
 local fs = require("fs")
+local security = require("security")
 local env = require("env")
 local bounds = require("bounds")
 local store = require("store")
@@ -12,6 +16,8 @@ local homes = require("homes")
 local accounts = require("accounts")
 local resolver = require("resolver")
 local descriptors = require("descriptors")
+local paths = require("paths")
+local resources = require("resources")
 local M = {}
 type Object = {[string]: unknown}
 type Reply = {ok: boolean, value: Object?, error: {code: string, message: string}?}
@@ -19,6 +25,10 @@ type Home = {volume: fs.FS, base: string, directory: string}
 M.MACHINE_HOME = "bee.env:machine_home"
 M.MACHINE_FILES = "bee.placement.native.env:machine_home_files"
 M.MAX_CHUNK_BYTES = 1048576
+-- The hook endpoint lends this action to the reader it calls, and names the
+-- attempt the hook came from in the call's gateway binding.
+M.READ_ACTION = "bee.placement.hook_file.read"
+M.BINDING_KEY = "bee.gateway.binding"
 
 local function fail(code: string, message: string): Reply return {ok = false, error = {code = code, message = message}} end
 
@@ -60,12 +70,17 @@ local function home_of(request: Object): (Home?, string?)
     return {volume = volume, base = base, directory = directory}, nil
 end
 
--- admitted: the path relative to HOME when it lies under one of the
--- descriptor's hook_files directories.
-local function under_hook_dirs(relative: string, directories: {string}): (string?, string?)
+-- declared: the descriptor's hook_files directory a path relative to HOME
+-- lies under.
+local function declared(relative: string, directories: {string}): string?
     for _, directory in ipairs(directories) do
-        if relative:sub(1, #directory + 1) == directory .. "/" then return relative, nil end
+        if relative:sub(1, #directory + 1) == directory .. "/" then return directory end
     end
+    return nil
+end
+
+local function under_hook_dirs(relative: string, directories: {string}): (string?, string?)
+    if declared(relative, directories) then return relative, nil end
     return nil, "path is outside the hook files the attempt's CLI declares under its HOME"
 end
 
@@ -109,6 +124,10 @@ function M.read(raw: unknown): Reply
     local attempt_id, path = bounds.id(item.attempt_id), bounds.line(item.path, 4096)
     local offset, length = bounds.count(item.offset), bounds.count(item.length)
     if not attempt_id or not path or not offset or not length or length > M.MAX_CHUNK_BYTES then return fail("INVALID", "request names attempt_id, path, offset and length") end
+    local binding_context = bounds.object(ctx.get(M.BINDING_KEY))
+    if not security.can(M.READ_ACTION, attempt_id) or not binding_context or binding_context.attempt_id ~= attempt_id then
+        return fail("DENIED", "only the attempt's own hook reader reads its hook files")
+    end
     local db, open_error = store.open()
     if not db then return fail("STORAGE", tostring(open_error)) end
     local row = store.row(db, attempt_id)
@@ -156,6 +175,11 @@ function M.read(raw: unknown): Reply
             local fallback = volume:stat(shared)
             if fallback and fallback.type == "file" then target = shared end
         end
+    elseif home.base ~= "" then
+        local executor_ref, executor_error = resources.executor()
+        if not executor_ref then return fail("UNAVAILABLE", tostring(executor_error)) end
+        local escape = paths.regular_file(home.directory .. "/" .. tostring(declared(relative, directories)), home.directory .. "/" .. relative, executor_ref)
+        if escape then return fail("DENIED", escape) end
     end
     local info = volume:stat(target)
     if not info or info.type ~= "file" then return fail("NOT_FOUND", "hook file is not a regular file") end

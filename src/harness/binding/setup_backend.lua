@@ -199,15 +199,10 @@ local function admitted_login(name: string): Credential?
     return {provider = provider, source = {kind = "fs_directory", ref = MACHINE_LOGIN}, projection_kind = "file", optional = true}
 end
 local function admitted_key(name: string): Credential?
-    local entries, find_error = registry.find({["meta.type"] = "bee.credential_source", ["meta.credential_name"] = name})
-    if find_error or not entries or #entries ~= 1 then return nil end
-    local entry = entries[1]
-    local meta = entry and bounds.object(entry.meta)
-    local declared = meta and bounds.object(meta.credential)
-    local provider = declared and bounds.id(declared.provider)
-    local ref = entry and bounds.id(entry.id)
-    if not provider or not ref or entry.kind ~= "env.variable" then return nil end
-    return {provider = provider, source = {kind = "env_variable", ref = ref}, projection_kind = "environment", optional = true}
+    local keys = sources.keys()
+    local key = keys and keys[name]
+    if not key then return nil end
+    return {provider = key.provider, source = {kind = "env_variable", ref = key.ref}, projection_kind = "environment", optional = true}
 end
 local function handle(raw: unknown): {[string]: unknown}
     local request = bounds.object(raw)

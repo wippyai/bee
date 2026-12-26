@@ -410,7 +410,7 @@ entries:
 - name: hook_files
   kind: library.lua
   source: file://hook_files.lua
-  modules: [fs, env]
+  modules: [ctx, env, fs, security]
   imports:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
@@ -418,3 +418,5 @@ entries:
     accounts: bee.placement.native.service:accounts
     resolver: bee.drivers.binding:resolver
     descriptors: bee.drivers.descriptor:descriptor
+    paths: bee.placement.profiles:paths
+    resources: bee.placement.native.env:resources

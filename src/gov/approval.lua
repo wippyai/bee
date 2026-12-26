@@ -55,6 +55,9 @@ local function build_approval_payload(review: admission.Review, review_digest: s
     if review.executables and #review.executables > 0 then
         extra = " It runs " .. table.concat(review.executables, ", ") .. " with your user's access."
     end
+    if review.reads and #review.reads > 0 then
+        extra = extra .. " It reads " .. table.concat(review.reads, ", ") .. " in your home folder."
+    end
     if review.capability_lines and #review.capability_lines > 0 then
         extra = extra .. " Permissions: " .. table.concat(review.capability_lines, "; ") .. "."
     end

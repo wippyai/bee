@@ -591,6 +591,35 @@ entries:
     protocol: bee.placement.native:protocol
     exits: bee.tests.harness:exits
     native_fixture: bee.tests.placement.native:native_fixture
+- name: attempt_guarantees_test
+  kind: function.lua
+  source: file://attempt_guarantees_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+    timeout: 120s
+  modules:
+  - sql
+  security:
+    policies:
+    - bee.tests.placement.native:apply_test_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.resources.security:resource_store_policy
+    - bee.credentials.security:credential_store_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_materialize_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
+    principals: bee.tests.support.principals:bound
+    service: bee.placement.native.service:service
+    homes: bee.placement.native.service:homes
+    native_fixture: bee.tests.placement.native:native_fixture
 - name: native_execution_test
   kind: function.lua
   source: file://native_execution_test.lua

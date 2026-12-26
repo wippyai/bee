@@ -69,7 +69,7 @@ local function tell(db: sql.DB, send: Notice, row: {[string]: unknown}): string?
     return reason
 end
 -- notify_sessions tells every waiting session once per pass. A notice that
--- cannot be told now stays without holding back those behind it; the first
+-- cannot be told stays without holding back those behind it; the first
 -- such cause is returned.
 function M.notify_sessions(db: sql.DB, notice: Notice?): string?
     local after = 0

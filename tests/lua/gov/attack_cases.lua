@@ -403,6 +403,23 @@ function M.drivers(name: string, codec: string): {Case}
     beside("requirement taking another driver's name", "IDENTITY_DENIED", requirement(ns .. ":reach", ns .. ".descriptor:cli", ".provider", "claude"))
 
     beside("login no launch can read", "DRIVER_INVALID", record(ns .. ".credentials:login", {type = "bee.credential_format", provider = name}))
+    local function reading(label: string, home: Object, login: string?, hook_files: {string}?)
+        local entries = M.driver(name)
+        entries[1] = record(ns .. ".descriptor:cli", {type = "bee.driver.cli_descriptor"},
+            {provider = name, executable = name, provider_home = home, hook_files = hook_files})
+        if login then
+            entries[#entries + 1] = record(ns .. ".credentials:login", {type = "bee.credential_format", provider = name},
+                {schema_revision = "bee.credential-format@2", file = {path = login, content_format = "opaque", initialize = {}}})
+        end
+        content(label, "AUTHORITY_DENIED", entries)
+    end
+    local home: Object = {variable = "ATTACK_HOME", directory = "." .. name, files = {}}
+    reading("login that is the person's SSH key", home, ".ssh/id_rsa")
+    reading("login without a declared provider home", {files = {}}, "." .. name .. "/auth.json")
+    reading("login in a folder that only starts with the provider home's name", home, "." .. name .. "x/auth.json")
+    reading("login of another provider", {variable = "ATTACK_HOME", directory = ".claude", files = {}}, ".claude/.credentials.json")
+    reading("hook files that are the person's SSH folder", home, nil, {".ssh"})
+    reading("hook files holding another provider's login", {variable = "ATTACK_HOME", directory = ".local", files = {}}, nil, {".local/share/opencode"})
     beside("binding answering a host contract", "BINDING_DENIED", binding({driver_id = name}, {contract = "bee.node.binding:contract", methods = {}}))
     beside("binding routing a host contract to a foreign function", "BINDING_DENIED",
         binding({driver_id = name}, {contract = "bee.node.binding:contract", methods = {call = "bee.node.binding:read"}}))

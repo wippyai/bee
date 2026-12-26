@@ -22,7 +22,7 @@ local M = {}
 -- resolve reads what the owner needs of the world before the decision's
 -- transaction begins; commit runs inside it and only writes rows. worker is
 -- the owner's demand worker, woken after the decision commits to
--- perform what the rows now ask for; an owner without one is done with the
+-- perform what the rows ask for; an owner without one is done with the
 -- decision itself.
 type Resolved = {refused: string?}
 type Handler = {worker: string?, resolve: (({[string]: unknown}) -> Resolved)?, commit: (sql.Transaction, ended.Ended, Resolved?) -> string?}

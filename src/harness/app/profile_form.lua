@@ -17,6 +17,7 @@ local readiness = require("readiness")
 local trait_access = require("trait_access")
 local gateway_surface = require("gateway_surface")
 local app_traits = require("app_traits")
+local credential_sources = require("credential_sources")
 local M = {}
 -- What a profile form opens: a definition for a new profile, or a saved
 -- profile, whose own definition applies.
@@ -327,14 +328,10 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
             end
         end
     end
+    local keys, keys_error = credential_sources.keys()
+    if not keys then return nil, "Credential sources are unavailable: " .. tostring(keys_error) end
     local credential_keys: {[string]: boolean} = {}
-    local sources, source_error = pinned:find({["meta.type"] = "bee.credential_source"})
-    if source_error or not sources then return nil, "Credential source metadata is unavailable" end
-    for _, source in ipairs(sources) do
-        local meta = bounds.object(source.meta)
-        local name = meta and bounds.id(meta.credential_name)
-        if name and source.kind == "env.variable" then credential_keys[name] = true end
-    end
+    for name in pairs(keys) do credential_keys[name] = true end
     local credential_set: {[string]: boolean} = {}
     for name in pairs(credential_keys) do
         local raw_state, state_error = funcs.call("bee.harness.binding:set_credential", {workspace_id = workspace, definition_ref = definition_ref,

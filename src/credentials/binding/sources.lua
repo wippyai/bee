@@ -10,6 +10,7 @@ type Setup = {path: string, destination: string, content_format: string, initial
 type AuxiliaryFile = {source_prefix: string, destination_prefix: string, suffix: string, content_format: string}
 type ProjectionKind = "environment" | "file"
 type Source = {ref: string, workspace_id: string, audience: string, provider: string, projection_kinds: {ProjectionKind}, path: string?, setup: Setup?, auxiliary_files: {AuxiliaryFile}, write_back: boolean}
+type Declared = {name: string?, kind: string, format_ref: string, source: Source}
 type SourceSet = {sources: {Source}, formats: {[string]: string}}
 M.MACHINE_LOGIN = "bee.env:machine_login_source"
 M.MAX_SOURCES = 64
@@ -104,15 +105,56 @@ local function decode_source(value: unknown, index: integer): (Source?, string?)
     return {ref = ref, workspace_id = workspace_id, audience = audience, provider = provider,
         projection_kinds = kinds, path = path, setup = setup, auxiliary_files = auxiliary_files, write_back = write_back}, nil
 end
-function M.host_sources(): (SourceSet?, string?)
+local function host_data(): ({[string]: unknown}?, string?)
     local sources_entry, sources_error = reference(M.SOURCES_REF, "resource_ref", "host sources")
     if not sources_entry then return nil, sources_error end
     local entry, err = registry.get(sources_entry)
     if err or not entry then return nil, "host sources unavailable" end
     local data = bounds.object(entry.data)
     if not data then return nil, "host credential declaration must be an object" end
-    local unknown_field = bounds.fields(data, {"sources", "formats", "admission"})
+    local unknown_field = bounds.fields(data, {"sources", "formats", "declared", "admission"})
     if unknown_field then return nil, "host credential declaration: " .. unknown_field end
+    return data, nil
+end
+-- The entries the host names in declared carry their own source declaration
+-- in meta.credential, and the credential name a launch asks for them by.
+local function declared_sources(data: {[string]: unknown}): ({Declared}?, string?)
+    local refs, refs_error = bounds.ids(data.declared == nil and {} or data.declared, true)
+    if not refs or #refs > M.MAX_SOURCES then return nil, "host declared credential sources are invalid: " .. tostring(refs_error) end
+    local rows: {Declared} = {}
+    for _, ref in ipairs(refs) do
+        local entry, entry_error = registry.get(ref)
+        local meta = entry and bounds.object(entry.meta)
+        local declared = meta and bounds.object(meta.credential)
+        local format_ref = declared and bounds.id(declared.format_ref)
+        if entry_error or not entry or not meta or not declared or not format_ref then return nil, "declared credential source " .. ref .. " is unavailable or malformed" end
+        local row: {[string]: unknown} = {ref = ref}
+        for key, value in pairs(declared) do if key ~= "format_ref" then row[key] = value end end
+        local source, source_error = decode_source(row, #rows + 1)
+        if not source then return nil, source_error end
+        rows[#rows + 1] = {name = bounds.id(meta.credential_name), kind = entry.kind, format_ref = format_ref, source = source}
+    end
+    return rows, nil
+end
+-- keys: the entered keys the host admits, by the credential name a launch
+-- definition asks for.
+function M.keys(): ({[string]: Source}?, string?)
+    local data, data_error = host_data()
+    if not data then return nil, data_error end
+    local rows, rows_error = declared_sources(data)
+    if not rows then return nil, rows_error end
+    local keys: {[string]: Source} = {}
+    for _, row in ipairs(rows) do
+        if row.name and row.kind == "env.variable" then
+            if keys[row.name] then return nil, "two declared credential sources are named " .. row.name end
+            keys[row.name] = row.source
+        end
+    end
+    return keys, nil
+end
+function M.host_sources(): (SourceSet?, string?)
+    local data, data_error = host_data()
+    if not data then return nil, data_error end
     local source_rows, source_error = bounds.array(data.sources, M.MAX_SOURCES)
     if not source_rows then return nil, "host credential sources must be a bounded dense array: " .. tostring(source_error) end
     local format_declarations = bounds.object(data.formats)
@@ -131,27 +173,18 @@ function M.host_sources(): (SourceSet?, string?)
         if not source then return nil, source_error end
         sources.sources[index] = source
     end
-    local discovered, discovery_error = registry.find({["meta.type"] = "bee.credential_source"})
-    if not discovered or discovery_error then return nil, "credential source metadata unavailable" end
-    if #discovered > M.MAX_SOURCES then return nil, "credential source metadata exceeds the host bounds" end
-    for _, entry in ipairs(discovered) do
-        local meta = bounds.object(entry.meta)
-        local declared = meta and bounds.object(meta.credential)
-        local format_ref = declared and bounds.id(declared.format_ref)
-        local provider = declared and bounds.id(declared.provider)
-        if not declared or not format_ref or not provider then return nil, "credential source metadata is malformed" end
-        local row: {[string]: unknown} = {ref = entry.id}
-        for key, value in pairs(declared) do if key ~= "format_ref" then row[key] = value end end
-        local source, source_error = decode_source(row, #sources.sources + 1)
-        if not source then return nil, source_error end
-        if sources.formats[provider] and sources.formats[provider] ~= format_ref then return nil, "credential source claims another format for " .. provider end
+    local declared, declared_error = declared_sources(data)
+    if not declared then return nil, declared_error end
+    for _, row in ipairs(declared) do
+        local provider = row.source.provider
+        if sources.formats[provider] and sources.formats[provider] ~= row.format_ref then return nil, "credential source claims another format for " .. provider end
         if not sources.formats[provider] then
             format_count = format_count + 1
             if format_count > M.MAX_FORMATS then return nil, "credential source formats exceed the host bounds" end
-            sources.formats[provider] = format_ref
+            sources.formats[provider] = row.format_ref
         end
         if #sources.sources >= M.MAX_SOURCES then return nil, "credential sources exceed the host bounds" end
-        sources.sources[#sources.sources + 1] = source
+        sources.sources[#sources.sources + 1] = row.source
     end
     if data.admission ~= nil then
         local reader = bounds.id(data.admission)

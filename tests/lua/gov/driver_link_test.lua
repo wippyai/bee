@@ -29,10 +29,14 @@ local function define_tests()
                 {id = login_id, kind = "registry.entry", meta = {type = "bee.credential_format", provider = tag},
                     data = {schema_revision = "bee.credential-format@2", environments = {},
                         file = {path = "." .. tag .. "/auth.json", content_format = "json", initialize = {}}}},
+                {id = "bee.driver." .. tag .. ".descriptor:cli", kind = "registry.entry", meta = {type = "bee.driver.cli_descriptor"},
+                    data = {provider = tag, executable = tag, provider_home = {variable = "TAG_HOME", directory = "." .. tag, files = {}},
+                        hook_files = {"." .. tag .. "/turns"}}},
             }, {node = node, component = "bee." .. slot_name, version = "1.0.0", maker = "test"})))
             local profile = assert((admission.profile_for(WS, slot_name, node, {local_node = node})))
             local review, aerr = admission.admission(art, profile)
             test.not_nil(review, tostring(aerr and aerr.message))
+            test.eq(table.concat(assert(assert(review).reads), "; "), "hook files under ~/." .. tag .. "/turns; the login ~/." .. tag .. "/auth.json")
             local slot: admission.Slot = {workspace = WS, name = slot_name}
 
             local function has_binding(): boolean

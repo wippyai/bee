@@ -35,7 +35,10 @@ The descriptor is the whole driver. Bee derives the rest:
   home, environment, hook program, permission exchange, gateway tools,
   placement binding or command name. A launch definition names its own
   driver's binding and policy, and asks only for the `<provider>_login` of a
-  credential format its driver declares.
+  credential format its driver declares. A login file and `hook_files` lie
+  under `provider_home.directory` of the CLI descriptor, and the person reads
+  their paths when approving the driver. A launch runs only an executable its
+  policy names.
 - A launch policy defaults to process-group cleanup, independent exit
   observation and native placement, and leaves the overrides its definition
   allows in force; `allowed_overrides` in the policy restricts them.

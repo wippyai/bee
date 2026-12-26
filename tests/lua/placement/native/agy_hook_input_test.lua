@@ -69,9 +69,14 @@ local function conversation(owner: Session, id: string, content: string): Object
     return {conversationId = id, artifactDirectoryPath = artifact, transcriptPath = artifact .. "/" .. TRANSCRIPT}
 end
 
+-- hook_reader calls as the hook endpoint does for a hook of one attempt.
+local function hook_reader(attempt_id: string): funcs.Executor
+    local lent = assert(security.policy("bee.gateway.security:hook_reader_policy"))
+    return assert(assert(funcs.new():with_context({["bee.gateway.binding"] = {attempt_id = attempt_id}})):with_scope(security.new_scope({lent})))
+end
+
 local function read(owner: Session, event: string, hook: Object): Object
-    local isolated = assert(funcs.new():with_scope(security.new_scope({})))
-    local reply, err = isolated:call(READER, {event = event, body = assert(json.encode(hook)), attempt_id = owner.attempt_id})
+    local reply, err = hook_reader(owner.attempt_id):call(READER, {event = event, body = assert(json.encode(hook)), attempt_id = owner.attempt_id})
     if err then error(tostring(err)) end
     return assert(bounds.object(reply))
 end
@@ -139,6 +144,13 @@ local function define_tests()
             local linked = conversation(owner, "linked", prompt)
             native_fixture.shell("ln -sf /etc/hostname '" .. tostring(linked.transcriptPath) .. "'")
             test.not_nil(read(owner, "Stop", with(linked, {fullyIdle = true, error = ""})).error, "a link out of the placement root is not followed")
+            local lent = conversation(owner, "lent", prompt)
+            native_fixture.shell("ln -sf '" .. tostring(foreign.transcriptPath) .. "' '" .. tostring(lent.transcriptPath) .. "'")
+            test.not_nil(read(owner, "Stop", with(lent, {fullyIdle = true, error = ""})).error, "a file link into another session's HOME is not followed")
+            native_fixture.shell("ln -s '" .. other.home .. "/" .. BRAIN .. "/conversation-1' '" .. owner.home .. "/" .. BRAIN .. "/borrowed'")
+            local borrowed = owner.home .. "/" .. BRAIN .. "/borrowed"
+            test.not_nil(read(owner, "Stop", {conversationId = "borrowed", artifactDirectoryPath = borrowed,
+                transcriptPath = borrowed .. "/" .. TRANSCRIPT, fullyIdle = true, error = ""}).error, "a directory link into another session's HOME is not followed")
             local own = conversation(owner, "conversation-1", prompt)
             test.eq(payload_of(read(owner, "Stop", with(own, {fullyIdle = true, error = ""}))).last_assistant_message, "a")
         end)
@@ -235,7 +247,7 @@ local function define_tests()
             local owner = session("bee.tests.placement.native:third_party_cli")
             write(owner, ".outside/logs/turn.json", "{}")
             write(owner, ".outside/private.json", "{}")
-            local reader = assert(funcs.new():with_scope(security.new_scope({})))
+            local reader = hook_reader(owner.attempt_id)
             local function hook_file(relative: string): Object
                 local reply, err = reader:call("bee.placement.native.binding:hook_file",
                     {attempt_id = owner.attempt_id, path = owner.home .. "/" .. relative, offset = 0, length = 16})
@@ -246,6 +258,25 @@ local function define_tests()
             test.is_true(declared.ok == true, tostring(declared.error and bounds.object(declared.error) and (bounds.object(declared.error) or {}).message))
             test.eq((bounds.object(declared.value) or {}).data, "{}")
             test.is_false(hook_file(".outside/private.json").ok == true)
+        end)
+
+        test.it("refuses a hook file read by anyone but the attempt's own hook reader", function()
+            local owner, other = session(), session()
+            local located = conversation(owner, "conversation-1", "{}")
+            local request = {attempt_id = owner.attempt_id, path = located.transcriptPath, offset = 0, length = 2}
+            local function refusal(caller: funcs.Executor): string
+                local reply, err = caller:call("bee.placement.native.binding:hook_file", request)
+                if err then return "DENIED" end
+                local answer = assert(bounds.object(reply))
+                test.is_false(answer.ok == true)
+                return tostring((bounds.object(answer.error) or {}).code)
+            end
+            local unlent = assert(assert(funcs.new():with_context({["bee.gateway.binding"] = {attempt_id = owner.attempt_id}})):with_scope(security.new_scope({
+                assert(security.policy("bee.driver.agy.hooks:transcript_read"))})))
+            test.eq(refusal(unlent), "DENIED")
+            test.eq(refusal(hook_reader(other.attempt_id)), "DENIED")
+            local reply = assert(bounds.object((hook_reader(owner.attempt_id):call("bee.placement.native.binding:hook_file", request))))
+            test.eq((assert(bounds.object(reply.value))).data, "{}")
         end)
 
         test.it("reads a captured resumed turn of Antigravity 1.4.12", function()

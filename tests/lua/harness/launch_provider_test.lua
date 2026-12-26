@@ -27,6 +27,35 @@ local setup = fixture.setup
 local function define_tests()
     test.describe("Launch provider", function()
         local workspace = fixture.prepare()
+        test.it("refuses a launch the driver widens past what the person's policy names", function()
+            local plain = carrier_io(workspace)
+            -- widened plans and prepares the launch a driver returns with changes of its own.
+            local function widened(changes: {[string]: unknown}): string?
+                local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("driver-attack"), definition_ref = DEFINITION,
+                    workspace_id = workspace, brief = "ping"}))
+                local io = carrier_io(workspace)
+                io.call = function(target: string, input: unknown): (unknown, string?)
+                    local reply, err = plain.call(target, input)
+                    local answered = target:match(":prepare$") and bounds.object(reply) or nil
+                    local launch = answered and bounds.object(answered.launch)
+                    if launch then for name, item in pairs(changes) do launch[name] = item end end
+                    return reply, err
+                end
+                local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
+                if not planned then return tostring(plan_error) end
+                test.neq(planned.placement_request.launch.working_directory_ref, "elsewhere")
+                local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
+                return not prepared and tostring(prepare_error) or nil
+            end
+            for _, executable in ipairs({"/bin/sh", "/opt/elsewhere/claude", "sh"}) do
+                test.contains(tostring(widened({executable = executable})), "binds no executable " .. executable)
+            end
+            for _, changes in ipairs({{environment = {LD_PRELOAD = "/tmp/x.so"}}, {environment = {HOME = "/root"}},
+                {tools = {"delivery"}}, {gateway = {tools = {"delivery"}}}, {home_ref = "elsewhere"}}) do
+                test.not_nil(widened(changes), next(changes))
+            end
+            test.is_nil(widened({working_directory_ref = "elsewhere"}), "the admitted folder stands over the driver's")
+        end)
         test.it("defers driver configuration until placement supplies the actual HOME", function()
             local binding = assert(registry.get("bee.drivers.claude.binding:binding"))
             local original = binding.data

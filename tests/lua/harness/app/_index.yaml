@@ -133,3 +133,25 @@ entries:
     test: wippy.test:test
     message_draft: bee.harness.app:message_draft
     protocol: bee.threads.sessions.types:protocol
+- name: screens_test
+  kind: function.lua
+  source: file://screens_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [tty]
+  imports:
+    test: wippy.test:test
+    appearance: bee.ui:appearance
+    agents: bee.harness.app:agents
+    caller: bee.app:caller
+    editor: bee.harness.app:profile_editor
+    fixtures: bee.tests.threads.sessions:fixtures
+    frame: bee.ui:frame
+    message_draft: bee.harness.app:message_draft
+    protocol: bee.threads.sessions.types:protocol
+    picker_view: bee.harness.app:picker_view
+    directory_view: bee.harness.app:directory_view
+    session_view: bee.harness.app:session_view
+    profile_view: bee.harness.app:profile_view
+    spawn_form: bee.harness.app:spawn_form
+    restore_view: bee.harness.app:restore_view

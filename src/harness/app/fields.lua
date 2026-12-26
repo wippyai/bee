@@ -44,8 +44,7 @@ end
 local function ticked(on: boolean): string return on and "[x] " or "[ ] " end
 -- toggled is refs with one reference switched on or off.
 local function toggled(refs: {string}, ref: string): {string}
-    local kept: {string} = {}
-    for _, item in ipairs(refs) do if item ~= ref then kept[#kept + 1] = item end end
+    local kept = editor.without(refs, ref)
     if #kept == #refs then kept[#kept + 1] = ref end
     return kept
 end

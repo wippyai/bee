@@ -226,8 +226,7 @@ local function define_tests()
             test.eq(rows and rows[1].lifecycle ~= "closed", true)
         end)
         test.it("keeps uncertain work observable without offering it as current work", function()
-            local conv: agents.Conversation = {session = session("idle", 0, {}, {}), title = "Worker", lifecycle = "active",
-                activity = "idle", queued = 0, notice = "", turns = {{state = "uncertain", input = "fix", text = "Outcome unknown", work = fixtures.fixture_work("bw:1", {})}}}
+            local conv: agents.Conversation = {session = session("idle", 0, {}, {}), notice = "", turns = {{state = "uncertain", input = "fix", text = "Outcome unknown", work = fixtures.fixture_work("bw:1", {})}}}
             test.is_false(agents.pending(conv))
         end)
         test.it("cancels working Work with a stable key and leaves the session open", function()
@@ -237,20 +236,20 @@ local function define_tests()
                     keys[#keys + 1] = options.operation_key
                     return nil, protocol.fault("UNKNOWN_OUTCOME", "lost reply", "same_key", nil)
                 end})}
-            local conv: agents.Conversation = {session = session("idle", 0, {}, {}), title = "Worker", activity = "working", queued = 1,
-                turns = {{state = "queued", input = "", text = "", work = fixtures.fixture_work("bw:0", {})}, current}, lifecycle = "active", notice = ""}
+            local conv: agents.Conversation = {session = session("idle", 0, {}, {}),
+                turns = {{state = "queued", input = "", text = "", work = fixtures.fixture_work("bw:0", {})}, current}, notice = ""}
             local source = key_source()
             test.is_false(agents.stop(conv, source))
             test.is_false(agents.stop(conv, source))
             test.eq(keys[1], keys[2])
-            test.eq(conv.lifecycle, "active")
+            test.eq(conv.session.snapshot.lifecycle, "active")
         end)
         test.it("refuses to stop replacement work after the confirmed work changes", function()
             local canceled = 0
             local current: agents.Turn = {state = "working", input = "fix", text = "", work = fixtures.fixture_work("bw:original", {
                 cancel = function(): (sessions.Operation?, sessions.Fault?) canceled = canceled + 1; return nil, nil end})}
-            local conv: agents.Conversation = {session = session("idle", 0, {}, {}), title = "Worker", activity = "working", queued = 1,
-                turns = {current}, lifecycle = "active", notice = ""}
+            local conv: agents.Conversation = {session = session("idle", 0, {}, {}),
+                turns = {current}, notice = ""}
             local reviewed = agents.current_work(conv)
             test.eq(reviewed, "bw:original")
             current.work = fixtures.fixture_work("bw:replacement", {
@@ -270,8 +269,8 @@ local function define_tests()
             local conv = must_open(client, "bee.driver.claude:default", {id = "p1", revision = 3}, "open-key")
             test.eq(seen.operation_key, "open-key")
             test.eq(seen.definition, "bee.driver.claude:default")
-            test.eq(conv.activity, "idle")
-            test.eq(conv.title, "Worker")
+            test.eq(conv.session.snapshot.activity, "idle")
+            test.eq(conv.session.snapshot.title, "Worker")
         end)
         test.it("passes launch name, role, folder and workspace to Sessions", function()
             local client = fixtures.fixture_client({open = function(options: sessions.OpenOptions): (sessions.Session?, sessions.Fault?)
@@ -308,13 +307,13 @@ local function define_tests()
             test.is_true(agents.pending(conv))
             agents.refresh(conv)
             test.eq(conv.turns[1].state, "working")
-            test.eq(conv.activity, "working")
+            test.eq(conv.session.snapshot.activity, "working")
             refreshed.activity = "idle"
             agents.refresh(conv)
             agents.refresh(conv)
             test.eq(conv.turns[1].state, "ready")
             test.eq(conv.turns[1].text, "done")
-            test.eq(conv.activity, "idle")
+            test.eq(conv.session.snapshot.activity, "idle")
             test.is_false(agents.pending(conv))
         end)
         test.it("displays a structured text outcome with real newlines", function()

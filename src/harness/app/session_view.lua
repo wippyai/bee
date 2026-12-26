@@ -14,7 +14,6 @@ local directory_view = require("directory_view")
 local protocol = require("protocol")
 local message_draft = require("message_draft")
 local M = {}
-type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
 -- The footer names only keys the buttons above it do not show; help lists
 -- them all.
 local HINTS = frame.hints({{key = "Ctrl+D", verb = "details"}})
@@ -38,34 +37,24 @@ end
 
 local MORE = frame.hints({{key = "Enter", verb = "send"}, {key = "Ctrl+K", verb = "stop work"},
     {key = "Ctrl+X", verb = "close session"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
+local CLOSED = frame.hints({{key = "Enter", verb = "start agent"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}})
 local ACTIVITY_ROLE = {idle = "muted", working = "accent", blocked = "warn", stalled = "warn"}
 local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn", budget_exceeded = "error"}
 local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain", budget_exceeded = "budget exceeded"}
 
+-- wrap breaks text into lines of at most room cells, at spaces where it can.
 local function wrap(value: string, room: integer): {string}
     local out: {string} = {}
     local width = math.floor(math.max(1, room))
     for line in (value .. "\n"):gmatch("(.-)\n") do
-        local clean = line:gsub("%c", " ")
-        local size = tty.text.width(clean)
-        if size <= width then
-            out[#out + 1] = clean
-        else
-            local remaining = clean
-            while tty.text.width(remaining) > width do
-                local piece = tty.text.cut(remaining, 0, width)
-                local boundary = tonumber((piece:match("^.*()%s")))
-                if remaining:sub(#piece + 1, #piece + 1):match("%s") then boundary = #piece + 1 end
-                if boundary and boundary > 1 then
-                    out[#out + 1] = piece:sub(1, boundary - 1)
-                    remaining = remaining:sub(boundary + 1):gsub("^%s+", "")
-                else
-                    out[#out + 1] = piece
-                    remaining = remaining:sub(#piece + 1)
-                end
-            end
-            out[#out + 1] = remaining
+        local rest = line:gsub("%c", " ")
+        while tty.text.width(rest) > width do
+            local piece = tty.text.cut(rest, 0, width)
+            local space = rest:sub(#piece + 1, #piece + 1):match("%s") and #piece + 1 or tonumber((piece:match("^.*()%s"))) or 0
+            out[#out + 1] = space > 1 and rest:sub(1, space - 1) or piece
+            rest = space > 1 and rest:sub(space + 1):gsub("^%s+", "") or rest:sub(#piece + 1)
         end
+        out[#out + 1] = rest
     end
     return out
 end
@@ -73,30 +62,21 @@ end
 -- Transcript rows: each input, then its state or result.
 function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     local lines: {frame.LogLine} = {}
+    local function add(value: string, role: string, first: string, narrower: integer?)
+        for index, row in ipairs(wrap(value, room - 2 - (narrower or 0))) do lines[#lines + 1] = {text = (index == 1 and first or "  ") .. row, role = role} end
+    end
     for _, turn in ipairs(conv.turns) do
-        for index, row in ipairs(wrap(turn.input, room - 2)) do
-            lines[#lines + 1] = {text = (index == 1 and "> " or "  ") .. row, role = "accent"}
-        end
+        add(turn.input, "accent", "> ")
         local tools = turn.tools or {}
         local keys: {string} = {}
         for key in pairs(tools) do keys[#keys + 1] = key end
         table.sort(keys)
         for _, key in ipairs(keys) do lines[#lines + 1] = {text = "  " .. text.bound(tools[key], room - 2), role = "muted"} end
-        local role = STATE_ROLE[turn.state]
-        local label = STATE_LABEL[turn.state]
-        if turn.progress and turn.state == "starting" then
-            for _, row in ipairs(wrap(turn.progress, room - 2)) do
-                lines[#lines + 1] = {text = "  " .. row, role = "muted"}
-            end
-        end
-        if turn.text == "" then
-            lines[#lines + 1] = {text = "  " .. (label ~= "" and label or turn.state), role = role}
-        else
-            for index, row in ipairs(wrap(turn.text, room - 2 - (label ~= "" and #label + 2 or 0))) do
-                local prefix = index == 1 and label ~= "" and (label .. ": ") or ""
-                lines[#lines + 1] = {text = "  " .. prefix .. row, role = role}
-            end
-        end
+        if turn.progress and turn.state == "starting" then add(turn.progress, "muted", "  ") end
+        local role, label = STATE_ROLE[turn.state], STATE_LABEL[turn.state]
+        if turn.text == "" then lines[#lines + 1] = {text = "  " .. (label ~= "" and label or turn.state), role = role}
+        elseif label == "" then add(turn.text, role, "  ")
+        else add(turn.text, role, "  " .. label .. ": ", #label + 2) end
         local reply = turn.text:lower()
         if reply:find("workspace is read-only", 1, true) or reply:find("permission denied", 1, true)
             or (reply:find("permission", 1, true) and reply:find("wasn't granted", 1, true)) then
@@ -106,111 +86,96 @@ function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     end
     return lines
 end
+-- detail_lines are the session's identity, permissions, access and work.
+local function detail_lines(conv: agents.Conversation, room: integer): {frame.LogLine}
+    local snapshot = conv.session.snapshot
+    local lines: {frame.LogLine} = {}
+    local function add(value: string, role: string?) lines[#lines + 1] = {text = value, role = role} end
+    for _, line in ipairs({"Session: " .. snapshot.session, conv.profile or "Profile: none", "Definition: " .. (snapshot.definition or "Unavailable"),
+        "Workspace: " .. (snapshot.workspace or "Unavailable")}) do add(line) end
+    for _, row in ipairs(wrap(M.permission_status(snapshot), room)) do add(row, "muted") end
+    for _, row in ipairs(conv.access or {}) do add(row) end
+    for _, turn in ipairs(conv.turns) do
+        add("Work: " .. turn.work:ref())
+        for _, row in ipairs(wrap(turn.diagnostics or "", room)) do if row ~= "" then add(row, "muted") end end
+    end
+    return lines
+end
+-- with_rail draws the sessions beside the open one, marked where the person
+-- selected another.
+local RAIL = 26
+local function with_rail(height: integer, preferences: appearance.Preferences, sidebar: {protocol.SessionSnapshot}, mark: string, body: frame.View): frame.View
+    local rail = frame.new(RAIL, height, preferences)
+    frame.header(rail, "SESSIONS")
+    local selected = 0
+    for index, item in ipairs(sidebar) do if item.session == mark then selected = index end end
+    local window = frame.window(#sidebar, height - 4, selected, 0)
+    for index = window.offset + 1, math.min(#sidebar, window.offset + window.capacity) do
+        local item = sidebar[index]
+        frame.row(rail, index - window.offset + 2, item.activity .. " · " .. text.bound(agents.label(item.provider, item.title), 128), index == selected, "sidebar_session", index, item.session)
+        frame.row_actions(rail, {kind = "sidebar_session", index = index, key = item.session, actions = directory_view.actions(item), select = "sidebar_select"})
+    end
+    frame.fill(rail, height)
+    frame.put(rail, 2, height, "Esc sessions", RAIL - 2, rail.theme.muted)
+    local view = frame.view(rail)
+    for index, row in ipairs(view.rows) do view.rows[index] = row .. body.rows[index] end
+    for _, hit in ipairs(body.hits) do
+        hit.x = hit.x + RAIL
+        view.hits[#view.hits + 1] = hit
+    end
+    local controls = assert(body.controls)
+    for _, row in ipairs(frame.controls(rail).rows) do controls.rows[#controls.rows + 1] = row end
+    return {rows = view.rows, hits = view.hits, controls = controls}
+end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, conv: agents.Conversation,
-    draft: message_draft.Draft, status: string, sidebar: {protocol.SessionSnapshot}?, marked: string?): Frame
+    draft: message_draft.Draft, status: string, sidebar: {protocol.SessionSnapshot}?, marked: string?): frame.View
     if sidebar and #sidebar > 0 and width >= 120 then
-        local rail_width = 26
-        local rail = frame.new(rail_width, height, preferences)
-        frame.header(rail, "SESSIONS")
-        local selected = 0
-        local mark = marked or conv.session:ref()
-        for index, item in ipairs(sidebar) do if item.session == mark then selected = index end end
-        local window = frame.window(#sidebar, height - 4, selected, 0)
-        for slot = 1, window.capacity do
-            local index = window.offset + slot
-            local item = sidebar[index]
-            if item then
-                frame.row(rail, slot + 2, (item.activity or "idle") .. " · " .. text.bound(agents.label(item.provider, item.title), 128), index == selected, "sidebar_session", index, item.session)
-                frame.row_actions(rail, {kind = "sidebar_session", index = index, key = item.session, actions = directory_view.actions(item), select = "sidebar_select"})
-            end
-        end
-        frame.fill(rail, height)
-        frame.put(rail, 2, height, "Esc sessions", rail_width - 2, rail.theme.muted)
-        local body = M.draw(width - rail_width, height, preferences, conv, draft, status)
-        local rail_rows = frame.rows(rail)
-        local rows: {string} = {}
-        local hits: {frame.Hit} = {}
-        for index = 1, height do rows[index] = rail_rows[index] .. body.rows[index] end
-        for _, hit in ipairs(rail.hits) do hits[#hits + 1] = hit end
-        for _, hit in ipairs(body.hits) do
-            hits[#hits + 1] = {kind = hit.kind, index = hit.index, key = hit.key, x = hit.x + rail_width, y = hit.y, width = hit.width, height = hit.height}
-        end
-        local controls: frame.Controls? = body.controls
-        if controls then
-            for _, row in ipairs(frame.controls(rail).rows) do controls.rows[#controls.rows + 1] = row end
-        end
-        return {rows = rows, hits = hits, controls = controls}
+        return with_rail(height, preferences, sidebar, marked or conv.session:ref(), M.draw(width - RAIL, height, preferences, conv, draft, status))
     end
     local painter = frame.new(width, height, preferences)
-    local footer_buttons: {frame.Button} = {}
-    local theme = painter.theme
-    frame.header(painter, "SESSION", (conv.node and (machines.read()[conv.node] or "another machine") .. " · " or "") .. text.bound(agents.label(conv.session.snapshot.provider, conv.title), 128))
-    local badge = conv.activity .. (conv.queued > 0 and (" · " .. tostring(conv.queued) .. " queued") or "")
+    local theme, snapshot, shown = painter.theme, conv.session.snapshot, draft.shown
+    local closed, controlled = snapshot.lifecycle == "closed", agents.controls(conv.node, conv.peer_scope)
+    frame.header(painter, "SESSION", (conv.node and (machines.read()[conv.node] or "another machine") .. " · " or "") .. text.bound(agents.label(snapshot.provider, snapshot.title), 128))
     if height >= 3 then
-        frame.badge(painter, 2, 2, badge, ACTIVITY_ROLE[conv.activity])
-        if conv.lifecycle ~= "active" then frame.put(painter, #badge + 5, 2, conv.lifecycle, width - #badge - 6, theme.muted) end
+        local badge = snapshot.activity .. (snapshot.queue_count > 0 and (" · " .. tostring(snapshot.queue_count) .. " queued") or "")
+        frame.badge(painter, 2, 2, badge, ACTIVITY_ROLE[snapshot.activity])
+        if snapshot.lifecycle ~= "active" then frame.put(painter, #badge + 5, 2, snapshot.lifecycle, width - #badge - 6, theme.muted) end
     end
-    local input_row = height - 3
-    local last = input_row - 1
-    local lines = M.lines(conv, math.floor(math.max(1, width - 2)))
-    local shown = draft.shown
-    if shown then
-        -- An opened chip shows its pasted text, read-only, in place of the
-        -- conversation.
-        lines = {}
-        for _, row in ipairs(wrap((shown.text:gsub("\n$", "")), width - 2)) do lines[#lines + 1] = {text = row} end
-        if height >= 7 then frame.line(painter, 3, message_draft.describe(shown) .. " · read-only", theme.muted) end
-    elseif height >= 7 then frame.line(painter, 3, "Conversation · " .. (conv.session.snapshot.provider or "Agent"), theme.muted) end
-    if conv.details and not shown then
-        lines = {{text = "Session: " .. conv.session:ref()}, {text = conv.profile or "Profile: none"}, {text = "Definition: " .. (conv.session.snapshot.definition or "Unavailable")},
-            {text = "Workspace: " .. (conv.session.snapshot.workspace or "Unavailable")}}
-        for _, row in ipairs(wrap(M.permission_status(conv.session.snapshot), width - 4)) do
-            lines[#lines + 1] = {text = row, role = "muted"}
-        end
-        for _, row in ipairs(conv.access or {}) do lines[#lines + 1] = {text = row} end
-        for _, turn in ipairs(conv.turns) do
-            lines[#lines + 1] = {text = "Work: " .. turn.work:ref()}
-            for _, row in ipairs(wrap(turn.diagnostics or "", width - 4)) do
-                if row ~= "" then lines[#lines + 1] = {text = row, role = "muted"} end
-            end
-        end
-    end
+    if height >= 7 then frame.line(painter, 3, shown and message_draft.describe(shown) .. " · read-only" or "Conversation · " .. (snapshot.provider or "Agent"), theme.muted) end
+    -- An opened chip shows its pasted text, read-only, in place of the
+    -- conversation.
+    local lines: {frame.LogLine} = {}
+    if shown then for _, row in ipairs(wrap((shown.text:gsub("\n$", "")), width - 2)) do lines[#lines + 1] = {text = row} end
+    elseif conv.details then lines = detail_lines(conv, width - 4)
+    else lines = M.lines(conv, math.floor(math.max(1, width - 2))) end
     if #lines == 0 and height >= 9 then
         frame.empty(painter, 4, "Ready for work", "Type below, then Enter sends work to this session")
     end
-    local offset = math.floor(math.max(0, #lines - (last - 4)))
+    local offset = math.floor(math.max(0, #lines - (height - 8)))
     if shown then offset = math.floor(math.min(draft.offset, offset)) end
-    if last >= 3 then
-        frame.log(painter, 4, last - 1, {lines = lines, selected = 0, offset = offset, focused = false})
-    end
+    if height >= 7 then frame.log(painter, 4, height - 5, {lines = lines, selected = 0, offset = offset, focused = false}) end
     if height >= 5 then
-        frame.line(painter, input_row, conv.read_only and "Read-only · messaging is not allowed by this bee" or conv.lifecycle == "closed" and "Closed · history remains available" or "> " .. message_draft.line(draft, width - 4), theme.text)
-        footer_buttons = {
-            {kind = conv.lifecycle == "closed" and "new_from_session" or "send", key = "Enter", label = conv.lifecycle == "closed" and "Start agent" or "Send", enabled = not conv.read_only and (conv.lifecycle == "closed" or not message_draft.empty(draft) and conv.lifecycle == "active"), primary = true},
-            {kind = "back", key = "Esc", label = "Sessions", enabled = true},
-            {kind = "details", key = "Ctrl+D", label = conv.details and "Hide details" or "Details", enabled = true, more = true},
-            {kind = "stop_work", key = "Ctrl+K", label = "Stop current work", enabled = (not conv.node or conv.peer_scope == "open") and agents.pending(conv)},
-            {kind = "close_session", key = "Ctrl+X", label = "Close session", enabled = (not conv.node or conv.peer_scope == "open") and conv.lifecycle == "active"},
-            {kind = "remove_session", key = "Ctrl+R", label = "Delete session", enabled = not conv.node or conv.peer_scope == "open", more = true},
-            {kind = "rename_session", key = "Ctrl+E", label = "Rename session", enabled = not conv.node or conv.peer_scope == "open", more = true},
-        }
+        frame.line(painter, height - 3, conv.read_only and "Read-only · messaging is not allowed by this bee" or closed and "Closed · history remains available" or "> " .. message_draft.line(draft, width - 4), theme.text)
     end
     local message = status ~= "" and status or conv.notice
-    local selected = draft.shown == nil and message == "" and message_draft.selected(draft)
+    local selected = message == "" and message_draft.selected(draft)
     if shown then message = "Esc or Enter closes the pasted text · Up, Down, PgUp and PgDn scroll it"
-    elseif selected then message = "Enter shows pasted text #" .. tostring(selected.number) .. " · Delete removes it" end
-    if message == "" and conv.activity == "stalled" and conv.activity_evidence then
-        message = "No progress for " .. tostring(conv.activity_evidence.quiet_for_ms) .. " ms · " .. conv.activity_evidence.turn
+    elseif selected then message = "Enter shows pasted text #" .. tostring(selected.number) .. " · Delete removes it"
+    elseif message == "" and snapshot.activity == "stalled" and snapshot.activity_evidence then
+        message = "No progress for " .. tostring(snapshot.activity_evidence.quiet_for_ms) .. " ms · " .. snapshot.activity_evidence.turn
     end
-    -- A message of two lines, such as a question and its choices, shows its
-    -- question over the input row while it waits for an answer.
-    local question, answer = message:match("^([^\n]*)\n(.*)$")
-    if height >= 6 and question and answer then
-        frame.line(painter, input_row, text.bound(question, 512), theme.text)
-        frame.line(painter, height - 2, text.bound(answer, 512), theme.text)
-    elseif height >= 6 then frame.line(painter, height - 2, text.bound(message, 512), theme.text) end
-    if height >= 2 then frame.footer(painter, "", conv.lifecycle == "closed" and "" or HINTS, conv.lifecycle == "closed" and frame.hints({{key = "Enter", verb = "start agent"}, {key = "Ctrl+R", verb = "delete session"}, {key = "Ctrl+E", verb = "rename session"}, {key = "Esc", verb = "sessions"}}) or MORE, footer_buttons) end
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
+    directory_view.notice(painter, message)
+    if height < 2 then return frame.view(painter) end
+    frame.footer(painter, "", closed and "" or HINTS, closed and CLOSED or MORE, height < 5 and {} or {
+        {kind = closed and "new_from_session" or "send", key = "Enter", label = closed and "Start agent" or "Send", enabled = not conv.read_only and (closed or not message_draft.empty(draft) and snapshot.lifecycle == "active"), primary = true},
+        {kind = "back", key = "Esc", label = "Sessions", enabled = true},
+        {kind = "details", key = "Ctrl+D", label = conv.details and "Hide details" or "Details", enabled = true, more = true},
+        {kind = "stop_work", key = "Ctrl+K", label = "Stop current work", enabled = controlled and agents.pending(conv)},
+        {kind = "close_session", key = "Ctrl+X", label = "Close session", enabled = controlled and snapshot.lifecycle == "active"},
+        {kind = "remove_session", key = "Ctrl+R", label = "Delete session", enabled = controlled, more = true},
+        {kind = "rename_session", key = "Ctrl+E", label = "Rename session", enabled = controlled, more = true},
+    })
+    return frame.view(painter)
 end
 return M

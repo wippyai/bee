@@ -125,6 +125,7 @@ type Clicks = {kind: string, index: integer, at_ms: integer}
 | `frame.tabs(painter: Painter, y: integer, tabs: {Tab}, selected: string) -> integer` | A tab row. Every label switches to its short form when the full set does not fit. Returns the column after the last drawn tab. |
 | `frame.button(painter: Painter, x: integer, y: integer, button: Button) -> integer` | Declares one button in a row; rows() paints the row with shared overflow. |
 | `frame.controls(painter: Painter) -> Controls` | The screen's declared buttons, overflow and complete key hints. |
+| `frame.view(painter: Painter) -> View` | The painted screen: its rows, targets and controls. |
 | `frame.actions(painter: Painter, y: integer, buttons: {Button}, x: integer?) -> integer` | Primary actions keep their place in a crowded bar; the rest remain in More. |
 | `frame.hints(hints: {Hint}) -> string` | Canonical key-hint text: "↑↓ select · Enter open · Esc close". |
 | `frame.footer(painter: Painter, status: string, hints: string, more: string?)` | The footer reserves a bounded region for hints and an always visible Help; more lists further keys that only Help shows. |
@@ -156,6 +157,9 @@ type Clicks = {kind: string, index: integer, at_ms: integer}
 | `frame.menu() -> Menu` | An app-owned More and Help state; the app retains it between redraws. |
 | `frame.render(view: View, menu: Menu, preferences: appearance.Preferences)` | Paints a shared overlay from this screen's declared buttons and hints. |
 | `frame.route(menu: Menu, value: unknown, text_entry: boolean?) -> (tty.TTYEvent?, boolean)` | Returns nil for consumed input. Selected actions reuse the app's mouse path. text_entry preserves letters and '?' while a form or editor owns input. |
+| `frame.decode(value: unknown) -> tty.TTYEvent?` | The terminal event an untyped value holds. |
+| `frame.pressed(event: tty.TTYEvent) -> string` | Names a key press: its key, or its letter with `ctrl+` before it; empty for any other event. |
+| `frame.clicked(event: tty.TTYEvent, hits: {Hit}) -> Hit?` | The target under a left press. |
 | `frame.clicks() -> Clicks` | Double-click memory the application retains between events. |
 | `frame.double_click(memory: Clicks, kind: string, index: integer, now_ms: integer) -> boolean` | True for a second press on the same target within `frame.DOUBLE_CLICK_MS` (400) of the first; the press that completes one starts over. |
 

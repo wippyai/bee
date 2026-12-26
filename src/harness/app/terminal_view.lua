@@ -5,7 +5,7 @@ local channel = require("channel")
 local presentation = require("presentation")
 local bounds = require("bounds")
 local client = require("client")
-local input_event = require("input_event")
+local frame = require("frame")
 local M = {}
 local REVIEW = "bee.session.window.review"
 type Channel = channel.Channel
@@ -50,7 +50,7 @@ function M.run(launch: client.Launch, session: string, input: tty.EventChannel,
             local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
             if close then client.close_reply(launch, close.request_id, {action = "accept"}); closing = true; break end
         elseif event.channel == input then
-            local data = input_event.decode(event.value)
+            local data = frame.decode(event.value)
             if data then
                 if data.type == "close" then closing = true; break
                 elseif data.type == "resize" or data.type == "start" then

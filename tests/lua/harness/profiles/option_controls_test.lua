@@ -24,6 +24,22 @@ local function define_tests()
             test.eq(provider.limit, 3)
             test.eq(provider.endpoint, "http://localhost:8080")
         end)
+        test.it("lists arrays, open values and unset objects as the rows that change them", function()
+            local function labels(schema: {[string]: unknown}, value: unknown): string
+                local shown: {string} = {}
+                for index, row in ipairs(controls.rows("x", schema, value)) do shown[index] = row.kind .. " " .. row.label end
+                return table.concat(shown, ", ")
+            end
+            test.eq(labels({type = "array", items = {type = "string"}}, {"a", "b"}), "text x [1], remove x [1]: Remove, text x [2], remove x [2]: Remove, append x: Add item")
+            test.eq(labels({type = {"string", "number"}}, nil), "choice x: Type")
+            test.eq(labels({type = {"string", "number"}}, 3), "choice x: Type, text x")
+            test.eq(labels({}, {k = true}), "choice x: Type, choice x / k: Type, choice x / k, remove x / k: Remove, key x: New entry name")
+            test.eq(labels({type = "object", properties = {b = {enum = {"one"}}, a = {type = "boolean"}}}, {}), "choice x / a, choice x / b")
+            test.eq(labels({type = "object"}, nil), "create x: Set")
+            local values: {[string]: unknown} = {x = {"a", "b"}}
+            test.is_nil(controls.change(values, controls.rows("x", {type = "array", items = {type = "string"}}, values.x)[2]))
+            test.eq(table.concat(assert(bounds.ids(values.x)), ","), "b")
+        end)
     end)
 end
 return test.run_cases(define_tests)

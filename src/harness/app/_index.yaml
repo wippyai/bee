@@ -204,7 +204,6 @@ entries:
     client: bee.app:client
     caller: bee.app:caller
     appearance: bee.ui:appearance
-    input_event: bee.harness.app:input
     sessions: bee.threads.sessions.client:sessions
     agents: bee.harness.app:agents
     session_view: bee.harness.app:session_view
@@ -304,11 +303,13 @@ entries:
     presentation: bee.harness.service:viewer
     bounds: bee.drivers.values:bounds
     client: bee.app:client
-    input_event: bee.harness.app:input
+    frame: bee.ui:frame
 - name: spawn_form
   kind: library.lua
   source: file://spawn_form.lua
+  modules: [tty]
   imports:
+    bounds: bee.drivers.values:bounds
     forms: bee.ui.forms:forms
     frame: bee.ui:frame
     appearance: bee.ui:appearance

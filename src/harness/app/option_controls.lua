@@ -30,59 +30,52 @@ local function initial(schema: Object): unknown
 end
 function M.rows(name: string, schema: Object, value: unknown): {Row}
     local rows: {Row} = {}
+    local function add(kind: string, path: {Key}, label: string, spec: Object, selected: unknown?, choices: {unknown}?)
+        rows[#rows + 1] = {name = name, path = path, label = label, kind = kind, schema = spec, value = selected, choices = choices}
+    end
     local function walk(spec: Object, selected: unknown, path: {Key}, label: string, depth: integer)
         if depth > 6 or #rows >= 128 then return end
-        local kinds = bounds.ids(spec.type, true)
-        if next(spec) == nil then kinds = {"string", "number", "boolean", "object", "array"} end
+        local open = next(spec) == nil
+        local kinds: {string}? = open and {"string", "number", "boolean", "object", "array"} or bounds.ids(spec.type, true)
         if kinds then
             local kind = value_type(selected)
             if selected == nil or not bounds.member(kind, kinds) then kind = kinds[1] end
-            rows[#rows + 1] = {name = name, path = path, label = label .. ": Type", kind = "choice", schema = {type = kinds}, value = selected ~= nil and kind or nil, choices = kinds}
+            add("choice", path, label .. ": Type", {type = kinds}, selected ~= nil and kind or nil, kinds)
             if selected == nil then return end
             local variant: Object = {}
             for key, item in pairs(spec) do variant[key] = item end
             variant.type = kind
-            if next(spec) == nil then
-                if kind == "object" then variant.additionalProperties = true end
-                if kind == "array" then variant.items = {} end
-            end
+            if open and kind == "object" then variant.additionalProperties = true end
+            if open and kind == "array" then variant.items = {} end
             spec = variant
         end
         local choices = bounds.array(spec.enum, 64)
-        if choices or spec.type == "boolean" then
-            rows[#rows + 1] = {name = name, path = path, label = label, kind = "choice", schema = spec, value = selected, choices = choices or {false, true}}
-        elseif spec.type == "object" or spec.type == "array" then
-            if selected == nil then
-                rows[#rows + 1] = {name = name, path = path, label = label .. ": Set", kind = "create", schema = spec}
-                return
-            end
-            local object = type(selected) == "table" and selected or {}
-            if spec.type == "array" then
-                local item_schema = bounds.object(spec.items) or {}
-                for index, item in ipairs(object) do
-                    walk(item_schema, item, child(path, index), label .. " [" .. tostring(index) .. "]", depth + 1)
-                    rows[#rows + 1] = {name = name, path = child(path, index), label = label .. " [" .. tostring(index) .. "]: Remove", kind = "remove", schema = item_schema}
-                end
-                rows[#rows + 1] = {name = name, path = path, label = label .. ": Add item", kind = "append", schema = item_schema}
-            else
-                local properties = bounds.object(spec.properties) or {}
-                local keys: {string} = {}
-                for key in pairs(properties) do keys[#keys + 1] = key end
-                table.sort(keys)
-                for _, key in ipairs(keys) do walk(bounds.object(properties[key]) or {}, object[key], child(path, key), label .. " / " .. key, depth + 1) end
-                local additional = spec.additionalProperties == true and {} or bounds.object(spec.additionalProperties)
-                if additional then
-                    local names: {string} = {}
-                    for key in pairs(object) do if type(key) == "string" and properties[key] == nil then names[#names + 1] = key end end
-                    table.sort(names)
-                    for _, key in ipairs(names) do
-                        walk(additional, object[key], child(path, key), label .. " / " .. key, depth + 1)
-                        rows[#rows + 1] = {name = name, path = child(path, key), label = label .. " / " .. key .. ": Remove", kind = "remove", schema = additional}
-                    end
-                    rows[#rows + 1] = {name = name, path = path, label = label .. ": New entry name", kind = "key", schema = additional}
-                end
-            end
-        else rows[#rows + 1] = {name = name, path = path, label = label, kind = "text", schema = spec, value = selected} end
+        if choices or spec.type == "boolean" then add("choice", path, label, spec, selected, choices or {false, true}); return end
+        if spec.type ~= "object" and spec.type ~= "array" then add("text", path, label, spec, selected); return end
+        if selected == nil then add("create", path, label .. ": Set", spec); return end
+        local object = type(selected) == "table" and selected or {}
+        -- removable is one entry of a collection, with the row that removes it.
+        local function removable(key: Key, shown: string, item_schema: Object)
+            walk(item_schema, object[key], child(path, key), label .. shown, depth + 1)
+            add("remove", child(path, key), label .. shown .. ": Remove", item_schema)
+        end
+        if spec.type == "array" then
+            local item_schema = bounds.object(spec.items) or {}
+            for index in ipairs(object) do removable(index, " [" .. tostring(index) .. "]", item_schema) end
+            add("append", path, label .. ": Add item", item_schema)
+            return
+        end
+        local properties = bounds.object(spec.properties) or {}
+        local additional = spec.additionalProperties == true and {} or bounds.object(spec.additionalProperties)
+        local declared: {string}, added: {string} = {}, {}
+        for key in pairs(properties) do declared[#declared + 1] = key end
+        for key in pairs(object) do if type(key) == "string" and properties[key] == nil then added[#added + 1] = key end end
+        table.sort(declared)
+        table.sort(added)
+        for _, key in ipairs(declared) do walk(bounds.object(properties[key]) or {}, object[key], child(path, key), label .. " / " .. key, depth + 1) end
+        if not additional then return end
+        for _, key in ipairs(added) do removable(key, " / " .. key, additional) end
+        add("key", path, label .. ": New entry name", additional)
     end
     walk(schema, value, {}, name, 0)
     return rows

@@ -35,8 +35,8 @@ local function define_extension_tests()
             local launch = request(session.thread, fresh("attempt"), {BEE_FIXTURE_HOOKS = "1", BEE_FIXTURE_HOOK_RESPONSES = "1",
                 BEE_FIXTURE_HOOKS_FLOOD = "110", BEE_FIXTURE_HOOKS_FLOOD_DENY = "1"})
             launch.workspace_id, launch.session_ref = host.WORKSPACE, session.session
-            launch.resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
-                {name = "home", grant_ref = "session-host", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}}
+            launch.resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
+                {name = "home", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}}
             local spawner = process.with_context({}):with_actor(principals.actor(ACTOR, host.WORKSPACE)):with_scope(scope())
             local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(principals.actor(ACTOR, host.WORKSPACE)):with_scope(scope()), launch)
             if not attempt_id then error("record attempt: " .. tostring(refused)) end

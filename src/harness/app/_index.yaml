@@ -7,11 +7,6 @@ entries:
   modules: [funcs]
   imports:
     bounds: bee.drivers.values:bounds
-- name: input
-  kind: library.lua
-  source: file://input.lua
-  modules:
-  - tty
 - name: recovery
   kind: library.lua
   source: file://recovery.lua
@@ -56,7 +51,6 @@ entries:
     bounds: bee.drivers.values:bounds
     waiting: bee.harness.app:waiting
     placement_decode: bee.placement:decode
-    input_event: bee.harness.app:input
     window_end: bee.harness.app:window_end
     admission: bee.harness.launch:admission
     part_request: bee.harness.launch:request

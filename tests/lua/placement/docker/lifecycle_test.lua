@@ -18,7 +18,6 @@ local await_changes = require("await_changes")
 local types = require("types")
 local placement_decode = require("placement_decode")
 local spec = require("spec")
-local placement_resolver = require("placement_resolver")
 local service = require("service")
 local materialization = require("materialization")
 local prestart = require("prestart")
@@ -32,7 +31,7 @@ local POLICY = "bee.tests.placement.native:test_launch_policy_without_provider"
 local ROOT = "bee.tests.placement.native:project_fixture"
 -- An attempt's log as rows.
 local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
-    json_extract(line.value, '$.detail') AS detail FROM bee_attempts a, json_each(a.log_json) line)]]
+    json_extract(line.value, '$.detail') AS detail FROM bee_attempt_texts a, json_each(a.body) line WHERE a.part = 'log')]]
 local function call(method: string, value: unknown, owner: string?, context: {[string]: unknown}?): service.Reply
     local grant = assert(security.policy("bee.tests.placement.docker:client_policy"))
     local launches = assert(security.policy("bee.harness.security:attempt_run_policy"))
@@ -88,7 +87,7 @@ local function request(id: string, profile_ref: string?): types.Spec
         binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64), placement_profile_ref = profile_ref or PROFILE,
         launch = {executable = "/bin/sh", argv = {"-c", "printf running; sleep 60"}, environment = {},
             working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         required_cleanup = "contained_tree", timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000}})))
 end
 local function creator()

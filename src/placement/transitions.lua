@@ -46,6 +46,9 @@ CHANGES.child_refused = {from = {"starting", "stopping"}, by = {"runner"}, spawn
 CHANGES.started = {from = {"starting"}, to = "running", by = {"runner"}, spawn = "seen", writes = IDENTITY}
 CHANGES.started_stopping = {from = {"stopping"}, by = {"runner"}, spawn = "seen", writes = IDENTITY}
 CHANGES.finish = {from = LIVE, to = "exited", by = {"runner"}, spawn = "seen", writes = {"pid", "pgid", "identity_json", "exit_code", "exit_signal", "exit_source"}}
+-- The agent ended and processes it started still belong to its group: the
+-- attempt stays open, with its exit written, until that group is empty.
+CHANGES.leave = {from = LIVE, to = "stopping", by = {"runner"}, spawn = "seen", writes = CHANGES.finish.writes}
 CHANGES.fail_start = {from = {"starting"}, to = "start_failed", by = {"runner", "supervisor"}, writes = {}}
 CHANGES.not_started = {from = {"stopping"}, to = "exited", by = {"runner"}, clears = {"runner_pid"}, writes = {}}
 CHANGES.release = {from = ANY, by = {"runner", "supervisor"}, clears = {"runner_pid"}, writes = {}}

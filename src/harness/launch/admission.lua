@@ -25,8 +25,11 @@ M.MAX_BRIEF_BYTES = part_request.MAX_BRIEF_BYTES
 -- The refusal of a continuation while its earlier agent may still run; the
 -- person can end it by saying the agent is gone.
 M.HELD = "HELD"
+-- The refusal while processes an ended agent started still run; the person
+-- can end them.
+M.LEFTOVERS = "LEFTOVERS"
 local function recovery_code(reason: string?): string
-    return reason == continuation.MAY_RUN and M.HELD or "CONFLICT"
+    return reason == continuation.MAY_RUN and M.HELD or reason == continuation.LEFTOVERS and M.LEFTOVERS or "CONFLICT"
 end
 type Continuation = part_request.Continuation
 type Request = part_request.Request
@@ -71,7 +74,7 @@ end
 local function resource(workspace: string, name: string, purpose: placement_types.Purpose): (placement_types.ResourceGrant?, resolution.Reply?)
     local folder, refused = place(workspace, name, "write", nil)
     if not folder then return nil, refused end
-    return {name = name, grant_ref = "", root_ref = folder.root_ref, subpath = folder.subpath, access = "write", purpose = purpose}, nil
+    return {name = name, root_ref = folder.root_ref, subpath = folder.subpath, access = "write", purpose = purpose}, nil
 end
 local function invoke(target: string, input: {[string]: unknown}): (unknown, unknown) return funcs.call(target, input) end
 -- attach_session gives a window its session. A start that may do more than
@@ -111,27 +114,31 @@ function M.resolve(request: Request): (resolution.Plan?, resolution.Reply?)
     end
     return plan, nil
 end
-local function new_thread(request: Request, plan: resolution.Plan): (string?, resolution.Reply?)
-    local created, refused = call(M.THREADS .. ":create", {thread_id = "thread:" .. request.request_id, idempotency_key = "launch:" .. request.request_id .. ":thread", title = request.thread_title or plan.title})
+local function new_thread(request: Request, title: string): (string?, resolution.Reply?)
+    local created, refused = call(M.THREADS .. ":create", {thread_id = "thread:" .. request.request_id, idempotency_key = "launch:" .. request.request_id .. ":thread", title = request.thread_title or title})
     return created and tostring(created.thread_id) or nil, refused
+end
+-- Opening is what a resolved plan says of its window's session: its title,
+-- the existing thread it works on, and the choices it is admitted under.
+type Opening = {title: string, thread_id: string?, admission: {[string]: unknown}}
+function M.opening(plan: resolution.Plan): Opening
+    local policy = plan.definition.thread_policy
+    return {title = plan.title, thread_id = policy.kind == "named" and policy.thread_ref or nil, admission = resolution.session_admission(plan)}
 end
 -- window_session attaches one attempt to its session: the one the origin
 -- request opened, which its first attach creates. Without an attempt it only
 -- finds the session.
-local function window_session(plan: resolution.Plan, thread_id: string?, attempt_id: string?, origin: string, session_key: string?): (string?, resolution.Reply?)
-    return attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
+local function window_session(opening: Opening, thread_id: string?, attempt_id: string?, origin: string, session_key: string?): (string?, resolution.Reply?)
+    return attach_session({admission = opening.admission, title = opening.title, thread_id = thread_id,
         attempt_id = attempt_id, origin_request_id = origin, operation_key = session_key or "window-session:" .. origin})
 end
 -- open gives a window its thread and session before its agent is needed. The
 -- start that follows, under the same request, records what the agent runs.
-function M.open(request: Request, plan: resolution.Plan): ({thread_id: string, session_ref: string}?, resolution.Reply?)
-    local policy = plan.definition.thread_policy
-    local thread_id, refused = nil, nil
-    if policy.kind == "named" then thread_id = policy.thread_ref
-    elseif policy.kind == "caller" then return nil, resolution.fail("INVALID", "definition expects the caller's thread")
-    else thread_id, refused = new_thread(request, plan) end
+function M.open(request: Request, opening: Opening): ({thread_id: string, session_ref: string}?, resolution.Reply?)
+    local thread_id, refused = opening.thread_id, nil
+    if not thread_id then thread_id, refused = new_thread(request, opening.title) end
     if not thread_id then return nil, refused end
-    local session, attach_refused = window_session(plan, thread_id, M.identities(request.request_id).attempt_id, request.request_id, request.session_key)
+    local session, attach_refused = window_session(opening, thread_id, M.identities(request.request_id).attempt_id, request.request_id, request.session_key)
     if not session then return nil, attach_refused end
     return {thread_id = thread_id, session_ref = session}, nil
 end
@@ -148,8 +155,8 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     local thread_override = request.thread_title ~= nil
         or (request.thread_id ~= nil and launch.thread_policy.kind ~= "caller" and not defined_thread)
     if thread_override and not resolution.overrides(plan, "thread") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a thread override") end
-    if plan.placement_kind == "docker" and plan.placement_profile_ref then
-        local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.placement_profile_ref,
+    if plan.choice.placement_binding.placement_kind == "docker" and plan.choice.placement_profile then
+        local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.choice.placement_profile.ref,
             workspace_id = request.workspace_id, progress_recipient = request.progress_recipient or tostring(process.pid())}
         if not request.origin_view then prepare_req.wait_ms = 5000 end
         if request.requester_session then prepare_req.requester_session = request.requester_session end
@@ -166,10 +173,10 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
         if plan.mode ~= "window" then
             return nil, resolution.fail("INVALID", "named accounts require a window profile")
         end
-        if plan.placement_kind ~= "native" then
+        if plan.choice.placement_binding.placement_kind ~= "native" then
             return nil, resolution.fail("INVALID", "named accounts are supported on native placement only")
         end
-        if plan.binding_ref ~= "bee.drivers.agy.binding:binding" then
+        if plan.choice.binding.binding_id ~= "bee.drivers.agy.binding:binding" then
             return nil, resolution.fail("INVALID", "named accounts are currently supported for Antigravity (agy) only")
         end
     end
@@ -212,7 +219,7 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     -- default remains ephemeral and receives no session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
-        local session, attach_error = window_session(plan, thread_id, nil, previous.origin_request_id, session_operation_key)
+        local session, attach_error = window_session(M.opening(plan), thread_id, nil, previous.origin_request_id, session_operation_key)
         if not session then return nil, attach_error end
         interactive_session = session
     end
@@ -232,10 +239,10 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
             -- cleanup before this request obtains any fresh grants.
             local recovery_request: continuation.Request = {thread_id = previous.thread_id,
                 action_id = ids.action_id, attempt_id = ids.attempt_id, previous_attempt_id = previous.previous_attempt_id,
-                owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.binding_ref,
-                binding_digest = plan.binding_digest, profile_id = plan.profile_id, profile_digest = plan.profile_digest,
-                placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.choice.placement_binding.binding_digest,
-                placement_methods = plan.placement_methods}
+                owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.choice.binding.binding_id,
+                binding_digest = plan.choice.binding.binding_digest.entry, profile_id = plan.choice.profile.id, profile_digest = plan.choice.binding.profile_digest.entry,
+                placement_binding_ref = plan.choice.placement_binding.binding_id, placement_binding_digest = plan.choice.placement_binding.binding_digest,
+                placement_methods = plan.choice.placement_binding.methods}
             local recovered, recovery_error = interrupted.recover(recovery_request)
             if not recovered then return nil, resolution.fail(recovery_code(recovery_error), "cannot recover saved window: " .. tostring(recovery_error)) end
             local resume, resume_error = continuation.resolve_window(function(target: string, input: unknown): (unknown, string?)
@@ -257,12 +264,12 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
         if refused then return nil, refused end
     end
     if not thread_id then
-        local created, create_refused = new_thread(request, plan)
+        local created, create_refused = new_thread(request, plan.title)
         if not created then return nil, create_refused end
         thread_id = created
     end
     if plan.mode == "window" then
-        local session, attach_error = window_session(plan, thread_id, ids.attempt_id, previous and previous.origin_request_id or request.request_id, session_operation_key)
+        local session, attach_error = window_session(M.opening(plan), thread_id, ids.attempt_id, previous and previous.origin_request_id or request.request_id, session_operation_key)
         if not session then return nil, attach_error end
         interactive_session = session
         session_ref = interactive_session
@@ -288,7 +295,7 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     for _, file in ipairs(profile.bee.files or {}) do
         local folder, refused = place(file.workspace_id, file.resource, file.access, file.subpath)
         if not folder then return nil, refused end
-        profile_grants[#profile_grants + 1] = {workspace_id = file.workspace_id, name = file.resource, root_ref = folder.root_ref, subpath = folder.subpath, access = file.access, grant_ref = ""}
+        profile_grants[#profile_grants + 1] = {workspace_id = file.workspace_id, name = file.resource, root_ref = folder.root_ref, subpath = folder.subpath, access = file.access}
     end
     local secrets: {credential_protocol.Secret} = {}
     local credentials = launch.credentials

@@ -125,19 +125,14 @@ local function define_tests()
         end)
     end)
     test.describe("shipped protected kernel", function()
-        test.it("protects every definition the former central list named that still ships", function()
+        test.it("protects every definition the central list names", function()
             local manifest = shipped()
             local snapshot = assert(registry.snapshot())
-            local present = 0
+            test.is_true(#baseline > 1000)
             for _, id in ipairs(baseline) do
-                local entry = snapshot:get(id)
-                if entry then
-                    present = present + 1
-                    test.is_true(protected_kernel.protected_kernel_names(manifest, id), id)
-                end
+                test.not_nil(snapshot:get(id), id)
+                test.is_true(protected_kernel.protected_kernel_names(manifest, id), id)
             end
-            -- Entries the refactor retired are absent; every remaining baseline entry stays protected.
-            test.is_true(present > 1086)
             test.is_true(#manifest.entries > #baseline)
         end)
         test.it("protects entries that moved out of the former list's namespaces", function()

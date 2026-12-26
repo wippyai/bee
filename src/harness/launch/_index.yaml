@@ -48,7 +48,6 @@ entries:
     identity: bee.security.identity:identity
     native: bee.placement.native.service:preparation
     part_request: bee.harness.launch:request
-    placement_types: bee.placement:types
     planning: bee.harness.carrier:planning
     resolution: bee.harness.launch:resolve
     store: bee.placement.native.persist:store
@@ -311,13 +310,11 @@ entries:
   - funcs
   - env
   imports:
-    harness_types: bee.harness:types
     resolution: bee.harness.launch:resolve
     canonical: bee.drivers.values:canonical
     seam: bee.process:seam
     bounds: bee.drivers.values:bounds
     configuration: bee.drivers.binding:configuration
-    profiles: bee.harness.profiles:protocol
     configuration_types: bee.drivers:configuration_types
     configuration_check: bee.placement.native.service:configuration_check
 - name: folder_consent

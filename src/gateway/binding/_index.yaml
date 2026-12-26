@@ -550,7 +550,6 @@ entries:
   - sql
   - hash
   - json
-  - security
   imports:
     bounds: bee.drivers.values:bounds
     mcp: bee.gateway.api:mcp

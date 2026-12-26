@@ -38,10 +38,9 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if not id then return nil, "attempt_id must be an identifier" end
     local db, open_error = store.open()
     if not db then return nil, open_error end
-    local row, row_error = store.row(db, id)
-    local attempt, attempt_error = store.attempt(db, id)
+    local attempt, row, load_error = store.load(db, id)
     db:release()
-    if not row or not attempt then return nil, row_error or attempt_error or "attempt is not recorded" end
+    if not row or not attempt then return nil, load_error or "attempt is not recorded" end
     if row.placement_kind ~= "docker" then return nil, "attempt belongs to another placement" end
     if not supervision and row.owner_id ~= actor() then return nil, "attempt belongs to another actor" end
     local request, request_error = store.spec(row)
@@ -164,7 +163,7 @@ function M.record(request: types.Spec, digest: string, progress_recipient: strin
     db:release()
     if home_error then return fail("DENIED", home_error) end
     spec.home_volume = home_volume
-    local gateway = request.configuration.request.gateway
+    local gateway = request.configuration and request.configuration.request.gateway
     spec.hook_source = gateway and gateway.hook_command or nil
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
@@ -335,7 +334,7 @@ function M.cleanup(value: unknown): Reply
             if current.attempt.cleanup_state == "complete" then return succeed(current.attempt) end
             seam.hold("bee.placement.docker.binding.methods.cleanup_observed", {attempt_id = current.attempt.attempt_id})
             local _, open = feed.updates:receive()
-            if not open then feed.renew() end
+            if not open then return fail("UNAVAILABLE", "the attempt's cleanup could not be followed") end
         end
     end)
     feed.close()

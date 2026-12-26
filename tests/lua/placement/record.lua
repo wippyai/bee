@@ -11,7 +11,6 @@ local function handle(value: unknown): native.Reply
     local asked = assert(bounds.object(value))
     local spec = assert(bounds.object(asked.spec)) :: types.Spec
     local digest = assert(spec_codec.digest(spec))
-    spec_codec.name(spec)
     local db = assert(store.open())
     local row = store.by_key(db, spec.owner_id, spec.idempotency_key)
     local attempt = row and row.request_digest == digest and store.attempt(db, tostring(row.attempt_id)) or nil

@@ -20,7 +20,6 @@ Driver packages own provider arguments, codecs and readiness descriptors.
 | `bee.harness.service` | `presentation_service` supervises window owner and executor processes; `presentation` exposes the `open`, `restore`, `type`, `activity` functions through which Agents drives a window; `carrier` process; `session_idle_stop` |
 | `bee.harness.api` | HTTP endpoints for gateway hooks: `POST /hook/:action`, `GET /hook/:action/:event`, `POST /hook/:action/mcp` |
 | `bee.harness.app` | The Agents application (`bee.harness.app:app`, command `agent`) |
-| `bee.harness.migrations` | Probe output cache table |
 
 Driver metadata and registry entries never select an executable path, login
 source, placement grant or permission policy. Launch admission pins the

@@ -6,7 +6,6 @@ local sql = require("sql")
 local attempt_feed = require("attempt_feed")
 local uuid = require("uuid")
 local bounds = require("bounds")
-local types = require("types")
 local transitions = require("transitions")
 local store = require("store")
 local executable = require("executable")
@@ -25,26 +24,6 @@ local attempt_access = require("attempt_access")
 local load = attempt_access.load
 local named = attempt_access.named
 local M = {}
-function M.status(value: unknown): Reply
-    local id, invalid = named(value)
-    if not id then return invalid end
-    local attempt, denied, row = load(id)
-    if not attempt then return assert(denied) end
-    local liveness: types.Liveness = {observed = false, at = store.now(), detail = "runtime owner unavailable"}
-    if attempt.execution_state == "exited" then
-        liveness = {observed = true, alive = false, at = store.now(), detail = "recorded runtime exit"}
-    elseif (attempt.execution_state == "running" or attempt.execution_state == "stopping") and row and row.runner_pid then
-        liveness = {observed = true, alive = true, at = tostring(row.updated_at), detail = "last published runtime child state"}
-    end
-    local private_home: boolean? = nil
-    if attempt.session_ref then
-        if not row then return fail("STORAGE", "retained placement row is unavailable") end
-        local selected, selection_error = store.private_home(row)
-        if selected == nil then return fail("STORAGE", selection_error or "read retained placement HOME selection") end
-        private_home = selected
-    end
-    return succeed({attempt = attempt, liveness = liveness, private_home = private_home})
-end
 -- spec is what the attempt runs, for the process that carries it.
 function M.spec(value: unknown): Reply
     local id, invalid = named(value)
@@ -226,8 +205,9 @@ function M.attach(value: unknown): Reply
         if awaiting_start then seam.call("bee.placement.native.service.service.attach_startup", {attempt_id = attempt.attempt_id}) end
         while awaiting_start do
             local selected = channel.select({feed.updates:case_receive(), events:case_receive()})
-            if selected.channel == feed.updates then if not selected.ok then feed.renew() end
-            elseif not selected.ok then failure = "attachment startup observation closed"; break
+            if not selected.ok then failure = "attachment startup observation closed"; break
+            elseif selected.channel == feed.updates then
+                -- The attempt is read again below.
             elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == runner then
                 failure = "runner exited before attachment startup completed"
                 break

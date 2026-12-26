@@ -4,7 +4,6 @@ local point_count = require("point_count")
 local resolution = require("resolution")
 local catalog = require("catalog")
 local registry = require("registry")
-type Plan = {choice: resolution.Choice, mode: string, placement_kind: string, catalog_generation: integer}
 local POLICY = "bee.driver.muse.security:launch_policy_muse_window"
 -- with_muse runs a case on a host that has Muse, whatever this one has.
 local function with_muse(body: () -> ())
@@ -19,10 +18,11 @@ local function with_muse(body: () -> ())
     assert(restore:apply())
     if not ok then error(tostring(failure)) end
 end
-local function plan(mode: string): Plan
-    local choice, fault = resolution.choose(assert(catalog.pin()), {binding_ref = "bee.drivers.muse.binding:binding", policy_ref = POLICY, profile_id = "window"})
-    if not choice then error(tostring(fault and fault.message)) end
-    return {choice = choice, mode = mode, placement_kind = "native", catalog_generation = 1}
+local function plan(mode: string): resolution.Plan
+    local found, refused = resolution.read(assert(catalog.pin()), "bee.driver.muse.profiles:default_window", "window")
+    if not found then error(tostring(refused and refused.error and refused.error.message)) end
+    found.mode = mode
+    return found
 end
 local function cases()
     test.describe("Driver configuration preview", function()

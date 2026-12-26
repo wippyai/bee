@@ -3,6 +3,7 @@
 -- of its notice, and a sign-out that lasts.
 local test = require("test")
 local bounds = require("bounds")
+local json = require("json")
 local principals = require("principals")
 local service = require("service")
 local homes = require("homes")
@@ -67,7 +68,7 @@ local function define_tests()
             test.eq(native_fixture.shell("wc -l < '" .. mark .. "'"):match("%d+"), "1")
             local moved: {[string]: unknown} = {}
             for name, item in pairs(request) do moved[name] = item end
-            moved.resources = {{name = "project", grant_ref = "grant-1", root_ref = native_fixture.ROOT, subpath = "", access = "read", purpose = "project"}}
+            moved.resources = {{name = "project", root_ref = native_fixture.ROOT, subpath = "", access = "read", purpose = "project"}}
             local refused = native_fixture.call(OWNER, "prepare", moved)
             test.eq(refused.error and refused.error.code, "CONFLICT", "the same key asks for another folder")
         end)
@@ -90,7 +91,7 @@ local function define_tests()
             local name = native_fixture.fresh("files")
             native_fixture.shell("mkdir '" .. base .. name .. "'")
             local request = assert((native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))))
-            request.profile_grants = {{workspace_id = "files", name = "files", root_ref = native_fixture.ROOT, subpath = name, access = "read", grant_ref = ""}}
+            request.profile_grants = {{workspace_id = "files", name = "files", root_ref = native_fixture.ROOT, subpath = name, access = "read"}}
             test.is_nil((launch_environment.record_folders(request)))
             test.not_nil(request.profile_grants[1].folder)
             test.is_nil(launch_environment.folders_changed(request))
@@ -122,6 +123,42 @@ local function define_tests()
             assert(arrange.put(db, attempt_id, {execution = "exited", cleanup = "complete", fields = {exit_source = "person"}, evidence = {kind = "test.cleared", detail = "the person cleared it"}}).ok)
             test.eq(kept(), 0)
             db:release()
+        end)
+
+        test.it("stays open while processes its ended agent started still run in its group", function()
+            local holders = native_fixture.holder_watch()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec 9>'" .. holders.path .. "'; sleep 6 >/dev/null 2>&1 </dev/null & exit 0"}, "process_group"))
+            start(attempt_id)
+            native_fixture.wait_for(function() return native_fixture.has(native_fixture.kinds(attempt_id), "child.left_group") or state_of(attempt_id) == "exited" end, 4000)
+            test.neq(state_of(attempt_id), "exited")
+            test.eq(native_fixture.call(OWNER, "cleanup", {attempt_id = attempt_id}).ok, false, "its home stays while they run")
+            test.is_true(holders.wait(15000))
+            test.is_true(native_fixture.wait_for(function() return state_of(attempt_id) == "exited" end, 5000))
+        end)
+
+        test.it("ends what an agent left behind when the person clears it, and what a stopped agent leaves at once", function()
+            local function leaving(command: string): string
+                local attempt_id = prepare(native_fixture.launch({"sh", "-c", command}, "process_group"))
+                start(attempt_id)
+                return attempt_id
+            end
+            local left = leaving("sleep 300 >/dev/null 2>&1 </dev/null & exit 0")
+            test.is_true(native_fixture.wait_for(function() return native_fixture.has(native_fixture.kinds(left), "child.left_group") end, 4000))
+            local raw, call_error = native_fixture.caller(OWNER, nil, {"bee.harness.security:attempt_clear_policy"}):call("bee.placement.native.binding:clear", {attempt_id = left})
+            test.is_nil(call_error)
+            test.eq(native_fixture.attempt_of(principals.reply(raw)).execution_state, "exited")
+            local stopped = leaving("(trap '' TERM; exec sleep 300) >/dev/null 2>&1 </dev/null & exec tail -f /dev/null")
+            native_fixture.call(OWNER, "stop", {attempt_id = stopped})
+            ended(stopped)
+        end)
+
+        test.it("keeps the row of an attempt to its state, whatever it runs and however long its log is", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", ": " .. string.rep("x", 20000)}, "process_group"))
+            local db = assert(store.open())
+            for _ = 1, 64 do assert(store.transition(db, attempt_id, {change = "note", evidence = {kind = "test.note", detail = string.rep("n", 1000)}}).ok) end
+            local row = assert(db:query("SELECT * FROM bee_attempts WHERE attempt_id = ?", {attempt_id}))[1]
+            db:release()
+            test.is_true(#assert(json.encode(row)) < 4096, "a change of state stays small")
         end)
 
         test.it("keeps a forced stop forced, whoever asks again", function()

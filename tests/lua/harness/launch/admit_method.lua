@@ -17,7 +17,7 @@ local function open(value: unknown): resolution.Reply
     if not request then return resolution.fail("INVALID", tostring(decode_error)) end
     local plan, refused = admission.resolve(request)
     if not plan then return assert(refused) end
-    local opened, open_refused = admission.open(request, plan)
+    local opened, open_refused = admission.open(request, admission.opening(plan))
     if not opened then return assert(open_refused) end
     return {ok = true, error = nil, value = opened}
 end

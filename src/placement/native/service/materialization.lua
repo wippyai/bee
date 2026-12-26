@@ -516,7 +516,9 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if request.account_ref then
             local executor, executor_error = resources.executor()
             if not executor then return refused(executor_error or "placement executor unavailable for account attachment") end
-            local attach_error = accounts.attach("agy", request.account_ref, home_os, executor)
+            local shared, shared_error = accounts.shared(request.rules.descriptor)
+            local attach_error = shared_error
+            if shared then attach_error = accounts.attach("agy", request.account_ref, home_os, executor, shared) end
             if attach_error then
                 evidence(db, attempt_id, "session.account_failed", attach_error)
                 return refused(attach_error)

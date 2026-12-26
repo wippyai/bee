@@ -5,10 +5,6 @@ entries:
   kind: library.lua
   source: file://database.lua
   modules: [sql]
-- name: rewrites
-  kind: library.lua
-  source: file://rewrites.lua
-  modules: [sql]
 - name: transaction
   kind: library.lua
   source: file://transaction.lua
@@ -16,7 +12,7 @@ entries:
 - name: state_guard
   kind: library.lua
   source: file://state_guard.lua
-  modules: [sql, registry, json, system]
+  modules: [sql, registry, json]
   imports:
     ledger: wippy.migration:repository
     writer_version: bee.env.identity:state_writer_version
@@ -26,7 +22,7 @@ entries:
   kind: function.lua
   source: file://state_guard.lua
   method: run
-  modules: [sql, registry, json, system]
+  modules: [sql, registry, json]
   imports:
     ledger: wippy.migration:repository
     writer_version: bee.env.identity:state_writer_version

@@ -13,10 +13,8 @@ local bounds = require("bounds")
 local store = require("store")
 local resources = require("resources")
 local materialization = require("materialization")
-local launch_environment = require("launch_environment")
 local executable = require("executable")
 local quote = require("quote")
-local funcs = require("funcs")
 local service = require("service")
 local protocol = require("protocol")
 local process_backend = require("process_backend")
@@ -71,20 +69,8 @@ function M.await(attempt_id: string): string?
 end
 
 local function fail(db, backend: process_backend.Backend?, reason: string, gateway_binding: string?, attempt_id: string?, child_created: boolean?): (Window?, string?)
-    if gateway_binding then
-        -- A gateway binding may have been minted before a later PTY step
-        -- failed. Revoke it here; bytes never enter this facade's return
-        -- value or a durable record.
-        local raw, revoke_error = funcs.call(resources.GATEWAY_REVOKE, {binding_id = gateway_binding})
-        local reply = type(raw) == "table" and raw or nil
-        if revoke_error or not reply or reply.ok ~= true then
-            if attempt_id then
-                store.transition(db, attempt_id, {change = "note", evidence = {kind = "gateway.revoke_failed", detail = "window open failed: " .. tostring(revoke_error or "gateway refused revoke")}})
-            end
-        elseif attempt_id then
-            store.transition(db, attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = "window open failed; binding revoked"}})
-        end
-    end
+    -- A binding minted before a later step failed ends here.
+    if gateway_binding and attempt_id then service.end_binding(db, attempt_id, "revoke", gateway_binding, "window open failed: " .. reason) end
     if db and attempt_id then
         if not child_created then
             local recorded = store.fail_start(db, attempt_id, reason)
@@ -289,23 +275,14 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     -- executor:terminal() consumes the broker-installed terminal grant of this
     -- actor and returns only after the child has started, so the handle
     -- carries the host process identity from its first use.
-    local replaced = launch_environment.folders_changed(request)
-    if replaced then
+    local unasked = service.ask_child(db, attempt_id, request, "native terminal start")
+    if unasked then
         finished = true
         process.unlisten(controls)
         stop_observer()
         executor:release()
-        return fail(db, backend, replaced, gateway_binding, attempt_id)
-    end
-    local creating = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "native terminal start"}})
-    if not creating.ok then
-        process.unlisten(controls)
-        stop_observer()
-        executor:release()
-        local current = store.row(db, attempt_id)
-        local reason = current and current.execution_state == "stopping" and "window stopped during startup"
-            or creating.message or "attempt stopped before terminal start"
-        return fail(db, backend, reason, gateway_binding, attempt_id)
+        local current = store.attempt(db, attempt_id)
+        return fail(db, backend, current and current.execution_state == "stopping" and "window stopped during startup" or unasked, gateway_binding, attempt_id)
     end
     local started, start_error = executor:terminal(quote.line(argv), {work_dir = execution_options.work_dir, env = execution_options.env, mounts = execution_options.mounts,
         pty = {width = chosen.width, height = chosen.height, term = chosen.term}, process_group = execution_options.process_group})
@@ -353,7 +330,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     local settled
     local startup_exit = started:status() == "done"
     if startup_exit then
-        settled = store.transition(db, attempt_id, {change = "finish", facts = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup; " .. identity_detail}})
+        settled = service.finish_child(db, attempt_id, fields_with_exit(), "terminal completed during startup; " .. identity_detail, false)
     else
         settled = store.transition(db, attempt_id, {change = "started", facts = fields, evidence = {kind = "child.attached", detail = "managed PTY attached to the broker terminal grant; " .. identity_detail}})
     end
@@ -369,7 +346,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
         end
         local stopped
         if started:status() == "done" then
-            stopped = store.transition(db, attempt_id, {change = "finish", facts = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup stop; " .. identity_detail}})
+            stopped = service.finish_child(db, attempt_id, fields_with_exit(), "terminal completed during startup stop; " .. identity_detail, false)
         else
             stopped = store.transition(db, attempt_id, {change = "started_stopping", facts = fields, evidence = {kind = "stop.pending", detail = "terminal close requested during startup; " .. identity_detail}})
         end
@@ -392,13 +369,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
         if not gateway_binding then return end
         local binding = gateway_binding
         gateway_binding = nil
-        local raw, revoke_error = funcs.call(resources.GATEWAY_REVOKE, {binding_id = binding})
-        local reply = type(raw) == "table" and raw or nil
-        if revoke_error or not reply or reply.ok ~= true then
-            store.transition(db, attempt_id, {change = "note", evidence = {kind = "gateway.revoke_failed", detail = why .. ": " .. tostring(revoke_error or "gateway refused revoke")}})
-        else
-            store.transition(db, attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = why .. ": binding " .. binding}})
-        end
+        service.end_binding(db, attempt_id, "revoke", binding, why)
     end
     local function finish(self: Window, result: exec.TerminalResult?): (boolean, string?)
         if finished then return true, nil end
@@ -410,7 +381,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
             or "terminal process completed; exit status unavailable"
         if exit and exit.signal then detail = detail .. "; exit signal " .. tostring(exit.signal) end
         if status_error then detail = detail .. ": " .. tostring(status_error) end
-        local ended = store.transition(db, attempt_id, {change = "finish", facts = exit_facts(result), evidence = {kind = "child.exited", detail = detail}})
+        local ended = service.finish_child(db, attempt_id, exit_facts(result), detail, closed)
         if not ended.ok then
             finished = false
             return false, ended.message or "record terminal exit"

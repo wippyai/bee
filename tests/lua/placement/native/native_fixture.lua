@@ -25,12 +25,8 @@ local codex_launch = require("codex_launch")
 local agy_launch = require("agy_launch")
 local muse_launch = require("muse_launch")
 local opencode_launch = require("opencode_launch")
-local configuration_protocol = require("configuration_protocol")
-local preferences = require("preferences")
 local placement_profiles = require("placement_profiles")
-local profile_values = require("profile_values")
 local json = require("json")
-local store = require("store")
 local arrange = require("arrange")
 local resources = require("resources")
 local spec_codec = require("spec")
@@ -233,7 +229,7 @@ local function call(actor: string, method: string, value: unknown): service.Repl
     local attempt = assert(placement_decode.attempt(reply.value))
     while attempt.execution_state == "starting" do
         local _, open = assert(feed).updates:receive()
-        if not open then assert(feed).renew() end
+        assert(open, "the attempt feed ended")
         local status_value, status_error = client:call("bee.placement.native.binding:status", {attempt_id = attempt.attempt_id})
         assert(not status_error, tostring(status_error))
         local status = principals.reply(status_value)
@@ -277,7 +273,7 @@ local function launch(command: {string}, required: string): {[string]: unknown}
     return {idempotency_key = fresh("key"), owner_id = OWNER, owner_incarnation = 1, action_id = fresh("action"), attempt_id = fresh("attempt"),
         binding_ref = FIXTURE_BINDING, policy_ref = NO_PROVIDER_POLICY, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
         launch = {executable = command[1], argv = argv, environment = {"PROBE_VALUE"}, working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {PROBE_VALUE = "probe-42"}, required_cleanup = required, required_exit_observation = "eof_gated", timeouts = {stop_grace_ms = 500, retain_ms = 1000}}
 end
 local function await_retained_runner(prepared: types.Attempt)
@@ -355,7 +351,7 @@ local function retained_launch(owner: string, session_ref: string, marker: strin
     declared.home_ref = "session"
     local resources = principals.objects(request.resources)
     request.resources = resources
-    resources[#resources + 1] = {name = "session", grant_ref = "session-grant", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
+    resources[#resources + 1] = {name = "session", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
     return request
 end
 local function grok_composition_request(attempt_id: string, session_ref: string, secret: credential_protocol.Secret,
@@ -377,8 +373,8 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
         binding_digest = DIGEST, profile_digest = DIGEST, launch = launch_spec,
         session_ref = session_ref,
         resources = {
-            {name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
-            {name = "session", grant_ref = "session-grant", root_ref = ROOT, subpath = "", access = "write", purpose = "session"},
+            {name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
+            {name = "session", root_ref = ROOT, subpath = "", access = "write", purpose = "session"},
         },
         environment = {}, environment_refs = {}, secrets = {secret},
         required_cleanup = "direct_process", required_exit_observation = "eof_gated",

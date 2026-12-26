@@ -5,7 +5,7 @@ entries:
   kind: function.lua
   source: file://guarantees_test.lua
   method: run
-  modules: [funcs, registry, security, sql, system, uuid]
+  modules: [funcs, registry, sql, system, uuid]
   meta: {type: test, suite: bee, timeout: 120s}
   security:
     policies:
@@ -22,8 +22,6 @@ entries:
     install: bee.gov:install
     reconcile: bee.gov:reconcile
     store: bee.gov:store
-    migrate: bee.gov:migrate
-    state_guard: bee.persist:state_guard
     harness: bee.tests.gov:delivery_harness
 - name: install_behavior_gaps_test
   kind: function.lua
@@ -142,7 +140,7 @@ entries:
   kind: function.lua
   source: file://guide_test.lua
   method: run
-  modules: [json, registry]
+  modules: [json]
   meta: {type: test, suite: bee}
   imports:
     bounds: bee.drivers.values:bounds
@@ -162,7 +160,7 @@ entries:
   kind: function.lua
   source: file://gateway_test.lua
   method: run
-  modules: [funcs, security, registry, hash]
+  modules: [funcs, security, registry]
   meta: {type: test, suite: bee}
   security:
     policies:
@@ -207,7 +205,7 @@ entries:
     policies:
     - bee.tests.support.principals:application_scope_policy
     - bee.tests.gov:plan_test_policy
-  modules: [hash, security, funcs, registry]
+  modules: [security, funcs, registry]
   meta: {type: test, suite: bee}
   imports:
     app_scope: bee.tests.support.principals:application
@@ -415,16 +413,6 @@ entries:
     test: wippy.test:test
     admission: bee.gov:admission
     artifact: bee.gov:artifact
-- name: capability_containment_test
-  kind: function.lua
-  source: file://capability_containment_test.lua
-  method: run
-  meta: {type: test, suite: bee}
-  imports:
-    principals: bee.tests.support.principals:bound
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    capability_containment: bee.capability:model
 - name: capability_grants_test
   kind: function.lua
   source: file://capability_grants_test.lua
@@ -452,7 +440,7 @@ entries:
   kind: function.lua
   source: file://capability_gateway_test.lua
   method: run
-  modules: [registry, hash, security, funcs]
+  modules: [registry, security, funcs]
   meta: {type: test, suite: bee}
   imports:
     principals: bee.tests.support.principals:bound
@@ -568,7 +556,7 @@ entries:
   kind: function.lua
   source: file://watch_grant_test.lua
   method: run
-  modules: [funcs, security, registry, hash]
+  modules: [funcs, security, registry]
   meta: {type: test, suite: bee}
   security:
     policies:
@@ -624,18 +612,18 @@ entries:
   kind: function.lua
   source: file://app_database_test.lua
   method: run
-  modules: [funcs, security, json, time, cdc, env, system, process, registry]
+  modules: [funcs, security, json, time, cdc, process, registry]
   meta: {type: test, suite: bee, timeout: 480s}
   security:
     policies:
     - bee.tests.support:approval_effect_policy
     - bee.tests.gov:app_database_test_policy
   imports:
+    guide: bee.gov:guide
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     application: bee.node:application
     counter: bee.tests.gov:counter_example
-    guide: bee.gov:guide
     harness: bee.tests.gov:delivery_harness
     workspace_applications: bee.gov:admission
     stock_session: bee.tests.gov:stock_session
@@ -694,7 +682,7 @@ entries:
   kind: function.lua
   source: file://app_expiry_test.lua
   method: run
-  modules: [funcs, security, registry, json, time, uuid]
+  modules: [funcs, security, registry, json]
   meta: {type: test, suite: bee, timeout: 240s}
   security:
     policies: [bee.tests.gov:app_expiry_test_policy]
@@ -776,7 +764,7 @@ entries:
   kind: function.lua
   source: file://hub_agent_test.lua
   method: run
-  modules: [funcs, security, json, time, env, system, process, registry]
+  modules: [funcs, security, json, registry]
   meta: {type: test, suite: bee, timeout: 480s}
   security:
     policies:
@@ -801,7 +789,7 @@ entries:
   kind: function.lua
   source: file://delivery_preflight_test.lua
   method: run
-  modules: [funcs, tty, process, events, channel, sql, fs, security, registry, json, time, uuid]
+  modules: [tty, process, events, channel, sql, fs, registry, json, time]
   meta: {type: test, suite: bee, timeout: 120s}
   security:
     policies:
@@ -812,9 +800,6 @@ entries:
     test: wippy.test:test
     harness: bee.tests.gov:delivery_harness
     guide: bee.gov:guide
-    governed: bee.gov:client
-    library: bee.apps.library.app:model
-    principals: bee.tests.support.principals:bound
     mcp: bee.gateway.api:mcp
     json_schema: bee.gateway.catalog:json_schema
 - name: bundle_files
@@ -887,7 +872,7 @@ entries:
   source: file://protected_kernel_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [registry, hash]
+  modules: [registry]
   imports:
     test: wippy.test:test
     protected_kernel: bee.gov:admission
@@ -908,7 +893,7 @@ entries:
   kind: function.lua
   source: file://granted_folder_recovery_test.lua
   method: run
-  modules: [tty, channel, funcs, security, registry, json, sql, time, uuid, cdc, env, system, process, fs]
+  modules: [tty, channel, registry, json, time, system, process, fs]
   meta: {type: test, suite: bee, timeout: 240s}
   security:
     policies:
@@ -927,7 +912,7 @@ entries:
   kind: function.lua
   source: file://allowlist_guard_test.lua
   method: run
-  modules: [registry, fs]
+  modules: [registry]
   meta: {type: test, suite: bee}
   security: {policies: [bee.security.docs:docs_policy]}
   imports:

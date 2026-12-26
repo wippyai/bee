@@ -257,7 +257,7 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
     if started_error then return nil, started_error end
     session.turn_open = view.open_turn_id ~= nil
     if view.open_turn_id then session.turn_id = view.open_turn_id end
-    if attempt.execution_state == "exited" then
+    if placement_types.agent_ended(attempt.execution_state, attempt.exit_source) then
         local exit = attempt.exit
         session.exit = {code = exit and exit.code or nil, signal = exit and exit.signal or nil, uncertain = attempt.exit_source == nil}
     end
@@ -271,7 +271,7 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
     -- A live reattachment requires placement's acknowledged, durable runner fence.
     local attached_value, attach_error = must(io, attach_target, {attempt_id = spec.attempt_id, recipient = io.self_pid(), generation = epoch})
     if attach_error then
-        if attempt.execution_state ~= "exited" and attempt.execution_state ~= "uncertain" then return nil, attach_error end
+        if not placement_types.agent_ended(attempt.execution_state, attempt.exit_source) and attempt.execution_state ~= "uncertain" then return nil, attach_error end
         -- Placement can prove neither exit nor presence and no runner
         -- answers: the outcome is uncertain, the effect unknown, and
         -- nothing is resent or rewritten.
@@ -388,7 +388,7 @@ function M.end_session(io: IO, session: Session, record: boolean): (string, stri
             local answer, answer_error = placement_decode.stdin_closure(reply.value, session.spec.attempt_id)
             if not answer then return "none", "placement returned malformed close_stdin data: " .. tostring(answer_error) end
             if answer.attempt.attachment_generation ~= session.epoch then return "none", "stdin closure belongs to another generation" end
-            if not answer.closed and answer.attempt.execution_state == "exited" and answer.attempt.exit_source then
+            if not answer.closed and answer.attempt.exit_source and placement_types.agent_ended(answer.attempt.execution_state, answer.attempt.exit_source) then
                 local exit = answer.attempt.exit
                 session.exit = {code = exit and exit.code or nil, signal = exit and exit.signal or nil, uncertain = false}
                 return "none", nil

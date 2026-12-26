@@ -20,8 +20,15 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
 end
 
 -- A refused restore names its reason and the way to a new session. While an
--- earlier agent may still run, the person can look for it and say it is gone.
-function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string, held: boolean?): frame.View
+-- earlier agent may still run, the person can look for it and say it is gone;
+-- what an ended agent left running, the person can end from here.
+type Held = "agent" | "leftovers"
+function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string, held: Held?): frame.View
+    if held == "leftovers" then
+        return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "The agent ended, but processes it started still run in this session."},
+            {y = 6, text = "They end when you stop them, or by themselves."}, {y = 7, text = "Press C to end them and continue this session.", role = "accent"}},
+            "C ends them · Esc or Ctrl+Q closes")
+    end
     if held then
         return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Bee cannot tell whether this agent still runs."},
             {y = 6, text = "Look for it on this machine and end it if it runs."}, {y = 7, text = "Press C once it is gone to continue this session.", role = "accent"}},

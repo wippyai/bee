@@ -34,7 +34,7 @@ local function define_tests()
         local workspace = fixture.prepare()
         test.it("routes every placement method a session uses, including the activity check that idles agents", function()
             local plan = assert((resolution.resolve("bee.driver.claude.profiles:default_window", "window")))
-            local methods = assert(bounds.object(plan.placement_methods))
+            local methods = plan.choice.placement_binding.methods
             for _, name in ipairs({"start", "status", "stop", "reconcile", "cleanup", "activity"}) do
                 test.not_nil(methods[name], name)
             end

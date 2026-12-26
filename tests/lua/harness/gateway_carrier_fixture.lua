@@ -19,7 +19,6 @@ local env = require("env")
 local time = require("time")
 local channel = require("channel")
 local json = require("json")
-local sql = require("sql")
 local placement_fixture = require("placement_fixture")
 local await_changes = require("await_changes")
 local harness = require("harness")
@@ -116,7 +115,7 @@ local function request(thread_id: string, attempt_id: string, environment: {[str
     environment.BEE_FIXTURE_REPORT_STREAM = "1"
     if environment.BEE_FIXTURE_STREAM == nil then environment.BEE_FIXTURE_STREAM = stream("plain.jsonl") end
     return {thread_id = thread_id, action_id = "action-" .. attempt_id, attempt_id = attempt_id, owner_id = ACTOR, owner_incarnation = 1, binding_ref = BINDING,
-        profile_id = "batch", brief = "ping", policy_ref = policy_ref or POLICY, resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = subpath or "", access = "write", purpose = "project"}},
+        profile_id = "batch", brief = "ping", policy_ref = policy_ref or POLICY, resources = {{name = "project", root_ref = ROOT, subpath = subpath or "", access = "write", purpose = "project"}},
         environment = environment, working_directory = "project", placement_binding_ref = placement.binding_id,
         placement_binding_digest = placement.binding_digest}
 end

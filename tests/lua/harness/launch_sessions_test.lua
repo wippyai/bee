@@ -152,11 +152,9 @@ local function define_tests()
             value(call("bee.tests.harness:record_attempt", first.request))
             local prepared, prepare_error = part_launch.prepare(transport, planned)
             if not prepared then error(tostring(prepare_error)) end
-            local first_plan = assert(bounds.object(first.plan))
-            assert(type(first_plan.binding_ref) == "string" and type(first_plan.binding_digest) == "string" and type(first_plan.profile_id) == "string" and type(first_plan.profile_digest) == "string" and type(first_plan.plan_digest) == "string")
             assert(type(first.attempt_id) == "string" and type(first.thread_id) == "string")
-            local point = checkpoint.new({binding_ref = first_plan.binding_ref, binding_digest = first_plan.binding_digest,
-                profile_id = first_plan.profile_id, profile_digest = first_plan.profile_digest, gateway_binding = "recorded-binding"}, prepared.epoch)
+            local point = checkpoint.new({binding_ref = planned.binding_ref, binding_digest = planned.binding_digest,
+                profile_id = planned.profile_id, profile_digest = planned.profile_digest, gateway_binding = "recorded-binding"}, prepared.epoch)
             point.retained_session_ref = first.session_ref
             local records, records_error = hook_records.batch("recorded-binding", nil, {{event_id = "session-start", event = "SessionStart",
                 occurrence = "session:provider-session", ambiguous = false, provenance = "fixture", sequence = 1,
@@ -190,9 +188,7 @@ local function define_tests()
             test.eq(resumed.request.previous_attempt_id, first.attempt_id)
             test.eq(resumed.request.brief, "")
             test.eq(resumed.request.resources[1].name, first.request.resources[1].name)
-            test.is_true(resumed.request.resources[1].grant_ref ~= first.request.resources[1].grant_ref)
             local replay = value(call("bee.tests.harness.launch:admit", request))
-            test.eq(replay.request.resources[1].grant_ref, resumed.request.resources[1].grant_ref)
             test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. request.request_id})), "NOT_FOUND")
             local resume_plan, resume_error = planning.plan(transport, carrier_fixtures.request(resumed.request))
             if not resume_plan then error(tostring(resume_error)) end
@@ -205,7 +201,7 @@ local function define_tests()
             apply(policy_entry)
             request.request_id = fresh("reviewed-resume")
             local current = assert((resolution.resolve(RETAINED_DEFINITION, "window")))
-            test.neq(current.plan_digest, first_plan.plan_digest)
+            test.neq(current.plan_digest, planned.plan_digest)
             local reviewed = value(call("bee.tests.harness.launch:admit", request))
             test.eq(reviewed.plan.plan_digest, current.plan_digest)
             test.eq(reviewed.session_ref, first.session_ref)

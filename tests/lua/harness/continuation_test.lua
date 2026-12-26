@@ -3,7 +3,6 @@ local checkpoint_types = require("checkpoint_types")
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local configuration = require("configuration")
-local placement_profiles = require("placement_profiles")
 local bounds = require("bounds")
 local continuation = require("continuation")
 local checkpoint = require("checkpoint")
@@ -576,7 +575,7 @@ local function define_tests()
             local planned = assert(planning.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                 binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:fixture_policy",
                 placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
-                resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
+                resources = {{name = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
                 environment = {}, previous_attempt_id = "previous", session_ref = "session"})))
             test.eq(planned.configuration.request.context, "resume")
             test.eq(planned.configuration.target, "bee.drivers.claude.binding:configure")
@@ -618,7 +617,7 @@ local function define_tests()
                 return assert(planning.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                     binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:selection_policy",
                     placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
-                    resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
+                    resources = {{name = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
                     environment = {}, previous_attempt_id = "previous", session_ref = "session"})))
             end
             local hashed = plan_with(nil)

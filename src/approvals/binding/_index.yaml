@@ -365,7 +365,6 @@ entries:
   - funcs
   - json
   - security
-  - process
   - events
   - logger
   - registry
@@ -391,7 +390,6 @@ entries:
   source: file://records.lua
   modules:
   - sql
-  - hash
   - json
   imports:
     handlers: bee.approvals.binding:handlers
@@ -409,7 +407,6 @@ entries:
   kind: library.lua
   source: file://authority.lua
   modules:
-  - sql
   - security
   imports:
     bounds: bee.drivers.values:bounds
@@ -472,11 +469,10 @@ entries:
   kind: library.lua
   source: file://queries.lua
   modules:
+  - events
   - sql
   - hash
-  - json
   - security
-  - events
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

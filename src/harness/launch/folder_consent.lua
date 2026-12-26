@@ -51,15 +51,15 @@ function M.run(plan: resolution.Plan, workspace: string, root_ref: string, subpa
     if not parent or parent_error then db:release(); return parent_error or "Profile consent is unavailable" end
     local active_error = profile_grants.live(db, parent)
     if active_error then db:release(); return active_error end
-    local existing, existing_error = profile_grants.folder(db, parent, physical, plan.binding_ref)
+    local existing, existing_error = profile_grants.folder(db, parent, physical, plan.choice.binding.binding_id)
     db:release()
     if existing_error then return existing_error end
     if existing then return nil end
-    local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.binding_ref, folder_trust = "approved-workdir"}
+    local target: Object = {parent_grant_id = parent_id, canonical_workdir = physical, driver_binding_ref = plan.choice.binding.binding_id, folder_trust = "approved-workdir"}
     local view, wait_error = ask.person(invoke, ask.changes, {contract_version = 2, workspace_id = workspace,
         idempotency_key = "folder-consent:" .. assert(uuid.v7()), request_kind = "permission", policy = "configuration-setup",
         presentation = "inbox", proposal = {kind = "operation", ref = profile_grants.FOLDER_TRUST, revision = "1", payload = target},
-        prompt = {text = M.prompt(plan.driver_id, saved_name, physical)}})
+        prompt = {text = M.prompt(plan.choice.binding.driver_id, saved_name, physical)}})
     if not view then return wait_error end
     return view.decision ~= "approved" and "Folder trust was not approved" or nil
 end

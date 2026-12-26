@@ -99,7 +99,7 @@ end
 -- shared preparation. Failures before execution retire the admitted gateway.
 function M.record_started(io: IO, session: Session, attempt: placement_types.Attempt): string?
     if session.attempt_started or attempt.start_cancelled or attempt.start_failure then return nil end
-    if attempt.execution_state ~= "running" and not (attempt.execution_state == "exited" and attempt.exit_source ~= nil) then return nil end
+    if attempt.execution_state ~= "running" and not (attempt.exit_source ~= nil and placement_types.agent_ended(attempt.execution_state, attempt.exit_source)) then return nil end
     local spec = session.spec
     local _, started_error = M.thread_call(io, spec, "start_attempt", {action_id = spec.action_id, attempt_id = spec.attempt_id,
         started = {execution_kind = "process", execution_ref = attempt.attempt_id, owner_epoch = io.now_ms()}})

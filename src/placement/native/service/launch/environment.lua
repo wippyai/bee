@@ -3,7 +3,7 @@ local env = require("env")
 local fs = require("fs")
 local sql = require("sql")
 local resources = require("resources")
-local folders = require("folders")
+local spec_codec = require("spec")
 local types = require("types")
 local paths = require("paths")
 local workdir_preparers = require("workdir_preparers")
@@ -34,33 +34,22 @@ local function resolve_environment(request: types.Spec, home: string): ({[string
     end
     return values, nil
 end
-type Place = {name: string, root_ref: string, subpath: string, access: types.Access, folder: types.FolderIdentity?}
--- places are all the folders an attempt may reach: those its agent works in
--- and those it may use through its tools.
-local function places(request: types.Spec): {Place}
-    local found: {Place} = {}
-    for _, held in ipairs({request.resources, request.profile_grants}) do
-        for _, place in ipairs(held) do found[#found + 1] = place end
-    end
-    return found
-end
 -- folder_of is the directory a place names now, physically inside its root.
-local function folder_of(place: Place, executor: string): (types.FolderIdentity?, string?)
+local function folder_of(place: types.Place, executor: string): (types.FolderIdentity?, string?)
     local root, root_error = resources.directory(place.root_ref)
     if not root then return nil, root_error or "granted root unavailable" end
     return paths.identity(place.subpath == "" and root or root .. "/" .. place.subpath, executor, root)
 end
--- record_folders fixes which directories a spec's grants name, each under a
--- root the host admits. It answers with the refusal's code and reason.
+-- record_folders fixes which directories a spec names, for the grants that
+-- give them. It answers with the refusal's code and reason.
 function M.record_folders(request: types.Spec): (string?, string?)
-    local held = places(request)
+    local held = spec_codec.held(request)
     if #held == 0 then return nil, nil end
     local executor, executor_error = resources.executor()
     if not executor then return "UNAVAILABLE", executor_error or "placement executor unavailable" end
     local own = resources.root()
-    for _, place in ipairs(held) do
-        local directory, code, refused = folders.admit(place.root_ref, place.access)
-        if not directory then return code or "DENIED", refused end
+    for _, item in ipairs(held) do
+        local place = item.place
         -- Bee's own root exists once its volume is opened.
         if own and place.root_ref == own then fs.get(own) end
         local folder, folder_error = folder_of(place, executor)
@@ -73,11 +62,12 @@ end
 -- records. It runs directly before the child exists; a swap after it is not
 -- observed.
 function M.folders_changed(request: types.Spec): string?
-    local held = places(request)
+    local held = spec_codec.held(request)
     if #held == 0 then return nil end
     local executor, executor_error = resources.executor()
     if not executor then return executor_error or "placement executor unavailable" end
-    for _, place in ipairs(held) do
+    for _, item in ipairs(held) do
+        local place = item.place
         local recorded, current = place.folder, folder_of(place, executor)
         if not recorded or not current or recorded.path ~= current.path or recorded.dev ~= current.dev or recorded.ino ~= current.ino then
             return "folder " .. place.name .. " was replaced after this launch was admitted; start again to use the folder that is there now"

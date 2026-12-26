@@ -78,8 +78,8 @@ entries:
   - channel
   - time
   - logger
-  - cdc
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
     daemon: bee.placement.docker.service:daemon
     clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds

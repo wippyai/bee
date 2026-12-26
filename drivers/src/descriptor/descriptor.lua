@@ -515,7 +515,7 @@ function M.decode(value: unknown): (Descriptor?, string?)
 
     local home, home_error = object(item.provider_home == nil and {files = {}} or item.provider_home, "CLI descriptor.provider_home")
     if not home then return nil, home_error end
-    if bounds.fields(home, {"variable", "directory", "extra_variables", "files", "required_profile_file"}) then return nil, "CLI descriptor.provider_home has unknown fields" end
+    if bounds.fields(home, {"variable", "directory", "extra_variables", "files", "shared", "required_profile_file"}) then return nil, "CLI descriptor.provider_home has unknown fields" end
     if home.variable ~= nil and not bounds.id(home.variable) then return nil, "CLI descriptor.provider_home.variable is invalid" end
     if home.directory ~= nil and (not bounds.text(home.directory, 128) or not safe_relative(home.directory)) then return nil, "CLI descriptor.provider_home.directory is invalid" end
     local extra_variables, extra_error = sequence(home.extra_variables or {}, "CLI descriptor.provider_home.extra_variables", 8)
@@ -537,6 +537,17 @@ function M.decode(value: unknown): (Descriptor?, string?)
         if file.source_path ~= nil and (not bounds.text(file.source_path, 512) or not safe_relative(file.source_path)) then return nil, "CLI descriptor.provider_home source path is invalid" end
         if not bounds.text(file.path, 512) or not safe_relative(file.path) or not bounds.member(file.kind, {"login", "config", "state"})
             or type(file.optional) ~= "boolean" or type(file.write_back) ~= "boolean" then return nil, "CLI descriptor.provider_home file is invalid" end
+    end
+    -- What the sessions of one named account share: its login and its
+    -- conversations. Everything else of the CLI's home belongs to a session.
+    local shared, shared_error = sequence(home.shared or {}, "CLI descriptor.provider_home.shared", 16)
+    if not shared then return nil, shared_error end
+    for _, raw_path in ipairs(shared) do
+        local path, path_error = object(raw_path, "CLI descriptor.provider_home.shared item")
+        if not path then return nil, path_error end
+        if bounds.fields(path, {"path", "kind"}) or not bounds.text(path.path, 512) or not safe_relative(path.path) or not bounds.member(path.kind, {"file", "directory"}) then
+            return nil, "CLI descriptor.provider_home.shared item is invalid"
+        end
     end
     if home.required_profile_file ~= nil then
         local profile_file, profile_error = object(home.required_profile_file, "CLI descriptor.provider_home.required_profile_file")

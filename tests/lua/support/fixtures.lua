@@ -208,4 +208,10 @@ function M.count(list: {string}, wanted: string): integer
     end
     return total
 end
+-- at reads the value a dotted path names in an untyped reply.
+function M.at(value: unknown, path: string): unknown
+    local found: unknown = value
+    for name in path:gmatch("[^.]+") do found = type(found) == "table" and found[name] or nil end
+    return found
+end
 return M

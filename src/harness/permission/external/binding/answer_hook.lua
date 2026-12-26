@@ -85,9 +85,7 @@ local function handle(raw: unknown): Reply
     if answer.transport ~= transport or answer.adapter_ref ~= declared.adapter_ref then return fail("hook differs from the declared answer transport") end
     local executable = choice.policy.executables[capabilities.executable]
     if not executable then return fail("accepted hook executable is unavailable") end
-    local function revalidate(): string?
-        local standing, _, refusal = resolution.standing(admitted)
-        if not standing then return refusal end
+    local function changed(): string?
         local bound, bound_error = value("bee.gateway.binding:check", {binding_id = binding_id})
         if not bound then return bound_error end
         if bound.subject ~= session or bound.attempt_id ~= attempt_id or bound.action_id ~= action_id or bound.thread_id ~= thread_id then return "hook binding changed" end
@@ -97,8 +95,14 @@ local function handle(raw: unknown): Reply
         if not choice.policy.fixture and measured.kind ~= "elf" then return "production permission proof requires a native executable" end
         return nil
     end
-    local refusal = revalidate()
+    local refusal = changed()
     if refusal then return fail(refusal) end
+    -- The person may take long to answer, so everything is asked again then.
+    local function revalidate(): string?
+        local standing, _, stopped = resolution.standing(admitted)
+        if not standing then return stopped end
+        return changed()
+    end
     local pulled, pull_error = value("bee.threads.binding:turn_pull", {turn = turn, claim = claim})
     if not pulled then return fail(tostring(pull_error)) end
     if pulled.phase ~= "accepted" or pulled.session ~= session then return fail("hook turn is no longer accepted by this session") end

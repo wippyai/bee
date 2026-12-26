@@ -252,8 +252,7 @@ function M.cleanup(attempt: types.Attempt): (boolean, string?)
             local cases = {feed.updates:case_receive()}
             if watched then cases[#cases + 1] = events:case_receive() end
             local selected = channel.select(cases)
-            if selected.channel == feed.updates then if not selected.ok then feed.renew() end
-            elseif not selected.ok then return finish(false, "the attempt's cleanup could not be followed") end
+            if not selected.ok then return finish(false, "the attempt's cleanup could not be followed") end
         end
     end
 end

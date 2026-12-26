@@ -6,7 +6,6 @@ local bounds = require("bounds")
 local writer_version = require("writer_version")
 local ledger = require("ledger")
 local gov_store = require("gov_store")
-local system = require("system")
 local M = {}
 M.WRITER = "bee.persist:state_writer"
 type Result = {status: string, message: string}
@@ -39,24 +38,16 @@ function M.check(db: sql.DB, folder: string, version: string, known: {[string]: 
             if revision > writer_version.format_revision then
                 return refusal(folder, version, label, "format revision " .. tostring(revision))
             end
+            if revision < writer_version.format_revision then
+                return 'Bee refuses to start: state in "' .. folder .. '" was written by an older Bee, ' .. label
+                    .. ', whose state this Bee does not read. Start fresh with a new state folder or remove the old state database.'
+            end
         end
     end
     for _, row in ipairs(rows) do
         local id = tostring(row.id)
         if id ~= M.WRITER and not known[id] then
-            if id:sub(1, #"bee.gov.migrations:") == "bee.gov.migrations:" then
-                return 'Bee refuses to start: state in "' .. folder .. '" uses an older Bee install schema (' .. id
-                    .. '). Start fresh with a new state folder or remove the old state database.'
-            end
             return refusal(folder, version, label, id)
-        end
-    end
-    local kind = db:type()
-    if kind == sql.type.SQLITE then
-        local old_tables = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('bee_governance_activations', 'bee_governance_plans')")
-        if old_tables and #old_tables > 0 then
-            return 'Bee refuses to start: state in "' .. folder .. '" contains pre-refactor governance tables ('
-                .. tostring(old_tables[1].name) .. '). Start fresh with a new state folder or remove the old state database.'
         end
     end
     return nil

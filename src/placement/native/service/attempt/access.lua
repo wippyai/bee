@@ -19,8 +19,7 @@ local function load(attempt_id: unknown, right: string?): (types.Attempt?, Reply
     if not id then return nil, fail("INVALID", "attempt_id is not an identifier") end
     local db, open_error = store.open()
     if not db then return nil, fail("STORAGE", open_error or "open placement store") end
-    local attempt, read_error = store.attempt(db, id)
-    local row = store.row(db, id)
+    local attempt, row, read_error = store.load(db, id)
     db:release()
     if read_error then return nil, fail("STORAGE", read_error) end
     if not attempt then return nil, fail("NOT_FOUND", "attempt is not recorded") end

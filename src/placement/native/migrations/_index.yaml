@@ -1,17 +1,10 @@
 version: '1.0'
 namespace: bee.placement.native.migrations
 entries:
-- name: attempt_row
+- name: schema
   kind: function.lua
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-12-26T00:00:00Z'}
-  source: file://attempts.lua
-  method: run
-  imports:
-    migration: wippy.migration:migration
-- name: executable_measurements
-  kind: function.lua
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-24T00:01:00Z'}
-  source: file://executable_measurements.lua
+  source: file://schema.lua
   method: run
   imports:
     migration: wippy.migration:migration

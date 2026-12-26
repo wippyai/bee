@@ -116,7 +116,7 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.W
     local executor = scope and funcs.new():with_scope(scope)
     if not executor then return nil, fail("UNAVAILABLE", tostring(scope_error or "setup scope unavailable")) end
     local raw, call_error = executor:call("bee.harness.binding:setup_backend", {workspace_id = workspace, definition_ref = plan.definition_ref,
-        expected_definition_digest = launch.digest, placement_kind = plan.placement_kind, private_home = placement ~= nil and placement.kind == "native" and placement.home == "private"})
+        expected_definition_digest = launch.digest, placement_kind = plan.choice.placement_binding.placement_kind, private_home = placement ~= nil and placement.kind == "native" and placement.home == "private"})
     local reply = bounds.object(raw)
     if call_error or not reply or reply.ok ~= true then return nil, fail("UNAVAILABLE", tostring(call_error or (reply and reply.error) or "setup reply")) end
     local db, open_error = store.open()

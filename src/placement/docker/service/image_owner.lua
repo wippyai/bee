@@ -9,7 +9,7 @@ local task = require("task")
 local daemon = require("daemon")
 local clock = require("clock")
 local time = require("time")
-local cdc = require("cdc")
+local attempt_feed = require("attempt_feed")
 local logger = require("logger")
 local M = {}
 type Request = {sender: string, id: string}
@@ -53,8 +53,6 @@ function M.main()
     -- delay, when it ends.
     local container_events: channel.Channel<string> = channel.new(64)
     local close_events: (() -> ())? = nil
-    -- A revoked grant or replaced credential marks the attempts it ends; the
-    -- pass it wakes stops their containers.
     local grant_changes: channel.Channel<unknown>? = nil
     local close_grants: (() -> ())? = nil
     local reopen_ms = 1000
@@ -65,8 +63,8 @@ function M.main()
         if (stopping or not live) and close_events then close_events(); close_events = nil end
         if (stopping or not live) and close_grants then close_grants(); close_grants, grant_changes = nil, nil end
         if live and not stopping and not grant_changes then
-            local stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_grants", "bee_secret_sources", "bee_secret_values"}, ops = {"update", "delete"}}))
-            grant_changes, close_grants = assert(stream:channel()), function() stream:close() end
+            local feed = attempt_feed.authority()
+            grant_changes, close_grants = feed.updates, feed.close
         end
         if stopping or not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end
         local closer, watch_error = daemon.events(container_events)

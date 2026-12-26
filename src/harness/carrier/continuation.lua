@@ -28,6 +28,13 @@ end
 M.NEVER_RECORDED = "previous attempt was never recorded"
 -- The reason a person reads when an earlier process may still run.
 M.MAY_RUN = "its earlier agent process may still be running on this machine"
+-- The reason while processes an ended agent started still run.
+M.LEFTOVERS = "its earlier agent ended, but processes it started still run on this machine"
+-- running is why an attempt that has not ended keeps its session: what its
+-- ended agent left, or the reason the caller read.
+function M.running(attempt: {[string]: unknown}, reason: string): string
+    return attempt.execution_state == "stopping" and attempt.exit_source ~= nil and M.LEFTOVERS or reason
+end
 local function target(request: Request, method: string): string?
     return request.placement_methods[method]
 end
@@ -69,7 +76,7 @@ function M.resolve(call: Call, request: Request): (string?, string?)
     if not attempt or attempt.attempt_id ~= request.previous_attempt_id or attempt.action_id ~= request.action_id or attempt.owner_id ~= request.owner_id or attempt.session_ref ~= request.session_ref then
         return nil, "previous native process has another owner or session"
     end
-    if attempt.execution_state ~= "exited" then return nil, "previous native process has not exited" end
+    if attempt.execution_state ~= "exited" then return nil, M.running(attempt, "previous native process has not exited") end
     return resume_ref, nil
 end
 -- A previous native process is gone once it exited, or when its start
@@ -157,7 +164,7 @@ function M.inspect_window(call: Call, request: Request, ended: boolean): (Previo
     if not attempt or attempt.attempt_id ~= request.previous_attempt_id or attempt.action_id ~= request.action_id or attempt.owner_id ~= request.owner_id or attempt.session_ref ~= request.session_ref then
         return nil, "previous native process has another owner or session"
     end
-    if ended and not M.process_gone(attempt.execution_state) then return nil, "previous native process has not exited" end
+    if ended and not M.process_gone(attempt.execution_state) then return nil, M.running(attempt, "previous native process has not exited") end
     if attempt.cleanup_state ~= "complete" and attempt.cleanup_state ~= "pending" and attempt.cleanup_state ~= "uncertain" then
         return nil, "previous native process cleanup state is invalid"
     end

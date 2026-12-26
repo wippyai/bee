@@ -149,16 +149,12 @@ entries:
   meta:
     type: test
     suite: bee
-  modules:
-  - json
   imports:
     driver_reply: bee.placement:driver_reply
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
-    principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    store: bee.placement.native.persist:store
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
     types: bee.placement:types
@@ -248,8 +244,6 @@ entries:
   modules:
   - time
   - exec
-  - json
-  - funcs
   - registry
   - security
   - env
@@ -488,13 +482,9 @@ entries:
     agy_launch: bee.tests.support.driver:agy_launch
     muse_launch: bee.tests.support.driver:muse_launch
     opencode_launch: bee.tests.support.driver:opencode_launch
-    configuration_protocol: bee.drivers.binding:configuration
-    preferences: bee.drivers.descriptor:effective
-    profile_values: bee.drivers.descriptor:profile_values
     test: wippy.test:test
     service: bee.placement.native.service:service
     placement_profiles: bee.placement.profiles:profiles
-    store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
@@ -527,6 +517,7 @@ entries:
     - bee.credentials.security:credential_store_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    descriptors: bee.drivers.descriptor:descriptor
     spec_fixture: bee.tests.placement:spec_fixture
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
@@ -582,11 +573,11 @@ entries:
     suite: bee
     timeout: 120s
   modules:
+  - json
   - channel
   - funcs
   - process
   - security
-  - sql
   - time
   security:
     policies:
@@ -604,7 +595,6 @@ entries:
     arrange: bee.tests.placement:arrange
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
-    clock: bee.drivers.values:clock
     principals: bee.tests.support.principals:bound
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
@@ -835,7 +825,6 @@ entries:
     suite: bee
     timeout: 120s
   modules:
-  - registry
   - hash
   security:
     policies:
@@ -879,7 +868,6 @@ entries:
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
     configuration_protocol: bee.drivers.binding:configuration
-    placement_profiles: bee.placement.profiles:profiles
 - name: grok_login_fixture
   kind: fs.directory
   meta:
@@ -1036,8 +1024,6 @@ entries:
   - json
   - time
   - exec
-  - ctx
-  - env
   - process
   security:
     policies:
@@ -1060,9 +1046,7 @@ entries:
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
-    placement_profiles: bee.placement.profiles:profiles
     canonical: bee.drivers.values:canonical
-    fixture_builder: bee.tests.placement.native:fixture_instruction_builder
 - name: preparer_fixture_config
   kind: registry.entry
   data: {}
@@ -1121,8 +1105,6 @@ entries:
   - time
   - funcs
   - security
-  - json
-  - registry
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -1240,7 +1222,7 @@ entries:
     type: test
     suite: bee
     timeout: 180s
-  modules: [fs, funcs, json, registry, hash, security]
+  modules: [fs, funcs, json, security]
   security:
     policies:
     - bee.tests.placement.native:agy_hook_reader_policy

@@ -21,8 +21,6 @@ local time = require("time")
 local channel = require("channel")
 local json = require("json")
 local exec = require("exec")
-local catalog = require("catalog")
-local policy = require("policy")
 local placement_fixture = require("placement_fixture")
 local principals = require("principals")
 local ACTOR = "bee.test.claude_carrier"
@@ -138,7 +136,7 @@ end
 local function request(thread_id: string, attempt_id: string, secrets: {Object}): Object
     local placement = placement_fixture.resolve()
     return {thread_id = thread_id, action_id = "action-" .. attempt_id, attempt_id = attempt_id, owner_id = ACTOR, owner_incarnation = 1, binding_ref = BINDING,
-        profile_id = "batch", brief = "say hi", policy_ref = POLICY, resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        profile_id = "batch", brief = "say hi", policy_ref = POLICY, resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", secrets = secrets, placement_binding_ref = placement.binding_id,
         placement_binding_digest = placement.binding_digest}
 end
@@ -204,7 +202,7 @@ local function define_tests()
                 first.brief = "--version"
                 local resources = principals.objects(first.resources)
                 first.resources = resources
-                resources[#resources + 1] = {name = "session", grant_ref = "host-session", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
+                resources[#resources + 1] = {name = "session", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
                 local first_result = await_carrier(spawn_carrier(first), "first native turn")
                 if not first_result.value then error("first native turn: " .. tostring(first_result.error)) end
                 local first_settlement = assert(bounds.object(first_result.value.settlement))

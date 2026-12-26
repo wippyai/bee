@@ -249,7 +249,7 @@ local function define_tests()
             test.eq(attach("attempt:wider-2", approval).ok, true)
             test.eq(attached(), "attempt:wider-2")
             test.is_nil(assert(bounds.object(attach("attempt:wider-4").value)).approval_id, "the approved start is the new measure")
-            plan.binding_ref = "bee.test:other-driver"
+            plan.choice.binding.binding_id = "bee.test:other-driver"
             test.not_nil(assert(bounds.object(attach("attempt:wider-5").value)).approval_id, "another driver is the person's choice")
         end)
         test.it("lists sessions in pages that fit one reply value, each session exactly once", function()

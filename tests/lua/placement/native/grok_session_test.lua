@@ -125,9 +125,9 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
     local file = assert(configuration.projection({endpoint = "127.0.0.1:4312", action_id = attempt_id,
         tools = {}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"}))
     local resources: {types.ResourceGrant} = {
-        {name = "project", grant_ref = "project-grant", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"},
+        {name = "project", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"},
     }
-    if session_ref then resources[#resources + 1] = {name = "session", grant_ref = "session-grant",
+    if session_ref then resources[#resources + 1] = {name = "session",
         root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "session"} end
     local request = spec_fixture.spec({
         delivery = {arguments = {}, files = {file}}, idempotency_key = fresh("key"), owner_id = OWNER, owner_incarnation = 1, action_id = fresh("action"), attempt_id = attempt_id,

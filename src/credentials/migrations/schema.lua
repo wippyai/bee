@@ -1,12 +1,10 @@
--- MIT. The workspace's named credential sources and the values a person
--- entered, sealed by the node encryption key. Neither table holds a secret in
--- the clear. The tables of the credential projections are dropped.
-local DROPPED = {"bee_credential_generations", "bee_credential_projections", "bee_credential_epochs", "bee_credential_definitions", "bee_credential_values"}
+-- MIT. The workspace's named credential sources, the values a person entered,
+-- sealed by the node encryption key, and the configuration files a person
+-- admitted. No table holds a secret in the clear.
 return require("migration").define(function()
-    migration("Name credential sources and hold entered values", function()
+    migration("Create the credential schema", function()
         database("sqlite", function()
             up(function(db)
-                for _, name in ipairs(DROPPED) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end
                 assert(db:execute([[CREATE TABLE bee_secret_sources (
                     workspace_id TEXT NOT NULL,
                     name TEXT NOT NULL,
@@ -20,9 +18,13 @@ return require("migration").define(function()
                     PRIMARY KEY (workspace_id, name)
                 )]]))
                 assert(db:execute("CREATE TABLE bee_secret_values (workspace_id TEXT NOT NULL, source_ref TEXT NOT NULL, ciphertext TEXT NOT NULL, PRIMARY KEY (workspace_id, source_ref))"))
+                assert(db:execute([[CREATE TABLE bee_configuration_admissions (
+                    workspace_id TEXT NOT NULL, provider TEXT NOT NULL, base_path TEXT NOT NULL,
+                    source_path TEXT NOT NULL, digest TEXT NOT NULL, approval_id TEXT NOT NULL,
+                    PRIMARY KEY (workspace_id, provider, base_path))]]))
             end)
             down(function(db)
-                for _, name in ipairs({"bee_secret_values", "bee_secret_sources"}) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end
+                for _, name in ipairs({"bee_configuration_admissions", "bee_secret_values", "bee_secret_sources"}) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end
             end)
         end)
     end)

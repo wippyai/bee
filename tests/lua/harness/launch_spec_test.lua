@@ -47,7 +47,7 @@ local function define_tests()
                     assert(written.ok == true, tostring(written.message))
                     local planned = value(call("bee.tests.harness.launch:resolve", {definition_ref = definition_ref, workspace_id = workspace,
                         saved_profile_id = id, saved_profile_revision = 1}))
-                    test.eq(planned.placement_kind, "docker")
+                    test.eq(principals.at(planned, "choice.placement_binding.placement_kind"), "docker")
                     local moved = profile_call({operation = "put", workspace_id = workspace, profile_id = id, expected_revision = 1,
                         idempotency_key = fresh("native-save"), profile = {schema_revision = "bee.agent-profile@3", name = "Container Codex",
                             definition_ref = definition_ref, driver_binding_ref = "bee.drivers.codex.binding:binding", placement = {kind = "native", home = "private"}, bee = {},
@@ -61,7 +61,7 @@ local function define_tests()
                     local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("native-yolo"), definition_ref = definition_ref,
                         workspace_id = workspace, saved_profile_id = id, saved_profile_revision = 2, brief = "Fixture", thread_id = thread}))
                     test.not_nil(admitted.attempt_id)
-                    test.eq(assert(bounds.object(admitted.plan)).placement_kind, "native")
+                    test.eq(principals.at(admitted.plan, "choice.placement_binding.placement_kind"), "native")
                 end)
             end)
         end)

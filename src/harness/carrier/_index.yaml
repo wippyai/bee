@@ -105,6 +105,7 @@ entries:
   modules:
   - json
   imports:
+    spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     gateway_protocol: bee.gateway:protocol
     hook_records: bee.harness.carrier:hook_records

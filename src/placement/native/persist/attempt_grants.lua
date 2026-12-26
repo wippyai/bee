@@ -8,14 +8,13 @@ local grants = require("grants")
 local folders = require("folders")
 local identity = require("identity")
 local types = require("types")
+local spec_codec = require("spec")
 local M = {}
 type Held = {grant_id: string, workspace_id: string, name: string, root_ref: string, subpath: string, access: types.Access, directory: string}
--- workspace is where a grant is listed; an attempt outside every workspace is
--- the node's own.
-local function workspace_of(spec: types.Spec): string return spec.workspace_id or "node" end
 -- write gives the attempt every folder its spec names, in the transaction
 -- that records it. A file scope of a saved profile rests on that profile's
--- own grant and ends with it.
+-- own grant and ends with it. An attempt outside every workspace is the
+-- node's own.
 function M.write(tx: sql.Transaction, spec: types.Spec): (string?, string?)
     local node, node_error = identity.node()
     if not node then return "UNAVAILABLE", node_error or "node identity is unavailable" end
@@ -26,24 +25,16 @@ function M.write(tx: sql.Transaction, spec: types.Spec): (string?, string?)
         parent, read_error = grants.read(tx, spec.authority_grant_id)
         if not parent then return "DENIED", read_error or "the saved profile's approval is missing" end
     end
-    local function give(id: string, workspace: string, name: string, root_ref: string, subpath: string, access: types.Access, under: grants.Grant?): (string?, string?)
-        local directory, code, refused = folders.admit(root_ref, access)
+    for _, held in ipairs(spec_codec.held(spec)) do
+        local place, file = held.place, held.file
+        if file and not parent then return "DENIED", "a file scope needs its saved profile's approval" end
+        local directory, code, refused = folders.admit(place.root_ref, place.access)
         if not directory then return code or "DENIED", refused end
-        local grant, grant_error = grants.consent(tx, {grant_id = id, domain = grants.ATTEMPT, owner_node = node, workspace_id = workspace, holder = spec.attempt_id,
+        local grant, grant_error = grants.consent(tx, {grant_id = held.grant_id, domain = grants.ATTEMPT, owner_node = node, workspace_id = file and file.workspace_id or spec.workspace_id or "node", holder = spec.attempt_id,
             actor = spec.owner_id, subject = {principal_id = spec.owner_id, audience = spec.attempt_id},
-            scope = {type = "folder", parameters = {name = name, root_ref = root_ref, subpath = subpath, access = access, directory = directory}},
-            terms = {kind = "attempt"}, metadata = {attempt_id = spec.attempt_id, title = spec.title}, kind = "host_policy", source = "start", parent = under, now = now})
-        if not grant then return "DENIED", grant_error or "folder " .. name .. " was not granted" end
-        return nil, nil
-    end
-    for _, folder in ipairs(spec.resources) do
-        local code, refused = give(folder.grant_ref, workspace_of(spec), folder.name, folder.root_ref, folder.subpath, folder.access, nil)
-        if code then return code, refused end
-    end
-    for _, file in ipairs(spec.profile_grants) do
-        if not parent then return "DENIED", "a file scope needs its saved profile's approval" end
-        local code, refused = give(file.grant_ref, file.workspace_id, file.name, file.root_ref, file.subpath, file.access, parent)
-        if code then return code, refused end
+            scope = {type = "folder", parameters = {name = place.name, root_ref = place.root_ref, subpath = place.subpath, access = place.access, directory = directory}},
+            terms = {kind = "attempt"}, metadata = {attempt_id = spec.attempt_id, title = spec.title}, kind = "host_policy", source = "start", parent = file and parent or nil, now = now})
+        if not grant then return "DENIED", grant_error or "folder " .. place.name .. " was not granted" end
     end
     return nil, nil
 end

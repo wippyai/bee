@@ -6,7 +6,6 @@ local service = require("service")
 local resources = require("resources")
 local time = require("time")
 local exec = require("exec")
-local json = require("json")
 local workdir_preparers = require("workdir_preparers")
 local store = require("store")
 local arrange = require("arrange")
@@ -25,7 +24,7 @@ local attempts: {string} = {}
 local roots: {string} = {}
 -- An attempt's log as rows.
 local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
-    json_extract(line.value, '$.detail') AS detail FROM bee_attempts a, json_each(a.log_json) line)]]
+    json_extract(line.value, '$.detail') AS detail FROM bee_attempt_texts a, json_each(a.body) line WHERE a.part = 'log')]]
 local function fresh(prefix: string): string
     counter = counter + 1
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)

@@ -49,7 +49,7 @@ entries:
   source: file://status_method.lua
   method: handle
   imports:
-    operations: bee.placement.native.service.attempt:operations
+    service: bee.placement.native.service:service
   security:
     policies: *id001
 - name: activity

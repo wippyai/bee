@@ -21,7 +21,9 @@ function M.digest(spec: types.Spec): (string?, string?)
     return sum, nil
 end
 function M.encode(spec: types.Spec): (string?, string?)
-    local encoded, encode_error = json.encode(spec)
+    local stored: {[string]: unknown} = {}
+    for key, value in pairs(spec) do if key ~= "configuration" then stored[key] = value end end
+    local encoded, encode_error = json.encode(stored)
     if not encoded or encode_error then return nil, "spec is not encodable" end
     return encoded, nil
 end
@@ -39,10 +41,13 @@ function M.decode(encoded: unknown, row: {[string]: unknown}): (types.Spec?, str
     stored.delivery = delivery
     return stored :: types.Spec, nil
 end
--- name says which grants a spec's folders will be, before they are written
--- with its attempt.
-function M.name(spec: types.Spec)
-    for index, folder in ipairs(spec.resources) do folder.grant_ref = spec.attempt_id .. ":folder:" .. tostring(index) end
-    for index, file in ipairs(spec.profile_grants) do file.grant_ref = spec.attempt_id .. ":file:" .. tostring(index) end
+-- held lists every folder an attempt may reach - those its agent works in and
+-- those of its saved profile, which its tools use - with the id of its grant.
+type Held = {grant_id: string, place: types.Place, file: types.ProfileGrant?}
+function M.held(spec: types.Spec): {Held}
+    local found: {Held} = {}
+    for index, folder in ipairs(spec.resources) do found[#found + 1] = {grant_id = spec.attempt_id .. ":folder:" .. tostring(index), place = folder} end
+    for index, file in ipairs(spec.profile_grants) do found[#found + 1] = {grant_id = spec.attempt_id .. ":file:" .. tostring(index), place = file, file = file} end
+    return found
 end
 return M

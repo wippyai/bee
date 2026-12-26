@@ -8,7 +8,6 @@ local process = require("process")
 local channel = require("channel")
 local time = require("time")
 local exec = require("exec")
-local funcs = require("funcs")
 local store = require("store")
 local resources = require("resources")
 local executable = require("executable")
@@ -16,7 +15,6 @@ local protocol = require("protocol")
 local quote = require("quote")
 local types = require("types")
 local materialization = require("materialization")
-local launch_environment = require("launch_environment")
 local output_buffer = require("output_buffer")
 local service = require("service")
 local process_backend = require("process_backend")
@@ -45,26 +43,12 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     -- binding id is held; the token bytes live in the child's environment.
     local gateway_binding: string? = nil
     local function seal_gateway(why: string)
-        if not gateway_binding then return end
-        local raw, call_error = funcs.call(resources.GATEWAY_SEAL, {binding_id = gateway_binding})
-        local reply = type(raw) == "table" and raw or nil
-        if call_error or not reply or not reply.ok then
-            evidence(db, attempt_id, "gateway.seal_failed", why .. "; binding " .. tostring(gateway_binding) .. ": " .. tostring(call_error or (reply and reply.error and reply.error.code) or "no answer"))
-            return
-        end
-        evidence(db, attempt_id, "gateway.sealed", why .. "; binding " .. tostring(gateway_binding) .. "; accepted hooks stay for the carrier")
+        if gateway_binding then service.end_binding(db, attempt_id, "seal", gateway_binding, why) end
     end
     local function retire_gateway(why: string)
-        if not gateway_binding then return end
-        local binding_id = gateway_binding
+        local binding = gateway_binding
         gateway_binding = nil
-        local raw, call_error = funcs.call(resources.GATEWAY_REVOKE, {binding_id = binding_id})
-        local reply = type(raw) == "table" and raw or nil
-        if call_error or not reply or not reply.ok then
-            evidence(db, attempt_id, "gateway.revoke_failed", why .. "; binding " .. binding_id .. ": " .. tostring(call_error or (reply and reply.error and reply.error.code) or "no answer"))
-            return
-        end
-        evidence(db, attempt_id, "gateway.revoked", why .. "; binding " .. binding_id)
+        if binding then service.end_binding(db, attempt_id, "revoke", binding, why) end
     end
     local owned = false
     local child_created = false
@@ -189,10 +173,8 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     end
     local stdout = not backend and proc:stdout_stream() or nil
     local stderr = not backend and proc:stderr_stream() or nil
-    local replaced = launch_environment.folders_changed(request)
-    if replaced then executor:release(); return refuse(replaced) end
-    local creating = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "executor process start"}})
-    if not creating.ok then executor:release(); return refuse(creating.message or "attempt stopped before start") end
+    local unasked = service.ask_child(db, attempt_id, request, "executor process start")
+    if unasked then executor:release(); return refuse(unasked) end
     seam.hold("bee.placement.native.service.runner.starting", {attempt_id = attempt_id, environment = request.environment, recipient = recipient})
     local started, start_error = proc:start()
     assert(evidence(db, attempt_id, "child.start_returned", started and "executor start returned success" or tostring(start_error)))
@@ -511,7 +493,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             exited = true
             if type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
             local detail = exit_code and ("exit code " .. tostring(exit_code)) or ("wait returned no code: " .. tostring(outcome.error))
-            store.transition(db, attempt_id, {change = "finish", facts = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = detail}})
+            service.finish_child(db, attempt_id, {exit_code = exit_code, exit_source = "runner"}, detail, stop_requested)
             service.wake_supervision(db, attempt_id, row.placement_kind)
             -- The child's end seals intake; the carrier drains what was
             -- accepted and revokes when it closes.
@@ -666,7 +648,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                     signal(9, "signal.kill", "runner cancelled")
                     local outcome = exits:receive()
                     if type(outcome) == "table" and type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
-                    store.transition(db, attempt_id, {change = "finish", facts = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = "after runner cancellation, exit code " .. tostring(exit_code)}})
+                    service.finish_child(db, attempt_id, {exit_code = exit_code, exit_source = "runner"}, "after runner cancellation, exit code " .. tostring(exit_code), true)
                     service.wake_supervision(db, attempt_id, row.placement_kind)
                     exited = true
                 end

@@ -15,7 +15,7 @@ local function launch(): {[string]: unknown}
     return {executable = "claude", argv = {"-p", "hello world"}, environment = {"ANTHROPIC_BASE_URL"}, working_directory_ref = "project", readiness = "protocol:system.init"}
 end
 local function project(): types.ResourceGrant
-    return {name = "project", grant_ref = "grant-1", root_ref = "app:project", subpath = "src/app", access = "write", purpose = "project"}
+    return {name = "project", root_ref = "app:project", subpath = "src/app", access = "write", purpose = "project"}
 end
 local function spec(argv: {string}?): types.Spec
     local declared = launch()
@@ -238,6 +238,9 @@ local function define_tests()
             test.eq(restored.launch.argv[2], "hello world")
             test.eq(restored.environment.ANTHROPIC_BASE_URL, "http://127.0.0.1:9")
             test.eq(assert(restored.delivery).arguments[1], "--flag")
+            -- What renders the delivery is not kept beside it.
+            test.is_nil(restored.configuration)
+            original.configuration = nil
             test.eq(spec_codec.digest(restored), spec_codec.digest(original))
             local other, other_error = spec_codec.decode(encoded, {attempt_id = "other-attempt", owner_id = original.owner_id, action_id = original.action_id})
             test.is_nil(other)

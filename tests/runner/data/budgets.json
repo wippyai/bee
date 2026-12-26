@@ -945,14 +945,6 @@
     0.09,
     0.088
   ],
-  "bee.tests.gov:capability_containment_test": [
-    0.866,
-    0.08,
-    0.081,
-    0.073,
-    0.077,
-    0.085
-  ],
   "bee.tests.gov:capability_files_test": [
     0.835,
     0.072,
@@ -2418,13 +2410,6 @@
     2.712,
     0.248,
     0.246
-  ],
-  "bee.tests.persist:tool_selections_test": [
-    0.144,
-    0.14,
-    0.144,
-    0.15,
-    0.192
   ],
   "bee.tests.placement.docker.service:demand_dispatch_test": [
     0.876,

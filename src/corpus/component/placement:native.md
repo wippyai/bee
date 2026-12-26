@@ -16,7 +16,7 @@ selects a different resource.
 | `bee.placement.native.binding` | The contract binding, one function per contract method plus `stop_revoked`, and `process_backend` |
 | `bee.placement.native.service` | `service` (operations), `runner`, `startup` supervision, `window`, `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
 | `bee.placement.native.persist` | `store`: `bee_attempts` with `bee_attempt_texts`, its transitions and its log |
-| `bee.placement.native.migrations` | Schema migrations (`attempt_row`, `executable_measurements`) |
+| `bee.placement.native.migrations` | `schema`: the placement tables |
 | `bee.placement.native.env` | Root, executor, host files and preparer entries; `resources` and `configuration` libraries |
 | `bee.placement.native.security` | Permission policies (`placement_store_policy`, `placement_exec_policy`, `placement_service_policy`, `placement_sweeper_policy`, `placement_runner_policy`) |
 
@@ -249,6 +249,11 @@ absent by identity. It does not say its group or descendants ended.
 `direct_process` by the observed exit or proven leader absence,
 `process_group` when no member of the recorded group answers a signal
 probe, `contained_tree` never on this runtime.
+An agent can end while processes it started still run in its group. The attempt
+then stays `stopping` with its exit recorded, and its session stays closed to a
+new agent until the group is empty. The window says so; the person presses C to
+end those processes and continue, or stops the session. When Bee itself stopped
+the agent, it ends them too.
 Overlapping cleanup calls treat a home entry already removed by the other
 caller as gone; a path still present after a filesystem error stays uncertain.
 
@@ -266,8 +271,9 @@ the widest access the host allows. A start looks up the folders its definition
 and profile name, and records them with the attempt: each is one row of
 `bee_approval_grants` in the domain `attempt`, held by the attempt alone and
 written in the transaction that inserts it. The row names the root, the
-subpath, the access and the directory. A project folder is also recorded by
-path, device and inode and compared directly before the child exists.
+subpath, the access and the directory. Each folder, including those of the saved
+profile, is also recorded by path, device and inode and compared directly before
+the child exists.
 
 `bee.placement.native.persist:attempt_grants` checks a folder wherever it is
 used: when the attempt starts, while it is supervised and before every gateway

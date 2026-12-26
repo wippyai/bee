@@ -17,7 +17,6 @@ local completion = require("completion")
 local exec = require("exec")
 local quote = require("quote")
 local configuration_protocol = require("configuration_protocol")
-local placement_profiles = require("placement_profiles")
 
 local OWNER = "bee.test.third_driver"
 local DIGEST = string.rep("b", 64)
@@ -142,7 +141,7 @@ local function launch(attempt_id: string): {[string]: unknown}
     return {idempotency_key = fresh("key"), owner_id = OWNER, owner_incarnation = 1, action_id = fresh("action"), attempt_id = attempt_id,
         binding_ref = BINDING, policy_ref = POLICY, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
         launch = {executable = "sh", argv = {"-c", "test -s \"$HOME/.fixture-agent/provider.json\""}, environment = {}, working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated", timeouts = {stop_grace_ms = 500}}
 end
 

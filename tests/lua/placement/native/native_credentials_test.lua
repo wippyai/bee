@@ -142,7 +142,7 @@ local function credentials_tests()
                     {source_path = ".codex/fixture-profile.config.toml", path = ".codex/fixture-profile.config.toml", kind = "config", optional = false, write_back = false}}}
             local request_resources = principals.objects(request.resources)
             request.resources = request_resources
-            request_resources[#request_resources + 1] = {name = "session", grant_ref = "provider-session-grant", root_ref = native_fixture.ROOT,
+            request_resources[#request_resources + 1] = {name = "session", root_ref = native_fixture.ROOT,
                 subpath = "", access = "write", purpose = "session"}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))
@@ -559,8 +559,8 @@ local function credentials_tests()
             end
             local receipt_db = assert(store.open())
             local counts = assert(receipt_db:query([[SELECT evidence_count,
-                json_array_length(a.log_json) AS actual_count
-                FROM bee_attempts a WHERE attempt_id = ?]], {attempt_id}))
+                json_array_length(l.body) AS actual_count
+                FROM bee_attempts a JOIN bee_attempt_texts l ON l.attempt_id = a.attempt_id AND l.part = 'log' WHERE a.attempt_id = ?]], {attempt_id}))
             receipt_db:release()
             test.eq(counts[1].evidence_count, counts[1].actual_count)
             test.is_true(evidence_count > 0)

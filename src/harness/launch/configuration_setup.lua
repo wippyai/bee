@@ -1,5 +1,4 @@
 local configuration_types = require("configuration_types")
-local harness_types = require("harness_types")
 local resolution = require("resolution")
 local funcs = require("funcs")
 local env = require("env")
@@ -7,10 +6,8 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local seam = require("seam")
 local configuration = require("configuration")
-local profiles = require("profiles")
 local configuration_check = require("configuration_check")
 local M = {}
-type Plan = {choice: harness_types.Choice, mode: string, placement_kind: string, catalog_generation: integer, effective_profile: profiles.Profile?}
 type Memo = {[string]: configuration_types.Delivery}
 type Requirement = {provider: string, base_path: string, launch: configuration_check.Context}
 -- new_memo: the deliveries one listing reuses. A delivery depends only on the
@@ -28,11 +25,11 @@ local function deliver(memo: Memo?, generation: integer, binding_ref: string, ta
     if memo and key then memo[key] = delivery end
     return delivery, nil
 end
-function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
+function M.requirements(plan: resolution.Plan, memo: Memo?): ({Requirement}?, string?)
     local choice = plan.choice
     local placement = plan.effective_profile and plan.effective_profile.placement
     local request, request_error = nil, nil
-    if plan.placement_kind == "docker" then request = resolution.configuration(choice, "configuration-setup", "docker") end
+    if plan.choice.placement_binding.placement_kind == "docker" then request = resolution.configuration(choice, "configuration-setup", "docker") end
     if not request then request, request_error = resolution.configuration(choice, "configuration-setup", nil) end
     if not request then return nil, request_error end
     local home, home_error = env.get("bee.env:machine_home")
@@ -57,7 +54,7 @@ function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
     end
     return result, nil
 end
-function M.run(plan: Plan, workspace: string, operation: string, memo: Memo?): ({needs_setup: boolean, paths: {string}}?, string?)
+function M.run(plan: resolution.Plan, workspace: string, operation: string, memo: Memo?): ({needs_setup: boolean, paths: {string}}?, string?)
     local requirements, err = M.requirements(plan, memo)
     if not requirements then return nil, err end
     local result: {needs_setup: boolean, paths: {string}} = {needs_setup = false, paths = {}}

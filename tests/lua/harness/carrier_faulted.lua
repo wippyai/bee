@@ -55,12 +55,12 @@ local function request(raw: unknown): Request
     assert(type(value.binding_ref) == "string" and type(value.profile_id) == "string" and type(value.brief) == "string" and type(value.policy_ref) == "string")
     local resources: {placement_types.ResourceGrant} = {}
     for index, item in ipairs(principals.objects(value.resources)) do
-        assert(type(item.name) == "string" and type(item.grant_ref) == "string" and type(item.root_ref) == "string" and type(item.subpath) == "string")
+        assert(type(item.name) == "string" and type(item.root_ref) == "string" and type(item.subpath) == "string")
         local access: placement_types.Access
         if item.access == "read" then access = "read" elseif item.access == "write" then access = "write" else error("invalid fixture resource access") end
         local purpose: placement_types.Purpose
         if item.purpose == "project" then purpose = "project" elseif item.purpose == "session" then purpose = "session" elseif item.purpose == "cache" then purpose = "cache" elseif item.purpose == "output" then purpose = "output" else error("invalid fixture resource purpose") end
-        resources[index] = {name = item.name, grant_ref = item.grant_ref, root_ref = item.root_ref, subpath = item.subpath, access = access, purpose = purpose}
+        resources[index] = {name = item.name, root_ref = item.root_ref, subpath = item.subpath, access = access, purpose = purpose}
     end
     local environment: {[string]: string} = {}
     for key, item in pairs(assert(bounds.object(value.environment))) do
@@ -71,10 +71,10 @@ local function request(raw: unknown): Request
     if value.profile_grants ~= nil then
         local grants: {placement_types.ProfileGrant} = {}
         for index, item in ipairs(principals.objects(value.profile_grants)) do
-            assert(type(item.workspace_id) == "string" and type(item.name) == "string" and type(item.subpath) == "string" and type(item.grant_ref) == "string")
+            assert(type(item.workspace_id) == "string" and type(item.name) == "string" and type(item.subpath) == "string")
             local access: placement_types.Access
             if item.access == "read" then access = "read" elseif item.access == "write" then access = "write" else error("invalid fixture grant access") end
-            grants[index] = {workspace_id = item.workspace_id, name = item.name, subpath = item.subpath, grant_ref = item.grant_ref, access = access}
+            grants[index] = {workspace_id = item.workspace_id, name = item.name, subpath = item.subpath, access = access}
         end
         profile_grants = grants
     end

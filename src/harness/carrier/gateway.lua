@@ -3,6 +3,7 @@
 -- carrier's epoch, and answers the permission and extension hooks that
 -- reach the carrier over HTTP.
 local json = require("json")
+local spec_codec = require("spec")
 local bounds = require("bounds")
 local gateway_protocol = require("gateway_protocol")
 local hook_records = require("hook_records")
@@ -37,16 +38,13 @@ function M.admit(io: IO, spec: Spec, epoch: integer): (string?, string?)
         composed.profile = preferences.bee
         composed.authority_grant_id = preferences.authority_grant_id
         local grants: {Object} = {}
-        for _, file in ipairs(preferences.bee and preferences.bee.files or {}) do
-            local found = false
-            for _, resource in ipairs(spec.profile_grants or {}) do
-                if resource.workspace_id == file.workspace_id and resource.name == file.resource and resource.subpath == file.subpath and resource.access == file.access then
-                    grants[#grants + 1] = {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath,
-                        access = file.access, grant_ref = resource.grant_ref, subject = spec.owner_id}; found = true
-                end
+        for _, held in ipairs(spec_codec.held(spec)) do
+            local file = held.file
+            if file then
+                grants[#grants + 1] = {workspace_id = file.workspace_id, name = file.name, subpath = file.subpath, access = file.access, grant_ref = held.grant_id, subject = spec.owner_id}
             end
-            if not found then return nil, "gateway profile file has no admitted resource grant" end
         end
+        if #grants ~= #(preferences.bee and preferences.bee.files or {}) then return nil, "gateway profile file has no admitted resource grant" end
         composed.resource_grants = grants
         surface_value = composed
     end

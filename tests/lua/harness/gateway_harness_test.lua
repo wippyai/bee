@@ -184,7 +184,7 @@ end
 local function request(thread_id: string, attempt_id: string, binding_ref: string, policy_ref: string, secrets: {Object}): Object
     local placement = placement_fixture.resolve()
     return {thread_id = thread_id, action_id = "action-" .. attempt_id, attempt_id = attempt_id, owner_id = ACTOR, owner_incarnation = 1, binding_ref = binding_ref,
-        profile_id = "batch", brief = "read the thread", policy_ref = policy_ref, resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        profile_id = "batch", brief = "read the thread", policy_ref = policy_ref, resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", secrets = secrets, placement_binding_ref = placement.binding_id,
         placement_binding_digest = placement.binding_digest}
 end

@@ -81,6 +81,7 @@ entries:
   source: file://service.lua
   modules:
   - channel
+  - exec
   - funcs
   - hostprocess
   - logger
@@ -89,6 +90,7 @@ entries:
   - sql
   - uuid
   imports:
+    launch_environment: bee.placement.native.service.launch:environment
     trust_lifetime: bee.placement.native.service:trust_lifetime
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
@@ -104,6 +106,7 @@ entries:
     workdir_preparers: bee.placement.native.service:workdir_preparers
     supervision: bee.placement.native.persist:supervision
     demand: bee.process:demand
+    quote: bee.drivers.binding:quote
     part_preparation: bee.placement.native.service:preparation
     attempt_access: bee.placement.native.service.attempt:access
 - name: materialization
@@ -146,12 +149,10 @@ entries:
   - channel
   - time
   - exec
-  - funcs
   imports:
     bounds: bee.drivers.values:bounds
     service: bee.placement.native.service:service
     materialization: bee.placement.native.service:materialization
-    launch_environment: bee.placement.native.service.launch:environment
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
     resources: bee.placement.native.env:resources
@@ -178,13 +179,11 @@ entries:
   - exec
   - tty
   - security
-  - funcs
   imports:
     protocol: bee.placement.native:protocol
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     materialization: bee.placement.native.service:materialization
-    launch_environment: bee.placement.native.service.launch:environment
     executable: bee.placement.native.service:executable
     quote: bee.drivers.binding:quote
     service: bee.placement.native.service:service
@@ -199,6 +198,7 @@ entries:
   modules:
   - process
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
     resources: bee.placement.native.env:resources
     bounds: bee.drivers.values:bounds
     worker: bee.process:worker
@@ -294,11 +294,9 @@ entries:
   - channel
   - time
   - exec
-  - funcs
   imports:
     service: bee.placement.native.service:service
     materialization: bee.placement.native.service:materialization
-    launch_environment: bee.placement.native.service.launch:environment
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
     resources: bee.placement.native.env:resources
@@ -372,6 +370,7 @@ entries:
   source: file://preparation.lua
   modules: [funcs, sql]
   imports:
+    spec: bee.placement:spec
     lifecycle: bee.threads.service:lifecycle
     transaction: bee.persist:transaction
     attempt_grants: bee.placement.native.persist:attempt_grants

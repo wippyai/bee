@@ -9,9 +9,9 @@
 --      signed in via `bee account login agy NAME`.
 --
 -- Bee never proxies, pools, rotates, or copies live OAuth refresh tokens.
--- Per-session Bee config (.gemini/config/{mcp_config,hooks}.json and
--- .agents/AGENTS.md) always stays isolated inside the session home while only
--- .gemini/antigravity-cli attaches to the selected official account directory.
+-- A session's home stays its own, settings and configuration included; only the
+-- login and conversation paths the driver's descriptor declares are links to
+-- the selected account.
 local env = require("env")
 local fs = require("fs")
 local exec = require("exec")
@@ -183,11 +183,11 @@ local function account_cli_os_path(provider: string, name: string): (string?, st
     return resolved.os_cli_path, nil
 end
 
-local function run_sh(executor_ref: string, script: string, arg1: string, arg2: string?): (boolean, string?)
+local function run_sh(executor_ref: string, script: string, arguments: {string}): (boolean, string?)
     local executor, exec_error = exec.get(executor_ref)
     if not executor then return false, tostring(exec_error) end
-    local argv: {string} = {"sh", "-c", script, "bee-account", arg1}
-    if arg2 ~= nil then argv[#argv + 1] = arg2 end
+    local argv: {string} = {"sh", "-c", script, "bee-account"}
+    for _, argument in ipairs(arguments) do argv[#argv + 1] = argument end
     local proc, cmd_error = executor:exec(quote.line(argv))
     if not proc then executor:release(); return false, tostring(cmd_error) end
     local stderr = proc:stderr_stream()
@@ -204,42 +204,68 @@ local function run_sh(executor_ref: string, script: string, arg1: string, arg2: 
     return true, nil
 end
 
--- Attach <session_home_os>/.gemini/antigravity-cli to the resolved account's
--- .gemini/antigravity-cli directory while leaving .gemini/config per-session.
-function M.attach(provider: string, name: string, session_home_os: string, executor_ref: string): string?
+-- shared reads what a driver's CLI declares that the sessions of one named
+-- account share.
+type Shared = {path: string, kind: string}
+function M.shared(descriptor: {provider_home: {[string]: unknown}}?): ({Shared}?, string?)
+    local declared = descriptor and bounds.array(descriptor.provider_home.shared, 16)
+    if not declared or #declared == 0 then return nil, "this driver declares nothing the sessions of a named account share" end
+    local found: {Shared} = {}
+    for index, raw in ipairs(declared) do
+        local item = bounds.object(raw)
+        local path, kind = item and bounds.subpath(item.path), item and bounds.member(item.kind, {"file", "directory"})
+        if not path or path == "" or not kind then return nil, "the driver's shared account paths are malformed" end
+        found[index] = {path = path, kind = kind}
+    end
+    return found, nil
+end
+
+-- attach links each declared path of the account into the session's home, and
+-- nothing else of it. A login file the CLI replaced with one of its own is
+-- the account's newer login: it goes back to the account first.
+function M.attach(provider: string, name: string, session_home_os: string, executor_ref: string, shared: {Shared}): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
     local target, target_error = account_cli_os_path(provider, name)
     if not target then return target_error end
-    local link_path = session_home_os .. "/" .. M.AGY_CLI_DIR
-    local script = [[
+    local arguments: {string} = {target:sub(1, #target - #M.AGY_CLI_DIR - 1), session_home_os}
+    for _, item in ipairs(shared) do arguments[#arguments + 1], arguments[#arguments + 2] = item.kind, item.path end
+    local ok, err = run_sh(executor_ref, [[
 set -eu
-target=$1
-link=$2
-mkdir -p "$(dirname "$link")"
-if [ -L "$link" ]; then
-    current=$(readlink "$link")
-    if [ "$current" = "$target" ]; then exit 0; fi
-    echo "session home is already attached to a different account" >&2
-    exit 1
-fi
-if [ -e "$link" ]; then
-    echo "session home already contains a local provider state directory" >&2
-    exit 1
-fi
-ln -s "$target" "$link"
-]]
-    local ok, err = run_sh(executor_ref, script, target, link_path)
+umask 077
+account=$1
+home=$2
+shift 2
+while [ $# -gt 0 ]; do
+    kind=$1
+    target=$account/$2
+    link=$home/$2
+    shift 2
+    mkdir -p "$(dirname "$link")" "$(dirname "$target")"
+    if [ "$kind" = directory ]; then mkdir -p "$target"; fi
+    if [ -L "$link" ]; then
+        if [ "$(readlink "$link")" = "$target" ]; then continue; fi
+        echo "session home is already attached to a different account" >&2
+        exit 1
+    fi
+    if [ -e "$link" ]; then
+        if [ "$kind" != file ] || [ ! -f "$link" ]; then echo "session home already contains its own ${link#"$home"/}" >&2; exit 1; fi
+        cp "$link" "$target.bee"
+        mv -f "$target.bee" "$target"
+        rm -f "$link"
+    fi
+    ln -s "$target" "$link"
+done
+]], arguments)
     if not ok then return "attach account " .. name .. ": " .. tostring(err) end
     return nil
 end
 
--- Unlink <session_home_os>/.gemini/antigravity-cli only if it is a symlink so
--- session removal never touches the account directory.
+-- detach removes the links of a session's home, so removing the session never
+-- touches its account.
 function M.detach(session_home_os: string, executor_ref: string): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
-    local link_path = session_home_os .. "/" .. M.AGY_CLI_DIR
-    local ok, err = run_sh(executor_ref, 'set -eu; if [ -L "$1" ]; then rm -f -- "$1"; fi', link_path)
-    if not ok then return "detach account link: " .. tostring(err) end
+    local ok, err = run_sh(executor_ref, 'set -eu; if [ -d "$1" ]; then find "$1" -maxdepth 2 -type l -exec rm -f -- {} +; fi', {session_home_os .. "/" .. M.AGY_CLI_DIR})
+    if not ok then return "detach account links: " .. tostring(err) end
     return nil
 end
 

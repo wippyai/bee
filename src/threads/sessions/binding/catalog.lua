@@ -306,8 +306,8 @@ local function candidate_for_definition(pinned: harness_catalog.Pinned, ref: str
         return unavailable_candidate(cache, kind, candidate_ref, title, revision, "incompatible",
             decode_error or "The launch definition is invalid.", generation, true)
     end
-    local plan: unknown = nil
-    local refused: unknown = nil
+    local plan: resolution.Plan? = nil
+    local refused: resolution.Reply? = nil
     if kind == "profile" and profile_id and revision then
         plan, refused = resolution.resolve(ref, nil, workspace, profile_id, revision)
     else

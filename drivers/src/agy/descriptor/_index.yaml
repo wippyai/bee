@@ -548,6 +548,15 @@ entries:
         readiness: protocol:init
         provider_home_private: true
     provider_home:
+      shared:
+      - {path: .gemini/antigravity-cli/antigravity-oauth-token, kind: file}
+      - {path: .gemini/antigravity-cli/antigravity-oauth-token-unified, kind: file}
+      - {path: .gemini/antigravity-cli/antigravity-oauth-token-unified-session, kind: file}
+      - {path: .gemini/antigravity-cli/cache/onboarding.json, kind: file}
+      - {path: .gemini/antigravity-cli/conversations, kind: directory}
+      - {path: .gemini/antigravity-cli/brain, kind: directory}
+      - {path: .gemini/antigravity-cli/annotations, kind: directory}
+      - {path: .gemini/antigravity-cli/implicit, kind: directory}
       files:
       - source_path: .gemini/antigravity-cli/antigravity-oauth-token
         path: .gemini/antigravity-cli/antigravity-oauth-token

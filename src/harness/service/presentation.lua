@@ -75,6 +75,7 @@ function M.open(value: unknown): Object
     local place, place_refused = setup.work_place(plan, workspace, workdir)
     local untrusted = place_refused or setup.consent(plan, workspace, place)
     if untrusted then return untrusted end
+    if plan.definition.thread_policy.kind == "caller" then return resolution.fail("INVALID", "definition expects the caller's thread") end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil
     -- The request names what the caller asked for, which a retry of its key
     -- must repeat; the agent it starts is resolved when it is first needed.
@@ -88,7 +89,7 @@ function M.open(value: unknown): Object
     else
         local owner_window = window(workspace, digest, bounds.ids(ctx.get("bee.agent.trait_ceiling"), true))
         if not owner_window then return fail("window principal could not be created") end
-        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request}, name, operation_key, owner_window)
+        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request, opening = admission.opening(plan)}, name, operation_key, owner_window)
     end
     -- The session runs whether or not anyone watches it; the person opens its
     -- terminal from Agents.
@@ -228,9 +229,10 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         if not asked or name ~= OWNER .. asked.request_id then error(invalid or "invalid presentation owner") end
         request = asked
         assert(process.registry.register(OWNER .. asked.request_id))
-        local plan, refused = admission.resolve(asked)
-        local admitted: {thread_id: string, session_ref: string}? = nil
-        if plan then admitted, refused = admission.open(asked, plan) end
+        local opening = bounds.object(request_body and request_body.opening)
+        local title, facts = opening and bounds.text(opening.title), opening and bounds.object(opening.admission)
+        if not opening or not title or not facts then error("invalid presentation opening") end
+        local admitted, refused = admission.open(asked, {title = title, thread_id = bounds.id(opening.thread_id), admission = facts})
         if not admitted then error(tostring(refused and refused.error and refused.error.message or "window was not admitted"), 0) end
         local alias = OWNER .. admitted.session_ref
         session_ref = admitted.session_ref

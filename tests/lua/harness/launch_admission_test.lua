@@ -196,17 +196,17 @@ local function define_tests()
                 local retained, retained_error = resolution.read(pinned, DEFINITION, nil)
                 if not retained then error(tostring(retained_error and retained_error.error and retained_error.error.message)) end
                 test.eq(retained.definition.digest, before.definition.digest)
-                test.eq(retained.policy_digest, before.policy_digest)
+                test.eq(retained.choice.policy.digest, before.choice.policy.digest)
                 test.eq(retained.plan_digest, before.plan_digest)
                 test.eq(retained.catalog_generation, before.catalog_generation)
                 local current, current_error = resolution.resolve(DEFINITION, nil)
                 if not current then error(tostring(current_error and current_error.error and current_error.error.message)) end
                 test.is_true(current.definition.digest ~= before.definition.digest)
-                test.is_true(current.policy_digest ~= before.policy_digest)
+                test.is_true(current.choice.policy.digest ~= before.choice.policy.digest)
                 test.is_true(current.plan_digest ~= before.plan_digest)
                 test.is_true(current.catalog_generation > before.catalog_generation)
-                test.eq(current.binding_digest, before.binding_digest)
-                test.eq(current.profile_digest, before.profile_digest)
+                test.eq(current.choice.binding.binding_digest.entry, before.choice.binding.binding_digest.entry)
+                test.eq(current.choice.binding.profile_digest.entry, before.choice.binding.profile_digest.entry)
             end)
             definition_entry.data = original_definition
             policy_entry.data = original_policy

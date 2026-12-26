@@ -8,7 +8,7 @@ import subprocess
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-STATE_FORMAT_REVISION = 1
+STATE_FORMAT_REVISION = 2
 NATIVE = "github.com/wippyai/bee/native"
 
 

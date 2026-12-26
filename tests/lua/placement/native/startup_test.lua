@@ -29,7 +29,7 @@ local function begin(mode: string)
         policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider", profile_id = "batch",
         binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64),
         launch = {executable = "sh", argv = {mode}, environment = {}, working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
     local db = assert(store.open())

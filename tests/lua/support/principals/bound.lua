@@ -28,6 +28,7 @@ function M.workspace(request: unknown): unknown
 end
 M.items = fixtures.items
 M.objects = fixtures.objects
+M.at = fixtures.at
 M.strings = fixtures.strings
 
 return M

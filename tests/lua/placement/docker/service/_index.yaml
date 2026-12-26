@@ -28,9 +28,10 @@ entries:
   kind: process.lua
   source: file://image_owner.lua
   method: main
-  modules: [process, channel, time, logger, cdc]
+  modules: [process, channel, time, logger]
   meta: {type: test_support}
   imports:
+    attempt_feed: bee.placement.native.persist:attempt_feed
     daemon: bee.tests.placement.docker.service:daemon_fixture
     clock: bee.drivers.values:clock
     image: bee.tests.placement.docker.service:image_fixture

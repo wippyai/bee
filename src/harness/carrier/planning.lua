@@ -320,7 +320,6 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         descriptor_ref = binding.descriptor_ref, normalize_target = normalize_target, conversation = resume_ref, selection = choice.selection,
         prepare_options = launch_policy.prepare_options, profile_grants = request.profile_grants or {}, gateway_surface = launch_policy.gateway_surface,
         exchange = exchange, plan_digest = ""}
-    placement_spec.name(spec)
     local plan_digest, digest_error = placement_spec.digest(spec)
     if not plan_digest then return nil, digest_error end
     spec.plan_digest = plan_digest

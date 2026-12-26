@@ -19,14 +19,12 @@ local part_request = require("part_request")
 local resolution = require("resolution")
 local planning = require("planning")
 local harness_types = require("harness_types")
-local placement_types = require("placement_types")
 local store = require("store")
 local native = require("native")
 local docker = require("docker")
 local M = {}
 type Request = part_request.Request
 type Reply = resolution.Reply
-type Spec = placement_types.Spec
 -- Started names one start. mode is how the carrier of a batch or session
 -- agent begins: open, resume, or settled when it already ended; a window is
 -- opened by the process that owns its terminal.
@@ -69,22 +67,24 @@ local function waiting(session: string?): (string?, Reply?)
     if not value then return nil, refused end
     return bounds.text(value.prompt, 65536), nil
 end
-local function create(request: Request, digest: string): Reply?
+local function create(request: Request, digest: string): (Started?, Reply?)
     local plan, plan_refused = admission.resolve(request)
-    if not plan then return plan_refused end
+    if not plan then return nil, plan_refused end
     local workdir, setup_refused = setup.run(plan, request.workspace_id, request.workdir)
-    if setup_refused then return setup_refused end
+    if setup_refused then return nil, setup_refused end
     local admitted, refused = admission.admit(request, plan, workdir, request.session_key)
-    if not admitted then return refused or fail("UNAVAILABLE", "launch admission did not return a result") end
+    if not admitted then return nil, refused or fail("UNAVAILABLE", "launch admission did not return a result") end
     local prompt: string? = nil
     if plan.mode == "window" then
         prompt, refused = waiting(admitted.session_ref)
-        if refused then return refused end
+        if refused then return nil, refused end
     end
-    return M.record(io(), admitted.request, digest, prompt, request.progress_recipient)
+    refused = M.record(io(), admitted.request, digest, prompt, request.progress_recipient)
+    if refused then return nil, refused end
+    return {thread_id = admitted.thread_id, action_id = admitted.action_id, attempt_id = admitted.attempt_id, session_ref = admitted.session_ref, mode = plan.mode}, nil
 end
 -- recorded reads what a key already started for this requester.
-local function recorded(requester: string, request: Request, digest: string): (Spec?, Reply?)
+local function recorded(requester: string, request: Request, digest: string): (Started?, Reply?)
     local db, open_error = store.open()
     if not db then return nil, fail("STORAGE", open_error or "open placement store") end
     local row, row_error = store.by_key(db, requester, request.request_id)
@@ -94,7 +94,7 @@ local function recorded(requester: string, request: Request, digest: string): (S
     if row.request_digest ~= digest then return nil, fail("CONFLICT", "request " .. request.request_id .. " was already used to start something else") end
     local stored, stored_error = store.spec(row)
     if not stored then return nil, fail("STORAGE", stored_error or "attempt spec unreadable") end
-    return stored, nil
+    return {thread_id = stored.thread_id, action_id = stored.action_id, attempt_id = stored.attempt_id, session_ref = stored.session_ref, mode = stored.mode}, nil
 end
 local function carrier_host(): (string?, Reply?)
     local linked = registry.get(M.CARRIER_HOST_REF)
@@ -135,20 +135,19 @@ function M.start(value: unknown): Reply
     if not requester then return fail("UNAUTHENTICATED", "no actor") end
     local digest, digest_error = M.digest(request)
     if not digest then return fail("INVALID", digest_error or "request is not measurable") end
-    local spec, refused = recorded(requester, request, digest)
+    local started, refused = recorded(requester, request, digest)
     if refused then return refused end
-    if not spec then
+    if not started then
         if not security.can("bee.harness.launch", request.definition_ref) then return fail("FORBIDDEN", "starting " .. request.definition_ref .. " requires a host grant") end
         local host, host_refused = carrier_host()
         if not host then return host_refused or fail("UNAVAILABLE", "carrier process host is unavailable") end
-        refused = create(request, digest)
-        if refused then return refused end
-        -- The row answers, whichever of two starts under one key wrote it.
-        spec, refused = recorded(requester, request, digest)
-        if not spec then return refused or fail("STORAGE", "the recorded attempt is missing") end
+        started, refused = create(request, digest)
+        if not started then return refused or fail("UNAVAILABLE", "the start did not answer") end
     end
-    local started: Started = {thread_id = spec.thread_id, action_id = spec.action_id, attempt_id = spec.attempt_id, session_ref = spec.session_ref}
-    if spec.mode == "window" then return {ok = true, error = nil, value = started} end
+    if started.mode == "window" then
+        started.mode = nil
+        return {ok = true, error = nil, value = started}
+    end
     return carry(started)
 end
 return M

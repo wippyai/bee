@@ -277,9 +277,6 @@ entries:
 - name: tool_folds
   kind: library.lua
   source: file://tool_folds.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
 - name: profile_proposals
   kind: library.lua
   source: file://profile_proposals.lua

@@ -20,7 +20,7 @@ local function define_tests()
                 plan.definition.credentials = {}
             end)), 0)
             test.eq(#authority.wider(approved, held(function(plan)
-                plan.binding_digest, plan.policy_digest, plan.saved_profile_revision = string.rep("1", 64), string.rep("2", 64), 9
+                plan.choice.binding.binding_digest.entry, plan.choice.policy.digest, plan.saved_profile_revision = string.rep("1", 64), string.rep("2", 64), 9
             end)), 0)
         end)
         test.it("names each power a policy, profile or driver change adds", function()
@@ -48,7 +48,7 @@ local function define_tests()
                 ["use the standing approval lease"] = function(plan) plan.effective_profile.bee.approval_leases = {"lease"} end,
                 ["report the event PreCompact"] = function(plan) plan.choice.hooks[#plan.choice.hooks + 1] = "PreCompact" end,
                 ["continue the conversation other"] = function(plan) plan.spawn_overrides = {resume_ref = "other"} end,
-                ["use the driver bee.test:driver"] = function(plan) plan.binding_ref = "bee.test:driver" end,
+                ["use the driver bee.test:driver"] = function(plan) plan.choice.binding.binding_id = "bee.test:driver" end,
             }
             for power, change in pairs(changes) do test.eq(table.concat(authority.wider(approved, held(change)), "\n"), power) end
             local function docker(memory: integer, image: string, user: string): authority.Authority

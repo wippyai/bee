@@ -22,7 +22,9 @@ only for a credential its record names. The value is read then, so a rotation at
 an unchanged source reaches the next start. A value that an environment cannot
 carry (NUL, line breaks, over 8 KiB) is refused without being echoed.
 
-Replacing a source with `define`, or changing or clearing an entered value,
+Replacing a source with `define` names the revision it replaces in
+`expected_revision`. An entered value belongs to the workspace it was entered in.
+Replacing a source, or changing or clearing an entered value,
 marks every attempt that was given it in the same transaction: one that runs is
 told to stop, one that has not started ends. Its record says
 `credential.replaced` and tells the person to start the agent again; the next
@@ -149,7 +151,7 @@ with another source is refused.
 | `bee.credentials.binding` | Broker authorization, source admission, delivery and write-back; the local contract binding is `bee.credentials.binding:local` |
 | `bee.credentials.persist` | SQL repository opened through `bee.persist`: `bee_secret_sources`, `bee_secret_values` and admitted configuration files |
 | `bee.credentials.env` | Linked host-selected source allowlist |
-| `bee.credentials.migrations` | Schema migrations |
+| `bee.credentials.migrations` | `schema`: the credential tables |
 | `bee.credentials.security` | Credential policy entries selected by the host |
 
 Actions: `bee.credentials.manage` (define, set_value, list;

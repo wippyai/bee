@@ -14,7 +14,6 @@ local funcs = require("funcs")
 local uuid = require("uuid")
 local client = require("client")
 local confirmation = require("confirmation")
-local input_event = require("input_event")
 local admission = require("admission")
 local part_request = require("part_request")
 local resolution = require("resolution")
@@ -43,7 +42,6 @@ local placement_decode = require("placement_decode")
 
 local THREADS = "bee.threads.binding"
 local CLEAR = "bee.placement.native.binding:clear"
-type Fault = {code: string, message: string}
 -- What this window runs: the ids its start answered with, and the spec it
 -- reads by them.
 type Admitted = {thread_id: string, action_id: string, attempt_id: string, session_ref: string?, spec: machine.Spec}
@@ -333,7 +331,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                 settlement_done = true
                 dirty = true
             else
-                local data = input_event.decode(event.value)
+                local data = frame_ui.decode(event.value)
                 if data then
                     local routed, handled = frame_ui.route(menu, data)
                     if handled then dirty = true end
@@ -394,7 +392,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     end
                 end
             else
-                local data = input_event.decode(event.value)
+                local data = frame_ui.decode(event.value)
                 if data then
                     local routed, handled = frame_ui.route(menu, data)
                     if handled then dirty = true end
@@ -502,7 +500,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         type Completion = {choice: direct_launch.Started?, refused: resolution.Reply?}
         local completed = channel.new(1)
         local completion: Completion? = nil
-        local ended, held = false, false
+        local ended = false
+        local held: restore_view.Held? = nil
 
         local function render()
             if not dirty then return end
@@ -576,11 +575,12 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     -- stays in the log.
                     local fault = result.refused and result.refused.error
                     status, ended, dirty = fault and fault.message or "launch admission did not return a result", true, true
-                    held = fault ~= nil and fault.code == admission.HELD
+                    local why = fault and fault.code
+                    held = why == admission.HELD and "agent" or why == admission.LEFTOVERS and "leftovers" or nil
                     logger:warn("Agent terminal cannot resume", {reason = status, code = fault and fault.code, definition = request.definition_ref})
                 end
             else
-                local data = input_event.decode(event.value)
+                local data = frame_ui.decode(event.value)
                 if data then
                     local routed, handled = frame_ui.route(menu, data)
                     if handled then dirty = true end
@@ -596,7 +596,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                         if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then
                             cancel_restore()
                         elseif held and (data.key == "c" or data.key == "C") then
-                            status, ended, held, dirty = "Restoring Agent…", false, false, true
+                            status, ended, held, dirty = "Restoring Agent…", false, nil, true
                             attempt_restore(true)
                         end
                     end
@@ -691,7 +691,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
                     if close then client.close_reply(launch, close.request_id, {action = "accept"}); closed = true end
                 else
-                    local data = input_event.decode(event.value)
+                    local data = frame_ui.decode(event.value)
                     if data then
                         if data.type == "close" then closed = true
                         elseif data.type == "key" and data.action == "press"
@@ -949,7 +949,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                 break
             end
         elseif selected.channel == input then
-            local event = input_event.decode(selected.value)
+            local event = frame_ui.decode(selected.value)
             if not event then
                 -- An untrusted channel value is not terminal input.
             elseif event.type == "close" then

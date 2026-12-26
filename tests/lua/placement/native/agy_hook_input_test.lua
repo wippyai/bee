@@ -36,7 +36,7 @@ local function session(binding_ref: string?, account: string?): Session
     local declared = assert(bounds.object(request.launch))
     declared.home_ref = "session"
     local resources = assert(bounds.array(request.resources))
-    resources[#resources + 1] = {name = "session", grant_ref = "session-grant", root_ref = native_fixture.ROOT, subpath = "", access = "write", purpose = "session"}
+    resources[#resources + 1] = {name = "session", root_ref = native_fixture.ROOT, subpath = "", access = "write", purpose = "session"}
     request.resources = resources
     local db = assert(store.open())
     local decoded = spec_fixture.spec(request)

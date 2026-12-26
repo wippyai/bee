@@ -75,7 +75,7 @@ entries:
   kind: function.lua
   source: file://workspace_catalog_test.lua
   method: run
-  modules: [funcs, security, system, process, registry]
+  modules: [funcs, security, system, registry]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
@@ -130,7 +130,7 @@ entries:
   kind: process.lua
   source: file://broker_probe.lua
   method: main
-  modules: [tty, process, channel, uuid]
+  modules: [tty, process, channel]
   meta:
     type: bee.application
     application: {api_version: 1, title: Broker probe, lifetime: view, revision: '1', instance_policy: singleton,
@@ -190,7 +190,7 @@ entries:
   kind: function.lua
   source: file://app_scope_test.lua
   method: run
-  modules: [funcs, security, system, process]
+  modules: [funcs, security, system]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
@@ -219,7 +219,6 @@ entries:
   - funcs
   - security
   - system
-  - process
   - registry
   - uuid
   meta:
@@ -276,7 +275,6 @@ entries:
   - process
   - sql
   - registry
-  - system
   - channel
   meta:
     type: test
@@ -297,7 +295,7 @@ entries:
   kind: function.lua
   source: file://application_test.lua
   method: run
-  modules: [registry, security, system]
+  modules: [system]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
@@ -636,7 +634,6 @@ entries:
     surface: bee.gateway.catalog:surface
     catalog: bee.gateway.catalog:catalog
     mcp: bee.gateway.api:mcp
-    tool_folds: bee.gateway.api:tool_folds
     profile_protocol: bee.harness.profiles:protocol
     app_identity: bee.drivers.records:app_identity
     app_install: bee.tests.node:app_install

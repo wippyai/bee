@@ -270,7 +270,6 @@ entries:
     suite: bee
   modules:
   - json
-  - tty
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -284,9 +283,6 @@ entries:
   meta:
     type: test
     suite: bee
-  modules:
-  - funcs
-  - security
   security:
     policies:
     - bee.harness.security:carrier_policy
@@ -1733,8 +1729,6 @@ entries:
     type: test
     suite: bee
     timeout: 60s
-  modules:
-  - hash
   imports:
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
@@ -1877,7 +1871,6 @@ entries:
   - registry
   - time
   - system
-  - process
   - env
   security:
     policies:
@@ -1927,7 +1920,6 @@ entries:
     adapter: bee.harness.permission:adapter
     planning: bee.harness.carrier:planning
     carrier_fixtures: bee.tests.harness:carrier_fixtures
-    approvals: bee.approvals.binding:service
     placement_fixture: bee.tests.harness:placement_fixture
     shared_fixtures: bee.tests.support:fixtures
     shared_authority: bee.tests.support:authority
@@ -1948,10 +1940,10 @@ entries:
     policies:
     - bee.placement.native.security:placement_exec_policy
   imports:
+    driver_types: bee.drivers:types
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     launch: bee.tests.support.driver:codex_launch
-    driver_types: bee.drivers:types
     quote: bee.drivers.binding:quote
     shared_executables: bee.tests.harness:executables
     shared_streams: bee.tests.harness:streams
@@ -2084,13 +2076,11 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
   imports:
+    driver_types: bee.drivers:types
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
-    catalog: bee.harness.catalog:catalog
-    policy: bee.harness.carrier:policy
-    driver_types: bee.drivers:types
     placement_fixture: bee.tests.harness:placement_fixture
     shared_executables: bee.tests.harness:executables
     shared_streams: bee.tests.harness:streams
@@ -2177,15 +2167,14 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
   imports:
+    driver_types: bee.drivers:types
+    policy: bee.harness.carrier:policy
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     catalog: bee.harness.catalog:catalog
     adapter: bee.harness.permission:adapter
-    approvals: bee.approvals.binding:service
-    policy: bee.harness.carrier:policy
-    driver_types: bee.drivers:types
     placement_fixture: bee.tests.harness:placement_fixture
     shared_fixtures: bee.tests.support:fixtures
     shared_executables: bee.tests.harness:executables
@@ -2210,13 +2199,13 @@ entries:
     policies:
     - bee.placement.native.security:placement_exec_policy
   imports:
+    driver_types: bee.drivers:types
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     stream_json: bee.drivers.transport:stream_json
     protocol: bee.tests.support.driver:claude_protocol
     adapter: bee.harness.permission:adapter
     launch: bee.tests.support.driver:claude_launch
-    driver_types: bee.drivers:types
     shared_executables: bee.tests.harness:executables
     shared_streams: bee.tests.harness:streams
     adapter_types: bee.harness:permission_types
@@ -2258,13 +2247,12 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
   imports:
+    driver_types: bee.drivers:types
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
-    catalog: bee.harness.catalog:catalog
     policy: bee.harness.carrier:policy
-    driver_types: bee.drivers:types
     placement: bee.placement.native.service:service
     placement_fixture: bee.tests.harness:placement_fixture
     shared_fixtures: bee.tests.support:fixtures
@@ -2282,13 +2270,8 @@ entries:
     policies:
     - bee.harness.security:carrier_policy
     - bee.harness.security:attempt_run_policy
-  modules:
-  - channel
-  - time
-  - uuid
   imports:
     carrier_fixtures: bee.tests.harness:carrier_fixtures
-    placement_profiles: bee.placement.profiles:profiles
     configuration: bee.drivers.binding:configuration
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -3051,7 +3034,6 @@ entries:
   - process
   - registry
   - security
-  - sql
   - time
   imports:
     carrier_fixtures: bee.tests.harness:carrier_fixtures

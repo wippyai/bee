@@ -27,8 +27,6 @@ local function cases()
                 or '{"provider":{"synthetic":{"options":{"apiKey":"{file:/synthetic/provider.key}"}}}}'
             assert(volume:writefile("opencode.json", source))
             native_fixture.resource_call("associate", {workspace_id = id, name = "session", root_ref = "bee.placement.native.env:root", subpath = "", allowed_access = "write"})
-            local session_grant = native_fixture.resource_call("grant", {workspace_id = id, name = "session", access = "write",
-                purpose = "session", audience = native_fixture.OWNER, attempt_id = id})
             local content = '{"lane":true}'
             local path: {string} = {"lane"}
             local operation: types.JsonOperation = {kind = "insert", path = path}
@@ -44,7 +42,7 @@ local function cases()
                 binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
                 launch = {executable = "sh", argv = {}, environment = {}, readiness = "none", home_ref = "session",
                     provider_home = {provider = "opencode", private = false, files = {}}},
-                session_ref = id, resources = {{name = "session", grant_ref = assert(bounds.id(session_grant.grant_id)), root_ref = "bee.placement.native.env:root",
+                session_ref = id, resources = {{name = "session", root_ref = "bee.placement.native.env:root",
                     subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, secrets = {},
                 required_cleanup = "process_group", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},

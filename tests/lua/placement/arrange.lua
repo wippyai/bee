@@ -3,7 +3,6 @@
 local sql = require("sql")
 local store = require("store")
 local types = require("types")
-local spec_codec = require("spec")
 local attempt_grants = require("attempt_grants")
 local lifecycle = require("lifecycle")
 local preparation = require("preparation")
@@ -33,7 +32,6 @@ function M.thread(tx: sql.Transaction, spec: types.Spec)
 end
 -- intend records an attempt with the folders it holds, as a start does.
 function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: store.Placed): store.Result
-    spec_codec.name(spec)
     local tx = assert(db:begin())
     M.thread(tx, spec)
     local entered, thread_refused = lifecycle.enter(tx, spec.owner_id, preparation.entry(spec))

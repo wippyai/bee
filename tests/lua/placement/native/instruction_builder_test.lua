@@ -16,7 +16,6 @@ local completion = require("completion")
 local process = require("process")
 local exec = require("exec")
 local quote = require("quote")
-local placement_profiles = require("placement_profiles")
 
 local OWNER = "bee.test.instruction_builder"
 local DIGEST = string.rep("b", 64)
@@ -156,7 +155,7 @@ local function launch_request(attempt_id: string): {[string]: unknown}
             working_directory_ref = "project",
             readiness = "none",
         },
-        resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {},
         required_cleanup = "direct_process",
         required_exit_observation = "eof_gated",

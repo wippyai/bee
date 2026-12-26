@@ -119,7 +119,7 @@ local function project(row: Row): (types.Attempt?, string?)
         created_at = created_at, updated_at = updated_at,
     }, nil
 end
-local STATE = "SELECT a.* FROM bee_attempts a WHERE "
+local STATE = "SELECT a.*, log.body AS log_json FROM bee_attempts a LEFT JOIN bee_attempt_texts log ON log.attempt_id = a.attempt_id AND log.part = 'log' WHERE "
 local FULL = "SELECT a.*, spec.body AS spec_json, host.body AS host_json FROM bee_attempts a LEFT JOIN bee_attempt_texts spec ON spec.attempt_id = a.attempt_id AND spec.part = 'spec' "
     .. "LEFT JOIN bee_attempt_texts host ON host.attempt_id = a.attempt_id AND host.part = 'host' WHERE "
 local function read(db: sql.DB | sql.Transaction, statement: string, args: {unknown}): (Row?, string?)
@@ -131,6 +131,13 @@ end
 -- to callers.
 function M.row(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
     return read(db, FULL .. "a.attempt_id = ?", {attempt_id})
+end
+-- load is an attempt and its row, from one read.
+function M.load(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, Row?, string?)
+    local row, err = M.row(db, attempt_id)
+    if not row then return nil, nil, err end
+    local attempt, invalid = project(row)
+    return attempt, row, invalid
 end
 function M.by_key(db: sql.DB | sql.Transaction, owner_id: string, key: string): (Row?, string?)
     return read(db, FULL .. "a.owner_id = ? AND a.request_key = ?", {owner_id, key})
@@ -219,15 +226,15 @@ function M.private_home(row: Row): (boolean?, string?)
     if selected == "bee.env:machine_home" then return false, nil end
     return nil, "retained placement request has an unsupported HOME selection"
 end
--- log appends one line to an attempt's log and keeps the last ones.
-local function log(row: Row, kind: string, detail: string, at: string): (integer?, string?)
+-- log is an attempt's log with one more line, of which the last are kept, and
+-- that line's number.
+local function log(row: Row, kind: string, detail: string, at: string): (string?, integer?)
     local count = integer(row.evidence_count)
     local lines = bounds.array((json.decode(tostring(row.log_json))))
-    if not count or count < 0 or not lines then return nil, "attempt log is corrupt" end
+    if not count or count < 0 or not lines then return nil, nil end
     lines[#lines + 1] = {sequence = count + 1, at = at, kind = kind, detail = detail:sub(1, M.MAX_DETAIL_BYTES)}
     if #lines > M.MAX_LOG then table.remove(lines, 1) end
-    row.log_json = json.encode(lines)
-    return count + 1, nil
+    return json.encode(lines), count + 1
 end
 local function preparers(row: Row): ({Preparer}?, string?)
     local list = bounds.array((json.decode(tostring(row.prepared_json))))
@@ -244,22 +251,21 @@ function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed:
     local token, token_error = uuid.v4()
     if not token then return {ok = false, code = "INTERNAL", message = "runner authority: " .. tostring(token_error)} end
     local at = M.now()
-    local first: Row = {evidence_count = 0, log_json = "[]"}
-    log(first, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
+    local first = log({evidence_count = 0, log_json = "[]"}, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
     local inserted, insert_error = tx:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key,
         request_digest, placement_kind, capability, required_cleanup, exit_observation, session_ref, control_token,
-        log_json, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE ? IS NULL OR NOT EXISTS (
             SELECT 1 FROM bee_attempts
             WHERE session_ref = ? AND owner_id = ?
               AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
         )]],
         {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.thread_id, spec.action_id, prepared_record_id, spec.idempotency_key, digest, placed.kind,
-            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, first.log_json, at, at,
+            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, at, at,
             spec.session_ref, spec.session_ref, spec.owner_id})
     if inserted and not insert_error and integer(inserted.rows_affected) == 1 then
-        for part, body in pairs({spec = encoded, host = placed.host_json}) do
+        for part, body in pairs({spec = encoded, host = placed.host_json, log = first}) do
             local _, text_error = tx:execute("INSERT INTO bee_attempt_texts (attempt_id, part, body) VALUES (?, ?, ?)", {spec.attempt_id, part, body})
             if text_error then return {ok = false, code = "STORAGE", message = "record attempt " .. part .. ": " .. tostring(text_error)} end
         end
@@ -315,10 +321,10 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
     if after == "start_failed" and execution ~= after then fields.start_failure = update.evidence.detail end
     local at = M.now()
-    local sequence, log_error = log(row, update.evidence.kind, update.evidence.detail, at)
-    if not sequence then return refuse("STORAGE", log_error or "append log") end
+    local lines, sequence = log(row, update.evidence.kind, update.evidence.detail, at)
+    if not lines or not sequence then return refuse("STORAGE", "attempt log is corrupt") end
     fields.execution_state, fields.cleanup_state, fields.spawn, fields.evidence_count = after, cleaned, plan.spawn or spawn, sequence
-    fields.log_json, fields.updated_at = row.log_json, at
+    fields.updated_at = at
     local assignments: {string} = {}
     local values: {unknown} = {}
     for name, value in pairs(fields) do
@@ -330,6 +336,8 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
         .. " WHERE attempt_id = ? AND execution_state = ? AND cleanup_state = ? AND spawn = ? AND evidence_count = ?", values)
     if update_err or not written then return refuse("STORAGE", "update attempt: " .. tostring(update_err)) end
     if integer(written.rows_affected) ~= 1 then return refuse("CONFLICT", "the attempt changed meanwhile") end
+    local _, log_error = tx:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'log'", {lines, attempt_id})
+    if log_error then return refuse("STORAGE", "append log: " .. tostring(log_error)) end
     local attempt, attempt_error = M.attempt(tx, attempt_id)
     if not attempt then return refuse("STORAGE", attempt_error or "read changed attempt") end
     return {ok = true, attempt = attempt}

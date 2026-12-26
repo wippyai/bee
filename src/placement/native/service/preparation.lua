@@ -5,6 +5,7 @@
 local configuration_types = require("configuration_types")
 local funcs = require("funcs")
 local bounds = require("bounds")
+local spec_codec = require("spec")
 local types = require("types")
 local store = require("store")
 local resources = require("resources")
@@ -85,11 +86,9 @@ end
 function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store"), "grant" end
-    for _, held in ipairs({request.resources, request.profile_grants}) do
-        for _, folder in ipairs(held) do
-            local _, refused = attempt_grants.check(db, request.attempt_id, folder.grant_ref)
-            if refused then db:release(); return fail("DENIED", "folder " .. folder.name .. ": " .. refused), "grant" end
-        end
+    for _, held in ipairs(spec_codec.held(request)) do
+        local _, refused = attempt_grants.check(db, request.attempt_id, held.grant_id)
+        if refused then db:release(); return fail("DENIED", "folder " .. held.place.name .. ": " .. refused), "grant" end
     end
     db:release()
     if #request.secrets > 0 then
@@ -152,7 +151,8 @@ end
 -- knows of this attempt: its private home and, inside a container, the hook
 -- command that exists there. The spec keeps the host's inputs unchanged.
 function M.render_input(request: types.Spec, home_directory: string, context: LocalPreparation?): (configuration_types.Request?, string?)
-    local fixed = request.configuration.request
+    local fixed = request.configuration and request.configuration.request
+    if not fixed then return nil, "the launch resolved no driver configuration" end
     local host_gateway = fixed.gateway
     local gateway: configuration_types.GatewayInput? = host_gateway
     if host_gateway and host_gateway.hook_command and context then
@@ -169,7 +169,7 @@ end
 -- the plan it runs. Opening a window is an action even with no first message.
 local function entry(spec: types.Spec): lifecycle.Entry
     local grants: {string} = {}
-    for index, folder in ipairs(spec.resources) do grants[index] = folder.grant_ref end
+    for _, held in ipairs(spec_codec.held(spec)) do if not held.file then grants[#grants + 1] = held.grant_id end end
     local text = spec.brief == "" and spec.mode == "window" and "Open " .. spec.driver_title .. " window" or spec.brief
     return {thread_id = spec.thread_id, action_id = spec.action_id, attempt_id = spec.attempt_id, previous = spec.previous_attempt_id,
         admitted = {request_id = "launch:" .. spec.attempt_id, principal_id = spec.owner_id, binding_ref = spec.binding_ref, binding_digest = spec.binding_digest,
@@ -217,11 +217,12 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?):
     end
     local folder_code, folder_error = launch_environment.record_folders(spec)
     if folder_code then return fail(folder_code, folder_error or "a folder was refused") end
+    local configured = spec.configuration
     local input, input_error = M.render_input(spec, home_directory, context)
-    if not input then return fail("DENIED", input_error or "configuration inputs unavailable") end
-    local delivery, delivery_error = configuration_protocol.call(spec.binding_ref, spec.configuration.target, input)
+    if not input or not configured then return fail("DENIED", input_error or "configuration inputs unavailable") end
+    local delivery, delivery_error = configuration_protocol.call(spec.binding_ref, configured.target, input)
     if not delivery then return fail("DENIED", delivery_error and tostring(delivery_error) or "configuration rendering failed") end
-    delivery.git_writable_roots = spec.configuration.writable_roots
+    delivery.git_writable_roots = configured.writable_roots
     spec.delivery = delivery
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end

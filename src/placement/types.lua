@@ -26,7 +26,8 @@ type PreparationProgress = {version: integer, profile_ref: string, detail: strin
 -- subpath inside it, the access, and the grant written with the attempt.
 -- folder is the directory it named when the attempt was recorded.
 type FolderIdentity = {path: string, dev: string?, ino: string?}
-type ResourceGrant = {name: string, grant_ref: string, root_ref: string, subpath: string, access: Access, purpose: Purpose, folder: FolderIdentity?}
+type Place = {name: string, root_ref: string, subpath: string, access: Access, folder: FolderIdentity?}
+type ResourceGrant = {name: string, root_ref: string, subpath: string, access: Access, folder: FolderIdentity?, purpose: Purpose}
 -- drain_ms bounds how long a runner keeps reading after an independently
 -- observed exit while descendants hold the pipes open; expiry closes the
 -- streams and is recorded as output.drain_elapsed. retain_ms bounds how
@@ -78,7 +79,7 @@ type Exchange = {
     approver_policy: string,
     ttl_ms: integer,
 }
-type ProfileGrant = {workspace_id: string, name: string, root_ref: string, subpath: string, access: Access, grant_ref: string, folder: FolderIdentity?}
+type ProfileGrant = {name: string, root_ref: string, subpath: string, access: Access, folder: FolderIdentity?, workspace_id: string}
 -- The names a launch selects its host choices by.
 type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: Preferences?}
 -- What one attempt runs, as its launch resolved it, and the only thing any
@@ -114,7 +115,8 @@ type Spec = {
     timeouts: Timeouts,
     options: WorkdirOptions?,
     rules: ConfigurationRules,
-    configuration: ConfigurationCall,
+    -- Rendered into delivery when the attempt is recorded, and not kept.
+    configuration: ConfigurationCall?,
     -- What the process that carries the agent works with.
     thread_id: string,
     parent_action_id: string?,
@@ -231,6 +233,11 @@ function M.rank(capability: Capability): integer
 end
 function M.satisfies(available: Capability, required: Capability): boolean
     return M.rank(available) >= M.rank(required)
+end
+-- agent_ended is whether the process an attempt started ended, though others
+-- it left in its group may still run.
+function M.agent_ended(execution: ExecutionState, exit_source: string?): boolean
+    return execution == "exited" or (execution == "stopping" and exit_source ~= nil)
 end
 function M.observes(available: ExitObservation, required: ExitObservation): boolean
     return available == "independent" or required == "eof_gated"

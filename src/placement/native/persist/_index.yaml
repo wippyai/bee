@@ -35,6 +35,7 @@ entries:
   source: file://attempt_grants.lua
   modules: [sql]
   imports:
+    spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
     grants: bee.approvals.grants:store

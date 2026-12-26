@@ -19,6 +19,7 @@ local protocol = require("protocol")
 local output_buffer = require("output_buffer")
 local homes = require("homes")
 local accounts = require("accounts")
+local descriptors = require("descriptors")
 local fs = require("fs")
 local quote = require("quote")
 local types = require("types")
@@ -220,7 +221,7 @@ local function home_tests()
                 .. " && ln -s " .. quote.posix(parent) .. " " .. quote.posix(root .. "/" .. base .. "/escape")), "")
             local function decoded(subpath: string, access: string): types.Spec
                 local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-                raw.resources = {{name = "project", grant_ref = "grant-1", root_ref = native_fixture.ROOT, subpath = subpath, access = access, purpose = "project"}}
+                raw.resources = {{name = "project", root_ref = native_fixture.ROOT, subpath = subpath, access = access, purpose = "project"}}
                 return spec_fixture.spec(raw)
             end
             local roots, roots_error = launch_environment.write_roots(decoded(base .. "/granted", "write"), executor)
@@ -430,13 +431,30 @@ local function home_tests()
             local spath = assert(homes.ensure_session(skey))
             local shome_os = assert(homes.os_path(spath .. "/home"))
             local executor = assert(resources.executor())
-            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor))
+            local shared = assert(accounts.shared(assert((descriptors.load("bee.drivers.agy.descriptor:cli")))))
+            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
             -- Re-attaching the same account is idempotent; attaching a different one is refused.
-            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor))
-            local conflict = accounts.attach("agy", acct_a, shome_os, executor)
+            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
+            local conflict = accounts.attach("agy", acct_a, shome_os, executor, shared)
             test.is_true(type(conflict) == "string" and conflict:find("different account", 1, true) ~= nil)
             test.is_nil(accounts.detach(shome_os, executor))
             -- Account files remain untouched after detach.
+            test.is_true(accounts.signed_in("agy", acct_c))
+
+            -- Two sessions of one account share its login and conversations and
+            -- nothing else; a login one of them replaced is the account's.
+            local second_os = assert(homes.os_path(assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("acct-session"))))) .. "/home"))
+            local cli = "/" .. accounts.AGY_CLI_DIR
+            for _, home in ipairs({shome_os, second_os}) do test.is_nil(accounts.attach("agy", acct_c, home, executor, shared)) end
+            native_fixture.shell("echo mine > '" .. shome_os .. cli .. "/settings.json' && echo talk > '" .. shome_os .. cli .. "/conversations/one.db'")
+            test.eq(native_fixture.shell("cat '" .. second_os .. cli .. "/settings.json' 2>/dev/null || true"), "")
+            test.eq(native_fixture.shell("cat '" .. second_os .. cli .. "/conversations/one.db'"), "talk\n")
+            test.is_false(account_vol:exists("/agy/" .. acct_c .. cli .. "/settings.json") == true)
+            local login = cli .. "/antigravity-oauth-token-unified"
+            native_fixture.shell("printf newer > '" .. shome_os .. login .. ".next' && mv '" .. shome_os .. login .. ".next' '" .. shome_os .. login .. "'")
+            test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
+            test.eq(native_fixture.shell("cat '" .. second_os .. login .. "'"), "newer")
+            for _, home in ipairs({shome_os, second_os}) do test.is_nil(accounts.detach(home, executor)) end
             test.is_true(accounts.signed_in("agy", acct_c))
 
             -- prepare_login_notice uses unified/standard account check and names `bee account login agy <name>`.

@@ -186,7 +186,8 @@ local function verify_window_exit(route: Object, attempt: string, operation_key:
     if call_error or not placement or placement.ok ~= true or not evidence or evidence.attempt_id ~= attempt then
         return unavailable("interactive exit cannot be reconciled", operation_key)
     end
-    if evidence.execution_state ~= "exited" or evidence.exit_source == nil then
+    -- An agent that ended is detached though processes it left still run.
+    if (evidence.execution_state ~= "exited" and evidence.execution_state ~= "stopping") or evidence.exit_source == nil then
         return fail("CONFLICT", "interactive attachment has no proven process exit", operation_key)
     end
     return nil

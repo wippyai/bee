@@ -247,11 +247,9 @@ function M.auxiliary_rules(sources: SourceSet, ref: string, workspace_id: string
     if selected == nil then return nil, "host file source is not admitted" end
     return selected, nil
 end
-function M.additional_file(ref: string, workspace_id: string, provider: string, audience: string,
+function M.additional_file(sources: SourceSet, ref: string, workspace_id: string, provider: string, audience: string,
     source_path: string, destination: string): (string?, string?)
     if not formats.path(source_path) or not formats.path(destination) then return nil, "auxiliary provider path is invalid" end
-    local sources, sources_error = M.host_sources()
-    if not sources then return nil, sources_error or "host sources unavailable" end
     local rules, rules_error = M.auxiliary_rules(sources, ref, workspace_id, provider, audience)
     if not rules then return nil, rules_error or "host auxiliary file rule unavailable" end
     local selected: string? = nil

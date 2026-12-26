@@ -53,6 +53,26 @@ local function define_tests()
                 test.eq(names[1].root_ref, PROJECT)
             end)
         end)
+        test.it("takes no root that climbs", function()
+            local entry = assert(registry.get(SHARED))
+            local original = assert(bounds.object(entry.data)).directory
+            local function put(directory: unknown)
+                assert(bounds.object(entry.data)).directory = directory
+                local changes = registry.snapshot():changes()
+                changes:update(entry)
+                assert(changes:apply())
+            end
+            local ok, problem = pcall(function()
+                for _, directory in ipairs({".wippy/../.wippy/climbs", "./.wippy/./climbs"}) do
+                    put(directory)
+                    local found, refused = folders.directory(SHARED)
+                    test.is_nil(found, directory)
+                    test.contains(tostring(refused), "without traversal")
+                end
+            end)
+            put(original)
+            if not ok then error(tostring(problem)) end
+        end)
         test.it("finds a folder by its name, narrowed to what was asked and never outside it", function()
             local db = assert(store.open())
             local workspace = tostring(uuid.v7())
@@ -68,6 +88,10 @@ local function define_tests()
                 test.eq(select(2, find("source", "write")), "FORBIDDEN")
                 test.eq(select(2, find("source", "read", "srcs")), "DENIED")
                 test.eq(select(2, find("source", "read", "")), "DENIED")
+                for _, path in ipairs({"src/../x", "src/./deep", "/src", "src//deep"}) do
+                    test.eq(select(2, find("source", "read", path)), "INVALID", path)
+                    test.eq((folders.define(db, {workspace_id = workspace, name = "odd", root_ref = PROJECT, subpath = path, access = "read"})), "INVALID", path)
+                end
             end)
             test.eq(select(2, find("source", "read")), "FORBIDDEN", "the host no longer admits the root")
             db:release()

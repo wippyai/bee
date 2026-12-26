@@ -115,6 +115,8 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         evidence(db, attempt_id, "home.failed", key_error or "key")
         return refused(key_error or "home key")
     end
+    local foreign_root = homes.owned_root()
+    if foreign_root then return refused(foreign_root) end
     local home_path, home_error = homes.create_attempt(home_key)
     if not home_path then
         evidence(db, attempt_id, "home.failed", home_error or "home")
@@ -503,9 +505,9 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         else written, write_error = homes.publish_configuration(selected_home_path, path, content, created_parents, true) end
         if not written then return refused(write_error or "Trust configuration publication refused") end
     end
-    if trusted_path and authority then
-        local consent = grants.read(db, authority)
-        if not owns_attempt() or not consent or profile_grants.live(db, consent) then
+    if trusted_path and consent then
+        local current = grants.read(db, consent.grant_id)
+        if not owns_attempt() or not current or profile_grants.live(db, current) then
             local clear_error = trust_lifetime.clear(db, attempt_id)
             return refused(clear_error or "Folder trust consent ended during materialization")
         end

@@ -183,14 +183,14 @@ function M.stop(value: unknown): Reply
     if not object then return fail("INVALID", "stop request must be an object") end
     local unknown_field = bounds.fields(object, {"attempt_id", "mode"})
     if unknown_field then return fail("INVALID", unknown_field) end
-    local mode = bounds.member(object.mode == nil and "cooperative" or object.mode, types.STOP_MODES)
-    if not mode then return fail("INVALID", "mode must be cooperative or forced") end
+    if object.mode ~= nil and not bounds.member(object.mode, types.STOP_MODES) then return fail("INVALID", "mode must be cooperative or forced") end
+    local mode: types.StopMode = object.mode == "forced" and "forced" or "cooperative"
     local attempt, denied = load(object.attempt_id)
     if not attempt then return assert(denied) end
     return M.stop_attempt(attempt, mode)
 end
 -- stop_attempt is the owner-independent core shared with supervision.
-function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
+function M.stop_attempt(attempt: types.Attempt, mode: types.StopMode): Reply
     if attempt.execution_state == "intended" then
         -- Both runners must claim starting before materializing files or
         -- creating a child. Winning that same claim proves there is nothing
@@ -212,14 +212,14 @@ function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
     if attempt.execution_state == "starting" and (not row or row.pid == nil) and (runner == nil or runner == "") then
         -- The supervisor may still be installing its child monitor. Record
         -- stop intent; the runner checks it before materialization is released.
-        return transition(attempt.attempt_id, {change = "stop",
+        return transition(attempt.attempt_id, {change = "stop", facts = {stop_mode = mode},
             evidence = {kind = "stop.requested", detail = mode .. " before runner monitor installation"}})
     end
     if row and type(runner) == "string" and runner ~= "" then
         -- The intent is recorded before the runner acts on it: a runner that
         -- observes the exit at once records exited next, and stopping is the
         -- only state that exit follows from here.
-        local requested = transition(attempt.attempt_id, {change = "stop", evidence = {kind = "stop.requested", detail = mode .. " through the runner, grace " .. tostring(grace) .. " ms"}})
+        local requested = transition(attempt.attempt_id, {change = "stop", facts = {stop_mode = mode}, evidence = {kind = "stop.requested", detail = mode .. " through the runner, grace " .. tostring(grace) .. " ms"}})
         if not requested.ok then
             local current = load(attempt.attempt_id)
             if current and not transitions.live(current.execution_state) then return succeed(current) end
@@ -503,12 +503,13 @@ local function completion_observed(attempt: types.Attempt, row: store.Row): (boo
     if proof and detail then return true, detail end
     return false, unproven_detail("runtime exit not observed", unobservable)
 end
--- deliver_stop repeats a recorded stop to the runner, which acts on it once.
+-- deliver_stop repeats a recorded stop to the runner as it was asked for; the
+-- runner acts on it once.
 function M.deliver_stop(attempt: types.Attempt, row: store.Row)
     local runner = bounds.id(row.runner_pid)
     if not runner then return end
     local request = store.spec(row)
-    process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = "cooperative",
+    process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = row.stop_mode == "forced" and "forced" or "cooperative",
         grace_ms = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS})
 end
 -- A live attempt whose grant does not resolve, or whose recorded request

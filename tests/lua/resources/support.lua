@@ -39,4 +39,17 @@ local function revoke(value: unknown): Reply
     if problem then return fail("CONFLICT", problem) end
     return {ok = true, value = {grant_id = id}}
 end
-return {associate = associate, list = list, revoke = revoke}
+-- expire lets the time of one grant pass, as the approval owner's pass does.
+local function expire(value: unknown): Reply
+    local id = tostring(assert(bounds.object(value)).grant_id)
+    local db = assert(store.open())
+    local tx = assert(db:begin())
+    assert(tx:execute("UPDATE bee_approval_grants SET until_ms = 1 WHERE grant_id = ?", {id}))
+    for _, grant in ipairs(assert(grants.due(tx, clock.milliseconds(), 1024))) do
+        if grant.grant_id == id then assert(not grants.expire(tx, grant, clock.milliseconds())) end
+    end
+    assert(tx:commit())
+    db:release()
+    return {ok = true, value = {grant_id = id}}
+end
+return {associate = associate, list = list, revoke = revoke, expire = expire}

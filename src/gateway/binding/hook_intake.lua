@@ -292,10 +292,10 @@ function M.hook_claim(value: unknown): Reply
     local epoch_refusal = intake_epoch(tx, current_binding.attempt_id, carrier_epoch)
     if epoch_refusal then tx:rollback(); db:release(); return epoch_refusal end
     local at = stamp(now_ms())
-    local ok, reason = part_listener.valid(current_binding, generation)
+    local ok, reason = part_listener.kept(current_binding, generation)
     local recovery_only = false
     if not ok then
-        -- A credential cannot submit after revocation, expiry or a
+        -- A credential cannot submit after revocation or a
         -- listener-epoch change. This internal operation is independently
         -- authorized and carrier-epoch fenced, so it may recover only rows
         -- whose delivery already began; unclaimed rows are terminally refused.

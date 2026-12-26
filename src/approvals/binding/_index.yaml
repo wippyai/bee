@@ -9,6 +9,7 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: &id001
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.security.approvals:approval_store_policy
 - name: node_summary
   kind: function.lua

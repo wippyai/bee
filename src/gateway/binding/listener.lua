@@ -140,9 +140,16 @@ local function lives(expires_at: unknown, attempt_state: unknown): (boolean, str
     if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return false, "binding has expired" end
     return true, ""
 end
-function M.valid(binding: Binding, generation: Generation): (boolean, string)
+-- kept says that a binding was not taken back. Its carrier still collects what
+-- the child was answered for, although the attempt ended.
+function M.kept(binding: Binding, generation: Generation): (boolean, string)
     if binding.revoked then return false, "binding is revoked" end
     if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
+    return true, ""
+end
+function M.valid(binding: Binding, generation: Generation): (boolean, string)
+    local kept, taken = M.kept(binding, generation)
+    if not kept then return false, taken end
     local live, reason = lives(binding.expires_at, binding.attempt_state)
     return live, reason
 end

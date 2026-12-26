@@ -9,6 +9,7 @@ local resources = require("resources")
 local formats = require("formats")
 local credential_protocol = require("credential_protocol")
 local types = require("types")
+local paths = require("paths")
 local M = {}
 M.ATTEMPTS = "attempts"
 M.SESSIONS = "sessions"
@@ -55,6 +56,15 @@ function M.check_private_root(): string?
     local vol, vol_error = volume()
     if not vol then return vol_error or "placement root unavailable" end
     return private_root(vol)
+end
+-- owned_root reports why the placement root is not Bee's own directory. A
+-- start checks it once, before it puts anything private there.
+function M.owned_root(): string?
+    local directory, directory_error = M.os_path("")
+    local executor, executor_error = resources.executor()
+    if not directory or not executor then return directory_error or executor_error or "placement root unavailable" end
+    local foreign = paths.owned(directory, executor)
+    return foreign and "placement root " .. directory .. ": " .. foreign or nil
 end
 -- Two concurrent launches may race after both see a missing parent directory.
 -- A directory already created by the other launch is ready, while a

@@ -19,7 +19,7 @@ return require("migration").define(function()
                     digest TEXT NOT NULL,
                     PRIMARY KEY (workspace_id, name)
                 )]]))
-                assert(db:execute("CREATE TABLE bee_secret_values (source_ref TEXT PRIMARY KEY, ciphertext TEXT NOT NULL)"))
+                assert(db:execute("CREATE TABLE bee_secret_values (workspace_id TEXT NOT NULL, source_ref TEXT NOT NULL, ciphertext TEXT NOT NULL, PRIMARY KEY (workspace_id, source_ref))"))
             end)
             down(function(db)
                 for _, name in ipairs({"bee_secret_values", "bee_secret_sources"}) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end

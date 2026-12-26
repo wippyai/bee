@@ -30,6 +30,7 @@ function M.ensure_session(key: string): (string?, string?)
 end
 function M.os_path(path: string): (string?, string?) return path, nil end
 function M.check_private_root(): string? return nil end
+function M.owned_root(): string? return nil end
 function M.read_configuration(_: string, _: string, _: string): (string?, string?)
     return nil, "fixture has no admitted configuration base"
 end

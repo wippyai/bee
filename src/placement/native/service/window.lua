@@ -21,6 +21,7 @@ local service = require("service")
 local protocol = require("protocol")
 local process_backend = require("process_backend")
 local observer = require("observer")
+local demand = require("demand")
 
 type Options = {width: integer, height: integer, term: string, expected_binding: string?, generation: integer?}
 type Window = {
@@ -54,6 +55,19 @@ end
 local function error_text(value: unknown): string?
     if value == nil then return nil end
     return tostring(value)
+end
+
+-- await says that this process is the window that will start the attempt.
+-- Placement watches it from here on, so the attempt ends when the window goes
+-- without starting it.
+function M.await(attempt_id: string): string?
+    local db, open_error = store.open()
+    if not db then return open_error or "open placement store" end
+    local waiting = store.transition(db, attempt_id, {change = "await", evidence = {kind = "start.awaited", detail = "a window is to start it"}})
+    db:release()
+    if not waiting.ok then return waiting.message end
+    demand.wake(resources.SWEEPER)
+    return nil
 end
 
 local function fail(db, backend: process_backend.Backend?, reason: string, gateway_binding: string?, attempt_id: string?, child_created: boolean?): (Window?, string?)

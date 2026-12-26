@@ -48,6 +48,16 @@ entries:
     - bee.placement.native.env:placement_executor
     - cwd
     effect: allow
+- name: attempt_revoke_policy
+  kind: security.policy
+  groups: [external_owner]
+  meta:
+    comment: The owners of grants and credentials end the attempts that rest on one they take back
+  policy:
+    actions:
+    - bee.placement.attempt.revoke
+    resources: '*'
+    effect: allow
 - name: placement_preparer_lock_policy
   kind: security.policy.expr
   meta:

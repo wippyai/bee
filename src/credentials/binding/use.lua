@@ -68,7 +68,7 @@ function M.select(value: unknown): Reply
         if not measured then return assert(refused) end
         if source.form == "environment" then
             if request.require_value ~= true or not sources.accepts_value(source.source_ref) then return succeed(secret) end
-            local present, present_error = store.entered_present(db, source.source_ref)
+            local present, present_error = store.entered_present(db, workspace_id, source.source_ref)
             if present == nil then return fail("STORAGE", present_error or "read entered value") end
             if present then return succeed(secret) end
             return fail("UNAVAILABLE", "API key " .. name .. " is not set; enter it in the profile editor under \"API key " .. name .. "\", then start again")
@@ -144,15 +144,12 @@ local function decode_provider_files(value: unknown): ({ProviderFile}?, string?)
     end
     return decoded, nil
 end
-local function entered(secret: Secret, measured: Measured): Reply
+local function entered(db: store.Reader, secret: Secret, measured: Measured): Reply
     local ref = secret.source_ref
     local value: unknown, value_error: unknown = nil, nil
     if sources.accepts_value(ref) then
-        local db, open_failure = open()
-        if not db then return open_failure end
         local read_error: string? = nil
-        value, read_error = store.entered_value(db, ref)
-        db:release()
+        value, read_error = store.entered_value(db, secret.workspace_id, ref)
         if read_error then return fail("UNAVAILABLE", read_error) end
     else
         value, value_error = env.get(ref)
@@ -167,7 +164,7 @@ local function entered(secret: Secret, measured: Measured): Reply
 end
 -- login reads a provider's login file, with the setup file the host admits
 -- beside it and the provider's own configuration files the driver asked for.
-local function login(secret: Secret, measured: Measured, audience: string, provider_files: {ProviderFile}): Reply
+local function login(admitted: sources.SourceSet, secret: Secret, measured: Measured, audience: string, provider_files: {ProviderFile}): Reply
     local path, file = measured.path, measured.format.file
     if not path or not file then return fail("CONFLICT", "credential format has no file") end
     local volume = fs.get(secret.source_ref)
@@ -198,7 +195,7 @@ local function login(secret: Secret, measured: Measured, audience: string, provi
             end
         end
         if not duplicate then
-            local format, refused = sources.additional_file(secret.source_ref, secret.workspace_id, secret.provider, audience, requested.source_path, requested.path)
+            local format, refused = sources.additional_file(admitted, secret.source_ref, secret.workspace_id, secret.provider, audience, requested.source_path, requested.path)
             if not format then return fail("FORBIDDEN", refused or "provider configuration file is not admitted") end
             local content, status, read_error = read_source_file(volume, requested.source_path, format, MAX_FILE_BYTES, "provider configuration file")
             -- Optional provider settings may not exist on a machine that has
@@ -222,6 +219,10 @@ local function login(secret: Secret, measured: Measured, audience: string, provi
     return succeed({format = resolved, value = content, source_path = path, source_digest = source_digest, write_back = measured.write_back})
 end
 -- materialize delivers one credential to the attempt that is starting with it.
+-- An entered value is read in the transaction that checks it. A login file is
+-- read with no transaction open, since a file may be slow, and the credential
+-- is checked again after it: one replaced meanwhile is not delivered. The
+-- runner asks for the attempt's own state before it writes anything.
 function M.materialize(value: unknown): Reply
     local request = bounds.object(value)
     if not request or bounds.fields(request, {"attempt_id", "name", "provider_files"}) then return fail("INVALID", "credential delivery request is malformed") end
@@ -232,17 +233,34 @@ function M.materialize(value: unknown): Reply
     if not actor() then return fail("UNAUTHENTICATED", "no actor") end
     local admitted, admitted_error = sources.host_sources()
     if not admitted then return fail("STORAGE", admitted_error or "host sources") end
-    local db, open_failure = open()
-    if not db then return open_failure end
-    local used, refused = one(db, attempt_id, name, MATERIALIZE)
-    local measured: Measured? = nil
-    if used and used.state ~= "starting" then refused = fail("CONFLICT", "the attempt is not starting")
-    elseif used then measured, refused = holds(db, admitted, used.secret, used.owner_id) end
-    db:release()
+    local delivered: Reply? = nil
+    local function standing(first: boolean): (Used?, Measured?, Reply?)
+        local db, open_failure = open()
+        if not db then return nil, nil, open_failure end
+        local used: Used? = nil
+        local measured: Measured? = nil
+        local refused: Reply? = nil
+        local read = transaction.read(db, "credential delivery", function(tx: sql.Transaction): transaction.Result
+            used, refused = one(tx, attempt_id, name, MATERIALIZE)
+            if used and first and used.state ~= "starting" then refused = fail("CONFLICT", "the attempt is not starting")
+            elseif used then measured, refused = holds(tx, admitted, used.secret, used.owner_id) end
+            if used and measured and used.secret.form ~= "file" then delivered = entered(tx, used.secret, measured) end
+            return transaction.success(nil, false)
+        end)
+        db:release()
+        if not read.ok then return nil, nil, fail(read.code or "STORAGE", read.message or "read credential") end
+        if not used or not measured then return nil, nil, refused or fail("DENIED", "credential is unavailable") end
+        return used, measured, nil
+    end
+    local used, measured, refused = standing(true)
     if not used or not measured then return refused or fail("DENIED", "credential is unavailable") end
-    if used.secret.form == "file" then return login(used.secret, measured, used.owner_id, provider_files) end
-    if #provider_files > 0 then return fail("INVALID", "provider_files is only valid for a login file") end
-    return entered(used.secret, measured)
+    if used.secret.form ~= "file" then
+        if #provider_files > 0 then return fail("INVALID", "provider_files is only valid for a login file") end
+        return delivered or fail("UNAVAILABLE", "the credential was not read")
+    end
+    local reply = login(admitted, used.secret, measured, used.owner_id, provider_files)
+    local _, _, replaced = standing(false)
+    return replaced or reply
 end
 -- write_back returns a login file the attempt's provider refreshed to the
 -- source it was read from, while that source is what the attempt was given.

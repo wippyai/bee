@@ -9,6 +9,7 @@ local trust = require("trust")
 local grants = require("grants")
 local profile_grants = require("profile_grants")
 local store = require("store")
+local transaction = require("transaction")
 local M = {}
 type Object = {[string]: unknown}
 type Trust = {home: string, mapping: Object, grant_id: string}
@@ -19,10 +20,17 @@ local function recorded(row: store.Row): (Trust?, string?)
     if not mapping or not home or not grant_id then return nil, "Invalid recorded folder trust destination" end
     return {mapping = mapping, home = home, grant_id = grant_id}, nil
 end
+-- bind records what the attempt trusts while the consent stands: a revoke
+-- before it refuses the trust, one after it finds it on the attempt.
 function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object): string?
     local parameters = bounds.object(consent.scope.parameters)
     local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping})
-    local bound = store.transition(db, attempt, {change = "trust", facts = {trust_json = encoded}, evidence = {kind = "trust.recorded", detail = "consent " .. consent.grant_id}})
+    local bound = transaction.write(db, "folder trust", function(tx: sql.Transaction): transaction.Result
+        local current = grants.read(tx, consent.grant_id)
+        if not current or profile_grants.live(tx, current) then return transaction.failure("DENIED", "Folder trust requires active person consent") end
+        local changed = store.change(tx, attempt, {change = "trust", facts = {trust_json = encoded}, evidence = {kind = "trust.recorded", detail = "consent " .. consent.grant_id}})
+        return changed.ok and transaction.success(nil, false) or transaction.failure(changed.code or "STORAGE", changed.message or "Record folder trust")
+    end)
     return not bound.ok and (bound.message or "Record folder trust") or nil
 end
 -- publish writes the trusted configuration while the attempt still starts

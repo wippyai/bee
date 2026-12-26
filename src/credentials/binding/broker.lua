@@ -29,13 +29,14 @@ local function view(source: store.Source): {[string]: unknown}
         source_ref = source.source_ref, destination = source.destination, optional = source.optional, digest = source.digest}
 end
 -- define names a credential, or replaces the source of one and ends the
--- attempts that were given it. With keep, a name that already has this source
+-- attempts that were given it. Replacing names the revision it replaces, so
+-- two managers cannot overwrite each other unseen. With keep, a name that already has this source
 -- stays as it is while the host says the same of it, and one that has another
 -- source is refused.
 function M.define(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
-    local unknown_field = bounds.fields(object, {"workspace_id", "name", "provider", "source", "optional", "keep"})
+    local unknown_field = bounds.fields(object, {"workspace_id", "name", "provider", "source", "optional", "keep", "expected_revision"})
     if unknown_field then return fail("INVALID", unknown_field) end
     local workspace_id, name, provider = bounds.id(object.workspace_id), bounds.id(object.name), bounds.id(object.provider)
     if not workspace_id then return fail("INVALID", "workspace_id is not an identifier") end
@@ -65,6 +66,8 @@ function M.define(value: unknown): Reply
                 return transaction.failure("CONFLICT", "existing credential " .. name .. " differs from host setup")
             end
             if existing.digest == measured.digest then return transaction.success(view(existing), true) end
+        elseif existing and bounds.count(object.expected_revision) ~= existing.revision then
+            return transaction.failure("CONFLICT", "credential " .. name .. " is at revision " .. tostring(existing.revision) .. "; name it as expected_revision to replace it")
         end
         local problem = store.save(tx, {workspace_id = workspace_id, name = name, revision = 1, provider = provider, form = form, source_ref = source_ref,
             destination = measured.destination, optional = optional, digest = measured.digest})
@@ -100,10 +103,10 @@ function M.set_value(value: unknown): Reply
         local ref = source.source_ref
         if source.form ~= "environment" or not sources.accepts_value(ref) then return transaction.failure("DENIED", "credential source does not accept person-entered values") end
         if not sources.admits(admitted, ref, workspace_id, source.provider, "environment") then return transaction.failure("DENIED", "credential source is no longer admitted") end
-        local held, unreadable = store.entered_value(tx, ref)
+        local held, unreadable = store.entered_value(tx, workspace_id, ref)
         local problem: string? = nil
-        if secret == "" then problem = store.clear_entered_value(tx, ref) else problem = store.put_entered_value(tx, ref, secret) end
-        if not problem and (unreadable or (held and held ~= secret)) then problem = revocation.replaced_value(tx, ref, name) end
+        if secret == "" then problem = store.clear_entered_value(tx, workspace_id, ref) else problem = store.put_entered_value(tx, workspace_id, ref, secret) end
+        if not problem and (unreadable or (held and held ~= secret)) then problem = revocation.replaced_value(tx, workspace_id, ref, name) end
         if problem then return transaction.failure("UNAVAILABLE", "credential value could not be set") end
         return transaction.success({workspace_id = workspace_id, name = name, present = secret ~= ""}, false)
     end)
@@ -124,7 +127,7 @@ function M.list(value: unknown): Reply
     for index, source in ipairs(found or {}) do
         views[index] = view(source)
         if source.form == "environment" and sources.accepts_value(source.source_ref) then
-            views[index].value_present, read_error = store.entered_present(db, source.source_ref)
+            views[index].value_present, read_error = store.entered_present(db, workspace_id, source.source_ref)
         end
         if read_error then break end
     end

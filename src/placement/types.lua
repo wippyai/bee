@@ -78,7 +78,7 @@ type Exchange = {
     approver_policy: string,
     ttl_ms: integer,
 }
-type ProfileGrant = {workspace_id: string, name: string, root_ref: string, subpath: string, access: Access, grant_ref: string}
+type ProfileGrant = {workspace_id: string, name: string, root_ref: string, subpath: string, access: Access, grant_ref: string, folder: FolderIdentity?}
 -- The names a launch selects its host choices by.
 type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: Preferences?}
 -- What one attempt runs, as its launch resolved it, and the only thing any

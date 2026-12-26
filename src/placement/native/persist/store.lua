@@ -26,6 +26,9 @@ M.MAX_PREPARER_STATE_BYTES = 65536
 M.RUN = "bee.placement.attempt.run"
 -- The right to record what placement observed; placement's own code holds it.
 M.SUPERVISE = "bee.placement.attempt.supervise"
+-- The right of the owners of grants and credentials to end the attempts that
+-- rest on one they take back.
+M.REVOKE = "bee.placement.attempt.revoke"
 -- The person's word that an agent is gone.
 M.CLEAR = "bee.placement.attempt.clear"
 type Row = {[string]: unknown}
@@ -34,7 +37,7 @@ type Preparer = {binding_id: string, plan: string, setup: string, cleanup: strin
     outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
 -- The facts a change may carry; the state machine names which of them.
 type Facts = {runner_pid: string?, home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
-    identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, cleanup_error: string?, trust_json: string?}
+    identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, stop_mode: types.StopMode?, cleanup_error: string?, trust_json: string?}
 -- Update names one change of the state machine, its facts and its log line.
 type Update = {
     change: string,
@@ -43,10 +46,9 @@ type Update = {
     evidence: {kind: string, detail: string},
 }
 type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
--- What a placement adds to the spec it records: the driver configuration it
--- rendered, what it can promise, the container a Docker attempt runs in, and
--- the process that is to start it, when one waits to.
-type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?, starter: string?}
+-- What a placement adds to the spec it records: what it can promise and the
+-- container a Docker attempt runs in.
+type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?}
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
 end
@@ -246,15 +248,15 @@ function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed:
     log(first, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
     local inserted, insert_error = tx:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key,
         request_digest, placement_kind, capability, required_cleanup, exit_observation, session_ref, control_token,
-        starter_pid, log_json, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        log_json, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE ? IS NULL OR NOT EXISTS (
             SELECT 1 FROM bee_attempts
             WHERE session_ref = ? AND owner_id = ?
               AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
         )]],
         {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.thread_id, spec.action_id, prepared_record_id, spec.idempotency_key, digest, placed.kind,
-            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, placed.starter, first.log_json, at, at,
+            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, first.log_json, at, at,
             spec.session_ref, spec.session_ref, spec.owner_id})
     if inserted and not insert_error and integer(inserted.rows_affected) == 1 then
         for part, body in pairs({spec = encoded, host = placed.host_json}) do
@@ -274,7 +276,7 @@ local function holds(row: Row, roles: {transitions.Role}?): boolean
     local actor = security.actor()
     local owner = actor ~= nil and actor:id() == row.owner_id
     local held: {[transitions.Role]: boolean} = {owner = owner, carrier = owner and security.can(M.RUN, id), runner = row.runner_pid == pid, supervisor = row.supervisor_pid == pid,
-        supervision = security.can(M.SUPERVISE, "placement"), person = security.can(M.CLEAR, id)}
+        supervision = security.can(M.SUPERVISE, "placement"), person = security.can(M.CLEAR, id), grantor = security.can(M.REVOKE, id)}
     for _, role in ipairs(roles) do if held[role] then return true end end
     return false
 end
@@ -301,6 +303,8 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     local plan, plan_error = transitions.plan(update.change, execution, cleanup, spawn, fields)
     if not plan then return refuse("CONFLICT", plan_error or "the attempt does not allow this change") end
     if not holds(row, plan.by) then return refuse("CONFLICT", "this caller may not " .. update.change .. " the attempt; it belongs to another " .. table.concat(plan.by or {}, " or ")) end
+    -- A forced stop stays forced, whoever asks again.
+    if fields.stop_mode and row.stop_mode == "forced" then fields.stop_mode = "forced" end
     for name, value in pairs(plan.sets or {}) do fields[name] = value end
     for _, name in ipairs(plan.clears or {}) do fields[name] = sql.NULL end
     if plan.own then fields[plan.own] = process.pid() end

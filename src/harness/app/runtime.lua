@@ -19,6 +19,7 @@ local admission = require("admission")
 local part_request = require("part_request")
 local resolution = require("resolution")
 local machine = require("machine")
+local placement_window = require("placement_window")
 local part_launch = require("part_launch")
 local picker = require("picker")
 local direct_launch = require("direct")
@@ -717,6 +718,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
     end
+    local unwatched = placement_window.await(admitted.attempt_id)
+    if unwatched then logger:warn("Attempt not watched for this window", {attempt_id = admitted.attempt_id, cause = unwatched}) end
     phase("Preparing process")
     local prepared, preparation_error, claimed = part_launch.prepare(transport, spec)
     if not prepared then

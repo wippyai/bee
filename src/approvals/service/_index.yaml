@@ -81,6 +81,7 @@ entries:
       actor:
         id: bee.approvals.outbox
       policies:
+      - bee.placement.native.security:attempt_revoke_policy
       - bee.security.approvals:approval_store_policy
       - bee.security.approvals:approval_owner_policy
       - bee.security.approvals:approval_announce_policy

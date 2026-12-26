@@ -40,6 +40,7 @@ entries:
     gateway: bee.gateway.binding:gateway
   security:
     policies:
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:origin_cleanup_policy
     - bee.gateway.security:address_call_policy
@@ -98,6 +99,7 @@ entries:
     gateway: bee.gateway.binding:gateway
   security:
     policies:
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:origin_cleanup_policy
     - bee.gateway.security:address_call_policy
@@ -116,6 +118,7 @@ entries:
     gateway: bee.gateway.binding:gateway
   security:
     policies:
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:origin_cleanup_policy
     - bee.gateway.security:address_call_policy
@@ -274,6 +277,7 @@ entries:
     gateway: bee.gateway.binding:gateway
   security:
     policies:
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:origin_cleanup_policy
     - bee.gateway.security:address_call_policy

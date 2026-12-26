@@ -100,6 +100,7 @@ entries:
     - bee.placement.native.binding:clear
     - bee.tests.resources:associate
     - bee.tests.resources:revoke
+    - bee.tests.resources:expire
     - bee.credentials.binding:define
     - bee.credentials.binding:select
     - bee.tests.placement.native:fixture_stop_materialization
@@ -598,6 +599,8 @@ entries:
     - bee.credentials.security:credential_store_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    grants: bee.approvals.grants:store
+    launch_environment: bee.placement.native.service.launch:environment
     arrange: bee.tests.placement:arrange
     test: wippy.test:test
     bounds: bee.drivers.values:bounds

@@ -20,6 +20,7 @@ local STATEMENTS = {
   execution_state TEXT NOT NULL DEFAULT 'intended' CHECK (execution_state IN ('intended', 'starting', 'running', 'stopping', 'exited', 'start_failed', 'uncertain')),
   spawn TEXT NOT NULL DEFAULT 'none' CHECK (spawn IN ('none', 'intended', 'seen')),
   stop_reason TEXT,
+  stop_mode TEXT CHECK (stop_mode IN ('cooperative', 'forced')),
   start_failure TEXT CHECK (execution_state != 'start_failed' OR start_failure IS NOT NULL),
   exit_source TEXT CHECK (exit_source IN ('runner', 'reconcile', 'terminal', 'person')),
   exit_code INTEGER,

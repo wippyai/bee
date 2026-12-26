@@ -2917,6 +2917,10 @@ entries:
     principals: bee.tests.support.principals:bound
     definition: bee.harness.launch:definitions
     bounds: bee.drivers.values:bounds
+    setup: bee.harness.launch:setup
+    folders: bee.node:folders
+    store: bee.placement.native.persist:store
+    resolution: bee.harness.launch:resolve
     fixture: bee.tests.harness:launch_fixture
 - name: launch_recovery_test
   kind: function.lua

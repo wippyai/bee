@@ -75,7 +75,15 @@ function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_re
         if not place then return nil, fail("UNAVAILABLE", "the working folder could not be named") end
         return place, nil
     end
-    if folder or plan.definition.workdir_policy.kind ~= "declared_resource" then return nil, nil end
+    if folder then
+        local db, open_error = store.open()
+        if not db then return nil, fail("STORAGE", open_error or "open node store") end
+        local named, code, refused = folders.find(db, workspace, folder, "write", nil)
+        db:release()
+        if not named then return nil, fail(code or "DENIED", refused or "folder " .. folder .. " is unavailable") end
+        return {name = folder, root_ref = named.root_ref, subpath = named.subpath}, nil
+    end
+    if plan.definition.workdir_policy.kind ~= "declared_resource" then return nil, nil end
     local place, refused = host_place(workspace, tostring(plan.definition.workdir_policy.resource_ref), true)
     if not place then return nil, fail("UNAVAILABLE", refused or "workspace folder unavailable") end
     return place, nil
@@ -120,6 +128,6 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.W
     db:release()
     local untrusted = M.consent(plan, workspace, work)
     if untrusted then return nil, untrusted end
-    return type(workdir) == "string" and workdir or (work and work.name or nil), nil
+    return work and work.name or nil, nil
 end
 return M

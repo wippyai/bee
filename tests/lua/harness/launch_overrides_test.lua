@@ -5,6 +5,10 @@ local funcs = require("funcs")
 local bounds = require("bounds")
 local definition = require("definition")
 local fixture = require("fixture")
+local setup = require("setup")
+local folders = require("folders")
+local store = require("store")
+local resolution = require("resolution")
 local REQUESTER = fixture.REQUESTER
 local DEFINITION = fixture.DEFINITION
 local POLICY = fixture.POLICY
@@ -54,6 +58,16 @@ local function define_tests()
             local foreign, foreign_error = elsewhere:call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
             if foreign_error then error(tostring(foreign_error)) end
             test.eq(code(principals.reply(foreign)), "DENIED", "folders of a workspace the caller is not bound to")
+        end)
+        test.it("knows the folder a named working folder is, so its consent is asked as for a chosen one", function()
+            local db = assert(store.open())
+            test.is_nil(folders.define(db, {workspace_id = workspace, name = "alternate-named", root_ref = ROOT, subpath = "deep", access = "write"}))
+            db:release()
+            local plan: unknown = {effective_profile = {}, definition = {workdir_policy = {kind = "none"}}}
+            local place = assert((setup.work_place(plan :: resolution.Plan, workspace, "alternate-named")))
+            test.eq(place.root_ref, ROOT)
+            test.eq(place.subpath, "deep")
+            test.eq(code(assert(select(2, setup.work_place(plan :: resolution.Plan, workspace, "nowhere")))), "NOT_FOUND")
         end)
         test.it("admits workdir, thread and placement overrides only where the definition and its policy both allow them", function()
             value(call("bee.tests.resources:associate", {workspace_id = workspace, name = "alternate", root_ref = ROOT, subpath = "", allowed_access = "write"}))

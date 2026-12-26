@@ -20,6 +20,7 @@ entries:
     profile_home: bee.placement.docker.service:profile_home
   security:
     policies:
+    - bee.placement.native.security:attempt_revoke_policy
     - bee.harness.security:profile_store_policy
     - bee.placement.docker.security:home_policy
     - bee.placement.native.security:placement_exec_policy

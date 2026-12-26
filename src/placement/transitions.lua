@@ -6,8 +6,9 @@ local M = {}
 -- owner: the principal that started the attempt. carrier: a process the owner
 -- runs that holds the right to run the attempt. supervisor and runner: the
 -- processes the attempt names as such. supervision: placement itself.
--- person: whoever looked for an agent whose end nobody can prove.
-type Role = "owner" | "carrier" | "supervisor" | "runner" | "supervision" | "person"
+-- person: whoever looked for an agent whose end nobody can prove. grantor: who
+-- takes back what an attempt was given.
+type Role = "owner" | "carrier" | "supervisor" | "runner" | "supervision" | "person" | "grantor"
 -- Whether a child of the attempt can exist: none was asked for, one was, or
 -- one was seen.
 type Spawn = "none" | "intended" | "seen"
@@ -23,6 +24,8 @@ local CHANGES: {[string]: Change} = {}
 -- note only appends to the log.
 CHANGES.note = {from = ANY, writes = {}}
 CHANGES.supervise = {from = {"intended"}, to = "starting", by = {"supervision"}, own = "supervisor_pid", writes = {}}
+-- The window that is to start the attempt says so itself.
+CHANGES.await = {from = {"intended"}, by = {"carrier"}, own = "starter_pid", writes = {}}
 CHANGES.open_window = {from = {"intended"}, to = "starting", by = {"carrier"}, own = "runner_pid", sets = {is_window = 1}, writes = {}}
 CHANGES.name_runner = {from = {"starting", "stopping"}, by = {"supervisor"}, writes = {"runner_pid"}}
 CHANGES.run = {from = {"starting"}, by = {"runner"}, writes = {}}
@@ -31,9 +34,9 @@ CHANGES.prepare = {from = ANY, by = {"runner", "supervision"}, writes = {"prepar
 -- The process that was to start the attempt ended first.
 CHANGES.abandon = {from = {"intended"}, to = "exited", cleanup = "complete", by = {"supervision"}, reason = true, writes = {}}
 -- A grant the attempt holds or rests on ended: made with that revocation, in
--- its transaction, for whoever may revoke it.
-CHANGES.revoke_unstarted = {from = {"intended"}, to = "start_failed", cleanup = "complete", reason = true, writes = {}}
-CHANGES.revoke = {from = {"starting", "running"}, to = "stopping", reason = true, writes = {}}
+-- its transaction.
+CHANGES.revoke_unstarted = {from = {"intended"}, to = "start_failed", cleanup = "complete", by = {"grantor"}, reason = true, writes = {}}
+CHANGES.revoke = {from = {"starting", "running"}, to = "stopping", by = {"grantor"}, reason = true, writes = {}}
 CHANGES.trust = {from = {"starting"}, by = {"runner"}, writes = {"trust_json"}}
 CHANGES.untrust = {from = ANY, by = {"runner", "supervision"}, clears = {"trust_json"}, writes = {}}
 CHANGES.attach = {from = {"intended", "starting", "running", "stopping", "exited"}, by = {"carrier"}, writes = {"attachment_generation", "recipient"}}
@@ -47,7 +50,7 @@ CHANGES.fail_start = {from = {"starting"}, to = "start_failed", by = {"runner", 
 CHANGES.not_started = {from = {"stopping"}, to = "exited", by = {"runner"}, clears = {"runner_pid"}, writes = {}}
 CHANGES.release = {from = ANY, by = {"runner", "supervisor"}, clears = {"runner_pid"}, writes = {}}
 CHANGES.withdraw = {from = {"intended"}, to = "exited", cleanup = "complete", by = {"owner"}, reason = true, writes = {}}
-CHANGES.stop = {from = LIVE, to = "stopping", by = {"owner", "supervision", "runner"}, reason = true, writes = {}}
+CHANGES.stop = {from = LIVE, to = "stopping", by = {"owner", "supervision", "runner"}, reason = true, writes = {"stop_mode"}}
 CHANGES.unreadable = {from = ANY, by = {"supervision"}, reason = true, writes = {}}
 CHANGES.identify = {from = {"starting", "running", "stopping", "exited", "start_failed", "uncertain"}, by = {"supervision"}, writes = {"identity_json", "exit_code", "exit_source"}}
 CHANGES.lose = {from = {"starting", "running", "stopping", "uncertain"}, to = "uncertain", by = {"runner", "supervisor", "supervision"}, writes = {}}

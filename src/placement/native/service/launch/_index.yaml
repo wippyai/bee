@@ -16,6 +16,7 @@ entries:
   source: file://environment.lua
   modules:
   - env
+  - fs
   - sql
   imports:
     folders: bee.node:folders

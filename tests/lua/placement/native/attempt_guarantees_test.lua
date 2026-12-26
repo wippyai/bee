@@ -14,6 +14,8 @@ local time = require("time")
 local protocol = require("protocol")
 local store = require("store")
 local arrange = require("arrange")
+local grants = require("grants")
+local launch_environment = require("launch_environment")
 local native_fixture = require("native_fixture")
 local OWNER = native_fixture.OWNER
 
@@ -83,6 +85,57 @@ local function define_tests()
             test.eq(native_fixture.shell("ls '" .. outside .. "'"), "")
         end)
 
+        test.it("starts nothing once any folder it may reach was replaced, also one only its tools use", function()
+            local base = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/placement-project/"
+            local name = native_fixture.fresh("files")
+            native_fixture.shell("mkdir '" .. base .. name .. "'")
+            local request = assert((native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))))
+            request.profile_grants = {{workspace_id = "files", name = "files", root_ref = native_fixture.ROOT, subpath = name, access = "read", grant_ref = ""}}
+            test.is_nil((launch_environment.record_folders(request)))
+            test.not_nil(request.profile_grants[1].folder)
+            test.is_nil(launch_environment.folders_changed(request))
+            native_fixture.shell("mv '" .. base .. name .. "' '" .. base .. name .. ".old' && mkdir '" .. base .. name .. "'")
+            test.contains(tostring(launch_environment.folders_changed(request)), "folder files was replaced")
+            native_fixture.shell("rmdir '" .. base .. name .. "' && ln -s / '" .. base .. name .. "'")
+            test.eq((launch_environment.record_folders(request)), "DENIED", "a folder outside its root, however it is spelled")
+        end)
+
+        test.it("ends an attempt whose folder grant expires as one whose grant is revoked", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group"))
+            test.eq(start(attempt_id), "running")
+            native_fixture.resource_call("expire", {grant_id = attempt_id .. ":folder:1"})
+            test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "grant.expired"))
+            ended(attempt_id)
+        end)
+
+        test.it("keeps the folders of an agent whose end is unproven listed until the person clears it", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local db = assert(store.open())
+            local function kept(): integer
+                local tx = assert(db:begin())
+                assert(grants.forget_attempts(tx, 1024))
+                assert(tx:commit())
+                return #assert(db:query("SELECT 1 FROM bee_approval_grants WHERE requester_id = ?", {attempt_id}))
+            end
+            assert(arrange.put(db, attempt_id, {execution = "uncertain", evidence = {kind = "test.lost", detail = "nobody saw it end"}}).ok)
+            test.eq(kept(), 1)
+            assert(arrange.put(db, attempt_id, {execution = "exited", cleanup = "complete", fields = {exit_source = "person"}, evidence = {kind = "test.cleared", detail = "the person cleared it"}}).ok)
+            test.eq(kept(), 0)
+            db:release()
+        end)
+
+        test.it("keeps a forced stop forced, whoever asks again", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local db = assert(store.open())
+            assert(arrange.put(db, attempt_id, {execution = "running", evidence = {kind = "test.running", detail = "runs"}}).ok)
+            for _, mode in ipairs({"cooperative", "forced", "cooperative"}) do
+                assert(store.transition(db, attempt_id, {change = "stop", facts = {stop_mode = mode}, evidence = {kind = "stop.requested", detail = mode}}).ok)
+            end
+            test.eq(assert(store.row(db, attempt_id)).stop_mode, "forced")
+            assert(arrange.put(db, attempt_id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.ended", detail = "ended"}}).ok)
+            db:release()
+        end)
+
         test.it("stops an attempt whose folder was revoked by a Bee that died before telling placement", function()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group"))
             test.eq(start(attempt_id), "running")
@@ -106,13 +159,18 @@ local function define_tests()
             local request = assert((native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))))
             request.mode = "window"
             local function waiting(starter: string): string
+                local db = assert(store.open())
                 request.attempt_id, request.idempotency_key, request.action_id = native_fixture.fresh("attempt"), native_fixture.fresh("key"), native_fixture.fresh("action")
-                local raw, call_error = native_fixture.caller(OWNER, nil):call("bee.tests.placement:record", {spec = request, starter = starter})
+                local raw, call_error = native_fixture.caller(OWNER, nil):call("bee.tests.placement:record", {spec = request})
                 test.is_nil(call_error)
-                return native_fixture.attempt_of(principals.reply(raw)).attempt_id
+                local attempt_id = native_fixture.attempt_of(principals.reply(raw)).attempt_id
+                assert(arrange.put(db, attempt_id, {fields = {starter_pid = starter}, evidence = {kind = "start.awaited", detail = "a window is to start it"}}).ok)
+                db:release()
+                return attempt_id
             end
             local open = waiting(tostring(process.pid()))
             local closed = waiting((tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")))
+            native_fixture.value(service.sweep())
             ended(closed)
             test.eq(state_of(open), "intended")
             native_fixture.call(OWNER, "stop", {attempt_id = open})
@@ -130,6 +188,7 @@ local function define_tests()
             end
             local running, waiting = given(), given()
             test.eq(start(running), "running")
+            definition.expected_revision = 1
             native_fixture.credential_call("define", definition)
             local after = state_of(running)
             test.is_true(after == "stopping" or after == "exited", after)

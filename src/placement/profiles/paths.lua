@@ -38,18 +38,29 @@ end
 
 type Identity = {path: string, dev: string?, ino: string?}
 -- identity names the directory a path leads to: its physical path and, where
--- the system's stat reports them, its device and inode.
-function M.identity(path: string, executor_ref: string): (Identity?, string?)
-    if not absolute(path) then return nil, "invalid absolute directory" end
+-- the system's stat reports them, its device and inode. It is refused when
+-- that directory lies outside root, however the path is spelled.
+function M.identity(path: string, executor_ref: string, root: string): (Identity?, string?)
+    if not absolute(path) or not absolute(root) then return nil, "invalid absolute directory" end
     local output = run([[
 set -eu
 CDPATH= cd -P -- "$1"
 identity=$({ stat -c '%d %i' . || stat -f '%d %i' . || :; } 2>/dev/null)
-printf '%s\n%s\n' "$identity" "$(pwd -P)"]], {path}, executor_ref)
-    local measured, physical = (output or ""):match("^([^\n]*)\n(/[^%c]*)\n$")
-    if not measured or not physical then return nil, "cannot resolve directory " .. path end
+held=$(pwd -P)
+CDPATH= cd -P -- "$2"
+printf '%s\n%s\n%s\n' "$identity" "$held" "$(pwd -P)"]], {path, root}, executor_ref)
+    local measured, physical, bound = (output or ""):match("^([^\n]*)\n(/[^%c]*)\n(/[^%c]*)\n$")
+    if not measured or not physical or not bound then return nil, "cannot resolve directory " .. path end
+    if not M.contains(bound, physical) then return nil, "the directory lies outside its root: " .. physical end
     local dev, ino = measured:match("^(%d+) (%d+)$")
     return {path = physical, dev = dev, ino = ino}, nil
+end
+
+-- owned reports why the user Bee runs as does not own the directory at path
+-- itself, or why that path is a link to another.
+function M.owned(path: string, executor_ref: string): string?
+    if not absolute(path) then return "invalid absolute directory" end
+    return run('[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]', {path}, executor_ref) == nil and "it is a link or belongs to another user" or nil
 end
 
 -- regular_file reports why path is not a regular file physically below root:

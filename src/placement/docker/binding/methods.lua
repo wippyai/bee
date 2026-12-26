@@ -170,7 +170,7 @@ function M.record(request: types.Spec, digest: string, progress_recipient: strin
     if not encoded then return fail("INVALID", tostring(encode_error)) end
     return local_attempts.record(request, digest, {binding = spec_codec.BINDING, host_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
-        capability = "contained_tree", exit_observation = "independent", stdin_close = true}, progress_recipient)
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)
@@ -267,9 +267,10 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
             evidence = {kind = "stop.before_start", detail = "explicit stop before Docker runner claim; no container dispatched"}})
     end
     if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
-    if loaded.attempt.execution_state == "starting" then return local_attempts.stop_attempt(loaded.attempt, "cooperative") end
+    local mode: types.StopMode = (bounds.object(value) or {}).mode == "forced" and "forced" or "cooperative"
+    if loaded.attempt.execution_state == "starting" then return local_attempts.stop_attempt(loaded.attempt, mode) end
     local settled = loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "uncertain"
-    local requested = M.change(loaded.attempt.attempt_id, {change = settled and "note" or "stop", evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
+    local requested = M.change(loaded.attempt.attempt_id, {change = settled and "note" or "stop", facts = not settled and {stop_mode = mode} or nil, evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
     if not requested.ok then
         local current, current_error = M.load({attempt_id = loaded.attempt.attempt_id}, true)
         if current and current.attempt.execution_state == "exited" then return succeed(current.attempt) end
@@ -282,8 +283,7 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
         return fail("UNAVAILABLE", "container outcome is unknown")
     end
     if found.state == "exited" then local reconciled = M.reconcile_loaded(loaded); return reconciled end
-    local object = bounds.object(value) or {}
-    local grace = object.mode == "forced" and 0 or math.floor(loaded.request.timeouts.stop_grace_ms / 1000)
+    local grace = mode == "forced" and 0 or math.floor(loaded.request.timeouts.stop_grace_ms / 1000)
     local stopped_ok, stop_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "stop", "--time", tostring(grace), found.backend_ref})
     if not stopped_ok then return fail("UNAVAILABLE", stop_error or "Docker stop returned no result") end
     local stopped, verify_error = M.find(loaded)

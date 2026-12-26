@@ -39,14 +39,13 @@ function M.roots(): ({[string]: Access}?, string?)
     end
     return roots, nil
 end
-local function valid_provisioned_root(directory: string): boolean
-    if directory:sub(1, 1) ~= "/" or directory:find("[%z\r\n]") then return false end
-    local trimmed = (directory:gsub("/+$", ""))
-    if trimmed == "" then return false end
-    for part in directory:gmatch("[^/]+") do
-        if part == "." or part == ".." then return false end
-    end
-    return true
+-- plain is an absolute directory without dot segments, as every root an
+-- agent's folder lies under must be.
+local function plain(directory: string): string?
+    if directory:sub(1, 1) ~= "/" or directory:find("%c") then return nil end
+    for part in directory:gmatch("[^/]+") do if part == "." or part == ".." then return nil end end
+    local trimmed = directory:gsub("/+$", "")
+    return trimmed == "" and "/" or trimmed
 end
 local function resolve_directory(directory: string, root_ref: string): (string?, string?)
     local variable, rest = directory:match("^%${env:([^}]+)}(.*)$")
@@ -58,21 +57,18 @@ local function resolve_directory(directory: string, root_ref: string): (string?,
         directory = value .. rest
     end
     if directory:find("%${") then return nil, "folder root " .. root_ref .. " has an unresolved placeholder" end
-    if root_ref == PROJECT_ROOT then
-        if not valid_provisioned_root(directory) then
-            return nil, "folder root " .. root_ref .. " must be a non-root absolute directory without traversal"
-        end
-        local canonical = (directory:gsub("/+$", ""))
-        return canonical, nil
-    end
-    if not directory:find("^/") then
+    -- The folder a person gives the node names its whole path, below "/".
+    local given = root_ref == PROJECT_ROOT
+    if not given and not directory:find("^/") then
         local cwd, cwd_error = system.process.cwd()
         if cwd_error or type(cwd) ~= "string" or cwd == "" then
             return nil, "folder root " .. root_ref .. " is relative and the working directory is unavailable"
         end
-        directory = cwd .. "/" .. directory:gsub("^%./", "")
+        directory = directory == "." and cwd or cwd .. "/" .. directory:gsub("^%./", "")
     end
-    return directory, nil
+    local root = plain(directory)
+    if not root or (given and root == "/") then return nil, "folder root " .. root_ref .. " must be a non-root absolute directory without traversal" end
+    return root, nil
 end
 function M.directory(root_ref: string): (string?, string?)
     local entry, err = registry.get(root_ref)
@@ -117,6 +113,7 @@ end
 -- define gives a folder of a workspace its name, or the name another folder.
 -- Agents that already run keep the folder they were granted.
 function M.define(db: Store, named: Named): (string?, string?)
+    if bounds.subpath(named.subpath) ~= named.subpath then return "INVALID", "folder " .. named.name .. " must be a plain path inside its root" end
     local directory, code, refused = M.admit(named.root_ref, named.access)
     if not directory then return code, refused end
     local _, err = db:execute([[INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)
@@ -134,7 +131,8 @@ function M.find(db: Store, workspace: string, name: string, access: Access, subp
     local named = decode(rows[1])
     if not named then return nil, "STORAGE", "workspace folder " .. name .. " is corrupt" end
     if access == "write" and named.access ~= "write" then return nil, "FORBIDDEN", "folder " .. name .. " allows read only" end
-    local chosen = subpath or named.subpath
+    local chosen = subpath == nil and named.subpath or bounds.subpath(subpath)
+    if not chosen or (subpath ~= nil and chosen ~= subpath) then return nil, "INVALID", "the path inside folder " .. name .. " must be plain" end
     if named.subpath ~= "" and chosen ~= named.subpath and chosen:sub(1, #named.subpath + 1) ~= named.subpath .. "/" then
         return nil, "DENIED", "the path is outside folder " .. name
     end

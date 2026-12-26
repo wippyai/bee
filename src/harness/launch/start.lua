@@ -55,7 +55,7 @@ function M.record(caller: harness_types.IO, request: harness_types.Request, dige
     if not spec then return fail("UNAVAILABLE", plan_error or "the launch could not be planned") end
     local recorded: native.Reply
     if spec.placement_binding.placement_kind == "docker" then recorded = docker.record(spec, digest, progress)
-    else recorded = native.record(spec, digest, nil, progress) end
+    else recorded = native.record(spec, digest, nil) end
     if not recorded.ok then
         local fault = recorded.error
         return fail(fault and fault.code or "UNAVAILABLE", fault and fault.message or "the attempt was not recorded")

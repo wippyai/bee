@@ -1,5 +1,6 @@
 -- MIT. Launch environment resolution: environment values, working directory and admitted write roots.
 local env = require("env")
+local fs = require("fs")
 local sql = require("sql")
 local resources = require("resources")
 local folders = require("folders")
@@ -33,33 +34,38 @@ local function resolve_environment(request: types.Spec, home: string): ({[string
     end
     return values, nil
 end
-local function folder_of(grant: types.ResourceGrant, executor: string): (types.FolderIdentity?, string?)
-    local root, root_error = resources.directory(grant.root_ref)
-    if not root then return nil, root_error or "granted root unavailable" end
-    return paths.identity(grant.subpath == "" and root or root .. "/" .. grant.subpath, executor)
-end
--- project_folders are the granted folders that hold a person's work; the
--- others are Bee's own.
-local function project_folders(request: types.Spec): {types.ResourceGrant}
-    local found: {types.ResourceGrant} = {}
-    for _, grant in ipairs(request.resources) do if grant.purpose == "project" then found[#found + 1] = grant end end
+type Place = {name: string, root_ref: string, subpath: string, access: types.Access, folder: types.FolderIdentity?}
+-- places are all the folders an attempt may reach: those its agent works in
+-- and those it may use through its tools.
+local function places(request: types.Spec): {Place}
+    local found: {Place} = {}
+    for _, held in ipairs({request.resources, request.profile_grants}) do
+        for _, place in ipairs(held) do found[#found + 1] = place end
+    end
     return found
+end
+-- folder_of is the directory a place names now, physically inside its root.
+local function folder_of(place: Place, executor: string): (types.FolderIdentity?, string?)
+    local root, root_error = resources.directory(place.root_ref)
+    if not root then return nil, root_error or "granted root unavailable" end
+    return paths.identity(place.subpath == "" and root or root .. "/" .. place.subpath, executor, root)
 end
 -- record_folders fixes which directories a spec's grants name, each under a
 -- root the host admits. It answers with the refusal's code and reason.
 function M.record_folders(request: types.Spec): (string?, string?)
-    for _, grant in ipairs(request.resources) do
-        local directory, code, refused = folders.admit(grant.root_ref, grant.access)
-        if not directory then return code or "DENIED", refused end
-    end
-    local projects = project_folders(request)
-    if #projects == 0 then return nil, nil end
+    local held = places(request)
+    if #held == 0 then return nil, nil end
     local executor, executor_error = resources.executor()
     if not executor then return "UNAVAILABLE", executor_error or "placement executor unavailable" end
-    for _, grant in ipairs(projects) do
-        local folder, folder_error = folder_of(grant, executor)
-        if not folder then return "DENIED", "folder " .. grant.name .. ": " .. tostring(folder_error) end
-        grant.folder = folder
+    local own = resources.root()
+    for _, place in ipairs(held) do
+        local directory, code, refused = folders.admit(place.root_ref, place.access)
+        if not directory then return code or "DENIED", refused end
+        -- Bee's own root exists once its volume is opened.
+        if own and place.root_ref == own then fs.get(own) end
+        local folder, folder_error = folder_of(place, executor)
+        if not folder then return "DENIED", "folder " .. place.name .. ": " .. tostring(folder_error) end
+        place.folder = folder
     end
     return nil, nil
 end
@@ -67,14 +73,14 @@ end
 -- records. It runs directly before the child exists; a swap after it is not
 -- observed.
 function M.folders_changed(request: types.Spec): string?
-    local projects = project_folders(request)
-    if #projects == 0 then return nil end
+    local held = places(request)
+    if #held == 0 then return nil end
     local executor, executor_error = resources.executor()
     if not executor then return executor_error or "placement executor unavailable" end
-    for _, grant in ipairs(projects) do
-        local recorded, current = grant.folder, folder_of(grant, executor)
+    for _, place in ipairs(held) do
+        local recorded, current = place.folder, folder_of(place, executor)
         if not recorded or not current or recorded.path ~= current.path or recorded.dev ~= current.dev or recorded.ino ~= current.ino then
-            return "folder " .. grant.name .. " was replaced after this launch was admitted; start again to use the folder that is there now"
+            return "folder " .. place.name .. " was replaced after this launch was admitted; start again to use the folder that is there now"
         end
     end
     return nil

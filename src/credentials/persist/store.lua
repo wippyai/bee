@@ -69,45 +69,47 @@ function M.consent_rows(tx: sql.Transaction): configuration_admission.ConsentRow
         return err and "STORAGE: Configuration setup could not save its approval: " .. tostring(err) or nil
     end}
 end
--- Person-entered values are sealed with AES-GCM under the node's
--- ENCRYPTION_KEY, bound to their source reference.
+-- A value a person entered belongs to the workspace it was entered in. It is
+-- sealed with AES-GCM under the node's ENCRYPTION_KEY, bound to that workspace
+-- and its source reference.
+local function sealed_for(workspace: string, ref: string): string return workspace .. "\n" .. ref end
 local function node_key(): (string?, string?)
     local hex, err = env.get("ENCRYPTION_KEY")
     if err or type(hex) ~= "string" or #hex ~= 64 or hex:find("[^0-9a-fA-F]") then return nil, "node encryption key is unavailable" end
     return (hex:gsub("%x%x", function(pair: string): string return string.char(tonumber(pair, 16) or 0) end)), nil
 end
 
-function M.entered_value(db: Reader, ref: string): (string?, string?)
-    local rows, err = db:query("SELECT ciphertext FROM bee_secret_values WHERE source_ref = ?", {ref})
+function M.entered_value(db: Reader, workspace: string, ref: string): (string?, string?)
+    local rows, err = db:query("SELECT ciphertext FROM bee_secret_values WHERE workspace_id = ? AND source_ref = ?", {workspace, ref})
     if err or not rows then return nil, "read entered value" end
     if #rows == 0 then return nil, nil end
     local key, key_error = node_key()
     if not key then return nil, key_error end
     local sealed = type(rows[1].ciphertext) == "string" and base64.decode(rows[1].ciphertext) or nil
-    local opened = sealed and crypto.decrypt.aes(sealed, key, ref) or nil
+    local opened = sealed and crypto.decrypt.aes(sealed, key, sealed_for(workspace, ref)) or nil
     if type(opened) ~= "string" then return nil, "entered value cannot be opened with the node encryption key" end
     return opened, nil
 end
 
-function M.entered_present(db: Reader, ref: string): (boolean?, string?)
-    local rows, err = db:query("SELECT 1 AS present FROM bee_secret_values WHERE source_ref = ?", {ref})
+function M.entered_present(db: Reader, workspace: string, ref: string): (boolean?, string?)
+    local rows, err = db:query("SELECT 1 AS present FROM bee_secret_values WHERE workspace_id = ? AND source_ref = ?", {workspace, ref})
     if err or not rows then return nil, "read entered value" end
     return #rows == 1, nil
 end
 
-function M.put_entered_value(db: Reader, ref: string, secret: string): string?
+function M.put_entered_value(db: Reader, workspace: string, ref: string, secret: string): string?
     local key, key_error = node_key()
     if not key then return key_error end
-    local sealed = crypto.encrypt.aes(secret, key, ref)
+    local sealed = crypto.encrypt.aes(secret, key, sealed_for(workspace, ref))
     local encoded = type(sealed) == "string" and base64.encode(sealed) or nil
     if not encoded then return "entered value could not be sealed" end
-    local _, err = db:execute("INSERT INTO bee_secret_values (source_ref, ciphertext) VALUES (?, ?) ON CONFLICT(source_ref) DO UPDATE SET ciphertext = excluded.ciphertext", {ref, encoded})
+    local _, err = db:execute("INSERT INTO bee_secret_values (workspace_id, source_ref, ciphertext) VALUES (?, ?, ?) ON CONFLICT(workspace_id, source_ref) DO UPDATE SET ciphertext = excluded.ciphertext", {workspace, ref, encoded})
     if err then return "store entered value" end
     return nil
 end
 
-function M.clear_entered_value(db: Reader, ref: string): string?
-    local _, err = db:execute("DELETE FROM bee_secret_values WHERE source_ref = ?", {ref})
+function M.clear_entered_value(db: Reader, workspace: string, ref: string): string?
+    local _, err = db:execute("DELETE FROM bee_secret_values WHERE workspace_id = ? AND source_ref = ?", {workspace, ref})
     if err then return "clear entered value" end
     return nil
 end

@@ -19,7 +19,6 @@ local service_reply = require("service_reply")
 local credential_protocol = require("credential_protocol")
 local attempt_grants = require("attempt_grants")
 local identity = require("identity")
-local demand = require("demand")
 local lifecycle = require("lifecycle")
 local sql = require("sql")
 local transaction = require("transaction")
@@ -181,10 +180,8 @@ local function entry(spec: types.Spec): lifecycle.Entry
 end
 -- record writes the attempt of one spec, after refusing what its grants or
 -- this runtime cannot support. The same key and digest answer with the
--- recorded attempt. One that waits for a window is watched from here on, so
--- it ends when that window goes without starting it. The thread records the
--- attempt in the same transaction.
-function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, starter: string?): Reply
+-- recorded attempt. The thread records the attempt in the same transaction.
+function M.record(spec: types.Spec, digest: string, context: LocalPreparation?): Reply
     if spec.placement_binding.binding_id ~= (context and context.binding or placement_resolver.DEFAULT) then
         return fail("DENIED", "native placement cannot prepare a non-native placement binding")
     end
@@ -229,7 +226,7 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, 
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
     local placed: store.Placed = {kind = context and "docker" or "native", capability = measured.capability, exit_observation = measured.exit_observation,
-        host_json = context and context.host_json or nil, starter = spec.mode == "window" and starter or nil}
+        host_json = context and context.host_json or nil}
     local recorded = transaction.release(db, "placement", transaction.write(db, "attempt", function(tx: sql.Transaction): transaction.Result
         -- Another start under the same key may have won since the caller looked.
         local existing, existing_error = store.by_key(tx, spec.owner_id, spec.idempotency_key)
@@ -247,7 +244,6 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, 
         return transaction.success(intended.attempt, false)
     end))
     if not recorded.ok then return fail(recorded.code or "STORAGE", recorded.message or "record attempt") end
-    if starter and spec.mode == "window" then demand.wake(resources.SWEEPER) end
     return succeed(recorded.value)
 end
 M.entry = entry

@@ -49,6 +49,7 @@ entries:
   - json
   - events
   imports:
+    placement_window: bee.placement.native.service:window
     confirmation: bee.approvals.app:confirmation
     client: bee.app:client
     text: bee.ui:text

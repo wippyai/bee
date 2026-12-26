@@ -45,6 +45,7 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     resources: bee.placement.native.env:resources
+    paths: bee.placement.profiles:paths
 - name: accounts
   kind: library.lua
   source: file://accounts.lua
@@ -190,6 +191,7 @@ entries:
     bounds: bee.drivers.values:bounds
     process_backend: bee.placement.native.binding:process_backend
     observer: bee.placement.native.service:observer
+    demand: bee.process:demand
 - name: sweeper
   kind: process.lua
   source: file://sweeper.lua
@@ -358,6 +360,7 @@ entries:
   - sql
   - json
   imports:
+    transaction: bee.persist:transaction
     store: bee.placement.native.persist:store
     grants: bee.approvals.grants:store
     profile_grants: bee.harness.profiles:grants
@@ -371,7 +374,6 @@ entries:
   imports:
     lifecycle: bee.threads.service:lifecycle
     transaction: bee.persist:transaction
-    demand: bee.process:demand
     attempt_grants: bee.placement.native.persist:attempt_grants
     configuration_types: bee.drivers:configuration_types
     configuration: bee.drivers.binding:configuration

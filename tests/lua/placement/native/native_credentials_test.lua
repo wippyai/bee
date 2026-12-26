@@ -301,7 +301,7 @@ local function credentials_tests()
                 test.is_nil((tostring(item.detail):find("refreshed", 1, true)))
             end
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = second_id}))
-            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}, expected_revision = 1})
             local again_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "again-login")
             again_request.secrets = {issue()}
             local again_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", again_request)).attempt_id
@@ -312,7 +312,7 @@ local function credentials_tests()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = again_id}))
             local changed_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "changed-login")
             local changed_id = changed_request.attempt_id
-            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}, optional = true})
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}, optional = true, expected_revision = 2})
             changed_request.secrets = {issue()}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", changed_request))
             local refused = native_fixture.call(native_fixture.OWNER, "start", {attempt_id = changed_id})
@@ -639,7 +639,7 @@ local function credentials_tests()
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "attach", {attempt_id = revoked_attempt, recipient = process.pid(), generation = 1}))
             local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = revoked_attempt}))
             test.eq(started.execution_state, "running")
-            native_fixture.credential_call("define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}})
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}, expected_revision = 1})
             test.is_true(native_fixture.has(native_fixture.kinds(revoked_attempt), "credential.replaced"))
             while true do
                 local message = assert((exits:receive()))

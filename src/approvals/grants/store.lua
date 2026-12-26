@@ -206,7 +206,7 @@ function M.revoke(tx: sql.Transaction | sql.DB, grant: Grant, expected: integer,
     local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET state = 'revoked',revision = revision + 1,revoked_at = ?,revoked_by = ?,revoked_definition = ? WHERE grant_id = ? AND revision = ? AND state <> 'revoked'",{at,actor,definition or sql.NULL,grant.grant_id,expected})
     if update_error then return update_error end
     if not updated then return "CONFLICT: grant revision differs" end
-    local err = fence_traits(tx, grant, at) or revocation.revoked(tx, grant.grant_id, M.title(grant))
+    local err = fence_traits(tx, grant, at) or revocation.ended(tx, grant.grant_id, "revoked", M.title(grant))
     if err then return err end
     grant.state,grant.revision,grant.revoked_at,grant.revoked_by,grant.revoked_definition = "revoked",grant.revision + 1,at,actor,definition
     return nil
@@ -217,7 +217,7 @@ function M.expire(tx: sql.Transaction | sql.DB, grant: Grant, now: integer): str
     local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET state = 'expired',revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND until_ms IS NOT NULL AND until_ms <= ?",{grant.grant_id,grant.revision,now})
     if update_error then return update_error end
     if not updated then return "CONFLICT: grant revision differs" end
-    local err = fence_traits(tx, grant, at)
+    local err = fence_traits(tx, grant, at) or revocation.ended(tx, grant.grant_id, "expired", M.title(grant))
     if err then return err end
     grant.state,grant.revision = "expired",grant.revision + 1
     return nil
@@ -293,7 +293,9 @@ function M.forget_ended(tx: sql.Transaction, horizon: integer): string?
         AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.approval_id = bee_approval_grants.approval_id OR r.window_grant_id = bee_approval_grants.grant_id)]],{horizon})
 end
 -- forget_attempts deletes up to limit folder grants of attempts that ended,
--- and counts them.
+-- and counts them. An agent whose end nobody can prove may still use its
+-- folders: its grants stay in the person's list of what is given, where they
+-- can be revoked, until the person says it is gone.
 function M.forget_attempts(tx: sql.Transaction, limit: integer): (integer?, string?)
     local result, err = tx:execute([[DELETE FROM bee_approval_grants WHERE grant_id IN (SELECT grant_id FROM bee_approval_grants WHERE domain = ?
         AND requester_id NOT IN (SELECT attempt_id FROM bee_attempts WHERE execution_state NOT IN ('exited','start_failed')) LIMIT ?)]],{M.ATTEMPT,limit})

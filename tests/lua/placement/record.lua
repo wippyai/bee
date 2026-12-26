@@ -23,6 +23,6 @@ local function handle(value: unknown): native.Reply
     db:release()
     if attempt then return {ok = true, error = nil, value = attempt} end
     if spec.placement_binding.placement_kind == "docker" then return docker.record(spec, digest) end
-    return native.record(spec, digest, nil, bounds.line(asked.starter, 512))
+    return native.record(spec, digest, nil)
 end
 return {handle = handle}

@@ -24,6 +24,6 @@ function M.decided(issue: grants.Issue, request: ended.Ended): string?
     end
     return issue({domain = "runtime_lease", terms = {kind = "bounded", time_basis = "absolute"},
         scope = {type = "exact", parameters = {tool = ceiling.tool, input_digest = ceiling.input_digest}},
-        metadata = {lease_ref = request.approval_id, ceiling = ceiling}, until_ms = ceiling.expires_ms, max_uses = ceiling.max_uses})
+        metadata = {}, until_ms = ceiling.expires_ms, max_uses = ceiling.max_uses})
 end
 return M

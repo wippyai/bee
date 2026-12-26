@@ -39,6 +39,7 @@ entries:
   - json
   - hash
   imports:
+    seam: bee.process:seam
     access: bee.gateway.security:access
     bounds: bee.drivers.values:bounds
     capability_model: bee.capability:model

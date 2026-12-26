@@ -148,7 +148,7 @@ local function define_tests()
                 {proposal = {kind = "operation", ref = "bee.hub:publish", revision = "1", payload = {}},
                     origin = {session_id = session},
                     prompt = {text = "Install Fixture Origin 1.0.0?"}}), 1000, nil))
-            local _, announce_error = service.announce_changes(db, 0)
+            local announce_error = service.announce_changes(db)
             test.is_nil(announce_error)
             local announced: {[string]: unknown}? = nil
             while not announced do
@@ -268,6 +268,47 @@ local function define_tests()
                 test.eq(sent, after)
             end
             db:release()
+        end)
+        test.it("tells the sessions behind more unreachable ones than a page holds", function()
+            local db = open_test_store()
+            local workspace = "behind-" .. key()
+            local reached = "bs:reachable-" .. key()
+            for _ = 1, 3 do
+                for _, actor in ipairs({"bs:gone-a", "bs:gone-b"}) do
+                    for _ = 1, 12 do
+                        local created = executed(service.execute(db, actor .. workspace, "request", request_of(workspace), 1000, nil))
+                        executed(service.execute(db, actor .. workspace, "withdraw", {approval_id = created.approval_id, expected_revision = 1, proposal_digest = created.proposal_digest}, 1001, nil))
+                    end
+                end
+            end
+            local last = executed(service.execute(db, reached, "request", request_of(workspace), 1000, nil))
+            executed(service.execute(db, reached, "withdraw", {approval_id = last.approval_id, expected_revision = 1, proposal_digest = last.proposal_digest}, 1001, nil))
+            local problem = dispatch.notify_sessions(db, function(session: string): (unknown, unknown)
+                if session == reached then return {ok = true}, nil end
+                return nil, "unreachable"
+            end)
+            test.eq(problem, "unreachable")
+            test.is_false(notice_owed(db, tostring(last.approval_id)))
+            assert(db:execute("UPDATE bee_approval_requests SET notice_revision = NULL WHERE workspace_id = ?", {workspace}))
+            db:release()
+        end)
+        test.it("announces what changed while nobody listened, once", function()
+            local db = open_test_store()
+            local workspace = "ws-downtime-" .. key()
+            test.is_nil(service.announce_changes(db))
+            local created = executed(service.execute(db, "bee.test.offline", "request", request_of(workspace), 1000, nil))
+            executed(service.execute(db, "bee.test.offline", "withdraw", {approval_id = created.approval_id, expected_revision = 1, proposal_digest = created.proposal_digest}, 1001, nil))
+            local subscription = assert(events.subscribe(service.ATTENTION))
+            test.is_nil(service.announce_changes(db))
+            test.is_nil(service.announce_changes(db))
+            local told = 0
+            while true do
+                local selected = channel.select({subscription:channel():case_receive(), time.after("300ms"):case_receive()})
+                if selected.channel ~= subscription:channel() then break end
+                if selected.value.path == workspace then told = told + 1 end
+            end
+            subscription:close(); db:release()
+            test.eq(told, 1)
         end)
         test.it("leaves a notice for a later pass when the session cannot be reached", function()
             local db = open_test_store()

@@ -67,14 +67,22 @@ function M.transition(tx: sql.Transaction, approval_id: string, revision: intege
     return result.rows_affected ~= 1 and "CONFLICT: the request was already decided" or nil
 end
 
--- complete records what became of an approved request's work, once.
+-- complete records what became of a decided request's work, once: the same
+-- outcome told again changes nothing, another one conflicts, and a request
+-- retention already forgot takes none.
 function M.complete(tx: sql.Transaction, approval_id: string, state: string, result_json: string, at: string): string?
-    return execute(tx, "UPDATE bee_approval_requests SET revision = revision + 1, effect_state = ?, effect_completed_at = ?, effect_result_json = ?, updated_at = ?, notice_revision = CASE WHEN requesting_session IS NULL THEN NULL ELSE revision + 1 END, seq = " .. NEXT .. " WHERE approval_id = ? AND effect_state IS NULL",
-        {state, at, result_json, at, approval_id}, "record approval outcome")
+    local result, err = tx:execute("UPDATE bee_approval_requests SET revision = revision + 1, effect_state = ?, effect_completed_at = ?, effect_result_json = ?, updated_at = ?, notice_revision = CASE WHEN requesting_session IS NULL THEN NULL ELSE revision + 1 END, seq = " .. NEXT .. " WHERE approval_id = ? AND state = 'decided' AND effect_state IS NULL",
+        {state, at, result_json, at, approval_id})
+    if err or not result then return "record approval outcome: " .. tostring(err) end
+    if result.rows_affected == 1 then return nil end
+    local found, read_error = query(tx, "SELECT effect_state, effect_result_json FROM bee_approval_requests WHERE approval_id = ?", {approval_id})
+    local row = found and bounds.object(found[1])
+    if read_error or not row then return read_error end
+    return (row.effect_state ~= state or row.effect_result_json ~= result_json) and "CONFLICT: the request already records another outcome" or nil
 end
--- notices lists the outcomes asking sessions have yet to hear.
-function M.notices(db: sql.DB, limit: integer): ({unknown}?, string?)
-    local rows, err = db:query("SELECT approval_id, notice_revision, workspace_id, requesting_session, state, decision, prompt_json, response_json, effect_state, effect_result_json FROM bee_approval_requests WHERE notice_revision IS NOT NULL ORDER BY seq LIMIT ?", {limit})
+-- notices lists the outcomes asking sessions have yet to hear, after one change.
+function M.notices(db: sql.DB, after: integer, limit: integer): ({unknown}?, string?)
+    local rows, err = db:query("SELECT seq, approval_id, notice_revision, workspace_id, requesting_session, state, decision, prompt_json, response_json, effect_state, effect_result_json FROM bee_approval_requests WHERE notice_revision IS NOT NULL AND seq > ? ORDER BY seq LIMIT ?", {after, limit})
     if not rows or err then return nil, "read approval notices: " .. tostring(err) end
     return rows, nil
 end
@@ -83,6 +91,15 @@ function M.noticed(db: sql.DB, approval_id: string, revision: integer): string?
     return err and "settle approval notice: " .. tostring(err) or nil
 end
 
+-- unannounced lists the requests changed since this node was last told of
+-- them; announced marks one told up to a change.
+function M.unannounced(tx: sql.Transaction, limit: integer): ({unknown}?, string?)
+    return query(tx, "SELECT * FROM bee_approval_requests WHERE announced_seq < seq ORDER BY seq LIMIT ?", {limit})
+end
+function M.announced(db: sql.DB, approval_id: string, seq: integer): string?
+    local _, err = db:execute("UPDATE bee_approval_requests SET announced_seq = ? WHERE approval_id = ?", {seq, approval_id})
+    return err and "settle approval announcement: " .. tostring(err) or nil
+end
 -- head is the last change recorded. Retention keeps the request that holds
 -- it, so a cursor never runs ahead of the head.
 function M.head(tx: sql.Transaction): (integer?, string?)
@@ -168,6 +185,14 @@ function M.list(tx: sql.Transaction, requester_id: string, workspace_id: string?
         .. " ORDER BY r.created_at DESC, r.approval_id DESC LIMIT ?", params)
 end
 
+-- pending_of lists the pending requests one connection asked, or that ask for
+-- a session or name it as their subject.
+function M.pending_of(tx: sql.Transaction, requester: string, instance: string?, limit: integer): ({unknown}?, string?)
+    if instance then
+        return query(tx, "SELECT * FROM bee_approval_requests WHERE requester_id = ? AND state = 'pending' AND json_extract(contract_json, '$.origin.instance_id') = ? ORDER BY seq LIMIT ?", {requester, instance, limit})
+    end
+    return query(tx, "SELECT * FROM bee_approval_requests WHERE state = 'pending' AND (requester_id = ? OR json_extract(proposal_json, '$.payload.subject') = ?) ORDER BY seq LIMIT ?", {requester, requester, limit})
+end
 function M.due(tx: sql.Transaction, now: integer, limit: integer): ({unknown}?, string?)
     return query(tx, "SELECT * FROM bee_approval_requests WHERE state = 'pending' AND expires_ms <= ? ORDER BY expires_ms LIMIT ?", {now, limit})
 end
@@ -178,13 +203,14 @@ function M.retained(tx: sql.Transaction, horizon: integer, now: integer, limit: 
 end
 
 -- The earliest instant after the given one at which stored work becomes due without a
--- write: a request expiring, or a settled request or grant
+-- write: a request or grant expiring, or one that ended
 -- passing its retention horizon. Work already due is read by the pass that settles it.
 function M.next_deadline(db: sql.DB, now: integer, retention_ms: integer): (integer?, string?)
     local rows, err = db:query([[SELECT MIN(at) AS at FROM (
         SELECT MIN(expires_ms) AS at FROM bee_approval_requests WHERE state = 'pending' AND expires_ms > ?1
         UNION ALL SELECT MIN(expires_ms) + ?2 FROM bee_approval_requests WHERE state <> 'pending' AND expires_ms + ?2 > ?1
-        UNION ALL SELECT MIN(until_ms) + ?2 FROM bee_approval_grants WHERE domain IN ('decision','approval_window') AND until_ms IS NOT NULL AND until_ms + ?2 > ?1
+        UNION ALL SELECT MIN(until_ms) FROM bee_approval_grants WHERE state = 'active' AND until_ms > ?1
+        UNION ALL SELECT MIN(until_ms) + ?2 FROM bee_approval_grants WHERE until_ms IS NOT NULL AND until_ms + ?2 > ?1
     )]], {now, retention_ms})
     if err or not rows or #rows ~= 1 then return nil, "approval store deadline query failed: " .. tostring(err) end
     local at = rows[1].at
@@ -195,17 +221,7 @@ function M.next_deadline(db: sql.DB, now: integer, retention_ms: integer): (inte
 end
 
 function M.forget(tx: sql.Transaction, approval_id: string): string?
-    for _, statement in ipairs({"DELETE FROM bee_approval_grants WHERE domain = 'decision' AND approval_id = ? AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.window_grant_id = bee_approval_grants.grant_id AND r.approval_id <> bee_approval_grants.approval_id)",
-        "DELETE FROM bee_approval_requests WHERE approval_id = ?"}) do
-        local err = execute(tx, statement, {approval_id}, "forget retained request")
-        if err then return err end
-    end
-    return nil
-end
-
-function M.forget_grants(tx: sql.Transaction, horizon: integer): string?
-    return execute(tx, [[DELETE FROM bee_approval_grants WHERE domain IN ('decision','approval_window') AND until_ms < ?
-        AND NOT EXISTS (SELECT 1 FROM bee_approval_requests r WHERE r.approval_id = bee_approval_grants.approval_id OR r.window_grant_id = bee_approval_grants.grant_id)]], {horizon}, "forget retained grants")
+    return grants.forget(tx, approval_id) or execute(tx, "DELETE FROM bee_approval_requests WHERE approval_id = ?", {approval_id}, "forget retained request")
 end
 function M.attention_count(tx: sql.Transaction, workspace: string, now: integer): (integer?, string?)
     local rows, err = query(tx, "SELECT COUNT(*) AS count FROM bee_approval_requests WHERE workspace_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox'", {workspace, now})

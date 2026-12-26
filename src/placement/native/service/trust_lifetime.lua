@@ -39,7 +39,7 @@ function M.publish(db: sql.DB, attempt: string, content: string, created: {[stri
         WHERE t.attempt_id=? AND a.execution_state='starting']], {attempt})
     if not rows or read_error or #rows ~= 1 then tx:rollback(); return nil, "Folder trust attempt or person consent is no longer active", false end
     local grant, grant_error = grants.read(tx,tostring(rows[1].grant_id))
-    if not grant or grant_error or grant.state ~= "active" or grant.provenance.kind ~= "consent"
+    if not grant or grant_error or grant.state ~= "active" or grant.provenance.kind ~= "decision"
         or profile_grants.live(tx, grant) then
         tx:rollback(); return nil, grant_error or "Folder trust attempt or person consent is no longer active", false
     end
@@ -81,16 +81,26 @@ function M.finish(db: sql.Transaction | sql.DB, attempt: string): string?
     local _, removed = db:execute("DELETE FROM bee_placement_trust WHERE attempt_id = ?", {attempt})
     return removed and tostring(removed) or nil
 end
--- revoke removes the trust one attempt rests on a revoked consent and stops it.
-function M.revoke(raw: unknown): string?
-    local context = bounds.object(raw)
-    if not context then return "Invalid folder trust revocation" end
-    local invalid = clear_rows({context})
-    if invalid then return invalid end
-    local runner, token = bounds.id(context.runner_pid), bounds.id(context.control_token)
-    if not runner or not token then return "Trusted attempt has no runner authority for revocation" end
-    local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = token, mode = "forced", grace_ms = 0})
-    if not sent then return "Stop revoked trust: " .. tostring(send_error) end
-    return nil
+-- reconcile removes the trust that rests on a consent the person ended and
+-- stops the attempt it was given to. It returns the first that could not be.
+function M.reconcile(db: sql.DB): string?
+    local rows, err = db:query([[SELECT t.grant_id, t.home_path, t.mapping_json, a.runner_pid, r.control_token FROM bee_placement_trust t
+        JOIN bee_placement_attempts a ON a.attempt_id = t.attempt_id JOIN bee_placement_runner_authorities r ON r.attempt_id = t.attempt_id]])
+    if not rows or err then return "read folder trust: " .. tostring(err) end
+    local problem: string? = nil
+    for _, row in ipairs(rows) do
+        local grant, read_error = grants.read(db, tostring(row.grant_id))
+        if read_error then problem = problem or read_error
+        elseif not grant or profile_grants.live(db, grant) then
+            local cause = clear_rows({row})
+            local runner, token = bounds.id(row.runner_pid), bounds.id(row.control_token)
+            if not cause and runner and token then
+                local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = token, mode = "forced", grace_ms = 0})
+                if not sent then cause = "Stop revoked trust: " .. tostring(send_error) end
+            end
+            problem = problem or cause
+        end
+    end
+    return problem
 end
 return M

@@ -5,11 +5,11 @@ function M.reject_unclaimed_for_binding(db: sql.DB | sql.Transaction, binding_id
     return db:execute("UPDATE bee_gateway_hooks SET status = 'rejected', rejected_reason = ?, updated_at = ? WHERE binding_id = ? AND status = 'queued' AND claimed_epoch = 0", {reason, at, binding_id})
 end
 
-function M.reject_revoked_for_binding(db: sql.DB, binding_id: string, at: string)
+function M.reject_revoked_for_binding(db: sql.DB | sql.Transaction, binding_id: string, at: string)
     return db:execute("UPDATE bee_gateway_hooks SET status = 'rejected', rejected_reason = 'binding revoked', updated_at = ? WHERE binding_id = ? AND status = 'queued' AND claimed_epoch = 0", {at, binding_id})
 end
 
-function M.reject_revoked_attempt(db: sql.DB, attempt_id: string, at: string)
+function M.reject_revoked_attempt(db: sql.DB | sql.Transaction, attempt_id: string, at: string)
     return db:execute("UPDATE bee_gateway_hooks SET status = 'rejected', rejected_reason = 'binding revoked', updated_at = ? WHERE status = 'queued' AND claimed_epoch = 0 AND binding_id IN (SELECT binding_id FROM bee_gateway_bindings WHERE attempt_id = ? AND revoked_at = ?)", {at, attempt_id, at})
 end
 

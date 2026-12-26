@@ -193,6 +193,7 @@ local function new()
     local function report(db: sql.DB, approval_id: unknown, state: outcome.State, result: {[string]: unknown})
         local tx = assert(db:begin())
         local problem = outcome.report(tx, tostring(approval_id), state, result, clock.now())
+        if problem then assert(tx:rollback()); error(problem) end
         assert(not problem, problem)
         assert(tx:commit())
     end

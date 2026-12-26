@@ -159,13 +159,7 @@ entries:
     - registry.snapshot
     - db.get
     - system.read
-    - funcs.call
-    - funcs.context
-    - security.actor.create
-    - funcs.security
     - bee.approvals.request
-    - bee.approvals.consume
-    - bee.approvals.decide
     resources: '*'
     effect: allow
 - name: peer_workspace_policy
@@ -220,17 +214,10 @@ entries:
     comment: Session open submits and consumes one-time Needs-you approvals when an autonomous caller asks to resume an existing conversation
   policy:
     actions:
-    - security.actor.create
-    - funcs.security
+    - db.get
     - funcs.call
     - bee.approvals.request
-    - bee.approvals.read
-    - bee.approvals.consume
-    - bee.approvals.revalidate
-    - bee.approvals.relay_session
     resources: '*'
-    expression: (action == "security.actor.create" && resource == "bee.sessions.resume.owner")
-      || action in ["funcs.security", "bee.approvals.request", "bee.approvals.read", "bee.approvals.consume", "bee.approvals.revalidate"]
-      || (action == "bee.approvals.relay_session" && resource startsWith "bs:")
-      || (action == "funcs.call" && resource in ["bee.approvals.binding:request", "bee.approvals.binding:read", "bee.approvals.binding:consume"])
+    expression: action == "bee.approvals.request" || (action == "db.get" && resource == "bee:db")
+      || (action == "funcs.call" && resource == "bee.approvals.binding:request")
     effect: allow

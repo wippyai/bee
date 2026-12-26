@@ -55,7 +55,7 @@ end
 -- is an active owner or participant of the thread, and an attempt proposal
 -- names an attempt the thread prepared under the named action. The binding
 -- is persisted so delivery never depends on later membership.
-local function prepare_request(executor: funcs.Executor, actor: string, object: Object): (Object?, Result?)
+local function prepare_request(executor: funcs.Executor, actor: string, object: Object, _db: sql.DB): (Object?, Result?)
     if object.thread_id == nil then return nil, nil end
     local thread_id = bounds.id(object.thread_id)
     if not thread_id then return nil, failure("INVALID_ARGUMENT", "thread_id is not an identifier") end

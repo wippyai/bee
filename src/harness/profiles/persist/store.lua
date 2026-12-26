@@ -246,7 +246,7 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
         local retired = authority.retire(tx,node,input.workspace_id,input.profile_id,actor,approving and approving.grant_id or nil,true)
         if retired then return failure("STORAGE",retired) end
         local stored = assert(protocol.storage(profile))
-        local record, err = authority.save(tx,node,input.workspace_id,input.profile_id,revision,stored,actor,false,clock.now(),approving,approved_proposal)
+        local record, err = authority.save(tx,node,input.workspace_id,input.profile_id,revision,stored,actor,approving,approved_proposal)
         if not record then return failure("STORAGE",err or "save profile grant") end
     end
     local saved = reply(input,input.profile_id,revision,profile,false)

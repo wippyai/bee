@@ -1,6 +1,7 @@
 -- MIT. Schema of the approval owner store: requests with their embedded
 -- immutable decisions, grants and their uses. seq orders every change of a
--- request; notice_revision is the change its asking session has yet to hear.
+-- request; announced_seq is the last of them this node was told of, and
+-- notice_revision the change its asking session has yet to hear.
 -- TABLES lists them in drop order.
 local grant_schema = require("grant_schema")
 local M = {}
@@ -42,6 +43,7 @@ local STATEMENTS: {string} = {
   reviewed_digest TEXT NOT NULL,
   requesting_session TEXT,
   seq INTEGER NOT NULL UNIQUE,
+  announced_seq INTEGER NOT NULL DEFAULT 0,
   CHECK ((effect_state IS NULL) = (effect_result_json IS NULL)),
   CHECK ((state = 'decided') = (decision IS NOT NULL)),
   CHECK ((state = 'decided') = (decider_id IS NOT NULL)),
@@ -53,6 +55,7 @@ local STATEMENTS: {string} = {
     [[CREATE INDEX bee_approval_requests_workspace ON bee_approval_requests (workspace_id, state)]],
     [[CREATE INDEX bee_approval_requests_changes ON bee_approval_requests (workspace_id, seq)]],
     [[CREATE INDEX bee_approval_requests_notices ON bee_approval_requests (notice_revision) WHERE notice_revision IS NOT NULL]],
+    [[CREATE INDEX bee_approval_requests_unannounced ON bee_approval_requests (seq) WHERE announced_seq < seq]],
 }
 for _, statement in ipairs(grant_schema.STATEMENTS) do
     STATEMENTS[#STATEMENTS + 1] = statement

@@ -25,7 +25,6 @@ end
 local function new_state(workspaces: {string}): model.State
     local state = model.new(workspaces)
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
-    state.owners = model.owners(registry.find({["meta.type"] = model.OWNER_ACTOR}))
     return state
 end
 local function define_tests()
@@ -98,7 +97,7 @@ local function define_tests()
             test.contains(opened, "Denied on bee-fed-1 by its person")
             test.is_nil((opened:find("bee.approvals.peer", 1, true)))
             state.machines = {}
-            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.owners, state.machines), "Denied on another machine by its person")
+            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.machines), "Denied on another machine by its person")
         end)
         test.it("counts in its header only the requests still waiting for the person", function()
             local state = new_state({"ws-1"})

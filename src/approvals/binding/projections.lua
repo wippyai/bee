@@ -24,9 +24,10 @@ local function thread_state(state: string, decision: string?): string
     if state == "withdrawn" then return "cancelled" end
     return state
 end
--- record_thread commits one record of the change to its thread. The decision
--- stands whatever the thread's state, so a thread that is gone, closed or
--- full takes no record; a storage failure rolls the change back.
+-- What a thread may be when a decision reaches it that leaves nobody there to
+-- tell. Any other refusal is a fault that rolls the decision back.
+local UNREACHABLE: {[string]: boolean} = {NOT_FOUND = true, INVALID_STATE = true, LIMIT_EXCEEDED = true}
+-- record_thread commits one record of the change to its thread, with it.
 local function record_thread(tx: sql.Transaction, row: Row, event_id: string, kind: ingress.Kind, body: Object): string?
     local thread_id = text(row.thread_id)
     if not thread_id then return nil end
@@ -35,7 +36,7 @@ local function record_thread(tx: sql.Transaction, row: Row, event_id: string, ki
     if binding and binding.attempt_id then context = {action_id = binding.action_id, attempt_id = binding.attempt_id} end
     local result = ingress.project(tx, part_model.WORKER_NAME, {thread_id = thread_id, event_id = event_id, kind = kind, body = body, context = context})
     if result.ok then return nil end
-    if result.code == "INTERNAL" or result.code == "STORAGE" then return tostring(result.message) end
+    if not UNREACHABLE[tostring(result.code)] then return "STORAGE: record approval in its thread: " .. tostring(result.message) end
     logger:warn("Approval change not recorded in its thread", {approval_id = row.approval_id, thread_id = thread_id, code = result.code, cause = result.message})
     return nil
 end
@@ -60,24 +61,25 @@ local function transition_body(row: Row, state: string, decision: string?, decid
     return {approval_id = row.approval_id, expected_revision = row.revision, state = thread_state(state, decision), decider_id = decider, response = response, reason = reason}
 end
 -- commit_owner lets the owner of the request's operation write its rows for
--- the outcome in this transaction and returns that owner.
-local function commit_owner(tx: sql.Transaction, row: Row, outcome: string, decider: string?, response: unknown, now: integer): (handlers.Handler?, string?)
+-- the outcome in this transaction and returns that owner. resolved is what the
+-- owner read of the world before the transaction began.
+local function commit_owner(tx: sql.Transaction, row: Row, outcome: string, decider: string?, response: unknown, now: integer, resolved: handlers.Resolved?): (handlers.Handler?, string?)
     local owner = handlers.find(row.proposal.ref)
     if not owner then return nil, nil end
     local problem = owner.commit(tx, {approval_id = row.approval_id, owner_node = row.owner_node, workspace_id = row.workspace_id,
-        requester_id = row.requester_id, outcome = outcome, decider_id = decider,
+        requester_id = row.requester_id, requester_definition = bounds.id((bounds.object(row.contract.requester) or {}).definition_id), outcome = outcome, decider_id = decider,
         decider_definition = decider and part_authority.authenticated_definition(decider) or nil,
         decision_id = row.approval_id .. ":decision:" .. tostring(row.revision + 1), operation = tostring(row.proposal.ref),
         input_digest = text(row.proposal.input_digest), payload = bounds.object(row.proposal.payload) or {}, proposal = row.proposal,
-        proposal_digest = row.proposal_digest, reviewed_digest = row.reviewed_digest, response = response, at = stamp(now)})
+        proposal_digest = row.proposal_digest, reviewed_digest = row.reviewed_digest, response = response, at = stamp(now)}, resolved)
     return owner, problem
 end
 -- Moves one pending request to a terminal state at the next revision.
-local function settle(tx: sql.Transaction, row: Row, state: string, decision: string?, decider: string?, response: unknown, actor: string, reason: string, now: integer, window_id: string?, assurance: Object?): (Row?, string?)
+local function settle(tx: sql.Transaction, row: Row, state: string, decision: string?, decider: string?, response: unknown, actor: string, reason: string, now: integer, window_id: string?, assurance: Object?, resolved: handlers.Resolved?): (Row?, string?)
     local approval_id = text(row.approval_id) or ""
     local revision = row.revision + 1
     local body = transition_body(row, state, decision, decider, response, reason)
-    local owner, refused = commit_owner(tx, row, decision or state, decider, response, now)
+    local owner, refused = commit_owner(tx, row, decision or state, decider, response, now, resolved)
     if refused then return nil, refused end
     local decision_json: string? = nil
     if state == "decided" and decision then

@@ -94,6 +94,7 @@ entries:
   - sql
   - uuid
   imports:
+    trust_lifetime: bee.placement.native.service:trust_lifetime
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     types: bee.placement:types
@@ -361,10 +362,6 @@ entries:
   method: pending
   imports:
     service: bee.placement.native.service:service
-- name: trust_rows
-  kind: library.lua
-  source: file://trust_rows.lua
-  modules: [sql]
 - name: trust_lifetime
   kind: library.lua
   source: file://trust_lifetime.lua
@@ -372,26 +369,6 @@ entries:
   - sql
   - json
   - process
-  imports:
-    protocol: bee.placement.native:protocol
-    grants: bee.approvals.grants:store
-    profile_grants: bee.harness.profiles:grants
-    bounds: bee.drivers.values:bounds
-    homes: bee.placement.native.service:homes
-    trust: bee.driver.descriptor:trust
-- name: revoke_trust
-  kind: function.lua
-  source: file://trust_lifetime.lua
-  method: revoke
-  modules:
-  - sql
-  - json
-  - process
-  security:
-    policies:
-    - bee.placement.native.security:placement_store_policy
-    - bee.placement.native.security:placement_preparer_lock_policy
-    - bee.placement.native.security:placement_service_policy
   imports:
     protocol: bee.placement.native:protocol
     grants: bee.approvals.grants:store

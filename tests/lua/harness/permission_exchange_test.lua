@@ -130,12 +130,13 @@ local function run()
                 revalidate = function(): string? return nil end, commit = function(_: {Object}): (boolean, string?) return true, nil end,
                 write = function(_: string, line: string): (boolean, string?) writes = writes + 1; test.eq(assert(bounds.object(json.decode(line))).decision, "allow"); return true, nil end,
                 call = function(target: string, raw: unknown): (unknown, string?)
-                    test.eq(target, "approvals:runtime_lease")
+                    test.eq(target, "approvals:consume")
                     local input = assert(bounds.object(raw))
-                    test.eq(input.lease_ref, "lease"); test.eq(input.tool, "Bash"); test.eq(input.workspace_id, "workspace")
+                    local parameters = assert(bounds.object(assert(bounds.object(input.scope)).parameters))
+                    test.eq(input.approval_id, "lease"); test.eq(parameters.tool, "Bash"); test.eq(input.workspace_id, "workspace")
                     uses = uses + 1
                     if revoked then return {ok = false, error = {code = "DENIED", message = "revoked"}}, nil end
-                    return {ok = true, value = {lease_ref = "lease", consumed = true}}, nil
+                    return {ok = true, value = {approval_id = "lease"}}, nil
                 end}
             local records: {Object} = {{body = {type = "extension", event_key = "lease-request", data = {event_name = "fixture.permission", event_revision = "1",
                 payload_json = json.encode({id = "req", tool = "Bash", input = {command = "ls"}})}}}}

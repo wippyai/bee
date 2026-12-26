@@ -31,8 +31,7 @@ function M.response(ctx: exchange.Context, event_id: string): (string?, string?)
             local refusal = ctx.revalidate()
             if refusal then return nil, refusal end
             if item.lease_ref then
-                local raw, err = ctx.call(ctx.approvals .. ":runtime_lease", {operation = "use", lease_ref = item.lease_ref,
-                    workspace_id = ctx.state.request.workspace_id, tool = item.tool_name, input_digest = item.input_digest, effect_key = item.effect_key})
+                local raw, err = ctx.call(ctx.approvals .. ":consume", exchange.lease_use(item, ctx.state.request.workspace_id))
                 local reply = bounds.object(raw)
                 if err or not reply or reply.ok ~= true then return nil, "permission lease no longer authorizes this response" end
             end

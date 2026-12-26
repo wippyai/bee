@@ -181,7 +181,8 @@ local function run()
             local tx = begin(db)
             local profile = {schema_revision = "bee.agent-profile@3", name = "p", definition_ref = "d:a", driver_binding_ref = "d:b",
                 provider = {}, bee = BEE, active_traits = {TRAIT, RUNTIME}}
-            local record = assert(retire.save(tx, "node", "workspace", "profile-saved", 1, profile, "legacy:person", true, clock.now(), nil))
+            local record = assert(retire.save(tx, "node", "workspace", "profile-saved", 1, profile, "person", nil,
+                {approval_id = "approval", workspace_id = "workspace", proposal = {}, decision_id = "decision", decider_id = "person", decided_at = clock.now()}))
             local recorded = assert(bounds.object(assert(bounds.object(record.scope.parameters)).trait_consents))
             local entry = assert(bounds.object(recorded[TRAIT]))
             test.eq(entry.application_ref, "bee.tests.memory:app")

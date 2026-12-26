@@ -9,7 +9,6 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: &id001
-    - bee.security.approvals:grant_revocation_policy
     - bee.security.approvals:approval_store_policy
 - name: node_summary
   kind: function.lua
@@ -296,14 +295,6 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: *id001
-- name: runtime_lease
-  kind: function.lua
-  source: file://methods.lua
-  method: runtime_lease
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
 - name: end_request
   kind: function.lua
   source: file://methods.lua
@@ -316,14 +307,6 @@ entries:
   kind: function.lua
   source: file://methods.lua
   method: grant
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
-- name: withdraw_origin
-  kind: function.lua
-  source: file://methods.lua
-  method: withdraw_origin
   imports:
     service: bee.approvals.binding:service
   security:
@@ -399,7 +382,6 @@ entries:
     part_grant_ops: bee.approvals.binding:grant_ops
     part_queries: bee.approvals.binding:queries
     part_retention: bee.approvals.binding:retention
-    part_leases: bee.approvals.binding:leases
     part_records: bee.approvals.binding:records
     part_authority: bee.approvals.binding:authority
     identity: bee.security.identity:identity
@@ -453,6 +435,7 @@ entries:
   source: file://decisions.lua
   modules:
   - sql
+  - funcs
   - json
   - security
   imports:
@@ -510,34 +493,21 @@ entries:
   - sql
   - security
   imports:
+    grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     store: bee.approvals.persist:store
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_records: bee.approvals.binding:records
     part_projections: bee.approvals.binding:projections
-- name: leases
-  kind: library.lua
-  source: file://leases.lua
-  modules:
-  - sql
-  - hash
-  - security
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    runtime_lease: bee.approvals.types:runtime_lease
-    grants: bee.approvals.grants:store
-    part_model: bee.approvals.binding:model
-    part_values: bee.approvals.binding:values
-    part_records: bee.approvals.binding:records
-
 - name: handlers
   kind: library.lua
   source: file://handlers.lua
   modules: [sql]
   imports:
-    allowances: bee.threads.sessions.binding:allowances
+    elevation: bee.gateway.security:elevation
+    profile_grants: bee.harness.profiles:grants
+    access_grants: bee.threads.sessions.binding:access_grants
     hub_changes: bee.gateway.persist:hub_changes
     hub_change: bee.gateway.security:hub_change
     docker_environment: bee.placement.docker.env:environment
@@ -550,6 +520,12 @@ entries:
     ended: bee.approvals.types:ended
     gov_store: bee.gov:store
     gov_approval: bee.gov:approval
+- name: ask
+  kind: library.lua
+  source: file://ask.lua
+  modules: [events, channel, time]
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: outcome
   kind: library.lua
   source: file://outcome.lua

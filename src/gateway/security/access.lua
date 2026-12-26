@@ -118,11 +118,24 @@ type AccessRows = {
     current: (binding_id: string, subject: string) -> (string?, string?),
     grant: (binding_id: string, approval_id: string, proposal_digest: string, traits: {string}) -> string?,
 }
+-- resolve reads whether each app trait of a request is still the one it
+-- declared, before the decision's transaction.
+type Resolved = {refused: string?}
+function M.resolve(payload: Object): Resolved
+    for _, raw in ipairs(bounds.array(payload.declarations, 16) or {}) do
+        local declared, invalid = agent_trait.declaration(raw)
+        if not declared then return {refused = "INVALID_STATE: " .. tostring(invalid)} end
+        local live, err = trait_access.review(declared)
+        if not live then return {refused = "DENIED: " .. (err or "person re-approval required")} end
+    end
+    return {}
+end
 -- decided grants the traits the person approved to the binding that asked. The
--- binding must still admit calls under the configuration the person reviewed,
--- and each app trait must still be the one it declared then.
-function M.decided(rows: AccessRows, issue: grants.Issue, request: ended.Ended): string?
+-- binding must still admit calls under the configuration the person reviewed.
+function M.decided(rows: AccessRows, issue: grants.Issue, request: ended.Ended, resolved: Resolved?): string?
     if request.outcome ~= "approved" then return nil end
+    if not resolved then return "INTERNAL: the access request was not resolved before its decision" end
+    if resolved.refused then return resolved.refused end
     local payload = request.payload
     local binding, subject = bounds.id(payload.binding_id), bounds.id(payload.subject)
     local capability = bounds.object(payload.capability)
@@ -137,11 +150,8 @@ function M.decided(rows: AccessRows, issue: grants.Issue, request: ended.Ended):
     local session = bounds.id(payload.session_ref)
     local lasting = session ~= nil and session:match("^bs:") ~= nil
     for _, raw in ipairs(bounds.array(payload.declarations, 16) or {}) do
-        local declared, invalid = agent_trait.declaration(raw)
-        if not declared then return "INVALID_STATE: " .. tostring(invalid) end
-        local live, err = trait_access.review(declared)
-        if not live then return "DENIED: " .. (err or "person re-approval required") end
-        lasting = lasting or #(declared.listens or {}) > 0 or #(declared.hooks or {}) > 0
+        local declared = agent_trait.declaration(raw)
+        lasting = lasting or (declared ~= nil and (#(declared.listens or {}) > 0 or #(declared.hooks or {}) > 0))
     end
     table.sort(traits)
     local problem = issue({domain = "gateway_access", audience = binding,

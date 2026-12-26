@@ -96,7 +96,7 @@ function M.proposal_decision(tx: sql.Transaction, approval: string, workspace: s
     local storage_digest, digest_error = proposal.digest(stored)
     if not storage_digest then return nil, digest_error or "DENIED: measure saved profile" end
     local decision, decision_error = outcome.spend(tx, approval, workspace, issuer, "profile-save:" .. input.idempotency_key, clock.milliseconds())
-    if not decision then return nil, "DENIED: " .. tostring(decision_error) end
+    if not decision then return nil, decision_error end
     local binding_ref: proposal.BindingRef = {binding_id = binding_id, credential_generation = generation,
         subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id}
     local _, verify_error = proposal.verify(decision.proposal, binding_ref, workspace,
@@ -105,36 +105,21 @@ function M.proposal_decision(tx: sql.Transaction, approval: string, workspace: s
     if verify_error then return nil, "DENIED: " .. verify_error end
     return decision, nil
 end
-function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, legacy: boolean, at: string, approving: grants.Grant?, approved_proposal: outcome.Decision?): (grants.Grant?, string?)
+-- save records the consent a saved revision rests on: the person's own write,
+-- a delegated write under the grant the writer holds, or a request the person
+-- approved.
+function M.save(tx: sql.Transaction | sql.DB, owner: string, workspace: string, profile: string, revision: integer, configuration: unknown, actor: string, approving: grants.Grant?, decided: outcome.Decision?): (grants.Grant?, string?)
     local id = M.id(owner,workspace,profile,revision)
     local existing, read_error = grants.read(tx,id)
     if existing or read_error then return existing,read_error end
-    local issuer, definition = grants.principal(actor)
-    local parent, authorization_error = approving, nil
-    if not legacy and not parent and not approved_proposal then parent, authorization_error = M.authorize(tx, workspace, configuration) end
-    if authorization_error then return nil, authorization_error end
-    local provenance: {[string]: unknown} = {kind = legacy and "legacy" or "consent", source = "saved_profile", consenting_actor = legacy and (actor:match("^legacy:") and "unrecorded" or actor) or issuer}
-    if parent then provenance = {kind = "delegated", source = "saved_profile", approving_grant_id = parent.grant_id, delegated_actor = issuer} end
-    local granted_by = parent and parent.granted_by or (legacy and actor or issuer)
-    local granting_definition = definition
-    local approval_id: string? = nil
-    local decision_id: string? = nil
-    if parent then granting_definition = parent.granted_definition end
-    if approved_proposal then
-        provenance = {kind = "consent", source = "saved_profile", consenting_actor = approved_proposal.decider_id,
-            approval_id = approved_proposal.approval_id, proposed_by = issuer}
-        granted_by = approved_proposal.decider_id
-        granting_definition = approved_proposal.decider_definition
-        approval_id = approved_proposal.approval_id
-        decision_id = approved_proposal.decision_id
-    end
-    if legacy then granting_definition = nil end
-    local record: grants.Grant = {grant_id = id,approval_id = approval_id,decision_id = decision_id,domain = "profile_choices",owner_node = owner,workspace_id = workspace,requester_id = legacy and actor or issuer,granted_by = granted_by,granted_definition = granting_definition,
-        subject = {principal_id = owner,audience = profile},scope = {type = "exact",parameters = {profile_id = profile,profile_revision = revision,configuration = configuration,trait_consents = trait_consents(configuration)}},terms = {kind = "until_revoked",time_basis = "absolute"},
-        provenance = provenance,metadata = {profile_id = profile,profile_revision = revision},state = "active",revision = 1,used = 0,created_at = at}
-    local err = grants.create(tx,record)
-    if err then return nil,err end
-    return record,nil
+    local parent, refused = approving, nil
+    if not parent and not decided then parent, refused = M.authorize(tx, workspace, configuration) end
+    if refused then return nil, refused end
+    return grants.consent(tx, {grant_id = id, domain = "profile_choices", owner_node = owner, workspace_id = workspace, actor = actor,
+        subject = {principal_id = owner, audience = profile},
+        scope = {type = "exact", parameters = {profile_id = profile, profile_revision = revision, configuration = configuration, trait_consents = trait_consents(configuration)}},
+        terms = {kind = "until_revoked", time_basis = "absolute"}, metadata = {profile_id = profile, profile_revision = revision},
+        kind = "consent", source = "saved_profile", parent = parent, decided = decided, now = clock.milliseconds()})
 end
 -- retire revokes the profile's consent grants. A routine edit keeps those a live
 -- binding rests on (keep_live); the binding's end releases them. A removal
@@ -172,43 +157,5 @@ function M.decorate(tx: sql.Transaction, owner: string, value: {[string]: unknow
     value.grant_state = record and (profile_grants.live(tx, record) and "revoked" or grants.state(record,clock.milliseconds())) or "missing"
     value.approving_grant_id = record and record.provenance.approving_grant_id or nil
     return nil
-end
--- save_folder keeps the person's approval of one folder with the profile's
--- consent, in the transaction that reads both.
-function M.save_folder(tx: sql.Transaction, parent: grants.Grant, workdir: string, binding: string, approval: string): (grants.Grant?, string?)
-    local caller = security.actor()
-    local metadata = caller and bounds.object(caller:meta())
-    if ctx.get("bee.gateway.binding") ~= nil or not security.can("bee.approvals.decide", parent.workspace_id)
-        or (metadata and metadata.definition_id ~= nil and metadata.definition_id ~= "bee.harness.app:app") then
-        return nil, "Folder trust requires a person write with consent provenance"
-    end
-    local decision, decision_error = outcome.approved(tx, approval, parent.workspace_id, grants.principal(""))
-    if not decision then return nil, "Folder trust: " .. tostring(decision_error) end
-    local active, read_error = grants.read(tx, parent.grant_id)
-    if not active or read_error or active.domain ~= "profile_choices" or profile_grants.live(tx, active) then return nil, read_error or "Profile consent is no longer active" end
-    local parent_parameters = bounds.object(active.scope.parameters)
-    local configuration = parent_parameters and bounds.object(parent_parameters.configuration)
-    if not configuration or configuration.driver_binding_ref ~= binding then return nil, "Folder trust selects a different profile driver" end
-    local payload = bounds.object(decision.proposal.payload)
-    local target = payload and bounds.object(payload.target)
-    if decision.proposal.ref ~= "bee.approvals:confirmation" or not payload or payload.action ~= "profile.folder_trust"
-        or not target or target.parent_grant_id ~= parent.grant_id or target.canonical_workdir ~= workdir or target.driver_binding_ref ~= binding
-        or target.folder_trust ~= "approved-workdir" then return nil, "Folder trust is outside recorded person approval" end
-    local id = grants.identity("profile_choices", parent.owner_node, parent.workspace_id, approval)
-    local previous, previous_error = grants.read(tx, id)
-    if previous or previous_error then return previous, previous_error end
-    local profile = bounds.id(parent.metadata.profile_id)
-    if not profile then return nil, "Folder trust requires a saved profile" end
-    local record: grants.Grant = {grant_id = id, approval_id = approval, decision_id = decision.decision_id, domain = "profile_choices",
-        owner_node = parent.owner_node, workspace_id = parent.workspace_id, requester_id = parent.requester_id,
-        granted_by = decision.decider_id, granted_definition = decision.decider_definition,
-        subject = parent.subject, scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = parent.grant_id,
-            canonical_workdir = workdir, configuration = {driver_binding_ref = binding, provider = {options = {folder_trust = "approved-workdir"}}}}},
-        terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent", source = "saved_profile", consenting_actor = decision.decider_id},
-        metadata = {profile_id = profile, folder_profile_grant = parent.grant_id, canonical_workdir = workdir}, state = "active", revision = 1,
-        used = 0, created_at = decision.decided_at}
-    local created = grants.create(tx, record)
-    if created then return nil, created end
-    return record, nil
 end
 return M

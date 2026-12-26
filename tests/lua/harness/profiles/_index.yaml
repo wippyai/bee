@@ -14,7 +14,7 @@ entries:
   meta: {type: test_support}
   policy:
     actions: [funcs.call]
-    resources: [bee.harness.binding:call, bee.tests.harness.profiles:context_probe, bee.approvals.binding:grant, bee.approvals.binding:request, bee.approvals.binding:decide, bee.tests.harness.profiles:folder_consent_write]
+    resources: [bee.harness.binding:call, bee.tests.harness.profiles:context_probe, bee.approvals.binding:grant, bee.approvals.binding:request, bee.approvals.binding:decide]
     effect: allow
 - name: test_read
   kind: security.policy
@@ -237,18 +237,6 @@ entries:
     form: bee.harness.app:spawn_form
     appearance: bee.ui:appearance
 
-- name: folder_consent_write
-  kind: function.lua
-  source: file://folder_consent_write.lua
-  method: handle
-  meta: {type: test_support}
-  imports:
-    database: bee.persist:database
-    grants: bee.approvals.grants:store
-    authority: bee.harness.profiles.persist:grants
-    bounds: bee.drivers.values:bounds
-  security:
-    policies: [bee.security.approvals:approval_store_policy]
 - name: allowall_service_test
   kind: function.lua
   source: file://service_test.lua

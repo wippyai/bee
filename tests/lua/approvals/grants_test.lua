@@ -1,4 +1,5 @@
 local test = require("test")
+local registry = require("registry")
 local uuid = require("uuid")
 local grants = require("grants")
 local service = require("service")
@@ -99,6 +100,43 @@ local function define_tests()
             local admitted_retry, admitted_retry_err = grants.use(tx,live,"use-1",digest_a,live.revision,"subject",now + 2)
             assert(admitted_retry == true,admitted_retry_err)
             assert(tx:commit())
+            db:release()
+        end)
+        test.it("is written by the grants module alone",function()
+            local seen = 0
+            for _, kind in ipairs({"library.lua","function.lua","process.lua"}) do
+                for _, entry in ipairs(assert(registry.find({[".kind"] = kind}))) do
+                    local data = bounds.object(entry.data)
+                    local source = data and data.source
+                    if type(source) == "string" and entry.id:sub(1,10) ~= "bee.tests." then
+                        seen = seen + 1
+                        local imports = bounds.object(data.imports) or {}
+                        for _, statement in ipairs({"INSERT INTO bee_approval_grant","UPDATE bee_approval_grant","DELETE FROM bee_approval_grant"}) do
+                            if source:find(statement,1,true) then test.eq(entry.id,"bee.approvals.grants:store") end
+                        end
+                        for name, target in pairs(imports) do
+                            if target == "bee.approvals.grants:store" and source:find("%f[%w_]" .. tostring(name) .. "%.create%(") then
+                                test.eq(entry.id:sub(1,14),"bee.approvals.",entry.id .. " writes a grant row itself")
+                            end
+                        end
+                    end
+                end
+            end
+            test.is_true(seen > 100,"read " .. tostring(seen) .. " sources")
+        end)
+        test.it("admits only its holder in its workspace",function()
+            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local now, workspace = clock.milliseconds(),assert(uuid.v4())
+            local grant = record(workspace,"runtime_lease",now)
+            local tx = assert(db:begin())
+            assert(not grants.create(tx,grant))
+            test.is_nil(grants.allowed(grant,"subject",workspace,now))
+            test.contains(tostring(grants.allowed(grant,"another-person",workspace,now)),"DENIED")
+            test.contains(tostring(grants.allowed(grant,"subject","another-workspace",now)),"DENIED")
+            local used, err = grants.use(tx,grant,"effect",string.rep("a",64),grant.revision,"another-person",now)
+            test.is_nil(used)
+            test.contains(tostring(err),"DENIED")
+            assert(tx:rollback())
             db:release()
         end)
         test.it("lists all workspace domains in one place with their provenance and revocation",function()

@@ -232,7 +232,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         resources[#resources + 1] = typed
     end
     for _, ref in ipairs(plan.effective_profile and plan.effective_profile.bee.approval_leases or {}) do
-        local _, refused = call("bee.approvals.binding:runtime_lease", {operation = "check", lease_ref = ref, workspace_id = request.workspace_id})
+        local _, refused = call("bee.approvals.binding:grant", {operation = "check", grant_id = ref .. ":grant", workspace_id = request.workspace_id})
         if refused then return nil, refused end
     end
     if not thread_id then

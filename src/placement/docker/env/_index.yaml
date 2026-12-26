@@ -21,9 +21,3 @@ entries:
       listener: bee:docker_gateway_listener
       approval_policy: docker-environment
       readiness_policy: bee.gateway.security:readiness_policy
-- name: grant_policy
-  kind: registry.entry
-  meta:
-    type: bee.approvals.grant-policy
-    domain: docker_environment
-    allow_permanent: true

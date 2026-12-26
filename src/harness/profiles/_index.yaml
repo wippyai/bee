@@ -17,6 +17,7 @@ entries:
   source: file://grants.lua
   modules: [sql]
   imports:
+    ended: bee.approvals.types:ended
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock

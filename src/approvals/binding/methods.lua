@@ -15,8 +15,6 @@ function M.node_summary(request: unknown): service.Reply return service.node_sum
 function M.read(request: unknown): service.Reply return service.read(request) end
 function M.reconcile(request: unknown): service.Reply return service.reconcile(request) end
 function M.request(request: unknown): service.Reply return service.request(request) end
-function M.runtime_lease(request: unknown): service.Reply return service.runtime_lease(request) end
 function M.waiting(request: unknown): service.Reply return service.waiting(request) end
 function M.withdraw(request: unknown): service.Reply return service.withdraw(request) end
-function M.withdraw_origin(request: unknown): service.Reply return service.withdraw_origin(request) end
 return M

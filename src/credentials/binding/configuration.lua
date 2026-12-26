@@ -1,7 +1,6 @@
 -- MIT. Credential availability and provider configuration setup.
 local sql = require("sql")
 local hash = require("hash")
-local events = require("events")
 local uuid = require("uuid")
 local security = require("security")
 local env = require("env")
@@ -14,12 +13,12 @@ local store = require("store")
 local sources = require("sources")
 local formats = require("formats")
 local funcs = require("funcs")
+local ask = require("ask")
 local configuration_admission = require("configuration_admission")
 local configuration_check = require("configuration_check")
 local identity = require("identity")
 local seam = require("seam")
 local M = {}
-local ATTENTION = "bee.attention"
 M.MANAGE = "bee.credentials.manage"
 M.MATERIALIZE = "bee.credentials.materialize"
 M.MAX_FILE_BYTES = credential_protocol.MAX_FILE_BYTES
@@ -274,23 +273,8 @@ local function configuration_io(workspace: string, provider: string, base_path: 
             if not launch then return "Configuration setup needs the launch it serves." end
             return configuration_check.check(launch, base_path, setup.path, base.content)
         end,
-        call = function(target: string, value: {[string]: unknown}): (unknown, string?) return funcs.call(target, value) end,
-        changes = function(): (configuration_admission.Changes?, string?)
-            local subscription, subscribe_error = events.subscribe(ATTENTION)
-            if not subscription then return nil, "Needs you announcements are unavailable: " .. tostring(subscribe_error) end
-            return {
-                next = function(approval_id: string): string?
-                    while true do
-                        local event, ok = subscription:channel():receive()
-                        if not ok then return "Needs you stopped announcing changes before the configuration setup was decided." end
-                        local data = type(event) == "table" and bounds.object(event.data) or nil
-                        local changed = data and bounds.object(data.request)
-                        if changed and changed.approval_id == approval_id then return nil end
-                    end
-                end,
-                close = function() subscription:close() end,
-            }, nil
-        end,
+        call = function(target: string, value: {[string]: unknown}): (unknown, unknown) return funcs.call(target, value) end,
+        changes = ask.changes,
     }
     return io, db, setup, nil
 end

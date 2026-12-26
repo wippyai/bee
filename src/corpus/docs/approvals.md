@@ -59,16 +59,17 @@ spends one use. Revocation, expiry and exhaustion refuse any new use; the
 receipt of a finished use still replays. Lasting authority needs a policy that
 permits it.
 
-`grant` lists, reads, checks, consumes and revokes. `list` accepts
-`workspace_id` and `after_id` and returns pages of 64 with `more` and
+`grant` lists, reads, checks and revokes. `list` accepts `workspace_id`,
+`domain` and `after_id` and returns pages of 64 with `more` and
 `next_id`. `revoke` needs the observed `expected_revision`. Listing the whole
 node needs `bee.approvals.grants`; an approver sees the grants it gave and a
-holder the grants it has. `consume` spends an approved request's one use for
-its requester under an effect key.
+holder the grants it has. `check` tells the holder whether a grant is active.
+`consume` spends one use of an approved request's grant under an effect key,
+only for its requester in its workspace. The caller names the
+`proposal_digest` the person read or, for a lease, the exact `scope` of the use.
 
-A grant tied to an agent connection, a saved profile or a session is active
-only while that context is: registered `bee.approvals.grant-context` entries
-name the rows to read.
+A grant given to one agent connection is active only while that connection is,
+and one given to a session ends with the session.
 
 ## Confirmations
 
@@ -226,8 +227,8 @@ contexts and Grok windows retain provider permission handling. Agy's independent
 command checks remain provider-owned. Session details show the selected mode and
 the descriptor's context-specific ownership explanation.
 
-The gateway revokes or seals a binding first and then withdraws the pending
-requests that came from it with `withdraw_origin({instance_id})`. A request
+The gateway revokes or seals a binding and withdraws the pending requests that
+came from it in one transaction. A request
 naming a revoked or sealed binding as its origin is refused, so none arrives
 after the end. Replays of existing requests return their committed outcomes,
 including decisions that won the race. Other bindings and replacement carrier
@@ -236,14 +237,15 @@ before closing the exchange and uses the committed outcome of that race.
 
 ## Runtime leases
 
-`bee.approvals.binding:runtime_lease` offers `grant`, `check`, `use`, `revoke` and
-`list`. A permission request for `bee.approvals:runtime-lease` carries
+A permission request for `bee.approvals:runtime-lease` carries
 `{subject, workspace_id, tool, input_digest, expires_ms, max_uses}`; the
 digest is lowercase SHA-256, expiry is within 30 days and uses are 1 to 10000.
-Approval creates the lease, and `use` spends one use under an effect key. The
-subject or a workspace manager may revoke; `list` returns only the caller's
-leases in one workspace. The permission exchange uses a matching lease before
-asking again, and a denial still wins.
+Approval grants the lease to its subject. The subject spends a use with
+`consume({approval_id, workspace_id, scope, effect_key})`, where `scope` is
+`{type="exact", parameters={tool, input_digest}}`, and lists its leases with
+`grant({operation="list", workspace_id, domain="runtime_lease"})`. The
+permission exchange uses a matching lease before asking again, and a denial
+still wins.
 
 ## Storage
 

@@ -275,6 +275,12 @@ local function define_tests()
                 {binding_id = other.binding_id, approval_id = approval_id}), "DENIED")
             test.eq(code(AGENT, workspace.id, "bee.gateway.binding:process_run",
                 {binding_id = bound.binding_id, approval_id = approval_id, arguments = {1}}), "INVALID")
+            local held = assert(bounds.object(call(APPROVER, workspace.id, "bee.approvals.binding:grant",
+                {operation = "read", grant_id = tostring(approval_id) .. ":grant"}).grant))
+            test.eq(held.domain, "capability")
+            test.eq(held.used, 2)
+            call(APPROVER, workspace.id, "bee.approvals.binding:grant", {operation = "revoke", grant_id = held.grant_id, expected_revision = held.revision})
+            test.eq(code(AGENT, workspace.id, "bee.gateway.binding:process_run", {binding_id = bound.binding_id, approval_id = approval_id}), "DENIED")
         end)
         test.it("holds an HTTP elevation for the approved origin, methods and path prefix only", function()
             ensure_approver_policy()

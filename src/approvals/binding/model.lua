@@ -67,5 +67,5 @@ type ApprovalView = {request_digest: string, contract_version: integer, contract
     updated_at: string?,
 }
 type Operation = (sql.Transaction, string, Object, integer, Object?) -> Result
-type Preparation = (funcs.Executor, string, Object) -> (Object?, Result?)
+type Preparation = (funcs.Executor, string, Object, sql.DB) -> (Object?, Result?)
 return M

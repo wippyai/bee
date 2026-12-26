@@ -83,12 +83,13 @@ local function define_tests()
             local request = assert(capability.request(decoded, CONTEXT,
                 {capability = "app.database", parameters = {name = "journal"}, idempotency_key = "req-1"}))
             local proposal = capability.proposal(request)
-            test.eq(proposal.kind, "attempt")
-            test.eq(proposal.ref, "attempt-1")
+            test.eq(proposal.kind, "operation")
+            test.eq(proposal.ref, capability.OPERATION)
             test.eq(proposal.input_digest, request.parameters_digest)
             local payload = bounds.object(proposal.payload)
             if not payload then error("proposal payload") end
             test.eq(payload.thread_id, "thread-1")
+            test.eq(payload.attempt_id, "attempt-1")
             test.eq(payload.capability, "app.database")
             test.eq(payload.template_revision, 1)
             test.eq(payload.parameters_digest, request.parameters_digest)
@@ -140,20 +141,6 @@ local function define_tests()
             test.is_true(capability.wording(request):find("Run /usr/bin/make test in workspace folder src", 1, true) ~= nil)
             local _, no_row = capability.grant_write(request, "ws-1", "thread-actor-1")
             test.eq(no_row, "capability names no workspace resource grant")
-            local decided_at = "2026-10-06T10:00:00.000Z"
-            local base = 1791280800000
-            local view = {approval_id = "approval-1", state = "decided", decision = "approved",
-                requester_id = "agent-1", decided_at = decided_at}
-            test.eq(capability.held(request, view, "agent-1", "process_run", base + 1000), base + 60000)
-            local _, expired = capability.held(request, view, "agent-1", "process_run", base + 60000)
-            test.eq(expired, "the approved capability has expired")
-            local _, other_tool = capability.held(request, view, "agent-1", "http_request", base + 1000)
-            test.eq(other_tool, "the approved capability is not exercised through http_request")
-            local _, other_subject = capability.held(request, view, "agent-2", "process_run", base + 1000)
-            test.eq(other_subject, "the approval belongs to another agent")
-            view.decision = "denied"
-            local _, denied = capability.held(request, view, "agent-1", "process_run", base + 1000)
-            test.eq(denied, "the capability is not approved")
         end)
         test.it("rejects capabilities that the install-time generator cannot realize", function()
             local decoded = fixture()

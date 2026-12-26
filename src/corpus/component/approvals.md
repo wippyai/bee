@@ -6,18 +6,21 @@ rules are in [approvals](../docs/approvals.md).
 A decision commits the request's transition, the owner's rows, the grant and
 the thread record in one transaction. `bee.approvals.binding:handlers` is the
 host's list of owners: activation, credentials configuration, gateway access,
-Docker environment, Hub installation and publication, session allowances and
-runtime leases. A handler gets its owner's scoped rows and a single-use grant
-writer. An owner with external work names its demand worker, which is started
+Docker environment, Hub installation and publication, agent capabilities,
+folder trust, session allowances and runtime leases. A handler gets its
+owner's scoped rows and a single-use grant writer; what it needs of the world
+is read by its `resolve` before the transaction. An owner with external work names its demand worker, which is started
 after the commit and reads its own rows at boot.
 
 `bee.approvals.binding:outcome` is the in-process seam for owners: `report`
 records what became of the work in the transaction that settles the owner's
-rows, `approved` reads a decision for its requester and `spend` uses its grant
-once with the caller's operation.
+rows, and `spend` uses the requester's grant once with the caller's operation.
+`bee.approvals.binding:ask` files a request and waits for its end. Grants no
+request ends in go through `consent` of `bee.approvals.grants:store`.
 
 The worker (`bee.approvals.service:worker`) follows committed changes of the
-request table. It expires requests at their deadline, sends each outcome once
+request table and tells the node of each change marked untold, also of those
+made while it was down. It expires requests at their deadline, sends each outcome once
 to the session that asked and prunes settled requests after retention, once
 their notice is accepted.
 

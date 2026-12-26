@@ -130,13 +130,6 @@ entries:
     - gid
     effect: allow
 
-- name: environment_grants_policy
-  kind: security.policy
-  policy:
-    actions: [bee.approvals.grant.use]
-    resources: [docker_environment]
-    effect: allow
-
 - name: home_policy
   kind: security.policy
   policy:

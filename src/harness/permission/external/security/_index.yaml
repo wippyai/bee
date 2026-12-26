@@ -18,7 +18,7 @@ entries:
     - bee.drivers.universal:normalize
     - bee.threads.binding:turn_observation
     - bee.harness.binding:call
-    - bee.approvals.binding:runtime_lease
+    - bee.approvals.binding:consume
     - bee.resources.binding:grant
     - bee.credentials.binding:issue_projection
     - bee.placement.native.binding:prepare

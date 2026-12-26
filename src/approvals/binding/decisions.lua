@@ -2,6 +2,7 @@
 local sql = require("sql")
 local security = require("security")
 local json = require("json")
+local funcs = require("funcs")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local resources = require("resources")
@@ -31,6 +32,22 @@ local authenticated_definition = part_authority.authenticated_definition
 local eligible = part_authority.eligible
 local settle = part_projections.settle
 local expire_if_due = part_projections.expire_if_due
+-- prepare_decision: each owner reads what it needs of the world for the
+-- operations about to be decided; a proposal never changes, so what it reads
+-- holds for the transaction that follows.
+function M.prepare_decision(_executor: funcs.Executor, _actor: string, object: Object, db: sql.DB): (Object?, Result?)
+    local prepared: Object = {}
+    for _, raw in ipairs(bounds.array(object.decisions, part_model.MAX_BATCH) or {object}) do
+        local item = bounds.object(raw)
+        local id = item and bounds.id(item.approval_id)
+        local rows, err = db:query("SELECT proposal_json FROM bee_approval_requests WHERE approval_id = ?", {id or sql.NULL})
+        if not rows or err then return nil, storage("read decided proposal") end
+        local proposal = rows[1] and bounds.object(json.decode(tostring(rows[1].proposal_json)))
+        local owner = proposal and handlers.find(proposal.ref)
+        if id and proposal and owner and owner.resolve then prepared[id] = owner.resolve(bounds.object(proposal.payload) or {}) end
+    end
+    return prepared, nil
+end
 -- decide: an eligible approver settles the pending revision for the exact
 -- proposal digest; an identical retry replays, anything else conflicts.
 local function op_decide(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
@@ -169,14 +186,14 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
                 state = "active", revision = 1, used = 0, until_ms = now + window_ttl, max_uses = nil,
                 created_at = stamp(now),
             }
-            local grant_error = grants.create(tx, window_grant, object.window_permanent == true)
+            local grant_error = grants.create(tx, window_grant)
             if grant_error then return storage(grant_error) end
         end
         local attach_error = store.attach_window(tx, current.approval_id, grant_id, false)
         if attach_error then return storage(attach_error) end
         window_id = grant_id
     end
-    local settled, settle_error = settle(tx, current, "decided", decision, actor, response, actor, "decided " .. decision, now, window_id, assurance)
+    local settled, settle_error = settle(tx, current, "decided", decision, actor, response, actor, "decided " .. decision, now, window_id, assurance, prepared and prepared[current.approval_id])
     if not settled then return grant_failure(settle_error, "settle decision") end
     return success(part_records.view(settled), false)
 end
@@ -227,25 +244,29 @@ local function op_decide_batch(tx: sql.Transaction, actor: string, object: Objec
     end
     return success({decisions = views}, false)
 end
-local function op_withdraw_origin(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
-    local instance = bounds.id(object.instance_id)
-    if bounds.fields(object, {"instance_id"}) or not instance then return failure("INVALID_ARGUMENT", "instance_id is required") end
-    local rows, err = tx:query("SELECT * FROM bee_approval_requests WHERE requester_id = ? AND state = 'pending' AND json_extract(contract_json, '$.origin.instance_id') = ?", {actor, instance})
-    if err or not rows then return storage("read pending origin approvals") end
-    local requests: {Object} = {}
-    for _, raw in ipairs(rows) do
-        local row, decode_error = decode_row(raw, tx)
-        if not row then return storage(decode_error or "decode origin approval") end
-        local current, expire_error = expire_if_due(tx, row, now)
-        if not current then return storage(expire_error or "expire origin approval") end
-        if current.state == "pending" then
-            local settled, settle_error = settle(tx, current, "withdrawn", nil, nil, nil, actor, "requester transport closed", now)
-            if not settled then return storage(settle_error or "withdraw origin approval") end
-            current = settled
+-- withdraw_pending ends the pending requests of a connection or session, page
+-- by page, in the caller's transaction.
+local function withdraw_pending(tx: sql.Transaction, actor: string, requester: string, instance: string?, reason: string, now: integer): ({Object}?, string?)
+    local ended: {Object} = {}
+    while true do
+        local rows, err = store.pending_of(tx, requester, instance, part_model.EXPIRE_BOUND)
+        if not rows then return nil, err end
+        for _, raw in ipairs(rows) do
+            local row, decode_error = decode_row(raw, tx)
+            if not row then return nil, decode_error end
+            local current, settle_error = expire_if_due(tx, row, now)
+            if current and current.state == "pending" then current, settle_error = settle(tx, current, "withdrawn", nil, nil, nil, actor, reason, now) end
+            if not current then return nil, settle_error or "withdraw approval" end
+            ended[#ended + 1] = part_records.view(current)
         end
-        requests[#requests + 1] = part_records.view(current)
+        if #rows < part_model.EXPIRE_BOUND then return ended, nil end
     end
-    return success({requests = requests}, false)
+end
+-- withdraw_origin ends what a closed agent connection still asked, in the
+-- transaction that closes it.
+function M.withdraw_origin(tx: sql.Transaction, requester: string, instance: string, now: integer): string?
+    local _, err = withdraw_pending(tx, requester, requester, instance, "requester transport closed", now)
+    return err
 end
 -- withdraw: the requester ends its own pending request; a request already
 -- settled reports the outcome that actually committed.
@@ -284,6 +305,9 @@ local function op_end(tx: sql.Transaction, actor: string, object: Object, now: i
     if row.requester_id ~= actor and not security.can(part_model.MANAGE, row.workspace_id) then return failure("DENIED", "caller cannot end this request") end
     local expected = bounds.integer(object.expected_revision)
     if not expected or object.proposal_digest ~= row.proposal_digest or ((row.contract.reviewed_required == true or object.reviewed_digest ~= nil) and object.reviewed_digest ~= row.reviewed_digest) then return failure("CONFLICT", "terminal review differs", part_records.view(row)) end
+    local current, expire_error = expire_if_due(tx, row, now)
+    if not current then return storage(expire_error or "expire approval request") end
+    row = current
     if row.state ~= "pending" then return success(part_records.view(row), true) end
     if row.revision ~= expected then return failure("CONFLICT", "terminal revision differs", part_records.view(row)) end
     local reason = object.reason == nil and outcome or bounds.text(object.reason, 4096)
@@ -304,20 +328,10 @@ local function op_forget_session(tx: sql.Transaction, actor: string, object: Obj
         return failure("INVALID_ARGUMENT", "forget_session takes a session ref, its thread_id and history")
     end
     if not security.can(part_model.FORGET_SESSION, session) then return failure("DENIED", "caller does not remove this session") end
-    local rows, err = tx:query("SELECT * FROM bee_approval_requests WHERE state = 'pending' AND (requester_id = ? OR json_extract(proposal_json, '$.payload.subject') = ?)", {session, session})
-    if err or not rows then return storage("read the removed session's pending approvals") end
+    local ended, err = withdraw_pending(tx, actor, session, nil, "the session was removed", now)
+    if not ended then return storage(err or "withdraw removed session approvals") end
     local withdrawn = 0
-    for _, raw in ipairs(rows) do
-        local row, decode_error = decode_row(raw, tx)
-        if not row then return storage(decode_error or "decode removed session approval") end
-        local current, expire_error = expire_if_due(tx, row, now)
-        if not current then return storage(expire_error or "expire removed session approval") end
-        if current.state == "pending" then
-            local settled, settle_error = settle(tx, current, "withdrawn", nil, nil, nil, actor, "the session was removed", now)
-            if not settled then return storage(settle_error or "withdraw removed session approval") end
-            withdrawn = withdrawn + 1
-        end
-    end
+    for _, view in ipairs(ended) do if view.state == "withdrawn" then withdrawn = withdrawn + 1 end end
     if object.history == true then
         local _, request_error = tx:execute("UPDATE bee_approval_requests SET thread_id = NULL, binding_json = NULL WHERE thread_id = ?", {thread})
         if request_error then return storage("detach approvals from the removed thread") end
@@ -329,5 +343,4 @@ M.op_forget_session = op_forget_session
 M.op_decide = op_decide
 M.op_decide_batch = op_decide_batch
 M.op_withdraw = op_withdraw
-M.op_withdraw_origin = op_withdraw_origin
 return M

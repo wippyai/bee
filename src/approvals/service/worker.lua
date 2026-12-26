@@ -24,23 +24,21 @@ function M.run_pass(reconcile: Reconcile, drain: Drain): string?
     end
     return drain()
 end
-type Position = {announced: integer}
-function M.pass(position: Position): string?
+function M.pass(): string?
     return M.run_pass(function(): service.Reply
         return service.reconcile({})
     end, function(): string?
         local db, open_error = service.open()
         if not db then return "open approval store: " .. tostring(open_error or "unavailable") end
-        local reached, announce_error = service.announce_changes(db, position.announced)
-        position.announced = reached
+        local announce_error = service.announce_changes(db)
         local notification_error = dispatch.notify_sessions(db)
         db:release()
         return announce_error or notification_error
     end)
 end
 -- A failed pass is reported and runs again after the worker's backoff.
-local function pass_and_report(position: Position): boolean
-    local pass_error = M.pass(position)
+local function pass_and_report(): boolean
+    local pass_error = M.pass()
     if pass_error then logger:error("Approval worker pass failed", {cause = pass_error}) end
     return pass_error == nil
 end
@@ -57,15 +55,9 @@ local function due(): integer?
     if read_error then logger:error("Approval worker deadline unreadable", {cause = read_error}) end
     return at
 end
--- The worker announces what changes from its start on; decisions an owner has
--- not acted on yet are that owner's startup backlog.
+-- The requests this node has yet to be told of are marked in the store, so the
+-- first pass announces what changed while no worker ran.
 local function main()
-    local db, open_error = service.open()
-    if not db then error("open approval store: " .. tostring(open_error)) end
-    local head, head_error = service.head(db)
-    db:release()
-    if not head then error("read approval changes: " .. tostring(head_error)) end
-    local position: Position = {announced = head}
-    worker.run({name = service.WORKER_NAME, changes = {"bee_approval_requests"}, due = due, pass = function(): boolean return pass_and_report(position) end})
+    worker.run({name = service.WORKER_NAME, changes = {"bee_approval_requests"}, due = due, pass = pass_and_report})
 end
 return {main = main, pass = M.pass, run_pass = M.run_pass}

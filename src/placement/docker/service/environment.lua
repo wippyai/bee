@@ -16,17 +16,18 @@ local canonical = require("canonical")
 local events = require("events")
 local system = require("system")
 local grants = require("grants")
-local uuid = require("uuid")
+local sql = require("sql")
+local security = require("security")
+local clock = require("clock")
+local database = require("database")
+local transaction = require("transaction")
+local ask = require("ask")
+local outcome = require("outcome")
 local M = {}
 type Channel = channel.Channel
 type Object = {[string]: unknown}
-local function approval_call(method: string, request: Object): (Object?, string?, string?, Object?)
-    local reply, call_error = funcs.call("bee.approvals.binding:" .. method, request)
-    local value = bounds.object(reply)
-    local fault = value and bounds.object(value.error)
-    if call_error or not value or value.ok ~= true then return nil, tostring(call_error or fault and fault.message or "approval owner did not answer"),fault and bounds.id(fault.code),value and bounds.object(value.value) end
-    return bounds.object(value.value), nil
-end
+local OPERATION = "prepare-environment:"
+local function invoke(target: string, request: Object): (unknown, unknown) return funcs.call(target, request) end
 local function configuration(): (Object?, string?)
     local entry = registry.get("bee.placement.docker.env:environment_configuration")
     local record = entry and bounds.object(entry.data)
@@ -52,17 +53,34 @@ local function receipt(value: unknown): environment.Receipt?
     local result: environment.Receipt = {state = state, selection_digest = digest, approval_id = id, proposal_digest = proposal, address = address,grant_id = bounds.id(data.grant_id)}
     return result
 end
--- The person's standing consent for this exact environment selection on this node.
-function M.authority(recorded: environment.Receipt, selected: environment.Selection): (grants.Grant?,string?)
-    local raw, err = approval_call("grant",{operation = "read",grant_id = recorded.approval_id .. ":grant"})
-    local body = raw and bounds.object(raw.grant)
-    if not body then return nil,err or "Docker consent grant is unavailable" end
-    local grant, decode_error = grants.decode(body)
-    if not grant then return nil,decode_error end
-    local node, node_error = system.node.id()
-    if not node then return nil,"node identity is unavailable: " .. tostring(node_error) end
-    if grant.domain ~= "docker_environment" or grant.owner_node ~= node or grant.metadata.selection_digest ~= selected.digest or grant.metadata.network ~= selected.network then return nil,"Docker consent grant scope differs" end
-    return grant,nil
+-- admitted holds the person's standing consent for this exact environment on
+-- this node, and counts the environment as its one use.
+function M.admitted(recorded: environment.Receipt, selected: environment.Selection): string?
+    local holder, node = security.actor(), system.node.id()
+    if not holder or not node then return "Docker owner identity is unavailable" end
+    local db, open_error = database.open()
+    if not db then return open_error end
+    local now = clock.milliseconds()
+    local done = transaction.release(db, "Docker consent", transaction.write(db, "Docker consent", function(tx: sql.Transaction): transaction.Result
+        local grant, read_error = grants.read(tx, recorded.approval_id .. ":grant")
+        if not grant then return transaction.failure("DENIED", read_error or "Docker consent grant is unavailable") end
+        if grant.domain ~= "docker_environment" or grant.owner_node ~= node or grant.metadata.selection_digest ~= selected.digest or grant.metadata.network ~= selected.network then
+            return transaction.failure("DENIED", "Docker consent grant scope differs")
+        end
+        local refused = grants.allowed(grant, holder:id(), grant.workspace_id, now)
+        if refused then return transaction.failure("DENIED", refused) end
+        local _, use_error = outcome.spend(tx, recorded.approval_id, grant.workspace_id, holder:id(), OPERATION .. selected.digest, now)
+        return use_error and transaction.failure("DENIED", use_error) or transaction.success(true, false)
+    end))
+    return not done.ok and (done.message or "Docker consent no longer admits provisioning") or nil
+end
+-- standing reads the consent a recorded environment rests on.
+local function standing(recorded: environment.Receipt): (grants.Grant?, string?)
+    local db, open_error = database.open()
+    if not db then return nil, open_error end
+    local grant, read_error = grants.read(db, recorded.approval_id .. ":grant")
+    db:release()
+    return grant, read_error
 end
 function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?, wait_ms: integer?, requester_session: string?): (string?, string?)
     local config, config_error = configuration()
@@ -138,11 +156,10 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
     if revoke then
         local recorded, read_error = load()
         if not recorded then return nil, read_error or "Docker environment has no admission to revoke" end
-        local selected: environment.Selection = {workspace = workspace,profile = profile_ref,digest = digest,network = network,policy = tostring(config.approval_policy)}
-        local grant, authority_error = M.authority(recorded,selected)
-        if not grant then return nil,authority_error end
-        local revoked, revoke_error = approval_call("grant",{operation = "revoke",grant_id = grant.grant_id,expected_revision = grant.revision})
-        if not revoked then return nil,revoke_error end
+        local grant, authority_error = standing(recorded)
+        if not grant then return nil, authority_error or "Docker consent grant is unavailable" end
+        local revoked, revoke_error = ask.call(invoke, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
+        if not revoked then return nil, revoke_error end
         listener_action("stop", "stopped")
         return "revoked",nil
     end
@@ -158,7 +175,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                     input_digest = selected.digest, payload = {network = selected.network, endpoint = config.endpoint, listener = config.listener, profile = selected.profile}},
                 prompt = {text = "Allow Bee to create the " .. selected.network .. " Docker network and bind the restricted agent gateway to its host bridge? This network and gateway admission lasts until revoked from Needs you > Grants."}}
             if requester_session then req.origin = {session_id = requester_session} end
-            local filed, error = approval_call("request", req)
+            local filed, error = ask.call(invoke, "request", req)
             local decoded = filed and receipt({state = "pending", selection_digest = selected.digest, approval_id = filed.approval_id,
                 proposal_digest = filed.proposal_digest})
             if not decoded then return nil, error or "approval owner returned an invalid Docker environment approval" end
@@ -166,46 +183,17 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             return chosen, nil
         end,
         await = function(approval: environment.Approval): (string?, string?)
-            local announcements, subscribe_error = events.subscribe("bee.attention")
-            if not announcements then return nil, tostring(subscribe_error or "approval announcements are unavailable") end
-            local announced = announcements:channel()
-            local deadline: time.Timer? = nil
-            if wait_ms and wait_ms > 0 then
-                local timer = time.timer(tostring(wait_ms) .. "ms")
-                if timer then deadline = timer end
-            end
-            local decision: string? = nil
-            local problem: string? = nil
-            while true do
-                local current, error = approval_call("read", {approval_id = approval.approval_id})
-                if not current then problem = error; break end
-                if current.proposal_digest ~= approval.proposal_digest then problem = "Docker environment approval changed"; break end
-                if current.state ~= "pending" then decision = bounds.line(current.decision,32) or tostring(current.state); break end
-                local cases = {announced:case_receive()}
-                if cancel then cases[#cases + 1] = cancel:case_receive() end
-                if deadline then cases[#cases + 1] = deadline:channel():case_receive() end
-                local next_event = channel.select(cases)
-                if not next_event.ok or next_event.channel == cancel then
-                    problem = "Docker environment approval wait was cancelled; no launch occurred"
-                    break
-                end
-                if deadline and next_event.channel == deadline:channel() then
-                    problem = "Docker environment approval " .. approval.approval_id .. " is waiting in Needs you; approve it there and retry"
-                    break
-                end
-            end
-            if deadline then deadline:stop() end
-            announcements:close()
-            return decision, problem
+            local changes, subscribe_error = ask.changes({cancel = cancel, within_ms = wait_ms})
+            if not changes then return nil, subscribe_error end
+            local view, problem = ask.await(invoke, changes, approval.approval_id)
+            changes.close()
+            if problem == ask.CANCELLED then return nil, "Docker environment approval wait was cancelled; no launch occurred" end
+            if problem == ask.WAITING then return nil, "Docker environment approval " .. approval.approval_id .. " is waiting in Needs you; approve it there and retry" end
+            if not view then return nil, problem end
+            if view.proposal_digest ~= approval.proposal_digest then return nil, "Docker environment approval changed" end
+            return bounds.line(view.decision, 32) or tostring(view.state), nil
         end,
-        check = function(recorded: environment.Receipt,selected: environment.Selection): string?
-            local grant, err = M.authority(recorded,selected)
-            if not grant then return err or "Docker consent grant is unavailable" end
-            local admitted, admission_error = approval_call("grant",{operation = "consume",grant_id = grant.grant_id,subject = grant.subject,
-                scope = grant.scope,effect_key = assert(uuid.v7()),expected_revision = grant.revision})
-            if not admitted then return admission_error or "Docker consent no longer admits provisioning" end
-            return nil
-        end,
+        check = M.admitted,
         provision = function(selected: environment.Selection): (string?, string?)
             local net, network_error = daemon.inspect("network", selected.network, cancel)
             if network_error then return nil, network_error end
@@ -301,8 +289,7 @@ function M.revoked(): boolean
     local value = raw and json.decode(raw)
     local recorded = receipt(value)
     if not recorded then return false end
-    local current = approval_call("grant",{operation = "read",grant_id = recorded.approval_id .. ":grant"})
-    local grant = current and bounds.object(current.grant)
+    local grant = standing(recorded)
     return grant ~= nil and grant.state == "revoked"
 end
 return M

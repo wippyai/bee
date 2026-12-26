@@ -111,7 +111,6 @@ entries:
       - bee.placement.docker.security:image_policy
       - bee.placement.docker.security:image_client_policy
       - bee.placement.docker.security:environment_owner_policy
-      - bee.placement.docker.security:environment_grants_policy
       - bee.placement.docker.security:environment_listener_policy
       - bee.placement.docker.security:environment_attention_policy
       - bee.placement.native.security:placement_service_policy
@@ -126,7 +125,8 @@ entries:
   kind: library.lua
   source: file://environment.lua
   modules:
-  - uuid
+  - sql
+  - security
   - registry
   - hash
   - funcs
@@ -138,6 +138,11 @@ entries:
   - system
   - events
   imports:
+    clock: bee.drivers.values:clock
+    database: bee.persist:database
+    transaction: bee.persist:transaction
+    ask: bee.approvals.binding:ask
+    outcome: bee.approvals.binding:outcome
     grants: bee.approvals.grants:store
     canonical: bee.drivers.values:canonical
     bounds: bee.drivers.values:bounds

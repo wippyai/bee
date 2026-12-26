@@ -147,56 +147,33 @@ function M.acknowledge(ctx: Context, records: {{[string]: unknown}})
 end
 -- The runner may forget every chunk through this sequence: all of it is
 -- committed, and no partial frame beyond the checkpoint's carry needs it.
-type ApprovalDecision = "approved" | "denied"
-type ApprovalView =
-    {approval_id: string, workspace_id: string, proposal_digest: string, state: "decided", decision: ApprovalDecision}
-    | {approval_id: string, workspace_id: string, proposal_digest: string,
-        state: "pending" | "expired" | "withdrawn", decision: nil}
-local function approval_view(value: unknown): (ApprovalView?, string?)
+-- answer reads what became of the exact request an attempt asked: the
+-- person's decision, how it ended undecided, or nothing while it waits. Another
+-- approval, proposal or workspace is refused.
+local function answer(session: State, state: checkpoint_types.Permission, value: unknown): (Object?, checkpoint_types.PermissionDecision?, string?)
     local view = bounds.object(value)
-    if not view then return nil, "approval must be an object" end
-    local unknown_field = bounds.fields(view, {"approval_id", "owner_node", "workspace_id", "requester_id", "requesting_session", "request_kind", "policy",
-        "proposal", "proposal_digest", "prompt", "response_schema", "thread_id", "binding", "revision", "state", "decision", "decider_id",
-        "decided_at", "response",
-        "window_grant", "allowed_by_grant", "window_max_ttl_ms", "reallow", "effect_completed_at", "effect_result", "expires_at", "created_at", "updated_at", "request_digest", "contract_version", "contract", "reviewed_digest", "effect", "lifecycle_records"})
-    if unknown_field then return nil, "approval: " .. unknown_field end
-    if view.requesting_session ~= nil and not bounds.id(view.requesting_session) then return nil, "approval requesting session is malformed" end
-    local approval_id, workspace_id = bounds.id(view.approval_id), bounds.id(view.workspace_id)
-    local proposal_digest = bounds.text(view.proposal_digest, 64)
-    local state = bounds.member(view.state, {"pending", "decided", "expired", "withdrawn", "superseded", "invalidated"})
-    local decision: ApprovalDecision? = nil
-    if view.decision ~= nil then
-        local selected = bounds.member(view.decision, {"approved", "denied"})
-        if selected == "approved" then decision = "approved"
-        elseif selected == "denied" then decision = "denied"
-        else return nil, "approval decision is invalid" end
+    local id = view and bounds.id(view.approval_id)
+    if not view or not id then return nil, nil, "approval owner returned malformed data" end
+    if (state.approval_id and id ~= state.approval_id) or view.proposal_digest ~= state.proposal_digest or view.workspace_id ~= session.request.workspace_id then
+        return nil, nil, "approval owner returned a different workspace or proposal digest"
     end
-    if not approval_id then return nil, "approval identifier is malformed" end
-    if not workspace_id then return nil, "approval workspace is malformed" end
-    if proposal_digest == nil then return nil, "approval proposal digest is malformed" end
-    if #proposal_digest ~= 64 or not proposal_digest:match("^[0-9a-f]+$") then return nil, "approval proposal digest is malformed" end
-    if not state then return nil, "approval state is malformed" end
-    if (state == "decided") ~= (decision ~= nil) then return nil, "approval decision disagrees with its state" end
-    if state == "decided" then
-        if decision == "approved" then
-            return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-                state = "decided", decision = "approved"}, nil
-        elseif decision == "denied" then
-            return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-                state = "decided", decision = "denied"}, nil
-        end
-        return nil, "decided approval has no decision"
-    end
-    if decision ~= nil then return nil, "undecided approval carries a decision" end
-    if state == "pending" then
-        return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-            state = "pending", decision = nil}, nil
-    elseif state == "expired" then
-        return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-            state = "expired", decision = nil}, nil
-    end
-    return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-        state = "withdrawn", decision = nil}, nil
+    if view.state == "pending" then return view, nil, nil end
+    if view.state == "expired" then return view, "expired", nil end
+    if view.state == "withdrawn" or view.state == "superseded" or view.state == "invalidated" then return view, "withdrawn", nil end
+    if view.state == "decided" and view.decision == "approved" then return view, "approved", nil end
+    if view.state == "decided" and view.decision == "denied" then return view, "denied", nil end
+    return nil, nil, "approval owner returned malformed data: its decision disagrees with its state"
+end
+-- withdraw ends a pending request and returns how it actually ended.
+local function withdraw(ctx: Context, state: checkpoint_types.Permission, view: Object): (unknown, string?)
+    local closed, err = must(ctx, ctx.approvals .. ":withdraw", {approval_id = state.approval_id,
+        expected_revision = view.revision, proposal_digest = state.proposal_digest, reviewed_digest = view.reviewed_digest})
+    local result = bounds.object(closed)
+    return result and result.request, err
+end
+-- lease_use is one use of a lease on exactly this tool input.
+function M.lease_use(state: checkpoint_types.Permission, workspace: string?): Object
+    return {approval_id = state.lease_ref, workspace_id = workspace, scope = {type = "exact", parameters = {tool = state.tool_name, input_digest = state.input_digest}}, effect_key = state.effect_key}
 end
 -- request_approval: the durable intent is asked under its idempotency key,
 -- so a crash between the owner creating the approval and the checkpoint
@@ -204,18 +181,17 @@ end
 local function request_approval(ctx: Context, session: State, exchange: Exchange, state: checkpoint_types.Permission): (boolean, string?)
     local request = session.request
     for _, ref in ipairs(request.preferences and request.preferences.bee and request.preferences.bee.approval_leases or {}) do
-        local raw, call_error = ctx.call(ctx.approvals .. ":runtime_lease", {operation = "use", lease_ref = ref, workspace_id = request.workspace_id,
-            tool = state.tool_name, input_digest = state.input_digest, effect_key = state.effect_key})
+        state.lease_ref = ref
+        local raw, call_error = ctx.call(ctx.approvals .. ":consume", M.lease_use(state, request.workspace_id))
         local reply, err = reply_of(raw, call_error)
         if not reply then return false, "runtime lease: " .. tostring(err) end
         if reply.ok then
-            local value = bounds.object(reply.value)
-            if not value or value.lease_ref ~= ref or value.consumed ~= true then return false, "runtime lease owner returned a different effect" end
-            state.lease_ref = ref; state.decision = "approved"; state.phase = "decided"
+            state.decision = "approved"; state.phase = "decided"
             return ctx.commit({permission_record(session, state, "decided", {lease_ref = ref, decision = "approved"})})
         end
+        state.lease_ref = nil
         local fault = reply.error
-        if not fault or (fault.code ~= "DENIED" and fault.code ~= "NOT_FOUND") then return false, "runtime lease: " .. (fault and fault.message or "invalid owner reply") end
+        if not fault or not bounds.member(fault.code, {"DENIED", "NOT_FOUND", "INVALID_STATE", "CONFLICT"}) then return false, "runtime lease: " .. (fault and fault.message or "invalid owner reply") end
     end
     local value, err = must(ctx, ctx.approvals .. ":request", {contract_version = 2,
         origin = {instance_id = session.binding_id, session_id = request.session_ref, thread_id = request.thread_id, action_id = request.action_id, attempt_id = request.attempt_id},
@@ -223,12 +199,9 @@ local function request_approval(ctx: Context, session: State, exchange: Exchange
         proposal = proposal_of(session, exchange, request_of(state)), prompt = {text = state.prompt}, thread_id = request.thread_id, ttl_ms = exchange.ttl_ms})
     if err then return false, err end
     ctx.step( "approval_created")
-    local view, view_error = approval_view(value)
-    if not view then return false, "approval owner returned malformed data: " .. tostring(view_error) end
-    if view.workspace_id ~= request.workspace_id or view.proposal_digest ~= state.proposal_digest then
-        return false, "approval owner recorded a different workspace or proposal digest"
-    end
-    state.approval_id = view.approval_id
+    local view, _, view_error = answer(session, state, value)
+    if not view then return false, view_error end
+    state.approval_id = bounds.id(view.approval_id)
     state.phase = "requested"
     local committed, commit_error = ctx.commit( {permission_record(session, state, "requested", {approval_id = state.approval_id})})
     if not committed then return false, commit_error end
@@ -239,35 +212,15 @@ local function poll_decision(ctx: Context, session: State, state: checkpoint_typ
     if not state.approval_id then return false, "approval id is missing" end
     local value, err = must(ctx, ctx.approvals .. ":read", {approval_id = state.approval_id})
     if err then return false, err end
-    local view, view_error = approval_view(value)
-    if not view then return false, "approval owner returned malformed data: " .. tostring(view_error) end
-    if view.approval_id ~= state.approval_id or view.proposal_digest ~= state.proposal_digest or view.workspace_id ~= session.request.workspace_id then
-        return false, "approval owner returned another approval or proposal"
+    local view, decision, view_error = answer(session, state, value)
+    if not view then return false, view_error end
+    if not decision and state.deadline_ms and ctx.now_ms() >= state.deadline_ms then
+        local ended, withdraw_error = withdraw(ctx, state, view)
+        if withdraw_error then return false, withdraw_error end
+        view, decision, view_error = answer(session, state, ended)
+        if not view or not decision then return false, view_error or "withdrawal did not settle the requested approval" end
     end
-    if view.state == "pending" and state.deadline_ms and ctx.now_ms() >= state.deadline_ms then
-        local current = assert(bounds.object(value))
-        local closed, close_error = must(ctx, ctx.approvals .. ":withdraw", {approval_id = state.approval_id,
-            expected_revision = current.revision, proposal_digest = state.proposal_digest, reviewed_digest = current.reviewed_digest})
-        if close_error then return false, close_error end
-        local result = bounds.object(closed)
-        local ended, ended_error = approval_view(result and result.request)
-        if not ended then return false, "withdrawal returned malformed data: " .. tostring(ended_error) end
-        if ended.approval_id ~= state.approval_id or ended.proposal_digest ~= state.proposal_digest or ended.workspace_id ~= session.request.workspace_id or ended.state == "pending" then
-            return false, "withdrawal did not settle the requested approval"
-        end
-        view = ended
-    end
-    local decision: checkpoint_types.PermissionDecision
-    if view.state == "decided" then
-        if not view.decision then return false, "decided approval has no decision" end
-        decision = view.decision
-    elseif view.state == "expired" then
-        decision = "expired"
-    elseif view.state == "withdrawn" then
-        decision = "withdrawn"
-    else
-        return true, nil
-    end
+    if not decision then return true, nil end
     state.decision = decision
     state.phase = "decided"
     local committed, commit_error = ctx.commit( {permission_record(session, state, "decided", {decision = decision})})
@@ -279,14 +232,11 @@ local function close_permission(ctx: Context, session: State, state: checkpoint_
     if state.approval_id then
         local raw, err = must(ctx, ctx.approvals .. ":read", {approval_id = state.approval_id})
         if err then return false, err end
-        local current = bounds.object(raw)
-        if not current or current.approval_id ~= state.approval_id or current.proposal_digest ~= state.proposal_digest then
-            return false, "approval owner returned another request while closing"
-        end
-        if current.state == "pending" then
-            local _, withdrawn = must(ctx, ctx.approvals .. ":withdraw", {approval_id = state.approval_id,
-                expected_revision = current.revision, proposal_digest = state.proposal_digest, reviewed_digest = current.reviewed_digest})
-            if withdrawn then return false, withdrawn end
+        local view, decision, view_error = answer(session, state, raw)
+        if not view then return false, view_error end
+        if not decision then
+            local _, withdraw_error = withdraw(ctx, state, view)
+            if withdraw_error then return false, withdraw_error end
         end
     end
     state.phase = "closed"
@@ -295,13 +245,9 @@ end
 -- consume_effect admits the decision for this one answer. Replays are safe, so
 -- a resumed carrier repeats this before creating its write intent.
 local function consume_effect(ctx: Context, session: State, state: checkpoint_types.Permission): (boolean, string?)
-    if state.lease_ref then
-        local _, err = must(ctx, ctx.approvals .. ":runtime_lease", {operation = "use", lease_ref = state.lease_ref,
-            workspace_id = session.request.workspace_id, tool = state.tool_name, input_digest = state.input_digest, effect_key = state.effect_key})
-        return err == nil, err
-    end
-    if not state.approval_id then return false, "approval identity is missing" end
-    local _, err = must(ctx, ctx.approvals .. ":consume", {approval_id = state.approval_id, proposal_digest = state.proposal_digest, effect_key = state.effect_key})
+    if not state.lease_ref and not state.approval_id then return false, "approval identity is missing" end
+    local use = state.lease_ref and M.lease_use(state, session.request.workspace_id) or {approval_id = state.approval_id, proposal_digest = state.proposal_digest, effect_key = state.effect_key}
+    local _, err = must(ctx, ctx.approvals .. ":consume", use)
     if err then return false, "consume: " .. err end
     return true, nil
 end

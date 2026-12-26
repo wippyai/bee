@@ -1,17 +1,6 @@
 version: '1.0'
 namespace: bee.gateway.security
 entries:
-- name: grant_context
-  kind: registry.entry
-  meta:
-    type: bee.approvals.grant-context
-    domain: gateway_access
-    table_name: bee_gateway_bindings
-    identity_field: binding_id
-    expires_field: expires_at
-    revoked_field: revoked_at
-    sealed_field: sealed_at
-    metadata_key: binding_id
 - name: pairing_operations
   kind: security.policy
   meta:
@@ -34,9 +23,9 @@ entries:
   kind: security.policy.expr
   groups: [external_owner]
   policy:
-    actions: [registry.find, registry.get]
+    actions: [registry.find]
     resources: '*'
-    expression: (action == "registry.find" && resource == "*") || (action == "registry.get" && resource == "bee.gateway.security:grant_context")
+    expression: resource == "*"
     effect: allow
 - name: hook_signal_policy
   kind: security.policy.expr
@@ -283,6 +272,8 @@ entries:
     resources:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
+    - bee.approvals.binding:grant
+    - bee.approvals.binding:consume
     - bee.resources.binding:check_grant
     - bee.resources.binding:grant
     - bee.capability:catalog
@@ -338,7 +329,10 @@ entries:
   modules:
   - hash
   - registry
+  - uuid
   imports:
+    ended: bee.approvals.types:ended
+    grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
     canonical: bee.drivers.values:canonical
@@ -718,19 +712,13 @@ entries:
     resources:
     - bee.gateway.service:publication_worker
     effect: allow
-- name: origin_withdraw_policy
-  kind: security.policy
-  policy:
-    actions: [funcs.call]
-    resources: [bee.approvals.binding:withdraw_origin]
-    effect: allow
 - name: origin_cleanup_policy
   kind: security.policy.expr
   groups: [external_owner]
   policy:
-    actions: [security.policy.get, funcs.call]
+    actions: [registry.get]
     resources: ['*']
-    expression: (action == "security.policy.get" && resource == "bee.gateway.security:origin_withdraw_policy") || (action == "funcs.call" && resource == "bee.approvals.binding:withdraw_origin")
+    expression: resource in ["bee.approvals.env:policies_ref", "bee.security.approvals:approver_policies"]
     effect: allow
 
 - name: traits

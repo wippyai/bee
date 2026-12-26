@@ -12,7 +12,6 @@ local transaction = require("transaction")
 local store = require("store")
 local part_decisions = require("part_decisions")
 local part_grant_ops = require("part_grant_ops")
-local part_leases = require("part_leases")
 local part_model = require("part_model")
 local part_queries = require("part_queries")
 local part_requests = require("part_requests")
@@ -38,7 +37,6 @@ local prepare_request = part_requests.prepare_request
 local op_request = part_requests.op_request
 local op_decide = part_decisions.op_decide
 local op_decide_batch = part_decisions.op_decide_batch
-local op_withdraw_origin = part_decisions.op_withdraw_origin
 local op_withdraw = part_decisions.op_withdraw
 local op_forget_session = part_decisions.op_forget_session
 local op_read = part_queries.op_read
@@ -47,7 +45,6 @@ local op_feed_read_after = part_queries.op_feed_read_after
 local op_list = part_queries.op_list
 local op_node_summary = part_queries.op_node_summary
 local op_reconcile = part_retention.op_reconcile
-local op_runtime_lease = part_leases.op_runtime_lease
 type ApprovalState = part_model.ApprovalState
 type ApprovalView = part_model.ApprovalView
 type Decision = part_model.Decision
@@ -65,8 +62,8 @@ function M.reply(result: Result): Reply
 end
 local operations: {[string]: Operation} = {}
 local preparations: {[string]: Preparation} = {}
-local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, withdraw_origin = true, forget_session = true, consume = true,
-    runtime_lease = true, reconcile = true, end_request = true, grant = true}
+local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, forget_session = true, consume = true,
+    reconcile = true, end_request = true, grant = true}
 -- execute: one named operation for an actor over an explicit store. A
 -- preparation runs first, outside the transaction, for checks that call
 -- other authorities through the executor; the operation then runs inside
@@ -79,7 +76,7 @@ function M.execute(db: sql.DB, actor: string, name: string, request: unknown, no
     local prepared: Object? = nil
     local preparation = preparations[name]
     if preparation then
-        local outcome, refused = preparation(executor or funcs.new(), actor, object)
+        local outcome, refused = preparation(executor or funcs.new(), actor, object, db)
         if refused then return refused end
         prepared = outcome
     end
@@ -164,14 +161,13 @@ local function wake_owner(value: unknown)
     local owner = proposal and handlers.find(proposal.ref)
     if owner and owner.worker and view and view.state ~= "pending" and view.effect_completed_at == nil then demand.wake(owner.worker) end
 end
--- announce_changes: the approval owner announces the changes committed after a
--- position, in the order the store recorded them, from its own process, and
--- returns the position it reached.
-function M.announce_changes(db: sql.DB, after: integer): (integer, string?)
-    local cursor = after
+-- announce_changes: the approval owner announces the changes this node has yet
+-- to be told of, in the order the store recorded them, from its own process,
+-- and marks each once it is told.
+function M.announce_changes(db: sql.DB): string?
     while true do
         local read = transaction.read(db, part_model.LABEL, function(tx: sql.Transaction): Result
-            local rows, rows_error = store.changed_after(tx, cursor, 64)
+            local rows, rows_error = store.unannounced(tx, 64)
             if not rows then return storage(rows_error or "read approval changes") end
             local changes: {Object} = {}
             for _, raw in ipairs(rows) do
@@ -182,26 +178,18 @@ function M.announce_changes(db: sql.DB, after: integer): (integer, string?)
             end
             return success(changes, false)
         end)
-        if not read.ok then return cursor, read.message or "read approval changes" end
+        if not read.ok then return read.message or "read approval changes" end
         local changes = bounds.array(read.value, 64) or {}
         for _, raw in ipairs(changes) do
             local change = assert(bounds.object(raw))
             local view = assert(bounds.object(change.view))
             announce(view, db, view.revision == 1)
             wake_owner(view)
-            cursor = assert(bounds.count(change.seq))
+            local problem = store.announced(db, tostring(view.approval_id), assert(bounds.count(change.seq)))
+            if problem then return problem end
         end
-        if #changes < 64 then return cursor, nil end
+        if #changes < 64 then return nil end
     end
-end
--- head is the position of the last committed change.
-function M.head(db: sql.DB): (integer?, string?)
-    local read = transaction.read(db, part_model.LABEL, function(tx: sql.Transaction): Result
-        local seq, err = store.head(tx)
-        if not seq then return storage(err or "read approval changes") end
-        return success(seq, false)
-    end)
-    return read.ok and bounds.count(read.value) or nil, read.message
 end
 -- Every method authenticates the caller, opens the linked owner store and
 -- executes.
@@ -215,16 +203,16 @@ local function run(request: unknown, name: string): Reply
     return M.reply(result)
 end
 operations.end_request, operations.grant = part_decisions.op_end, part_grant_ops.op_grant
-operations.runtime_lease = op_runtime_lease
 operations.node_summary = op_node_summary
 operations.decide_batch = op_decide_batch
-operations.withdraw_origin = op_withdraw_origin
 operations.forget_session = op_forget_session
 operations.request, operations.decide, operations.withdraw, operations.consume = op_request, op_decide, op_withdraw, part_grant_ops.op_consume
 operations.read, operations.inbox, operations.list, operations.reconcile = op_read, part_queries.op_inbox, op_list, op_reconcile
 operations.feed_snapshot, operations.feed_read_after = op_feed_snapshot, op_feed_read_after
 preparations.request = prepare_request
-preparations.waiting = function(executor: funcs.Executor, actor: string, object: Object): (Object?, Result?)
+preparations.decide = part_decisions.prepare_decision
+preparations.decide_batch = part_decisions.prepare_decision
+preparations.waiting = function(executor: funcs.Executor, actor: string, object: Object, _db: sql.DB): (Object?, Result?)
     if bounds.fields(object, {"thread_id"}) then return nil, failure("INVALID_ARGUMENT", "waiting needs only thread_id") end
     local id = bounds.id(object.thread_id)
     if not id then return nil, failure("INVALID_ARGUMENT", "invalid thread_id") end
@@ -250,11 +238,9 @@ end
 function M.waiting(value: unknown): Reply return run(value, "waiting") end
 function M.grant(value: unknown): Reply return run(value, "grant") end
 function M.end_request(value: unknown): Reply return run(value, "end_request") end
-function M.runtime_lease(value: unknown): Reply return run(value, "runtime_lease") end
 function M.request(value: unknown): Reply return run(value, "request") end
 function M.decide(value: unknown): Reply return run(value, "decide") end
 function M.decide_batch(value: unknown): Reply return run(value, "decide_batch") end
-function M.withdraw_origin(value: unknown): Reply return run(value, "withdraw_origin") end
 function M.withdraw(value: unknown): Reply return run(value, "withdraw") end
 function M.forget_session(value: unknown): Reply return run(value, "forget_session") end
 function M.consume(value: unknown): Reply return run(value, "consume") end

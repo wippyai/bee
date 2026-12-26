@@ -177,8 +177,7 @@ local function handle(raw: unknown): Reply
                 local refusal = revalidate()
                 if refusal then return fail(refusal) end
                 if item.lease_ref then
-                    local _, err = value("bee.approvals.binding:runtime_lease", {operation = "use", lease_ref = item.lease_ref,
-                        workspace_id = workspace, tool = item.tool_name, input_digest = item.input_digest, effect_key = item.effect_key})
+                    local _, err = value("bee.approvals.binding:consume", exchange.lease_use(item, workspace))
                     if err then return fail(err) end
                 end
                 return {ok = true, value = {permission_response = item.response}}

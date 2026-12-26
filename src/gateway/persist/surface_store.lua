@@ -5,6 +5,7 @@ local json = require("json")
 local capability_model = require("capability_model")
 local authority = require("authority")
 local clock = require("clock")
+local seam = require("seam")
 local canonical = require("canonical")
 local profile_grants = require("profile_grants")
 local mcp = require("mcp")
@@ -174,11 +175,11 @@ function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string?
     if not consent then return canonical.encode(configuration),nil end
     local scope: {[string]: unknown} = {}
     for key, value in pairs(configuration) do scope[key] = value end
-    local issuer, definition = authority.principal(owner)
-    local record: authority.Grant = {grant_id = authority.identity("gateway_access",owner,workspace or "legacy:unscoped",binding_id .. ":surface"),domain = "gateway_access",owner_node = owner,workspace_id = workspace or "legacy:unscoped",requester_id = subject,granted_by = issuer,granted_definition = definition,
-        subject = {principal_id = subject,audience = binding_id},scope = {type = "exact",parameters = {configuration = scope}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "host_policy",policy_ref = policy_ref,configuration_digest = authority.identity("surface",owner,binding_id,assert(canonical.encode(scope)))},metadata = {binding_id = binding_id,surface_projection = true},state = "active",revision = 1,used = 0,created_at = clock.now()}
-    local err = authority.create(tx,record)
-    if err then return nil,fault("STORAGE",err) end
+    local record, err = authority.consent(tx,{grant_id = authority.identity("gateway_access",owner,workspace or "legacy:unscoped",binding_id .. ":surface"),
+        domain = "gateway_access",owner_node = owner,workspace_id = workspace or "legacy:unscoped",holder = subject,actor = owner,kind = "host_policy",source = policy_ref or "surface",
+        subject = {principal_id = subject,audience = binding_id},scope = {type = "exact",parameters = {configuration = scope}},terms = {kind = "binding",time_basis = "absolute"},
+        metadata = {binding_id = binding_id,surface_projection = true},now = clock.milliseconds()})
+    if not record then return nil,fault("STORAGE",err or "record surface consent") end
     configuration.authority_grant_id = record.grant_id
     return canonical.encode(configuration),nil
 end
@@ -384,8 +385,8 @@ end
 function M.access_rows(tx: sql.Transaction): access.AccessRows
     return {
         current = function(binding_id: string, subject: string): (string?, string?)
-            local rows, err = tx:query("SELECT s.surface_json FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id WHERE b.binding_id = ? AND b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL",
-                {binding_id, subject})
+            local rows, err = tx:query("SELECT s.surface_json FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id WHERE b.binding_id = ? AND b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? AND (b.epoch = 0 OR b.epoch = (SELECT epoch FROM bee_gateway_listener WHERE singleton = 1))",
+                {binding_id, subject, clock.stamp(math.floor(seam.now("bee.gateway.binding.clock"):unix_nano() / 1000000))})
             if not rows or err then return nil, "STORAGE: read agent binding" end
             if #rows ~= 1 then return nil, "DENIED: agent binding is no longer current" end
             local digest, hash_error = hash.sha256(tostring(rows[1].surface_json))

@@ -45,6 +45,3 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     clock: bee.drivers.values:clock
-- name: grant_policy
-  kind: registry.entry
-  meta: {type: bee.approvals.grant-policy, domain: profile_choices, allow_permanent: true}

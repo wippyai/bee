@@ -24,6 +24,7 @@ M.EXEC_PATH = "${env:bee.capability:exec_path}"
 M.CONTRACT_CALL = "bee.gov:contract_call"
 M.HTTP_REQUEST = "bee.gov:http_request"
 M.GRANTED_RESOURCES = "bee.gov:granted_resources"
+M.OPERATION = "bee.capability:elevation"
 M.ELEVATION_REVISION = "bee.capability-request@1"
 M.MAX_TTL_MS = 86400000
 M.DEFAULT_TTL_MS = 3600000
@@ -1006,7 +1007,7 @@ function M.proposal(req: ElevationRequest): Object
         capability = req.capability, template_revision = req.template_revision, parameters = req.parameters,
         parameters_digest = req.parameters_digest, ttl_ms = req.ttl_ms, wording = req.wording}
     payload.proposal_digest = canonical.digest(payload) or ""
-    return {kind = "attempt", ref = req.attempt_id, action_id = req.action_id, revision = M.ELEVATION_REVISION,
+    return {kind = "operation", ref = M.OPERATION, revision = M.ELEVATION_REVISION,
         input_digest = req.parameters_digest, payload = payload}
 end
 local function elev_key(pfx: string, req: ElevationRequest): string
@@ -1032,20 +1033,4 @@ function M.check_consumption(req: ElevationRequest, appr_raw: unknown): (boolean
     end
     return true, nil
 end
-function M.held(req: ElevationRequest, view_raw: unknown, subject: string, tool: string, now_ms: integer): (integer?, string?)
-    local view = bounds.object(view_raw)
-    local aid = view and bounds.id(view.approval_id) or nil
-    if not view or not aid then return nil, "the approval is malformed" end
-    if view.state ~= "decided" or view.decision ~= "approved" then return nil, "the capability is not approved" end
-    if view.requester_id ~= subject then return nil, "the approval belongs to another agent" end
-    local ok_tool = false
-    for _, t in ipairs(req.tools) do if t == tool then ok_tool = true end end
-    if not ok_tool then return nil, "the approved capability is not exercised through " .. tool end
-    local decided = clock.parse(view.decided_at)
-    if not decided then return nil, "the approval is malformed" end
-    local expires = math.floor(clock.epoch_seconds(decided) * 1000) + req.ttl_ms
-    if now_ms >= expires then return nil, "the approved capability has expired" end
-    return expires, nil
-end
-
 return M

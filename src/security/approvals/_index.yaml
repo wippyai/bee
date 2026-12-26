@@ -148,7 +148,6 @@ entries:
     max_ttl_ms: 86400000
   - name: hive-session-agents
     approvers:
-    - bee.sessions.allowance.owner
     - definition_id: bee.approvals.inbox.app:app
     - hive_peers: true
     confirm: explicit
@@ -241,14 +240,6 @@ entries:
     actions:
     - bee.approvals.decide
     resources: '*'
-    effect: allow
-- name: grant_revocation_policy
-  kind: security.policy
-  meta:
-    comment: Revoking a saved profile's consent removes the folder trust that rests on it
-  policy:
-    actions: [funcs.call]
-    resources: [bee.placement.native.service:revoke_trust]
     effect: allow
 - name: confirmation_client
   kind: security.policy

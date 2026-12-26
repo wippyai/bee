@@ -3,39 +3,34 @@
 local appearance = require("appearance")
 local frame = require("frame")
 local M = {}
+type Line = {y: integer, text: string, role: string?}
+
+-- screen draws the lines and, where they leave a row free, the footer.
+local function screen(width: integer, height: integer, preferences: appearance.Preferences, lines: {Line}, footer: string): frame.View
+    local painter = frame.new(width, height, preferences)
+    frame.header(painter, "AGENT")
+    for _, line in ipairs(lines) do frame.line(painter, line.y, line.text, appearance.role(painter.theme, line.role or "text")) end
+    if height > lines[#lines].y then frame.footer(painter, "", footer) end
+    return frame.view(painter)
+end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, status: string,
     heading: string?, footer: string?): frame.View
-    local painter = frame.new(width, height, preferences)
-    frame.header(painter, "AGENT")
-    frame.line(painter, 3, heading or "Restoring Agent", painter.theme.text)
-    frame.line(painter, 5, status, painter.theme.text)
-    if height >= 6 then frame.footer(painter, "", footer or "Esc or Ctrl+Q cancels recovery") end
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
+    return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc or Ctrl+Q cancels recovery")
 end
 
 -- A refused restore names its reason and the way to a new session.
 function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string): frame.View
-    local painter = frame.new(width, height, preferences)
-    frame.header(painter, "AGENT")
-    frame.line(painter, 3, "Restoring Agent", painter.theme.text)
-    frame.line(painter, 5, "Recovery admission refused: " .. reason, painter.theme.text)
-    frame.line(painter, 7, "Close this session in Agents to start a new one.", painter.theme.muted)
-    if height >= 8 then frame.footer(painter, "", "Esc or Ctrl+Q closes") end
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
+    return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Recovery admission refused: " .. reason},
+        {y = 7, text = "Close this session in Agents to start a new one.", role = "muted"}}, "Esc or Ctrl+Q closes")
 end
 
 function M.login(width: integer, height: integer, preferences: appearance.Preferences,
     notice: {code: "LOGIN_REQUIRED", provider: string, command: string}): frame.View
-    local painter = frame.new(width, height, preferences)
     local provider = notice.provider:sub(1, 1):upper() .. notice.provider:sub(2)
-    frame.header(painter, "AGENT")
-    frame.line(painter, 3, provider .. " login needed", painter.theme.text)
-    frame.line(painter, 5, "No saved login was found in this provider home.", painter.theme.text)
-    frame.line(painter, 7, "Sign in: " .. notice.command, painter.theme.accent)
-    frame.line(painter, 8, "You can continue to the provider's sign-in screen.", painter.theme.muted)
-    if height >= 9 then frame.footer(painter, "", "Enter opens " .. provider .. " · Esc closes") end
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
+    return screen(width, height, preferences, {{y = 3, text = provider .. " login needed"}, {y = 5, text = "No saved login was found in this provider home."},
+        {y = 7, text = "Sign in: " .. notice.command, role = "accent"}, {y = 8, text = "You can continue to the provider's sign-in screen.", role = "muted"}},
+        "Enter opens " .. provider .. " · Esc closes")
 end
 
 return M

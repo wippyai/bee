@@ -27,9 +27,9 @@ type ThreadRow = {thread_id: string?, title: string}
 type Threads = {items: {ThreadRow}, selected: integer, error: string?}
 type State = {fields: fields.State, selected: integer, status: string, confirmation: confirmation.State, ask: Ask,
     browsing: folder_picker.Picker?, threads: Threads?, list_offset: integer}
-type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
 -- What Enter carries on with once the person confirms.
 local CONFIRMS: {[string]: string} = {["profile.consent"] = "save", ["profile.remove"] = "remove", ["profile.reset_home"] = "reset_home", ["docker.revoke"] = "revoke_docker"}
+local ACTION_KEYS: {[string]: string} = {["ctrl+r"] = "revoke_docker", ["ctrl+p"] = "advanced", ["ctrl+s"] = "save", ["ctrl+d"] = "remove"}
 
 function M.new(form: forms.Form, ask: Ask, drivers: {Driver}?, origin: Object?): State
     local state: State = {fields = fields.new(form, drivers), selected = 1,
@@ -131,85 +131,53 @@ local function browse(state: State)
 end
 -- The threads this Agent may write to: its own threads, the ones it belongs to.
 local function choose_thread(state: State)
-    local items: {ThreadRow} = {{thread_id = nil, title = "New thread"}}
+    local listed: Threads = {items = {{thread_id = nil, title = "New thread"}}, selected = 1, error = nil}
     local reply = state.ask(M.THREADS, {limit = M.THREAD_PAGE})
-    local listed: Threads = {items = items, selected = 1, error = nil}
-    local value = reply.ok and type(reply.value) == "table" and reply.value or nil
-    local threads = value and value.threads
-    if not value or type(threads) ~= "table" then
-        listed.error = reply.error and text.bound(reply.error.message, 200) or "Threads could not be read"
-    else
-        for _, raw in ipairs(threads) do
-            local row = type(raw) == "table" and raw or nil
-            local id = row and row.thread_id
-            if type(id) == "string" and id ~= "" and not id:find("%c") then
-                local title = row and type(row.title) == "string" and text.bound(row.title, 200) or id
-                state.fields.thread_titles[id] = title
-                items[#items + 1] = {thread_id = id, title = title}
-            end
-        end
-    end
+    local value = reply.ok and bounds.object(reply.value)
+    local threads = value and bounds.array(value.threads, M.THREAD_PAGE)
+    if not threads then listed.error = reply.error and text.bound(reply.error.message, 200) or "Threads could not be read" end
     local current = state.fields.form.draft.thread
-    for index, item in ipairs(items) do
-        if current and item.thread_id == current.thread_id then listed.selected = index end
+    for _, raw in ipairs(threads or {}) do
+        local row = bounds.object(raw)
+        local id = row and bounds.id(row.thread_id)
+        if row and id then
+            local title = type(row.title) == "string" and text.bound(row.title, 200) or id
+            state.fields.thread_titles[id] = title
+            listed.items[#listed.items + 1] = {thread_id = id, title = title}
+            if current and id == current.thread_id then listed.selected = #listed.items end
+        end
     end
     state.threads, state.list_offset = listed, 0
 end
-local function key_of(event: tty.TTYEvent): string
-    if event.type ~= "key" or event.action ~= "press" then return "" end
-    return event.key_type == "esc" and "escape" or event.key == " " and "space" or event.key_type == "backspace2" and "backspace" or event.key_type
-end
--- clicked is the hit under a left press.
-local function clicked(event: tty.TTYEvent, drawn: Frame): frame.Hit?
-    if event.type ~= "mouse" or event.action ~= "press" or event.button ~= "left" then return nil end
-    return frame.hit(drawn.hits, math.floor(tonumber(event.x) or 0), math.floor(tonumber(event.y) or 0))
-end
-local function browse_input(state: State, picker: folder_picker.Picker, event: tty.TTYEvent, drawn: Frame)
-    local key = key_of(event)
-    local hit = clicked(event, drawn)
-    if event.type == "mouse" then
-        if hit and hit.kind == "folder" then
-            if picker.selected == hit.index then
-                if folder_picker.open(picker) then load_folders(state, picker) end
-            else folder_picker.select(picker, hit.index) end
-        end
-        return
+-- STEPS are the folder keys that may show other folders.
+local STEPS: {[string]: (folder_picker.Picker) -> boolean} = {pgdown = folder_picker.forward, pgup = folder_picker.backward, enter = folder_picker.open,
+    backspace = folder_picker.up, left = folder_picker.up}
+local function browse_input(state: State, picker: folder_picker.Picker, event: tty.TTYEvent, drawn: frame.View)
+    local pressed, hit = frame.pressed(event), frame.clicked(event, drawn.hits)
+    local step, moved = STEPS[pressed], false
+    if hit and hit.kind == "folder" and picker.selected ~= hit.index then folder_picker.select(picker, hit.index)
+    elseif hit and hit.kind == "folder" then moved = folder_picker.open(picker)
+    elseif step then moved = step(picker)
+    elseif pressed == "up" or pressed == "down" then moved = folder_picker.move(picker, pressed == "up" and -1 or 1) == "page"
+    elseif pressed == "esc" then state.browsing = nil
+    elseif pressed == "d" or pressed == "u" and picker.root then
+        local ok, err = editor.set(state.fields.form.draft, "workdir", pressed == "u" and picker.root and {root_ref = picker.root.root_ref, path = picker.path} or nil)
+        state.status, state.browsing = ok and "" or err or "Folder is unavailable", nil
     end
-    if key == "escape" then state.browsing = nil
-    elseif key == "up" or key == "down" then
-        if folder_picker.move(picker, key == "up" and -1 or 1) == "page" then load_folders(state, picker) end
-    elseif key == "pgdown" then if folder_picker.forward(picker) then load_folders(state, picker) end
-    elseif key == "pgup" then if folder_picker.backward(picker) then load_folders(state, picker) end
-    elseif key == "enter" then if folder_picker.open(picker) then load_folders(state, picker) end
-    elseif key == "backspace" or key == "left" then if folder_picker.up(picker) then load_folders(state, picker) end
-    elseif event.type == "key" and event.action == "press" and (event.key == "u" or event.key == "d") and not event.ctrl then
-        local root = picker.root
-        if event.key == "u" and not root then return end
-        local ok, err = editor.set(state.fields.form.draft, "workdir", event.key == "u" and root and {root_ref = root.root_ref, path = picker.path} or nil)
-        state.status = ok and "" or (err or "Folder is unavailable")
-        state.browsing = nil
-    end
+    if moved then load_folders(state, picker) end
 end
-local function thread_input(state: State, threads: Threads, event: tty.TTYEvent, drawn: Frame)
-    local key = key_of(event)
-    local chosen: integer? = nil
-    local hit = clicked(event, drawn)
-    if hit then
-        if hit.kind == "thread" then
-            if threads.selected == hit.index then chosen = hit.index else threads.selected = hit.index end
-        end
-    elseif key == "escape" then state.threads = nil
-    elseif key == "up" then threads.selected = math.floor(math.max(1, threads.selected - 1))
-    elseif key == "down" then threads.selected = math.floor(math.min(#threads.items, threads.selected + 1))
-    elseif key == "enter" then chosen = threads.selected end
-    if chosen then
-        local item = threads.items[chosen]
-        if item then
-            local ok, err = editor.set(state.fields.form.draft, "thread", item.thread_id and {thread_id = item.thread_id} or nil)
-            state.status = ok and "" or (err or "Thread is unavailable")
-        end
-        state.threads = nil
-    end
+local function thread_input(state: State, threads: Threads, event: tty.TTYEvent, drawn: frame.View)
+    local pressed, hit = frame.pressed(event), frame.clicked(event, drawn.hits)
+    local chosen = pressed == "enter" and threads.items[threads.selected]
+    if hit and hit.kind == "thread" then
+        chosen = threads.selected == hit.index and threads.items[hit.index]
+        threads.selected = hit.index
+    elseif pressed == "esc" then state.threads = nil
+    elseif pressed == "up" then threads.selected = math.floor(math.max(1, threads.selected - 1))
+    elseif pressed == "down" then threads.selected = math.floor(math.min(#threads.items, threads.selected + 1)) end
+    if not chosen then return end
+    local ok, err = editor.set(state.fields.form.draft, "thread", chosen.thread_id and {thread_id = chosen.thread_id} or nil)
+    state.status, state.threads = ok and "" or err or "Thread is unavailable", nil
 end
 -- type_into applies one key or paste to a text row.
 local function type_into(state: State, row: fields.Row, event: tty.TTYEvent): boolean
@@ -217,7 +185,7 @@ local function type_into(state: State, row: fields.Row, event: tty.TTYEvent): bo
         state.status = "Text exceeds " .. tostring(row.limit) .. " bytes"
         return false
     end
-    local cleared = event.type == "key" and event.ctrl and event.key == "u"
+    local cleared = frame.pressed(event) == "ctrl+u"
     if row.lines then
         local area = state.fields.prompt or text_forms.area_new(row.value, row.limit)
         if cleared then text_forms.area_set(area, "") elseif not text_forms.area_key(area, event) then return false end
@@ -232,34 +200,30 @@ local function type_into(state: State, row: fields.Row, event: tty.TTYEvent): bo
     if field or cleared or not row.secret or current.value ~= before then state.fields.text[row.id] = current end
     return current.value ~= before
 end
-function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
+function M.input(state: State, event: tty.TTYEvent, drawn: frame.View): string?
     local picker, threads = state.browsing, state.threads
     if picker then browse_input(state, picker, event, drawn); return nil end
     if threads then thread_input(state, threads, event, drawn); return nil end
-    local hit = clicked(event, drawn)
+    local pressed, hit = frame.pressed(event), frame.clicked(event, drawn.hits)
     if hit and hit.kind == "field" then state.selected = hit.index; return nil end
     if hit then return M.action(state, hit.kind, "click") end
     if event.type ~= "paste" and (event.type ~= "key" or event.action ~= "press") then return nil end
-    local key = key_of(event)
-    if key == "escape" then return M.action(state, "cancel") end
+    if pressed == "esc" then return M.action(state, "cancel") end
     if confirmation.active(state.confirmation) then
         local action = CONFIRMS[confirmation.action(state.confirmation)]
-        return key == "enter" and action and M.action(state, action, "enter") or nil
+        return pressed == "enter" and action and M.action(state, action, "enter") or nil
     end
-    if event.type == "key" and event.ctrl then
-        local action = ({r = "revoke_docker", p = "advanced", s = "save", d = "remove"} :: {[string]: string})[event.key]
-        if action then return M.action(state, action) end
-    end
+    if ACTION_KEYS[pressed] then return M.action(state, ACTION_KEYS[pressed]) end
     local rows = fields.rows(state.fields)
-    if key == "tab" or key == "backtab" or (not rows[state.selected] or not rows[state.selected].lines) and (key == "down" or key == "up") then
-        local delta = (key == "up" or key == "backtab" or (key == "tab" and event.shift)) and -1 or 1
+    if pressed == "tab" or pressed == "backtab" or (not rows[state.selected] or not rows[state.selected].lines) and (pressed == "down" or pressed == "up") then
+        local delta = (pressed == "up" or pressed == "backtab" or (pressed == "tab" and event.shift)) and -1 or 1
         state.selected = math.floor(((state.selected - 1 + delta) % #rows) + 1)
         return nil
     end
     local row = rows[state.selected]
     if not row or state.fields.form.pending then return nil end
     if row.kind == "text" then
-        if key == "enter" and not row.lines then
+        if pressed == "enter" and not row.lines then
             if row.enter then
                 local typed = fields.typed(state.fields, row) or row.value
                 state.fields.text[row.id] = nil
@@ -268,7 +232,7 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
         elseif type_into(state, row, event) then
             state.status = row.edit and row.edit(fields.typed(state.fields, row) or "") or ""
         end
-    elseif row.kind == "open" and (key == "enter" or key == "space") then
+    elseif row.kind == "open" and (pressed == "enter" or pressed == "space") then
         if row.id == "workdir" then browse(state)
         elseif row.id == "thread" then choose_thread(state)
         elseif save(state, "shortcut") == "save" then
@@ -276,8 +240,8 @@ function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
             if refreshed then fields.adopt(state.fields, refreshed) end
             state.status = not refreshed and (err or "Runtime options are unavailable") or ""
         end
-    elseif row.press and (key == "enter" or key == "space" or key == "left" or key == "right") then
-        state.status = row.press(key == "left" and -1 or 1) or ""
+    elseif row.press and (pressed == "enter" or pressed == "space" or pressed == "left" or pressed == "right") then
+        state.status = row.press(pressed == "left" and -1 or 1) or ""
         if state.fields.driver_choice then return "driver" end
     end
     return nil
@@ -285,13 +249,10 @@ end
 
 local HINTS = frame.hints({{key = "Tab", verb = "fields"}, {key = "Ctrl+S", verb = "save"},
     {key = "Ctrl+P", verb = "Advanced"}, {key = "Esc", verb = "cancel"}})
-local function done(painter: frame.Painter): Frame
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
-end
 local FOLDER_HINTS = frame.hints({{key = "Enter", verb = "open"}, {key = "⌫", verb = "up"}, {key = "U", verb = "use this folder"},
     {key = "D", verb = "definition folder"}, {key = "Esc", verb = "back"}})
 local THREAD_HINTS = frame.hints({{key = "Enter", verb = "choose"}, {key = "Esc", verb = "back"}})
-local function draw_folders(painter: frame.Painter, state: State, picker: folder_picker.Picker): Frame
+local function draw_folders(painter: frame.Painter, state: State, picker: folder_picker.Picker): frame.View
     local layout = frame.layout(painter, false, false)
     local location = folder_picker.location(picker)
     frame.header(painter, "AGENT FOLDER")
@@ -304,9 +265,9 @@ local function draw_folders(painter: frame.Painter, state: State, picker: folder
     local window = folder_picker.draw(painter, body, picker, state.list_offset, "U use this folder")
     state.list_offset = window.offset
     frame.footer(painter, text.bound(state.status, 4096), FOLDER_HINTS)
-    return done(painter)
+    return frame.view(painter)
 end
-local function draw_threads(painter: frame.Painter, state: State, threads: Threads): Frame
+local function draw_threads(painter: frame.Painter, state: State, threads: Threads): frame.View
     local layout = frame.layout(painter, false, false)
     frame.header(painter, "AGENT THREAD", "New or one of this Agent's threads")
     local work = layout.work
@@ -318,7 +279,7 @@ local function draw_threads(painter: frame.Painter, state: State, threads: Threa
         state.list_offset = window.offset
     end
     frame.footer(painter, text.bound(threads.error or state.status, 4096), THREAD_HINTS)
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
+    return frame.view(painter)
 end
 -- shown is a row as it reads: its label, then what was typed into it with the
 -- cursor where the row is selected, or what stands there without it.
@@ -335,7 +296,7 @@ local function shown(state: State, row: fields.Row, selected: boolean): string
     if value == "" or value == "▏" and row.shown then value = row.shown or "" end
     return row.label .. ": " .. value:gsub("\r?\n", " ↵ ") .. (row.note or "")
 end
-function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): Frame
+function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): frame.View
     local painter = frame.new(width, height, preferences)
     local picker, threads, form = state.browsing, state.threads, state.fields.form
     if picker then return draw_folders(painter, state, picker) end
@@ -350,7 +311,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         frame.footer(painter, "", "Enter approve · Esc cancel", nil, {
             {kind = "save", key = "Enter", label = "Approve and save", enabled = true, primary = true},
             {kind = "cancel", key = "Esc", label = "Cancel", enabled = true}})
-        return done(painter)
+        return frame.view(painter)
     end
     frame.header(painter, form.revision > 0 and "EDIT AGENT PROFILE" or "NEW AGENT PROFILE", state.fields.advanced and "Advanced" or "Name · agent settings")
     local rows = fields.rows(state.fields)
@@ -378,6 +339,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     end
     if state.status ~= "" and height >= 7 then frame.line(painter, height - 2, text.bound(state.status, 4096), painter.theme.text) end
     frame.footer(painter, "", HINTS, nil, height >= 3 and buttons or {})
-    return done(painter)
+    return frame.view(painter)
 end
 return M

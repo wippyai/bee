@@ -19,9 +19,12 @@ local gateway_surface = require("gateway_surface")
 local app_traits = require("app_traits")
 local credential_sources = require("credential_sources")
 local M = {}
+type Object = {[string]: unknown}
 -- What a profile form opens: a definition for a new profile, or a saved
 -- profile, whose own definition applies.
 type Subject = {definition_ref: string?, title: string, saved_profile_id: string?, saved_profile_revision: integer?}
+-- How the form shows one of the driver's options.
+type Option = {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: Object?}
 type TraitRow = {id: string, title: string, gated: boolean}
 -- How Bee named a new profile: the name it proposed among the names the
 -- driver's saved profiles hold, and the agent title a proposal derives from.
@@ -29,8 +32,8 @@ type Naming = {title: string?, taken: {string}, proposed: string}
 type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?, driver_name: string?, placement_names: {[string]: string}?, leases: {string}?, readiness: string?, credentials: {string}?,conflict: boolean?, workspace_id: string, profile_id: string, revision: integer, draft: editor.Draft,
     credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
     save_key: string, remove_key: string, pending: string?, submitted: protocol.Profile?,
-    fields: {[string]: {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: {[string]: unknown}?}}?, unsupported: {string}?,
-    migration_diagnostic: {[string]: unknown}?, repair_json: string?, driver_note: string?}
+    fields: {[string]: Option}?, unsupported: {string}?,
+    migration_diagnostic: Object?, repair_json: string?, driver_note: string?}
 
 function M.permission_summary(form: Form): string?
     local pinned = catalog.pin()
@@ -67,7 +70,8 @@ function M.credential_names(form: Form): {string}
     return definition.credential_names(form.credential_definition, placement and placement.kind or "native", private)
 end
 
-local function call(request: unknown): ({[string]: unknown}?, string?, string?)
+local function fresh(): string return assert(uuid.v7()) end
+local function call(request: unknown): (Object?, string?, string?)
     local raw, err = funcs.call("bee.harness.binding:call", request)
     if err then return nil, tostring(err) end
     local reply = bounds.object(raw)
@@ -126,7 +130,7 @@ function M.refresh(form: Form): (Form?, string?)
     return refreshed, nil
 end
 
-function M.saved(workspace: string, id: string, revision: integer): (protocol.Profile?, string?, {[string]: unknown}?)
+function M.saved(workspace: string, id: string, revision: integer): (protocol.Profile?, string?, Object?)
     local saved, read_error = call({operation = "get", workspace_id = workspace, profile_id = id})
     if not saved then return nil, read_error end
     if saved.workspace_id ~= workspace or saved.profile_id ~= id or saved.revision ~= revision or saved.tombstone ~= false then
@@ -149,7 +153,7 @@ end
 function M.load(workspace: string, choice: Subject, duplicate: boolean, initial: protocol.Profile?): (Form?, string?)
     local id, revision = choice.saved_profile_id or "", choice.saved_profile_revision or 0
     local profile: protocol.Profile? = initial
-    local diagnostic: {[string]: unknown}? = nil
+    local diagnostic: Object? = nil
     if choice.saved_profile_id then
         local value, value_error, repair = M.saved(workspace, id, revision)
         diagnostic = repair
@@ -159,25 +163,18 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     local migration_draft = diagnostic and bounds.object(diagnostic.draft)
     local definition_ref = profile and profile.definition_ref or choice.definition_ref or (migration_draft and bounds.id(migration_draft.definition_ref))
+    -- repair_only opens stored values that cannot be used as they are, for
+    -- the person to repair.
     local function repair_only(reason: string?): (Form?, string?)
-        if initial and not choice.saved_profile_id then return nil, reason or "Agent definition is missing" end
-        if not migration_draft and profile then
-            migration_draft = profile
-            diagnostic = {source = profile, reasons = {reason or "Agent definition is missing"}}
-        end
-        if not diagnostic or not migration_draft then return nil, reason or "Agent definition is missing" end
+        local cause = reason or "Agent definition is missing"
+        if initial and not choice.saved_profile_id then return nil, cause end
+        if not migration_draft and profile then migration_draft, diagnostic = profile, {source = profile, reasons = {cause}} end
+        if not diagnostic or not migration_draft then return nil, cause end
         local base: protocol.Profile = {schema_revision = protocol.SCHEMA, definition_ref = definition_ref or "migration:repair", driver_binding_ref = "migration:repair", name = bounds.line(migration_draft.name, protocol.MAX_NAME_BYTES) or "Migration repair", provider = {}, bee = {}}
         local draft, err = editor.new(base, {options = {}, mcp_tools = {}, instructions = false, placements = {}})
         if not draft then return nil, err end
-        if duplicate then
-            local fresh, fresh_error = uuid.v7()
-            if not fresh then return nil, tostring(fresh_error) end
-            id, revision = fresh, 0
-        end
-        local save_key, save_error = uuid.v7()
-        local remove_key, remove_error = uuid.v7()
-        if not save_key or not remove_key then return nil, tostring(save_error or remove_error) end
-        return {workspace_id = workspace, profile_id = id, revision = revision, draft = draft, save_key = save_key, remove_key = remove_key,
+        if duplicate then id, revision = fresh(), 0 end
+        return {workspace_id = workspace, profile_id = id, revision = revision, draft = draft, save_key = fresh(), remove_key = fresh(),
             migration_diagnostic = diagnostic, repair_json = canonical.encode(migration_draft), fields = {}, unsupported = {}}, nil
     end
     if not definition_ref then return repair_only() end
@@ -218,9 +215,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     if profile then base = profile end
     local naming: Naming? = nil
     if duplicate or id == "" then
-        local fresh, fresh_error = uuid.v7()
-        if not fresh then return nil, tostring(fresh_error) end
-        id, revision = fresh, 0
+        id, revision = fresh(), 0
         if not initial then
             local taken, taken_error = names(workspace)
             if not taken then return nil, taken_error end
@@ -238,9 +233,9 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local capabilities = probed.result and probed.result.capabilities or {}
     local compiled, compile_error = preferences.compile(descriptor, policy_data, policy_data.fixture ~= true and capabilities or nil, nil, nil, nil, nil, selected.placement)
     if not compiled then return repair_only(compile_error) end
-    local metadata: {[string]: {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: {[string]: unknown}?}} = {}
+    local metadata: {[string]: Option} = {}
     local unsupported: {string} = {}
-    local form_options: {[string]: unknown} = {}
+    local form_options: Object = {}
     for name, row in pairs(compiled.fields) do
         local field = row.declaration
         if field.path then
@@ -265,16 +260,9 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local draft, draft_error = create(base, {options = form_options,
         host_home = policy_data.allow_host_home == true, placements = policy_data.placement_profiles or {editor.NATIVE}, mcp_tools = tools, consent = consent, instructions = prompt_available, workdir = allows("workdir"), thread = allows("thread")})
     if not draft then
-        if profile then
-            migration_draft = profile
-            diagnostic = {source = profile, reasons = {draft_error or "Saved preferences are outside the current host policy"}}
-            return repair_only()
-        end
-        return nil, draft_error
+        if not profile then return nil, draft_error end
+        return repair_only(draft_error or "Saved preferences are outside the current host policy")
     end
-    local save_key, save_error = uuid.v7()
-    local remove_key, remove_error = uuid.v7()
-    if not save_key or not remove_key then return nil, tostring(save_error or remove_error) end
     local leases: {string} = {}
     local raw_leases, lease_error = funcs.call("bee.approvals.binding:grant", {operation = "list", workspace_id = workspace, domain = "runtime_lease"})
     local lease_reply = not lease_error and bounds.object(raw_leases)
@@ -302,18 +290,15 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     local keys, keys_error = credential_sources.keys()
     if not keys then return nil, "Credential sources are unavailable: " .. tostring(keys_error) end
-    local credential_keys: {[string]: boolean} = {}
-    for name in pairs(keys) do credential_keys[name] = true end
-    local credential_set: {[string]: boolean} = {}
-    for name in pairs(credential_keys) do
-        local raw_state, state_error = funcs.call("bee.harness.binding:set_credential", {workspace_id = workspace, definition_ref = definition_ref,
+    local credential_keys: {[string]: boolean}, credential_set: {[string]: boolean} = {}, {}
+    for name in pairs(keys) do
+        credential_keys[name] = true
+        local raw, state_error = funcs.call("bee.harness.binding:set_credential", {workspace_id = workspace, definition_ref = definition_ref,
             expected_definition_digest = decoded.digest, name = name})
-        local reported = bounds.object(raw_state)
-        local reported_value = reported and reported.ok == true and bounds.object(reported.value)
-        if not state_error and reported_value then credential_set[name] = reported_value.present == true end
+        local reported = bounds.object(raw)
+        local value = not state_error and reported and reported.ok == true and bounds.object(reported.value)
+        if value then credential_set[name] = value.present == true end
     end
-    local credential_choices = definition.credential_names(decoded, base.placement and base.placement.kind or "native",
-        base.placement and base.placement.kind == "native" and base.placement.home == "private" or base.placement == nil and default_private)
     local traits: {TraitRow} = {}
     local offered: {[string]: boolean} = {}
     for _, id in ipairs(requestable) do offered[id] = true end
@@ -346,7 +331,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     return {naming = naming, traits = traits, workspace_id = workspace, profile_id = id, revision = revision, draft = draft,
         permission_transport = policy_data.permission_exchange ~= nil,
         driver_name = selected.driver_name, placement_names = placement_names, leases = leases, readiness = probed.result and (probed.result.reason or ("Runtime " .. (probed.result.executable.version or "version unavailable"))) or probed.error,
-        save_key = save_key, remove_key = remove_key, fields = metadata, unsupported = unsupported, credentials = credential_choices,
+        save_key = fresh(), remove_key = fresh(), fields = metadata, unsupported = unsupported,
         credential_keys = credential_keys, credential_set = credential_set, credential_definition = decoded, definition_digest = decoded.digest, default_private_home = default_private,
         migration_diagnostic = diagnostic, repair_json = migration_draft and canonical.encode(migration_draft) or nil}, nil
 end
@@ -373,7 +358,7 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     selected.save_key, selected.remove_key = form.save_key, form.remove_key
     local previous, next_draft = form.draft, selected.draft
     for _, id in ipairs({"name", "role", "context", "workdir", "thread"}) do
-        local value = (previous :: {[string]: unknown})[id]
+        local value = (previous :: Object)[id]
         local admitted = (id ~= "workdir" or next_draft._allowed.workdir) and (id ~= "thread" or next_draft._allowed.thread)
         if value ~= nil and admitted then
             local carried, carry_error = editor.set(next_draft, id, value)
@@ -452,14 +437,11 @@ function M.save(form: Form): (boolean, string?)
 end
 
 function M.copy(form: Form): (boolean, string?)
-    local id, err = uuid.v7()
-    local save_key, key_error = uuid.v7()
-    if not id or not save_key then return false, tostring(err or key_error) end
     local taken, taken_error = names(form.workspace_id)
     if not taken then return false, taken_error end
     local named, name_error = editor.set(form.draft, "name", protocol.free_name(form.draft.name, taken))
     if not named then return false, name_error end
-    form.profile_id, form.revision, form.save_key = id, 0, save_key
+    form.profile_id, form.revision, form.save_key = fresh(), 0, fresh()
     form.pending, form.submitted, form.conflict = nil, nil, nil
     return true, nil
 end

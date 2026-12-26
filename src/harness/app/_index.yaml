@@ -316,7 +316,9 @@ entries:
 - name: spawn_form
   kind: library.lua
   source: file://spawn_form.lua
+  modules: [tty]
   imports:
+    bounds: bee.drivers.values:bounds
     forms: bee.ui.forms:forms
     frame: bee.ui:frame
     appearance: bee.ui:appearance

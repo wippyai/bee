@@ -33,7 +33,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.gov.activation_profiles
-    comment: Host-selected capability ceilings and explicit profiles; remote artifacts cannot edit this entry
+    comment: Host-selected capability ceilings and explicit profiles; libraries is the ceiling of Hub packages that carry no application, which may start their own services; remote artifacts cannot edit this entry
   data:
     profiles: []
     workspace_applications:
@@ -52,13 +52,16 @@ entries:
       policies: []
       thread_access: none
       hive: false
-    packages:
+      launch_fields:
+        bee.launch_definition: [schema_revision, launch_id, title, binding_ref, profile_id, policy_ref, default_mode, allowed_overrides, workdir_policy, credentials, private_credentials, docker_credentials, presentation, unconfined]
+        bee.launch_policy: [schema_revision, executables, required_cleanup, required_exit_observation, stop_grace_ms, drain_ms, runner_drain_ms, retain_ms, allowed_overrides, prepare_options, profile_restrictions, option_constraints, profile_instructions, instructions, gateway_hooks, placement_profiles]
+    libraries:
       approval_policy: workspace-application-delivery
-      kinds: [process.lua, function.lua, library.lua, ns.definition, ns.requirement, security.policy, registry.entry, contract.binding]
-      types: [bee.application, bee.menu, bee.session.hook, agent.trait, tool, test, migration]
-      modules: [tty, process, channel, json, time, uuid, base64, hash, funcs, registry, system]
-      policies: []
-      thread_access: none
+      kinds: [process.lua, function.lua, library.lua, workflow.lua, ns.definition, ns.requirement, ns.dependency, security.policy, security.policy.expr, registry.entry, contract.definition, contract.binding, process.service, http.service, http.router, http.endpoint, http.static, db.sql.sqlite, db.sql.postgres, db.sql.mysql, store.memory, store.sql, env.variable, env.storage.memory, template.set, template.jet]
+      types: [bee.menu, agent.trait, tool, test, migration]
+      modules: [tty, process, channel, json, time, uuid, base64, hash, crypto, text, toml, templates, ctx, logger, events, funcs, contract, system, env, fs, http, http_client, websocket, sql, store]
+      reserved_namespaces: [app, bee]
+      auto_start: true
 - name: publication_profiles
   kind: registry.entry
   meta:

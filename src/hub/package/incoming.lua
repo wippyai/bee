@@ -10,7 +10,7 @@ type Facts = {meta_type: string?, command: boolean, application_ref: string?, ro
 type Problem = {code: string, message: string}
 
 local PLATFORM_PREFIXES = {"bee.", "agent.", "harness.", "docker."}
-local PLATFORM_TYPES: {[string]: boolean} = {tool = true, test = true, migration = true}
+local PLATFORM_TYPES: {[string]: boolean} = {tool = true, test = true, migration = true, bootloader = true}
 
 function M.platform_type(value: string): boolean
     if PLATFORM_TYPES[value] then return true end

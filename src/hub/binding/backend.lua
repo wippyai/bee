@@ -99,8 +99,8 @@ local function handle(raw: unknown): Result
                     artifact_digest = expanded.artifact.digest}, false)
             end
         end
-        local result, problem = publication.prepare(value.request)
-        if not result then return hub_result.failure("INVALID", problem or "package plan unavailable") end
+        local result, problem, refusal = publication.prepare(value.request)
+        if not result then return hub_result.failure(refusal and refusal.code or "INVALID", problem or "package plan unavailable", refusal) end
         local configuration = admission.hub_configuration({component = request.component, version = request.version,
             parameters = request.parameters}, result.resolved)
         if configuration then return hub_result.success(configuration, false) end

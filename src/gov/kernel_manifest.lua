@@ -137,7 +137,8 @@ function M.references(entry: Object, members: {[string]: {string}}): {string}
         for child_key, child in pairs(value :: {[unknown]: unknown}) do
             local name = type(child_key) == "string" and child_key or key
             if name == "groups" and type(child) == "string" then
-                for _, policy in ipairs(members[child] or {}) do found[policy] = true end
+                local group = child:find(":", 1, true) and child or namespace_of(tostring(entry.id)) .. ":" .. child
+                for _, policy in ipairs(members[group] or {}) do found[policy] = true end
             end
             scan(child, name, collected or REFERENCE_COLLECTIONS[name] == true)
         end

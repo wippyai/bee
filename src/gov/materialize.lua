@@ -204,7 +204,7 @@ end
 -- Materialize an approved Artifact + Review into the slot's overlay.
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)
-    local entries, err = artifact.entries(art)
+    local entries, err = admission.content(art)
     if not entries then return false, err end
 
     -- Exclude migration entries from permanent overlay so boot never runs them outside gov.

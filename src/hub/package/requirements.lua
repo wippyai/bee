@@ -210,149 +210,76 @@ function M.read(entries: unknown, parameters: {Parameter}): (Result?, string?)
     end
     return {requirements = requirements, missing = missing}, nil
 end
--- Project migration database references and top-level SQL configuration holes.
--- Native linking still owns general paths and is verified after publication.
 type Entry = {id: string, kind: string, meta: {[string]: unknown}, data: unknown}
-function M.migration_targets(raw: unknown, selected: Result): ({Entry}?, string?)
-    local supplied, supplied_error = bounds.dense_list(raw, M.MAX_PACKAGE_ENTRIES, "migration package entries")
+
+-- linked writes every requirement's value into the entries it targets, by the
+-- native linker's path rules: a path outside meta addresses data and "+="
+-- appends once. Untouched entries are returned as supplied; a target another
+-- package holds stays unwritten.
+function M.linked(raw: unknown, selected: Result): ({Entry}?, string?)
+    local supplied, supplied_error = bounds.dense_list(raw, M.MAX_PACKAGE_ENTRIES, "package entries")
     if not supplied then return nil, supplied_error end
     local entries: {Entry} = {}
-    for _, item in ipairs(supplied) do
+    local position: {[string]: integer}, owned: {[string]: boolean}, assigned: {[string]: string} = {}, {}, {}
+    for index, item in ipairs(supplied) do
         local entry = bounds.object(item)
         local id = entry and bounds.id(entry.id) or nil
         local kind = entry and bounds.id(entry.kind) or nil
         local meta = entry and bounds.object(entry.meta) or nil
-        if not entry or not id or not kind or not meta then return nil, "invalid migration package entry" end
-        entries[#entries + 1] = {id = id, kind = kind, meta = meta, data = entry.data}
+        if not entry or not id or not kind or not meta then return nil, "invalid package entry" end
+        entries[index], position[id] = {id = id, kind = kind, meta = meta, data = entry.data}, index
     end
-    local migrations: {[string]: boolean}, databases: {[string]: boolean} = {}, {}
-    for _, entry in ipairs(entries) do
-        if entry.meta.type == "migration" then migrations[entry.id] = true end
-        if entry.kind == "db.sql.sqlite" or entry.kind == "db.sql.postgres" or entry.kind == "db.sql.mysql" then databases[entry.id] = true end
+    local function writable(id: string): {[string]: unknown}
+        local index = position[id]
+        if not owned[id] then
+            entries[index] = json.decode(assert(json.encode(entries[index])))
+            owned[id] = true
+        end
+        return entries[index] :: {[string]: unknown}
     end
-    local targets: {[string]: string} = {}
-    local configurations: {[string]: {[string]: unknown}} = {}
     for _, requirement in ipairs(selected.requirements) do
-        if requirement.has_selected or requirement.has_default then
-            local value = requirement.default
-            if requirement.has_selected then value = requirement.selected end
+        local value = requirement.default
+        if requirement.has_selected then value = requirement.selected end
+        if value ~= nil then
+            if position[requirement.id] and (requirement.has_selected or requirement.schema_default) then
+                (assert(bounds.object(writable(requirement.id).data))).default = value
+            end
             for _, target in ipairs(requirement.targets) do
-                if migrations[target.entry] and (target.path == "meta.target_db" or target.path == ".meta.target_db") then
-                    local database = bounds.id(value)
-                    if not database then return nil, "migration database requirement must be an identifier: " .. requirement.id end
-                    if targets[target.entry] and targets[target.entry] ~= database then
-                        return nil, "conflicting migration database requirements for " .. target.entry
+                local id = target.entry:find(":", 1, true) and target.entry or requirement.id:match("^[^:]*:") .. target.entry
+                local path = target.path:match("^%s*%.?(.-)%s*$") or ""
+                local append = path:match("^(.-)%s*%+=$")
+                local names: {string} = {}
+                for name in (append or path):gmatch("[^.]+") do names[#names + 1] = name end
+                if names[1] ~= "meta" and names[1] ~= "data" then table.insert(names, 1, "data") end
+                if position[id] then
+                    if #names < 2 then return nil, requirement.id .. " writes over a whole entry section: " .. target.path end
+                    local parent = writable(id)
+                    for index = 1, #names - 1 do
+                        local child = parent[names[index]]
+                        if child == nil then child = {}; parent[names[index]] = child end
+                        local object = bounds.object(child)
+                        if not object then return nil, requirement.id .. " writes into a value that is no object: " .. target.path end
+                        parent = object
                     end
-                    targets[target.entry] = database
-                elseif databases[target.entry] then
-                    -- SQL resource configuration uses top-level native fields,
-                    -- such as .file or .dsn. Do not reproduce the general linker.
-                    local field = target.path:match("^%.?([%w_]+)$")
-                    if field and field ~= "meta" then
-                        local configuration = configurations[target.entry] or {}
-                        if configuration[field] ~= nil and canonical.encode(configuration[field]) ~= canonical.encode(value) then
-                            return nil, "conflicting migration database configuration for " .. target.entry .. "." .. field
-                        end
-                        configuration[field] = value
-                        configurations[target.entry] = configuration
+                    local field = names[#names]
+                    if append then
+                        local list = bounds.array(parent[field] == nil and {} or parent[field], M.MAX_PACKAGE_ENTRIES)
+                        if not list then return nil, requirement.id .. " appends to a value that is no list: " .. target.path end
+                        local present = false
+                        for _, item in ipairs(list) do present = present or canonical.encode(item) == canonical.encode(value) end
+                        if not present then list[#list + 1] = value end
+                        parent[field] = list
+                    else
+                        local address = id .. " " .. table.concat(names, ".")
+                        local measured = assert(canonical.encode(value))
+                        if assigned[address] and assigned[address] ~= measured then return nil, "conflicting requirements write " .. address end
+                        assigned[address], parent[field] = measured, value
                     end
                 end
             end
         end
     end
-    local result: {Entry} = {}
-    local bindings: {[string]: Requirement} = {}
-    for _, requirement in ipairs(selected.requirements) do bindings[requirement.id] = requirement end
-    for _, entry in ipairs(entries) do
-        local binding = bindings[entry.id]
-        if binding and (binding.has_selected or binding.schema_default) then
-            local original = bounds.object(entry.data)
-            if not original then return nil, "invalid requirement configuration: " .. entry.id end
-            local data: {[string]: unknown} = {}
-            for key, value in pairs(original) do data[key] = value end
-            data.default = binding.default
-            if binding.has_selected then data.default = binding.selected end
-            entry = {id = entry.id, kind = entry.kind, meta = entry.meta, data = data}
-        end
-        local database = targets[entry.id]
-        if database then
-            local meta: {[string]: unknown} = {}
-            for key, value in pairs(entry.meta) do meta[key] = value end
-            meta.target_db = database
-            result[#result + 1] = {id = entry.id, kind = entry.kind, meta = meta, data = entry.data}
-        else
-            local configuration = configurations[entry.id]
-            if configuration then
-                local original = bounds.object(entry.data)
-                if not original then return nil, "invalid SQL resource configuration: " .. entry.id end
-                local data: {[string]: unknown} = {}
-                for key, value in pairs(original) do data[key] = value end
-                for key, value in pairs(configuration) do data[key] = value end
-                result[#result + 1] = {id = entry.id, kind = entry.kind, meta = entry.meta, data = data}
-            else result[#result + 1] = entry end
-        end
-    end
-    return result, nil
-end
-
-function M.configuration_path(path: unknown): ({string}?, string?)
-    if type(path) ~= "string" or not path:match("^%.[A-Za-z_][A-Za-z0-9_%.]*$") then
-        return nil, "configuration target path is invalid"
-    end
-    if path == ".data" or path == ".meta" then return nil, "configuration cannot replace an entry envelope" end
-    local names: {string} = {}
-    for name in path:gmatch("[A-Za-z_][A-Za-z0-9_]*") do
-        if name == "id" or name == "kind" or name == "security" or name == "policies" or name == "imports"
-            or name == "modules" or name == "registry" or name == "lifecycle" then
-            return nil, "configuration cannot select execution authority: " .. path
-        end
-        names[#names + 1] = name
-    end
-    if names[1] ~= "meta" and names[1] ~= "data" then table.insert(names, 1, "data") end
-    return names, nil
-end
-
-function M.configuration_targets(entries: {Entry}, selected: Result): ({Entry}?, string?)
-    local copied: {Entry} = {}
-    local owned: {[string]: {[string]: unknown}} = {}
-    for _, entry in ipairs(entries) do
-        local encoded, problem = json.encode(entry)
-        if not encoded then return nil, tostring(problem) end
-        local decoded, invalid = json.decode(encoded)
-        local value = bounds.object(decoded)
-        if not value then return nil, tostring(invalid) end
-        owned[entry.id] = value
-        copied[#copied + 1] = value :: Entry
-    end
-    local assigned: {[string]: string} = {}
-    for _, requirement in ipairs(selected.requirements) do
-        if requirement.schema and next(requirement.schema) ~= nil then
-            local value = requirement.default
-            if requirement.has_selected then value = requirement.selected end
-            if value == nil then return nil, requirement.id .. " is required" end
-            for _, target in ipairs(requirement.targets) do
-                local destination = owned[target.entry]
-                if not destination then return nil, "configuration must target an owned entry: " .. target.entry end
-                local names, invalid = M.configuration_path(target.path)
-                if not names then return nil, invalid end
-                local address = target.entry .. target.path
-                local measured = assert(canonical.encode(value))
-                if assigned[address] and assigned[address] ~= measured then return nil, "conflicting configuration: " .. address end
-                assigned[address] = measured
-                local parent = destination
-                for index = 1, #names - 1 do
-                    local child = bounds.object(parent[names[index]])
-                    if not child then
-                        if parent[names[index]] ~= nil then return nil, "configuration target is not an object: " .. address end
-                        child = {}; parent[names[index]] = child
-                    end
-                    parent = child
-                end
-                parent[names[#names]] = value
-            end
-        end
-    end
-    return copied, nil
+    return entries, nil
 end
 
 function M.frozen_parameters(raw: unknown): ({Parameter}?, string?)

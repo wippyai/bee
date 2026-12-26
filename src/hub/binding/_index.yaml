@@ -70,6 +70,7 @@ entries:
     service_lifecycle: bee.hub.binding:lifecycle
     review: bee.hub.package:review
     seam: bee.process:seam
+    admission: bee.gov:admission
 - name: lifecycle
   kind: library.lua
   source: file://lifecycle.lua

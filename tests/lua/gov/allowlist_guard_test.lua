@@ -46,10 +46,8 @@ local function define_tests()
                     if name and incoming.platform_type(name) then named[#named + 1] = name end
                 end
             end
-            for _, rule in ipairs({"workspace_applications", "packages"}) do
-                local admitted = ceiling(rule)
-                for _, name in ipairs(named) do test.is_true(admitted[name] == true, rule .. ": " .. name) end
-            end
+            local admitted = ceiling("workspace_applications")
+            for _, name in ipairs(named) do test.is_true(admitted[name] == true, name) end
         end)
     end)
 end

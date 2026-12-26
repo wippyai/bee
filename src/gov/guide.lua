@@ -121,12 +121,7 @@ local SECTIONS: {[string]: {title: string, body: string}} = {
     },
     shapes = {
         title = "Configuration field shapes",
-        body = "List fields (" .. (function(): string
-            local names: {string} = {}
-            for k in pairs(admission.CONFIG_LISTS["function.lua"] or {}) do names[#names + 1] = k end
-            table.sort(names)
-            return table.concat(names, ", ")
-        end)() .. ") must be non-empty JSON arrays; object fields (imports, security, pool) must be non-empty JSON objects; omit empty fields.",
+        body = "The list field modules must be a non-empty JSON array; object fields (imports, security, pool) must be non-empty JSON objects; omit empty fields.",
     },
 }
 

@@ -526,9 +526,9 @@ function M.define()
             source({["bee/bee@0.3.0"] = package("bee/bee", "0.3.0", "a", {
                 binary_identity("github.com/wippyai/bee/native", "1.0.0"),
                 {id = "bee:setting", kind = "ns.requirement", meta = {},
-                    data = {targets = {{entry = "bee.env.identity:binary_identity", path = ".data.setting"}}}},
+                    data = {targets = {{entry = "bee.env.identity:binary_identity", path = ".meta.setting"}}}},
             }, {requirements = {{id = "bee:setting", has_default = false, has_selected = false,
-                targets = {{entry = "bee.env.identity:binary_identity", path = ".data.setting"}}}}, missing = {"bee:setting"}})}), baked_identity("1.0.0"))
+                targets = {{entry = "bee.env.identity:binary_identity", path = ".meta.setting"}}}}, missing = {"bee:setting"}})}), baked_identity("1.0.0"))
         test.is_nil(problem)
         test.not_nil(prepared)
         if prepared then

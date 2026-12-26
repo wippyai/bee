@@ -316,6 +316,13 @@ function M.back(slot: admission.Slot, expected_generation: integer, opts: Reconc
                     "remove the application or install a newer version that includes those migrations")
             end
         end
+        -- The approval of the installed version covers going back to less. What
+        -- the older version adds needs the person again.
+        local installed = current.applied_review and admission.decode_review(current.applied_review) or nil
+        if not installed or admission.widens(installed, prev_rev) then
+            return approval.exchange({slot = slot, expected_generation = expected_generation, artifact = current.previous_digest, review = prev_rev}, nil,
+                {prev_review = installed, executor = cfg.executor, lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms})
+        end
         local prev_approval = current.approval_id
         local updated, cas_err = store.cas_install(slot, expected_generation, {
             wanted_digest = current.previous_digest, set_wanted = true,
@@ -478,6 +485,10 @@ function M.cli_main(args: {string}?)
     if gerr then io_mod.print("revert failed: " .. gerr.message); return end
     if not row then io_mod.print("no previous version available for " .. argv[2]); return end
     local out, rerr = M.back(slot, row.generation)
+    if out and out.phase == "waiting for you" then
+        io_mod.print("the earlier version of " .. argv[2] .. " may do more than the installed one; approve it in Needs you")
+        return
+    end
     if not out or out.phase ~= "installed" then
         io_mod.print("revert failed: " .. (rerr and rerr.message or (out and out.install.problem and out.install.problem.message) or "unknown"))
         return

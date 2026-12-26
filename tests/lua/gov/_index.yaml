@@ -61,8 +61,8 @@ entries:
   kind: function.lua
   source: file://install_attacks_test.lua
   method: run
-  modules: [registry, system, uuid]
-  meta: {type: test, suite: bee, timeout: 300s}
+  modules: [registry, system, uuid, funcs, security]
+  meta: {type: test, suite: bee, timeout: 480s}
   security:
     policies:
     - bee.tests.gov:app_database_test_policy
@@ -76,6 +76,7 @@ entries:
     admission: bee.gov:admission
     share: bee.gov:share
     store: bee.gov:store
+    materialize: bee.gov:materialize
     harness: bee.tests.gov:delivery_harness
     cases: bee.tests.gov:attack_cases
     replica_fixture: bee.tests.gov:replica_fixture

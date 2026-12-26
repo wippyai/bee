@@ -11,7 +11,6 @@ local native_compat = require("native_compat")
 local requirements = require("requirements")
 local semver = require("semver")
 local policy_groups = require("policy_groups")
-local incoming = require("incoming")
 local M = {}
 type Request = {action: string, component: string, version: string, parameters: {requirements.Parameter}, migration_policy: string}
 type Module = {component: string, version: string, previous_version: string, digest: string,
@@ -68,9 +67,7 @@ function M.root_id(component: string): (string?, string?)
     return "bee.hub.deps:" .. digest, nil
 end
 
--- The runtime writes a requirement's value into each target entry at link
--- time, so an incoming package's requirement targets only entries it owns.
-local function target_error(holes: requirements.Result, targets: {[string]: string}, component: string?): string?
+local function target_error(holes: requirements.Result, targets: {[string]: string}): string?
     for _, hole in ipairs(holes.requirements) do
         local namespace = hole.id:match("^([^:]+):")
         if not namespace then return "requirement has no namespace: " .. hole.id end
@@ -78,9 +75,6 @@ local function target_error(holes: requirements.Result, targets: {[string]: stri
             local destination = target.entry
             if not destination:find(":", 1, true) then destination = namespace .. ":" .. destination end
             if not targets[destination] then return "requirement target does not resolve: " .. hole.id .. " -> " .. destination end
-            if component and targets[destination] ~= component then
-                return "requirement " .. hole.id .. " targets " .. destination .. ", an entry its package does not own"
-            end
         end
     end
     return nil
@@ -328,19 +322,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         local compatibility_error = native_compat.check(resolved.packages, baked_identity)
         if compatibility_error then return nil, compatibility_error end
     end
-    -- A package changes under the platform types the host admits for packages.
-    local admitted_types: {[string]: boolean} = {}
     local owners: {[string]: string} = {}
-    for _, raw_entry in ipairs(raw_state.entries) do
-        local profiles = bounds.object(raw_entry)
-        local profile_meta = profiles and bounds.object(profiles.meta)
-        if profile_meta and profile_meta.type == "bee.gov.activation_profiles" then
-            local rule = bounds.object((bounds.object(profiles and profiles.data) or {}).packages)
-            for _, name in ipairs(bounds.array(rule and rule.types, 64) or {}) do
-                if type(name) == "string" then admitted_types[name] = true end
-            end
-        end
-    end
     for _, raw_entry in ipairs(raw_state.entries) do
         local entry = bounds.object(raw_entry)
         if not entry then return nil, "invalid resident entry" end
@@ -353,16 +335,6 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         owners[id] = owner
     end
     if owners[root_id] ~= nil and not existing then return nil, "dependency destination is already occupied" end
-    local namespace_owners: {[string]: {[string]: boolean}} = {}
-    local function own(id: string, owner: string)
-        local namespace = id:match("^([^:]*):") or ""
-        local set = namespace_owners[namespace] or {}
-        namespace_owners[namespace], set[owner] = set, true
-    end
-    for id, owner in pairs(owners) do own(id, owner) end
-    for _, item in ipairs(resolved.packages) do
-        for _, entry in ipairs(item.entries) do own(entry.id, item.component) end
-    end
     local by_name: {[string]: inventory.Module} = {}
     for _, item in ipairs(installed.modules) do by_name[item.component] = item end
     local modules: {Module} = {}
@@ -414,26 +386,9 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             end
             changed_components[item.component] = true
         end
-        local judged = change ~= "keep" and not self_update
-        local shipped: {[string]: boolean} = {}
-        for _, entry in ipairs(item.entries) do shipped[entry.id] = true end
         for _, entry in ipairs(item.entries) do
             local owner = owners[entry.id]
-            if judged then
-                local problem = incoming.problems(incoming.facts(entry), admitted_types,
-                    function(ref: string): boolean return shipped[ref] == true end)[1]
-                if problem then return nil, "package entry " .. entry.id .. " " .. problem.message end
-            end
-            if owner ~= nil and owner ~= item.component then return nil, "package would replace another owner's entry: " .. entry.id end
             if policy_groups.KINDS[entry.kind] then
-                if judged then
-                    local refusal = policy_groups.refusal(entry.id, policy_groups.groups(entry.id, entry.data), function(namespace: string): boolean
-                        local set = namespace_owners[namespace] or {}
-                        local first = next(set)
-                        return first == item.component and next(set, first) == nil
-                    end)
-                    if refusal then return nil, refusal end
-                end
                 capabilities[#capabilities + 1] = entry.id
                 proposed_policies[entry.id] = true
                 if change ~= "keep" then
@@ -484,8 +439,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         if request.action ~= "uninstall" or root.id ~= root_id then targets[root.id] = owners[root.id] or "" end
     end
     for _, item in ipairs(resolved.packages) do
-        local judged = changed_components[item.component] and not self_update
-        local problem = target_error(item.requirements, targets, judged and item.component or nil)
+        local problem = target_error(item.requirements, targets)
         if problem then return nil, problem end
     end
     for _, raw in ipairs(raw_state.entries) do

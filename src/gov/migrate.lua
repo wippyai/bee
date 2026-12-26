@@ -68,7 +68,7 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         return false, admission.refusal("CONFLICT", review.slot.name, "migration review artifact does not match artifact digest")
     end
     if #review.migrations == 0 then return true, nil end
-    local entries, eerr = artifact.entries(art)
+    local entries, eerr = admission.content(art)
     if not entries then return false, eerr end
 
     -- Verify every migration targets only an admitted dedicated SQLite database of this review.
@@ -146,18 +146,10 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local checksums: {[string]: string} = {}
     for _, mig in ipairs(review.migrations) do checksums[mig.id] = mig.checksum end
     local ran: {[string]: string} = {}
-    local record_err: Refusal? = nil
-    for _, id in ipairs(db_ids) do
-        local applied, applied_err = M.applied_ids(id)
-        if not applied then record_err = applied_err end
-        for _, mig_id in ipairs(applied or {}) do
-            if checksums[mig_id] then ran[mig_id] = checksums[mig_id] end
-        end
+    for _, row in ipairs(ok_call and exec_res and exec_res.rows or {}) do
+        if row.status == "applied" then ran[row.id] = checksums[row.id] end
     end
-    if not record_err then
-        local _, save_err = store.save_applied_migrations(review.slot, ran)
-        record_err = save_err
-    end
+    local _, record_err = store.save_applied_migrations(review.slot, ran)
 
     -- Always clear the migration staging overlay and fail closed if cleanup fails.
     local clear_fn = (opts and opts.clear_stage) or materialize.clear

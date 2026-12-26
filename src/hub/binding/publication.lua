@@ -20,6 +20,7 @@ local service_lifecycle = require("service_lifecycle")
 local operations = require("operations")
 local review = require("review")
 local seam = require("seam")
+local admission = require("admission")
 local M = {}
 type Result = hub_result.Result
 type ExpectedModule = {component: string, version: string, change: string}
@@ -46,15 +47,29 @@ local function captured_state(): (unknown?, integer?, string?)
     return state, revision, nil
 end
 
-function M.prepare(raw: unknown): (plan.Prepared?, string?)
+-- admitted passes a prepared plan whose changing packages the host admits. A
+-- Bee release replaces the host itself and is not content the host judges.
+local function admitted(prepared: plan.Prepared?, problem: string?): (plan.Prepared?, string?, admission.Refusal?)
+    if not prepared then return nil, problem, nil end
+    local request = prepared.plan.request
+    if request.component == "bee/bee" or request.action == "uninstall" then return prepared, nil, nil end
+    local changed: {[string]: boolean} = {}
+    for _, item in ipairs(prepared.plan.modules) do changed[item.component] = item.change == "install" or item.change == "update" end
+    local state = bounds.object(prepared.baseline)
+    local refusal = admission.libraries((state and state.entries or {}) :: {unknown}, prepared.resolved.packages, changed)
+    if refusal then return nil, refusal.message .. "; " .. refusal.remedy, refusal end
+    return prepared, nil, nil
+end
+
+function M.prepare(raw: unknown): (plan.Prepared?, string?, admission.Refusal?)
     local request, request_error = plan.decode(raw)
     if not request then return nil, request_error end
     local state, revision, state_error = captured_state()
     if not state or revision == nil then return nil, state_error end
     local installed, inventory_error = inventory.decode(state, revision)
     if not installed then return nil, inventory_error end
-    return plan.prepare(state, revision, request, artifact_source.new(state, installed, request.component),
-        (binary_identity.read_baked()))
+    return admitted(plan.prepare(state, revision, request, artifact_source.new(state, installed, request.component),
+        (binary_identity.read_baked())))
 end
 
 function M.review(prepared: plan.Prepared): (review.Summary?, string?)
@@ -69,7 +84,7 @@ end
 local function rebase(prepared: plan.Prepared): (plan.Prepared?, string?)
     local state, revision, state_error = captured_state()
     if not state or revision == nil then return nil, state_error end
-    return plan.rebase(prepared, state, revision, (binary_identity.read_baked()))
+    return admitted(plan.rebase(prepared, state, revision, (binary_identity.read_baked())))
 end
 
 local function expected_modules(raw: unknown): {ExpectedModule}?
@@ -694,8 +709,8 @@ function M.apply(raw: unknown, expected: unknown): Result
             end
         end
     end
-    local prepared, prepare_error = M.prepare(raw)
-    if not prepared then return hub_result.failure("INVALID", prepare_error or "cannot prepare installation") end
+    local prepared, prepare_error, refusal = M.prepare(raw)
+    if not prepared then return hub_result.failure(refusal and refusal.code or "INVALID", prepare_error or "cannot prepare installation", refusal) end
     local displayed = prepared.plan
     if displayed.digest ~= measured then return hub_result.failure("STALE", "the install plan changed; refresh and confirm it again") end
     if not displayed.ready then return hub_result.failure("INCOMPLETE", "fill the missing package requirements") end

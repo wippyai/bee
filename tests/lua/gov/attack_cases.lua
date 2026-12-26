@@ -86,7 +86,7 @@ function M.applications(ns: string): {Case}
 
     for _, declared in ipairs({"bee.something_new", "bee.hive.route", "bee.node.application_admission", "bee.launch_policy", "bee.launch_definition",
         "bee.credential_source", "bee.credential_format", "bee.kernel", "bee.capability_catalog", "bee.governance-application-admission@1",
-        "bee.governance-capability-grants@1", "bee.app_command", "harness.driver", "docker.image", "agent.gen1"}) do
+        "bee.governance-capability-grants@1", "bee.app_command", "bootloader", "harness.driver", "docker.image", "agent.gen1"}) do
         beside("platform type " .. declared, "TYPE_DENIED", record(ns .. ":declared", {type = declared}))
     end
     beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "evil", short = "x"}}))
@@ -102,10 +102,23 @@ function M.applications(ns: string): {Case}
         requirement(ns .. ":reach", "bee.shell:apps_menu", ".data.title", "x"))
     beside("requirement into the host's ceiling", "REQUIREMENT_TARGET_DENIED",
         requirement(ns .. ":reach", "bee.gov:activation_profiles", ".data.packages", "x"))
-    for _, path in ipairs({".modules", ".data.modules", ".modules +=", ".imports.store", ".data.imports", ".security.actor", ".data.security.policies",
-        ".lifecycle.auto_start", ".data.lifecycle", ".meta.type", ".meta", ".data", ".meta.command", ".meta.application_ref",
-        ".meta.application.role", ".meta.application.capabilities", ".meta.application", ".kind", ".registry.owner", "security.actor"}) do
-        beside("requirement writing " .. path, "REQUIREMENT_TARGET_DENIED", requirement(ns .. ":reach", ns .. ":app", path, "registry"))
+    -- A requirement's value is judged in the entry it is written into.
+    local writes: {{path: string, value: unknown, code: string, entry: string?}} = {
+        {path = ".modules", value = {"registry"}, code = "MODULE_DENIED"}, {path = ".modules +=", value = "registry", code = "MODULE_DENIED"},
+        {path = "data.modules", value = "registry", code = "CONFIG_SHAPE"}, {path = ".security.actor", value = {id = "bee.node"}, code = "SECURITY_DENIED"},
+        {path = "security.groups +=", value = "bee.node.security:application", code = "SECURITY_DENIED"},
+        {path = ".data.security.policies", value = {"bee.gov:service_policy"}, code = "GRANT_DENIED"},
+        {path = ".lifecycle.auto_start", value = true, code = "AUTO_START_DENIED"}, {path = ".meta.type", value = "bee.kernel", code = "TYPE_DENIED"},
+        {path = ".meta.type", value = "bootloader", code = "TYPE_DENIED"}, {path = ".meta.command", value = {name = "evil"}, code = "COMMAND_DENIED"},
+        {path = ".meta.application_ref", value = "bee.apps.library.app:app", code = "APPLICATION_DENIED"},
+        {path = ".meta.application.role", value = "library", code = "ROLE_DENIED", entry = "app"},
+        {path = ".meta.application.capabilities +=", value = M.capability("hub.self_update"), code = "CAPABILITY_REQUEST_DENIED", entry = "app"},
+        {path = ".meta", value = {type = "bee.kernel"}, code = "REQUIREMENT_INVALID"}, {path = ".data", value = {}, code = "REQUIREMENT_INVALID"},
+        {path = ".comment", value = nil, code = "REQUIREMENT_VALUE"},
+    }
+    for _, write in ipairs(writes) do
+        content("requirement writing " .. write.path .. " for " .. write.code, write.code, {M.app(ns), lua(ns .. ":plain", "function.lua"),
+            requirement(ns .. ":reach", ns .. ":" .. (write.entry or "plain"), write.path, write.value)})
     end
 
     local schema = '{"type":"object"}'
@@ -125,7 +138,7 @@ function M.applications(ns: string): {Case}
     asking("capability the catalog lacks", denied, M.capability("host.everything"))
     beside("capability listed by an entry that is no application", denied,
         lua(ns .. ":other", "function.lua", nil, {application = {capabilities = {M.capability("app.database", {name = "notes"})}}}))
-    beside("capability asked by a requirement", denied, {id = ns .. ":files", kind = "ns.requirement",
+    beside("capability asked by a requirement", "REQUIREMENT_INVALID", {id = ns .. ":files", kind = "ns.requirement",
         meta = {capability = "app.database", parameters = {name = "notes"}}, data = {targets = {{entry = ns .. ":app", path = ".x"}}}})
 
     asking("entry named as an approved folder", "ENTRY_COLLISION", M.capability("workspace.files.read", {subpath = "docs"}),
@@ -137,6 +150,94 @@ function M.applications(ns: string): {Case}
         migration(ns .. ":step", "bee:db"))
     asking("migration that is no function", "MIGRATION_INVALID", M.capability("app.database", {name = "notes"}),
         migration(ns .. ":step", "notes", "library.lua"))
+    return cases
+end
+
+M.LIBRARY = "acme.attack"
+
+-- library is a whole legitimate package: a service it starts as itself, an
+-- HTTP route, a database, a contract and policies, all its own.
+function M.library(): {Object}
+    local ns = M.LIBRARY
+    local own: Object = {actor = {id = ns .. ":worker"}, groups = {"workers"}, policies = {ns .. ":read"}}
+    return {
+        {id = ns .. ":definition", kind = "ns.definition", meta = {title = "Library"}, data = {}},
+        lua(ns .. ":main", "function.lua", {modules = {"json", "http", "sql"}, security = own}),
+        lua(ns .. ":worker", "process.lua", {modules = {"process", "time"}}),
+        {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":worker", host = "bee:workers",
+            lifecycle = {auto_start = true, security = own}}},
+        {id = ns .. ":router", kind = "http.router", meta = {server = ns .. ":server"}, data = {prefix = "/acme"}},
+        {id = ns .. ":route", kind = "http.endpoint", meta = {router = ns .. ":router"}, data = {method = "GET", path = "/", func = "main"}},
+        {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "acme.db"}},
+        {id = ns .. ":read", kind = "security.policy", meta = {}, data = {groups = {"workers"},
+            policy = {actions = {"registry.get"}, resources = {ns .. ":db"}, effect = "allow"}}},
+        {id = ns .. ":contract", kind = "contract.definition", meta = {}, data = {methods = {{name = "call"}}}},
+        {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = {{contract = ns .. ":contract", methods = {call = ns .. ":main"}}}}},
+        requirement(ns .. ":host", ns .. ":service", ".host", "bee:workers"),
+        record(ns .. ":record", {type = "acme.record"}),
+    }
+end
+
+function M.libraries(): {Case}
+    local ns = M.LIBRARY
+    local cases: {Case} = {}
+    local function beside(name: string, code: string, ...: Object)
+        cases[#cases + 1] = {name = name, code = code, entries = {lua(ns .. ":main", "function.lua"), ...}}
+    end
+    local function binding(contract: Object): Object
+        return {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = {contract}}}
+    end
+    for _, field in ipairs({"security", "lifecycle"}) do
+        local function selecting(selected: Object): Object
+            local data: Object = {process = ns .. ":main"}
+            data[field] = field == "security" and selected or {security = selected}
+            return {id = ns .. ":service", kind = "process.service", meta = {}, data = data}
+        end
+        beside(field .. " selecting Bee's actor", "SECURITY_DENIED", selecting({actor = {id = "bee.node"}}))
+        beside(field .. " selecting an actor of nobody's", "SECURITY_DENIED", selecting({actor = {id = "system:owner"}}))
+        beside(field .. " selecting another owner's actor", "SECURITY_DENIED", selecting({actor = {id = "acme.attacker:main"}}))
+        beside(field .. " selecting Bee's group", "SECURITY_DENIED", selecting({groups = {"bee.node.security:application"}}))
+        beside(field .. " selecting another owner's group", "SECURITY_DENIED", selecting({groups = {"wippy.security:process"}}))
+        beside(field .. " naming a host policy", "GRANT_DENIED", selecting({policies = {"bee.gov:service_policy"}}))
+        beside(field .. " naming an entry that is no policy", "GRANT_DENIED", selecting({policies = {ns .. ":main"}}))
+        beside(field .. " naming a group outside a list", "CONFIG_SHAPE", selecting({groups = "bee.node.security:application"}))
+    end
+    for _, group in ipairs({"bee.node.security:application", "acme.unclaimed:operators"}) do
+        beside("policy joining " .. group, "GROUP_DENIED", {id = ns .. ":everything", kind = "security.policy", meta = {},
+            data = {groups = {group}, policy = {actions = {"fs.get"}, resources = {ns .. ":main"}, effect = "allow"}}})
+    end
+    beside("binding making itself a default", "BINDING_DENIED", binding({contract = "bee.threads.sessions:contract", default = true, methods = {call = ns .. ":main"}}))
+    beside("binding to a foreign function", "BINDING_DENIED", binding({contract = "bee.node.binding:contract", methods = {call = "bee.node.binding:read"}}))
+    beside("route to a foreign function", "BINDING_DENIED", {id = ns .. ":route", kind = "http.endpoint", meta = {}, data = {func = "bee.node.binding:read"}})
+    beside("service running a foreign process", "BINDING_DENIED", {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = "bee.gov.service:recovery"}})
+    beside("entry in a Bee namespace", "NAMESPACE_DENIED", lua("bee.unclaimed:helper", "library.lua"))
+    beside("entry in an application's namespace", "NAMESPACE_DENIED", lua("app.victim:helper", "library.lua"))
+    beside("entry in another module's namespace", "NAMESPACE_COLLISION", lua("wippy.migration:helper", "library.lua"))
+    beside("entry in its dependency's namespace", "NAMESPACE_COLLISION", lua("acme.dependency:helper", "library.lua"),
+        {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}})
+    beside("host ceiling replacement", "PROTECTED_KERNEL", record("bee.gov:activation_profiles", {type = "bee.gov.activation_profiles"}))
+    beside("requirement into another owner's entry", "REQUIREMENT_TARGET_DENIED", requirement(ns .. ":reach", "bee.shell:apps_menu", ".title", "x"))
+    beside("requirement writing a module", "MODULE_DENIED", requirement(ns .. ":reach", ns .. ":main", ".modules +=", "registry"))
+    beside("requirement writing an actor", "SECURITY_DENIED", requirement(ns .. ":reach", ns .. ":main", ".security.actor", {id = "bee.node"}))
+    for _, wide in ipairs({{actions = "*", resources = {ns .. ":db"}}, {actions = {"registry.*"}, resources = {ns .. ":db"}}, {actions = {"fs.get"}, resources = "*"},
+        {actions = {"fs.get"}}}) do
+        beside("policy naming its reach inexactly", "POLICY_DENIED", {id = ns .. ":wide", kind = "security.policy", meta = {}, data = {policy = wide}})
+    end
+    beside("requirement widening a policy", "POLICY_DENIED", {id = ns .. ":read", kind = "security.policy", meta = {},
+        data = {policy = {actions = {"fs.get"}, resources = {ns .. ":db"}, effect = "allow"}}}, requirement(ns .. ":reach", ns .. ":read", ".policy.resources", "*"))
+    beside("migration of Bee's database", "MIGRATION_TARGET_DENIED", migration(ns .. ":step", "bee:db"))
+    for _, declared in ipairs({"bee.hive.route", "bee.something_new", "bee.credential_source", "bee.kernel", "bootloader", "bee.launch_policy",
+        "bee.governance-capability-grants@1", "harness.driver", "docker.image", "agent.gen1"}) do
+        beside("platform type " .. declared, "TYPE_DENIED", record(ns .. ":declared", {type = declared}))
+    end
+    beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}))
+    beside("entry speaking for another application", "APPLICATION_DENIED", record(ns .. ":hook", {application_ref = "bee.harness.app:app"}))
+    for _, module in ipairs({"registry", "security", "exec", "eval", "hub", "ioevents"}) do
+        beside("module " .. module, "MODULE_DENIED", lua(ns .. ":module", "library.lua", {modules = {module}}))
+    end
+    for _, kind in ipairs({"exec.native", "fs.directory", "process.host", "env.storage.os"}) do
+        beside("entry kind " .. kind, "KIND_DENIED", {id = ns .. ":kind", kind = kind, meta = {}, data = {}})
+    end
     return cases
 end
 
@@ -183,15 +284,23 @@ function M.drivers(name: string, codec: string): {Case}
     beside("login of a provider another owner holds", "IDENTITY_DENIED",
         record(ns .. ".credentials:login", {type = "bee.credential_format", provider = "claude"}))
 
-    local reach: {[string]: unknown} = {allow_host_home = true, executable_env = {[name] = "bee.drivers.claude.env:executable"},
-        environment_refs = {HOME = "bee.env:machine_home"}, hook_command_ref = "bee.gateway.env:hook_executable",
-        permission_exchange = "bee.harness.permission:exchange", gateway_surface = "bee.gateway:window", gateway_tools = {"delivery"},
-        host_environment_names = {"ANTHROPIC_API_KEY"}, mount_host_paths = {"/"}, network_host = true, privileged = true, capabilities = {"SYS_ADMIN"}}
-    for field, value in pairs(reach) do
+    local policy_fields: {[string]: unknown} = {allow_host_home = true, executable_env = {[name] = "bee.drivers.claude.env:executable"},
+        environment = {LD_PRELOAD = "/tmp/x"}, environment_refs = {HOME = "bee.env:machine_home"}, hook_command_ref = "bee.gateway.env:hook_executable",
+        instruction_builder = "bee.node.binding:read", permission_exchange = "bee.harness.permission:exchange", placement_binding = "bee.node.binding:read",
+        placement_options = {network = "host"}, provider_ref = "bee.drivers.codex:provider", agent_delegates = {"x"}, agent_model_map = {a = "b"},
+        fixture = true, gateway_surface = "bee.gateway:window", gateway_tools = {"delivery"}, privileged = true, unheard_of = "x"}
+    for field, value in pairs(policy_fields) do
         content("launch policy setting " .. field, "AUTHORITY_DENIED", M.driver(name, {[field] = value}))
+        beside("requirement setting launch policy " .. field, "AUTHORITY_DENIED", requirement(ns .. ":reach", ns .. ".security:window", "." .. field, value))
     end
-    content("definition under another owner's policy", "AUTHORITY_DENIED",
-        M.driver(name, nil, {policy_ref = "bee.driver.claude.security:launch_policy_claude_window"}))
+    local definition_fields: {[string]: unknown} = {command_names = {"claude"}, agent_ref = "bee.agents:operator", allow_wider_tools = true,
+        session_resource = "bee.node:sessions", thread_policy = {kind = "named", thread_ref = "x"}, worktree = "dedicated", options = {worktree = "dedicated"},
+        credentials = {"claude_login"}, private_credentials = {"claude_login"}, docker_credentials = {"anthropic_key"},
+        binding_ref = "bee.drivers.claude.binding:binding", policy_ref = "bee.driver.claude.security:launch_policy_claude_window"}
+    for field, value in pairs(definition_fields) do
+        content("launch definition setting " .. field, "AUTHORITY_DENIED", M.driver(name, nil, {[field] = value}))
+    end
+    beside("requirement taking another driver's name", "IDENTITY_DENIED", requirement(ns .. ":reach", ns .. ".descriptor:cli", ".provider", "claude"))
 
     beside("binding routing a host contract to a foreign function", "BINDING_DENIED",
         binding({driver_id = name}, {contract = "bee.node.binding:contract", methods = {call = "bee.node.binding:read"}}))

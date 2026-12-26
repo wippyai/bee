@@ -459,14 +459,14 @@ reach. `store.memory` and `store` are outside this ceiling. These are ceilings,
 not a grant to launch any agent definition: launch remains subject to the
 host's separate definition and application policies. 
 
-The shipped `packages` ceiling beside it is the wider rule for installed
-package delivery: it additionally admits `security.policy`,
-`contract.binding` and `env.variable` entries with the `registry` and `system`
-native modules, still under the ordinary application boundary, no thread
-access, and the same explicit person approval. Governed admission bindings
-carry the runtime flags `appearance_write`, `application_stop`,
-`scope_management` and `close_grace_ms` alongside policies and thread access,
-so a package record states the same binding the broker enforces.
+The shipped `libraries` ceiling beside it is the rule for Hub packages that
+carry no application. A library may ship services it starts itself, HTTP
+routes, databases, environment variables, contracts and policies, and runs as
+itself: its actors, groups and policies are its own, its bindings, routes and
+services name its own functions, and its entries stay out of `app`, `bee` and
+every namespace another package holds. The install plan the person confirms
+lists what it starts and the policies it adds. A package outside the ceiling
+is refused with its entry, the reason and the remedy.
 
 ### Can a workspace application get its own database?
 

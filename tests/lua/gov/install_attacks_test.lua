@@ -7,9 +7,12 @@ local bounds = require("bounds")
 local registry = require("registry")
 local system = require("system")
 local uuid = require("uuid")
+local funcs = require("funcs")
+local security = require("security")
 local artifact = require("artifact")
 local admission = require("admission")
 local share = require("share")
+local materialize = require("materialize")
 local store = require("store")
 local harness = require("harness")
 local cases = require("cases")
@@ -45,10 +48,21 @@ local function mismatch(case: Case, got: Refused?): string?
     return nil
 end
 
-local function all_refused(list: {Case}, attempt: (Case, integer) -> string?)
-    local wrong: {string} = {}
+-- firsts marks the first case of each refusal. Agent deliveries and library
+-- plans meet every case; the other sources meet each refusal once.
+local function firsts(list: {Case}): {[integer]: boolean}
+    local seen: {[string]: boolean}, chosen: {[integer]: boolean} = {}, {}
     for index, case in ipairs(list) do
-        local problem = attempt(case, index)
+        if not seen[case.code] then seen[case.code], chosen[index] = true, true end
+    end
+    return chosen
+end
+
+local function all_refused(list: {Case}, attempt: (Case, integer) -> string?, once: boolean?)
+    local wrong: {string} = {}
+    local chosen = firsts(list)
+    for index, case in ipairs(list) do
+        local problem = (not once or chosen[index]) and attempt(case, index) or nil
         if problem then wrong[#wrong + 1] = problem end
     end
     test.eq(table.concat(wrong, "\n"), "")
@@ -118,7 +132,7 @@ local function define_tests()
             end
             all_refused(cases.applications("app." .. name), function(case: Case, index: integer): string?
                 return mismatch(case, refused(received("app." .. name, name, case.entries, "1.0." .. tostring(index))))
-            end)
+            end, true)
             local driver = refused(received("bee.driver." .. name, "driver." .. name, cases.driver(name), "1.0.0"))
             test.eq(assert(driver).code, "DENIED")
             test.eq(#installs(workspace), 0)
@@ -129,12 +143,31 @@ local function define_tests()
             all_refused(cases.applications("app.attack"), function(case: Case, index: integer): string?
                 local got = refused(harness.library(workspace, {operation = "install_hub", component = "bee/attack", version = "1.0." .. tostring(index)}))
                 local kind = case.entries[#case.entries].kind
-                -- Package resolution follows dependencies and writes requirement
-                -- values first, so it or the written content is refused.
-                if got and (kind == "ns.requirement" or kind == "ns.dependency") then return nil end
+                -- Package resolution follows dependencies and writes requirements
+                -- first, and refuses what it cannot follow or write.
+                if got and (kind == "ns.dependency" or (kind == "ns.requirement" and case.code:match("^REQUIREMENT_"))) then return nil end
                 return mismatch(case, got)
-            end)
+            end, true)
             test.eq(#installs(workspace), 0)
+        end)
+
+        test.it("refuses a Hub library when it is planned and when it is confirmed, and shows what a legitimate one starts", function()
+            local policies: {security.Policy} = {}
+            for _, id in ipairs({"bee.apps.library:hub_client", "bee.apps.library:hub_operations"}) do policies[#policies + 1] = assert(security.policy(id)) end
+            local person = funcs.new():with_actor(assert(security.new_actor("bee.tests.gov.person"))):with_scope(security.new_scope(policies))
+            local function hub(operation: string, version: string): Object
+                return harness.reply(person:call("bee.hub.binding:call", {operation = operation, expected_digest = operation == "apply" and string.rep("a", 64) or nil,
+                    request = {action = "install", component = "acme/attack", version = version}}))
+            end
+            all_refused(cases.libraries(), function(case: Case, index: integer): string?
+                local version = "1.0." .. tostring(index)
+                -- The plan and its confirmation prepare the same way.
+                return mismatch(case, refused(hub(index % 2 == 0 and "plan" or "apply", version)))
+            end)
+            local shown = harness.value(hub("plan", "1.1.0"))
+            test.eq(shown.ready, true)
+            test.eq(table.concat(shown.starts :: {string}, ","), "acme.attack:service")
+            test.eq(assert(bounds.object((shown.policy_changes :: {unknown})[1])).id, "acme.attack:read")
         end)
 
         test.it("starts without stored content the rules refuse, restores the rest and shows what was left out", function()
@@ -156,14 +189,14 @@ local function define_tests()
                 owners[#owners + 1] = profile.owner
             end
             local expected: {[string]: Case} = {}
-            for index in ipairs(cases.applications("app.count")) do
+            for index in pairs(firsts(cases.applications("app.count"))) do
                 local name = "atk" .. tag .. "n" .. tostring(index)
                 local case = cases.applications("app." .. name)[index]
                 stored(name, {cases.app("app." .. name)}, case.entries)
                 expected[name] = case
             end
             local codec = codec_ref()
-            for index in ipairs(cases.drivers("count", codec)) do
+            for index in pairs(firsts(cases.drivers("count", codec))) do
                 local name = "atk" .. tag .. "n" .. tostring(index)
                 local case = cases.drivers(name, codec)[index]
                 stored("driver." .. name, cases.driver(name), case.entries)
@@ -249,15 +282,55 @@ local function define_tests()
                 return got and got.code or "admitted"
             end
             local changed = step("notes", 1, "CREATE TABLE notes (id INTEGER, body TEXT)")
+            local rebound = step("notes", 1, "CREATE TABLE notes (id INTEGER)")
+            assert(bounds.object(rebound.data)).modules = {"sql"}
             local more = step("more", 2, "CREATE TABLE more (id INTEGER)")
             local function answers(): string
-                return table.concat({check(app(changed)), check(app(more)), check(app(notes, more)), check(app(notes))}, " ")
+                return table.concat({check(app(changed)), check(app(rebound)), check(app(more)), check(app(notes, more)), check(app(notes))}, " ")
             end
-            local expected = "APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_REMOVED admitted admitted"
+            local expected = "APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_REMOVED admitted admitted"
             test.eq(answers(), expected)
             harness.value(harness.library(workspace, {operation = "remove", slot = name}))
             test.eq(answers(), expected)
             harness.close_presented(before)
+        end)
+
+        test.it("asks the person again before going back to a version that may do more", function()
+            local workspace, name = harness.isolated("attack-back"), "atk" .. suffix()
+            local before = harness.running()
+            local author = harness.author(workspace, "returner")
+            local function settle(version: string, capabilities: {Object}?)
+                local asked = harness.value(harness.deliver(author, name, workspace, {cases.app("app." .. name, {capabilities = capabilities})}, version))
+                test.eq(harness.settle(author, name, workspace, asked, version).phase, "installed")
+            end
+            settle("1", {cases.capability("app.database", {name = "notes"})})
+            settle("2")
+            local asked = harness.value(harness.library(workspace, {operation = "back", slot = name}))
+            test.eq(asked.phase, "waiting for you")
+            test.is_nil(assert(bounds.object(assert(bounds.object(assert(registry.get("app." .. name .. ":app")).meta)).application)).capabilities)
+            harness.approve(workspace, asked.approval_id)
+            test.eq(harness.installed(author, name, workspace, "1", nil).version, "1")
+            -- The way forward asks for nothing new.
+            test.eq(harness.value(harness.library(workspace, {operation = "back", slot = name})).phase, "installed")
+            harness.value(harness.library(workspace, {operation = "remove", slot = name}))
+            harness.close_presented(before)
+        end)
+
+        test.it("applies a requirement's value once, as it was admitted", function()
+            local workspace, name = harness.isolated("attack-linked"), "atk" .. suffix()
+            local node = assert(system.node.id())
+            local ns = "bee.driver." .. name
+            local entries = cases.driver(name)
+            entries[#entries + 1] = {id = ns .. ":place", kind = "ns.requirement", meta = {},
+                data = {default = "/opt/linked", targets = {{entry = ns .. ".security:window", path = ".executables." .. name}}}}
+            local art = assert((artifact.create(entries, {node = node, component = ns, version = "1", maker = "test"})))
+            local profile = assert((admission.profile_for(workspace, "driver." .. name, node, {local_node = node})))
+            local review, refusal = admission.admission(art, profile)
+            test.eq(table.concat(assert(review, refusal and refusal.message).executables or {}, ","), "/opt/linked")
+            assert((materialize.apply(art, assert(review), 1, "linked")))
+            local policy = assert(bounds.object(assert(registry.get(ns .. ".security:window")).data))
+            test.eq(assert(bounds.object(policy.executables))[name], "/opt/linked")
+            assert((materialize.clear(profile.owner)))
         end)
 
         test.it("keeps what the kernel runs, and other owners' groups and kinds, out of an edit grant", function()
@@ -268,10 +341,11 @@ local function define_tests()
                 row("bee.gov:protected_kernel", "registry.entry", "bee/bee", {revision = 1, super_edit = {"demo.ui:layout"}}, {type = "bee.protected_kernel"}),
                 row("bee.gov:kernel", "registry.entry", "bee/bee", {scope = "tree"}, {type = "bee.kernel"}),
                 row("bee.gov:worker", "function.lua", "bee/bee", {imports = {layout = "demo.ui:layout", helper = "demo.ui:helper", absent = "demo.ui:absent"},
-                    security = {policies = {"demo.ui:rule"}, groups = {"demo.ui:trusted"}}}),
+                    security = {policies = {"demo.ui:rule"}, groups = {"demo.ui:trusted", "insiders"}}}),
                 row("demo.ui:layout", "library.lua", "other/ui"), row("demo.ui:helper", "library.lua", "other/ui", {imports = {deep = "demo.ui:deep"}}),
                 row("demo.ui:deep", "library.lua", "other/ui"), row("demo.ui:rule", "security.policy", "other/ui"),
                 row("demo.ui:member", "security.policy", "other/ui", {groups = {"trusted"}}), row("demo.ui:plain", "library.lua", "other/ui"),
+                row("demo.ui:insider", "security.policy", "other/ui", {groups = {"bee.gov:insiders"}}),
             }
             local snapshot: any = {state = function(_: unknown): Object return {entries = rows} end,
                 get = function(_: unknown, id: string): unknown return registry.get(id) end}
@@ -295,7 +369,7 @@ local function define_tests()
             test.eq(verdict("demo.ui:layout", "library.lua"), "admitted")
             test.eq(verdict("demo.ui:plain", "library.lua"), "admitted")
             for _, id in ipairs({"helper", "deep", "absent"}) do test.eq(verdict("demo.ui:" .. id, "library.lua"), "PROTECTED_KERNEL", id) end
-            for _, id in ipairs({"rule", "member"}) do
+            for _, id in ipairs({"rule", "member", "insider"}) do
                 test.eq(verdict("demo.ui:" .. id, "security.policy", {policy = {actions = "*", resources = "*", effect = "allow"}}), "PROTECTED_KERNEL", id)
             end
             test.eq(verdict("demo.ui:joiner", "security.policy", {groups = {"trusted"}, policy = {actions = "*", resources = "*", effect = "allow"}}), "GROUP_DENIED")

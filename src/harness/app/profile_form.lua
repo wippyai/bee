@@ -303,13 +303,13 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local remove_key, remove_error = uuid.v7()
     if not save_key or not remove_key then return nil, tostring(save_error or remove_error) end
     local leases: {string} = {}
-    local raw_leases, lease_error = funcs.call("bee.approvals.binding:runtime_lease", {operation = "list", workspace_id = workspace})
+    local raw_leases, lease_error = funcs.call("bee.approvals.binding:grant", {operation = "list", workspace_id = workspace, domain = "runtime_lease"})
     local lease_reply = not lease_error and bounds.object(raw_leases)
     local lease_value = lease_reply and lease_reply.ok == true and bounds.object(lease_reply.value)
-    for _, raw in ipairs(lease_value and bounds.array(lease_value.leases, 64) or {}) do
+    for _, raw in ipairs(lease_value and bounds.array(lease_value.grants, 64) or {}) do
         local row = bounds.object(raw)
-        local ref = row and bounds.id(row.lease_ref)
-        if ref and row and row.revoked_at == nil then leases[#leases + 1] = ref end
+        local ref = row and bounds.id(row.approval_id)
+        if ref and row and row.state == "active" then leases[#leases + 1] = ref end
     end
     for _, ref in ipairs(base.bee.approval_leases or {}) do if not bounds.member(ref, leases) then leases[#leases + 1] = ref end end
     local placement_names: {[string]: string} = {}

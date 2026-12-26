@@ -13,6 +13,8 @@ local json = require("json")
 local function open(): sql.DB
     local first = schema.open("bee.tests.gateway:surface_test_db", "bee.approvals.migrations")
     first:release()
+    -- Folder trust rests on a profile's consent and ends with it.
+    schema.open("bee.tests.gateway:surface_test_db", "bee.placement.native.migrations"):release()
     return schema.open("bee.tests.gateway:surface_test_db", "bee.gateway.migrations")
 end
 local BEE = {mcp = {{tool = "app_tools", scope = {}}}, permission_answers = "ask"}
@@ -21,7 +23,7 @@ local function profile_grant(tx: sql.Transaction, id: string, profile: string, r
         granted_by = "person", subject = {principal_id = "node", audience = profile},
         scope = {type = "exact", parameters = {profile_id = profile, profile_revision = revision, configuration = {bee = BEE}}},
         terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent"},
-        metadata = {profile_id = profile, profile_revision = revision}, state = "active", revision = 1, used = 0, reserved = 0, created_at = clock.now()}
+        metadata = {profile_id = profile, profile_revision = revision}, state = "active", revision = 1, used = 0, created_at = clock.now()}
     assert(not grants.create(tx, record))
     return record
 end

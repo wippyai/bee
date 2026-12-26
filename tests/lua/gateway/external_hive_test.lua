@@ -6,6 +6,9 @@ local system = require("system")
 local funcs = require("funcs")
 local security = require("security")
 local bounds = require("bounds")
+local database = require("database")
+local process = require("process")
+local time = require("time")
 local channel = require("channel")
 local function value(raw: unknown): {[string]: unknown}
     local reply = assert(bounds.object(raw))
@@ -123,6 +126,17 @@ local function define_tests()
                 local finished, err = protocol.call(node, "mcp.wait", {client_id = pairing.client_id}, "60s")
                 assert(completed:send({reply = finished, error = err}))
             end)
+            -- The wait holds the pairing service; more changes at once than its
+            -- stream holds leave it running.
+            time.sleep("500ms")
+            local serving = tostring(assert(process.registry.lookup("bee.gateway.external", process.registry.LOCAL)))
+            local db = assert(database.open())
+            local row = assert(db:query("SELECT binding_id, created_at FROM bee_gateway_bindings LIMIT 1"))[1]
+            for index = 1, 1500 do assert(db:execute("UPDATE bee_gateway_bindings SET created_at = ? WHERE binding_id = ?", {tostring(index), row.binding_id})) end
+            assert(db:execute("UPDATE bee_gateway_bindings SET created_at = ? WHERE binding_id = ?", {row.created_at, row.binding_id}))
+            db:release()
+            time.sleep("500ms")
+            test.eq(tostring(process.registry.lookup("bee.gateway.external", process.registry.LOCAL)), serving)
             value(project_approver:call("bee.approvals.binding:decide", {approval_id = pairing.approval_id,
                 expected_revision = approval.revision, proposal_digest = approval.proposal_digest, reviewed_digest = approval.reviewed_digest, decision = "approved"}))
             local delivered = assert(bounds.object(completed:receive()))

@@ -19,6 +19,7 @@ entries:
     - bee.approvals.own
     - process.registry.register
     - funcs.call
+    - cdc.subscribe
     resources:
     - '*'
     effect: allow
@@ -147,7 +148,6 @@ entries:
     max_ttl_ms: 86400000
   - name: hive-session-agents
     approvers:
-    - bee.sessions.allowance.owner
     - definition_id: bee.approvals.inbox.app:app
     - hive_peers: true
     confirm: explicit
@@ -169,36 +169,6 @@ entries:
     confirm: explicit
     request_ttl_ms: 86400000
     max_ttl_ms: 86400000
-- name: approval_installation_effects_policy
-  kind: security.policy
-  meta:
-    comment: Host-authorized installation worker lists approved Hub effects; the effect owner verifies each binding and approval before applying
-  policy:
-    actions:
-    - bee.approvals.own
-    resources:
-    - gateway.installation
-    effect: allow
-- name: approval_activation_effects_policy
-  kind: security.policy
-  meta:
-    comment: Host-authorized activation worker lists approved governance activations and those whose request ended without approval; the activation owner consumes each approval and applies its exact intent, or settles the intent refused
-  policy:
-    actions:
-    - bee.approvals.own
-    resources:
-    - gov.activation
-    effect: allow
-- name: approval_publication_effects_policy
-  kind: security.policy
-  meta:
-    comment: Host-authorized publication worker lists approved Hub effects; the effect owner verifies each binding and approval before uploading
-  policy:
-    actions:
-    - bee.approvals.own
-    resources:
-    - gateway.publication
-    effect: allow
 - name: approval_decide_policy
   kind: security.policy
   meta:
@@ -271,22 +241,11 @@ entries:
     - bee.approvals.decide
     resources: '*'
     effect: allow
-- name: grant_adapters_policy
-  kind: security.policy
-  policy:
-    actions: [funcs.call]
-    resources:
-    - bee.placement.native.service:revoke_trust
-    - bee.approvals.types:runtime_grant
-    - bee.placement.docker.env:grant
-    - bee.gateway.security:grant
-    effect: allow
-
 - name: confirmation_client
   kind: security.policy
   policy:
     actions: [funcs.call]
-    resources: [bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw, bee.approvals.binding:effect, bee.approvals.binding:revalidate]
+    resources: [bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw]
     effect: allow
 - name: confirmation_authority
   kind: security.policy

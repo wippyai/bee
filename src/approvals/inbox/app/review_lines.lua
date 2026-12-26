@@ -1,5 +1,5 @@
 -- MIT. The approvals inbox review lines: a request's proposal payload as
--- bounded key and value lines, the permission lines of an install or lease
+-- bounded key and value lines, the permission lines of an install
 -- approval, and the install card the person reads.
 local json = require("json")
 local bounds = require("bounds")
@@ -84,30 +84,10 @@ function M.permission_lines(value: unknown): {string}
     if not view then return {} end
     local payload = view.proposal.payload
     local lines: {string} = {}
-    -- A lease approval states its terms from the typed values the lease is
-    -- stored with, ahead of the ceiling: what it covers, how long it lasts and
-    -- when that starts, and how many applies it allows. The request's own
-    -- expiry is a different deadline and is shown apart.
-    if view.proposal.ref == "bee.gov:grant-lease" then
-        local ttl, max = bounds.count(payload.ttl_seconds), bounds.count(payload.max_applies)
-        local target = wire.text(payload.title or payload.target, wire.LINE_LIMIT)
-        lines[#lines + 1] = "App updates: " .. (target:match("([^:]+)$") or target)
-        if ttl and ttl > 0 then
-            local function count(amount: integer, unit: string): string return tostring(amount) .. " " .. unit .. (amount == 1 and "" or "s") end
-            local words = ttl % 86400 == 0 and count(ttl // 86400, "day") or (ttl % 3600 == 0 and count(ttl // 3600, "hour")
-                or (ttl % 60 == 0 and count(ttl // 60, "minute") or count(ttl, "second")))
-            lines[#lines + 1] = "Lasts: " .. words .. " from the moment it is granted (not this request's expiry)"
-        else
-            lines[#lines + 1] = "Lasts: no expiry"
-        end
-        lines[#lines + 1] = max and max > 0 and ("Maximum updates: " .. tostring(max)) or "Maximum updates: unlimited"
-    end
-    -- A lease review renders complete text; the proposal itself is bounded to 8 KiB.
-    local limit = view.proposal.ref == "bee.gov:grant-lease" and 8192 or wire.LINE_LIMIT
     local function append(rows: {string}, prefix: string)
         for _, value in ipairs(rows) do
             if #lines >= M.MAX_PAYLOAD_LINES then break end
-            lines[#lines + 1] = prefix .. wire.text(value, limit)
+            lines[#lines + 1] = prefix .. wire.text(value, wire.LINE_LIMIT)
         end
     end
     local shown, review_error = review(payload)
@@ -117,7 +97,7 @@ function M.permission_lines(value: unknown): {string}
     end
     -- Every broad item is shown, whatever the bound on the other lines.
     for _, item in ipairs(shown.broad) do lines[#lines + 1] = "Broad authority: " .. wire.text(item, broad_authority.MAX_BYTES) end
-    if view.proposal.ref ~= "bee.gov:grant-lease" then append(shown.changes, "Change: ") end
+    append(shown.changes, "Change: ")
     append(shown.capabilities, "Allows: ")
     -- A migration changes the application's database for good; the person
     -- sees each one the installation runs before approving it.
@@ -292,13 +272,17 @@ end
 function M.allowance_text(value: unknown, machines: {[string]: string}): string?
     local view = wire.decode_view(value)
     if not view or view.policy ~= "hive-session-agents" then return nil end
-    local ref = view.proposal.ref
-    if ref ~= ALLOWANCE_INBOUND and ref ~= ALLOWANCE_OUTBOUND then return nil end
-    local payload = view.proposal.payload
+    return M.access_text(view.proposal, view.request_kind == "question", machines)
+end
+-- access_text words the access a session allowance asks for or grants.
+function M.access_text(raw: unknown, asking: boolean, machines: {[string]: string}): string?
+    local proposal = bounds.object(raw)
+    local payload = proposal and bounds.object(proposal.payload)
+    local ref = proposal and proposal.ref
+    if not payload or (ref ~= ALLOWANCE_INBOUND and ref ~= ALLOWANCE_OUTBOUND) then return nil end
     local peer = type(payload.peer) == "string" and payload.peer or ""
     local machine = wire.text(machines[peer] or "another machine", 160)
     local level = type(payload.scope) == "string" and LEVELS[payload.scope] or nil
-    local asking = view.request_kind == "question"
     if ref == ALLOWANCE_INBOUND then
         if asking then return "Allow agents from " .. machine .. " to use sessions here?" end
         return "Allow agents from " .. machine .. " to " .. (level or "use sessions here")

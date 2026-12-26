@@ -8,7 +8,6 @@ M.CREATE = "bee.threads.create"
 M.OBSERVE = "bee.threads.observe"
 M.LIFECYCLE = "bee.threads.lifecycle"
 M.CARRIER = "bee.threads.carrier"
-M.APPROVAL = "bee.threads.approval"
 M.APP_ALIAS = "bee.threads.app_alias"
 M.WORKSPACE = "bee.threads.workspace"
 M.SESSIONS_OWNER = "bee.threads.sessions_owner"
@@ -55,9 +54,6 @@ function M.may_carry(thread_id: string): boolean
 end
 function M.may_manage_sessions(): boolean
     return security.can(M.SESSIONS_OWNER, "*")
-end
-function M.may_project_approvals(thread_id: string): boolean
-    return security.can(M.APPROVAL, thread_id)
 end
 -- The application broker backfills retained instances, attests current opens
 -- and fences a family's threads after admission loss.

@@ -18,7 +18,7 @@ entries:
   meta: {type: test_support}
   policy:
     actions: [funcs.call]
-    resources: [bee.approvals.binding:waiting, bee.approvals.binding:effect, bee.approvals.binding:effect_queue, bee.approvals.binding:events, bee.approvals.binding:end_request, bee.approvals.binding:grant, bee.approvals.binding:grant_window, bee.approvals.binding:node_summary, bee.approvals.binding:runtime_lease, bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw, bee.approvals.binding:forget_session, bee.approvals.binding:consume, bee.approvals.binding:revalidate, bee.approvals.binding:read, bee.approvals.binding:inbox, bee.approvals.binding:feed_snapshot, bee.approvals.binding:feed_read_after, bee.approvals.binding:list, bee.approvals.binding:deliveries, bee.approvals.binding:reconcile, bee.approvals.binding:capabilities, bee.threads.binding:append, bee.threads.binding:create, bee.threads.binding:get, bee.threads.binding:read_after, bee.threads.binding:watch]
+    resources: [bee.tests.approvals:window_caller, bee.approvals.binding:waiting, bee.approvals.binding:end_request, bee.approvals.binding:grant, bee.approvals.binding:node_summary, bee.approvals.binding:runtime_lease, bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw, bee.approvals.binding:forget_session, bee.approvals.binding:consume, bee.approvals.binding:read, bee.approvals.binding:inbox, bee.approvals.binding:feed_snapshot, bee.approvals.binding:feed_read_after, bee.approvals.binding:list, bee.approvals.binding:reconcile, bee.threads.binding:create, bee.threads.binding:get, bee.threads.binding:read_after, bee.threads.binding:watch]
     effect: allow
 - name: forget_session_test_policy
   kind: security.policy
@@ -102,7 +102,8 @@ entries:
     test: wippy.test:test
     service: bee.approvals.binding:service
     schema: bee.tests.support:schema
-    demand: bee.process:demand
+    outcome: bee.approvals.binding:outcome
+    clock: bee.drivers.values:clock
     thread_harness: bee.tests.threads:harness
 - name: service_authority_db
   kind: db.sql.sqlite
@@ -157,8 +158,9 @@ entries:
   meta: {type: test, suite: bee, timeout: "60s"}
   security:
     policies: [bee.tests.approvals:commits_test_policy, bee.tests.approvals:attention_test_policy, bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_owner_policy]
-  modules: [time, channel, json, events]
+  modules: [time, channel, json, events, sql]
   imports:
+    decisions: bee.approvals.binding:decisions
     clock: bee.tests.approvals:clock
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
@@ -177,14 +179,12 @@ entries:
   meta: {type: test, suite: bee, timeout: "60s"}
   security:
     policies: [bee.tests.approvals:commits_test_policy, bee.tests.approvals:attention_test_policy, bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_owner_policy]
-  modules: [time, events]
+  modules: [sql]
   imports:
-    clock: bee.tests.approvals:clock
+    store: bee.approvals.persist:store
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     service: bee.approvals.binding:service
-    worker: bee.approvals.service:worker
-    dispatch: bee.approvals.persist:dispatch
     fixture: bee.tests.approvals:service_fixture
 - name: service_notifications_db
   kind: db.sql.sqlite
@@ -239,14 +239,13 @@ entries:
   meta: {type: test, suite: bee, timeout: "60s"}
   security:
     policies: [bee.tests.approvals:commits_test_policy, bee.tests.approvals:attention_test_policy, bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_consume_policy, bee.security.approvals:approval_owner_policy]
-  modules: [registry, process]
+  modules: [registry, process, events, time, channel]
   imports:
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     service: bee.approvals.binding:service
     worker: bee.approvals.service:worker
-    outbox: bee.approvals.persist:outbox
     store: bee.approvals.persist:store
     thread_harness: bee.tests.threads:harness
     fixture: bee.tests.approvals:service_fixture
@@ -259,6 +258,16 @@ entries:
   security: {policies: [bee.tests.approvals:apply_test_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_owner_policy]}
   imports: {test: wippy.test:test, service: bee.approvals.binding:service, lease: bee.approvals.types:runtime_lease, bounds: bee.drivers.values:bounds}
 
+- name: window_caller
+  kind: function.lua
+  meta: {type: test_support}
+  source: file://window_caller.lua
+  method: run
+  security:
+    policies: [bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy]
+  imports:
+    service: bee.approvals.binding:service
+    schema: bee.tests.support:schema
 - name: window_test
   kind: function.lua
   source: file://window_test.lua
@@ -271,7 +280,9 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     service: bee.approvals.binding:service
+    store: bee.approvals.persist:store
     schema: bee.tests.support:schema
+    principals: bee.tests.approvals:test_principals
 - name: migration_test_db
   kind: db.sql.sqlite
   meta: {type: test_support}
@@ -296,18 +307,6 @@ entries:
     actions: [db.get]
     resources: [bee.tests.approvals:migration_test_db]
     effect: allow
-- name: fixture_effect_consumer
-  kind: registry.entry
-  meta:
-    type: bee.approvals.effect-consumer
-    destination: fixture.effect
-    operation_ref: bee.test:effect
-    worker_name: bee.test.effect_worker
-- name: effect_demand_db
-  kind: db.sql.sqlite
-  file: .wippy/effect-demand.db
-  meta: {type: test_support}
-  lifecycle: {auto_start: true}
 - name: effect_demand_test
   kind: function.lua
   source: file://effect_demand_test.lua
@@ -317,20 +316,18 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
-    dispatch: bee.approvals.persist:dispatch
-    resources: bee.approvals.env:resources
     demand: bee.process:demand
-    principals: bee.tests.approvals:test_principals
 - name: grants_test
   kind: function.lua
   source: file://grants_test.lua
   method: run
-  modules: [uuid]
+  modules: [uuid, registry]
   meta: {type: test, suite: bee}
   security:
     policies:
     - bee.tests.approvals:store_test_policy
     - bee.tests.support:schema_policy
+    - bee.security.approvals:approval_display_policy
     - bee.approvals.inbox.security:grants_policy
   imports:
     test: wippy.test:test
@@ -357,15 +354,6 @@ entries:
     dialog: bee.approvals.app:dialog
     fixture: bee.tests.approvals:confirmation_fixture
     bounds: bee.drivers.values:bounds
-- name: effect_lifecycle_test
-  kind: function.lua
-  source: file://effect_lifecycle_test.lua
-  method: run
-  meta: {type: test, suite: bee}
-  modules: [process, events, system, channel, time]
-  imports:
-    test: wippy.test:test
-    host: bee.tests.memory:host
 - name: trait_test_db
   kind: db.sql.sqlite
   meta: {type: test_support}

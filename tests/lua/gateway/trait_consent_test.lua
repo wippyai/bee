@@ -32,7 +32,7 @@ local function saved(tx: sql.Transaction, id: string, active: {string}, pinned: 
         granted_by = "person", subject = {principal_id = "node", audience = "profile"},
         scope = {type = "exact", parameters = {profile_id = "profile", profile_revision = 1, configuration = {bee = BEE, active_traits = active}, trait_consents = pinned}},
         terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent"},
-        metadata = {profile_id = "profile", profile_revision = 1}, state = "active", revision = 1, used = 0, reserved = 0, created_at = clock.now()}
+        metadata = {profile_id = "profile", profile_revision = 1}, state = "active", revision = 1, used = 0, created_at = clock.now()}
     assert(not grants.create(tx, record))
 end
 local function declaration(id: string, active: {string}, requestable: {string}?): {[string]: unknown}
@@ -74,7 +74,7 @@ local function record(tx: sql.Transaction, id: string, bee: {[string]: unknown},
         granted_by = "person", subject = {principal_id = "node", audience = "profile"},
         scope = {type = "exact", parameters = {profile_id = "profile", profile_revision = 1, configuration = {bee = bee, active_traits = active}}},
         terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = provenance,
-        metadata = {profile_id = "profile", profile_revision = 1}, state = state, revision = 1, used = 0, reserved = 0, created_at = clock.now(), until_ms = until_ms}
+        metadata = {profile_id = "profile", profile_revision = 1}, state = state, revision = 1, used = 0, created_at = clock.now(), until_ms = until_ms}
     assert(not grants.create(tx, granted))
 end
 local AUTHORITY = [==[
@@ -181,7 +181,8 @@ local function run()
             local tx = begin(db)
             local profile = {schema_revision = "bee.agent-profile@3", name = "p", definition_ref = "d:a", driver_binding_ref = "d:b",
                 provider = {}, bee = BEE, active_traits = {TRAIT, RUNTIME}}
-            local record = assert(retire.save(tx, "node", "workspace", "profile-saved", 1, profile, "legacy:person", true, clock.now(), nil))
+            local record = assert(retire.save(tx, "node", "workspace", "profile-saved", 1, profile, "person", nil,
+                {approval_id = "approval", workspace_id = "workspace", proposal = {}, decision_id = "decision", decider_id = "person", decided_at = clock.now()}))
             local recorded = assert(bounds.object(assert(bounds.object(record.scope.parameters)).trait_consents))
             local entry = assert(bounds.object(recorded[TRAIT]))
             test.eq(entry.application_ref, "bee.tests.memory:app")

@@ -1,17 +1,6 @@
 version: '1.0'
 namespace: bee.gateway.security
 entries:
-- name: grant_context
-  kind: registry.entry
-  meta:
-    type: bee.approvals.grant-context
-    domain: gateway_access
-    table_name: bee_gateway_bindings
-    identity_field: binding_id
-    expires_field: expires_at
-    revoked_field: revoked_at
-    sealed_field: sealed_at
-    metadata_key: binding_id
 - name: pairing_operations
   kind: security.policy
   meta:
@@ -34,9 +23,9 @@ entries:
   kind: security.policy.expr
   groups: [external_owner]
   policy:
-    actions: [registry.find, registry.get]
+    actions: [registry.find]
     resources: '*'
-    expression: (action == "registry.find" && resource == "*") || (action == "registry.get" && resource == "bee.gateway.security:grant_context")
+    expression: resource == "*"
     effect: allow
 - name: hook_signal_policy
   kind: security.policy.expr
@@ -206,8 +195,6 @@ entries:
     resources:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
-    - bee.approvals.binding:effect
-    - bee.approvals.binding:revalidate
     - bee.threads.binding:get
     - bee.threads.binding:read_after
     effect: allow
@@ -264,8 +251,9 @@ entries:
   modules:
   - hash
   imports:
+    grants: bee.approvals.grants:store
+    ended: bee.approvals.types:ended
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     capability_model: bee.capability:model
     surface: bee.gateway.catalog:surface
     trait_access: bee.gateway.security:traits
@@ -284,8 +272,8 @@ entries:
     resources:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
-    - bee.approvals.binding:effect
-    - bee.approvals.binding:revalidate
+    - bee.approvals.binding:grant
+    - bee.approvals.binding:consume
     - bee.resources.binding:check_grant
     - bee.resources.binding:grant
     - bee.capability:catalog
@@ -341,7 +329,10 @@ entries:
   modules:
   - hash
   - registry
+  - uuid
   imports:
+    ended: bee.approvals.types:ended
+    grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
     canonical: bee.drivers.values:canonical
@@ -360,25 +351,11 @@ entries:
     resources:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
-    - bee.approvals.binding:effect
-    - bee.approvals.binding:revalidate
     - bee.hub.binding:call
     - bee.gateway.env:install_configuration_ref
     - bee.threads.binding:get
     - bee.threads.binding:read_after
     - bee.gateway.env:module_installation
-    effect: allow
-- name: installation_queue_policy
-  kind: security.policy
-  meta:
-    comment: The installation owner worker reads only the approvals owner's bounded
-      installation effect queue
-  policy:
-    actions:
-    - funcs.call
-    resources:
-    - bee.approvals.binding:effect_queue
-    - bee.approvals.binding:effect
     effect: allow
 - name: installation_resolver_policy
   kind: security.policy
@@ -426,15 +403,12 @@ entries:
 - name: installation
   kind: library.lua
   source: file://installation.lua
-  modules:
-  - registry
-  - funcs
   imports:
     bounds: bee.drivers.values:bounds
+    hub_change: bee.gateway.security:hub_change
     installation: bee.hub.activation:installation
     library: bee.gateway.security:library_installation
     subject_call: bee.gateway.security:subject_call
-    seam: bee.process:seam
 - name: session_boundary_policy
   kind: security.policy.expr
   policy:
@@ -488,25 +462,11 @@ entries:
     resources:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
-    - bee.approvals.binding:effect
-    - bee.approvals.binding:revalidate
     - bee.hub.binding:call
     - bee.gateway.env:publish_configuration_ref
     - bee.threads.binding:get
     - bee.threads.binding:read_after
     - bee.gateway.env:module_publication
-    effect: allow
-- name: publication_queue_policy
-  kind: security.policy
-  meta:
-    comment: The publication owner worker reads only the approvals owner's bounded
-      publication effect queue
-  policy:
-    actions:
-    - funcs.call
-    resources:
-    - bee.approvals.binding:effect_queue
-    - bee.approvals.binding:effect
     effect: allow
 - name: publication_read_policy
   kind: security.policy
@@ -531,12 +491,21 @@ entries:
 - name: publish
   kind: library.lua
   source: file://publish.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+    hub_change: bee.gateway.security:hub_change
+    publishing: bee.hub.publication:publishing
+    subject_call: bee.gateway.security:subject_call
+- name: hub_change
+  kind: library.lua
+  source: file://hub_change.lua
   modules:
   - registry
   - funcs
   imports:
     bounds: bee.drivers.values:bounds
-    publishing: bee.hub.publication:publishing
+    ended: bee.approvals.types:ended
+    hub_changes: bee.gateway.persist:hub_changes
     subject_call: bee.gateway.security:subject_call
     seam: bee.process:seam
 - name: worker_host_policy
@@ -723,10 +692,10 @@ entries:
 - name: effects_call_policy
   kind: security.policy
   meta:
-    comment: The Gateway owner dispatches queue reads and effect tasks into their declared scopes
+    comment: The Gateway owner dispatches effect tasks into their declared scopes
   policy:
     actions: [funcs.call]
-    resources: [bee.approvals.binding:effect_queue, bee.gateway.service:worker, bee.gateway.service:publication_worker]
+    resources: [bee.gateway.service:worker, bee.gateway.service:publication_worker]
     effect: allow
 - name: installation_task_policy
   kind: security.policy
@@ -744,28 +713,13 @@ entries:
     resources:
     - bee.gateway.service:publication_worker
     effect: allow
-- name: grant
-  kind: function.lua
-  source: file://grant.lua
-  method: build
-  meta: {type: bee.approvals.grant-adapter, adapter_id: 'bee.gateway.security:grant', domain: gateway_access}
-  imports:
-    bounds: bee.drivers.values:bounds
-    grants: bee.approvals.grants:store
-
-- name: origin_withdraw_policy
-  kind: security.policy
-  policy:
-    actions: [funcs.call]
-    resources: [bee.approvals.binding:withdraw_origin]
-    effect: allow
 - name: origin_cleanup_policy
   kind: security.policy.expr
   groups: [external_owner]
   policy:
-    actions: [security.policy.get, funcs.call]
+    actions: [registry.get]
     resources: ['*']
-    expression: (action == "security.policy.get" && resource == "bee.gateway.security:origin_withdraw_policy") || (action == "funcs.call" && resource == "bee.approvals.binding:withdraw_origin")
+    expression: resource in ["bee.approvals.env:policies_ref", "bee.security.approvals:approver_policies"]
     effect: allow
 
 - name: traits
@@ -787,13 +741,6 @@ entries:
     expression: (action == "funcs.call" && resource == "bee.threads.binding:route_capability") || action == "bee.threads.route_capability" || action in ["registry.get", "registry.find", "registry.snapshot", "registry.version", "registry.overlay.get"]
     resources: ['*']
     effect: allow
-- name: access_effect_policy
-  kind: security.policy
-  policy:
-    actions: [bee.approvals.own, bee.gateway.manage, funcs.call, process.registry.register, process.listen]
-    resources: [gateway.access, bindings, bee.gateway.access, bee.process.wake, bee.approvals.binding:effect_queue, bee.approvals.binding:events, bee.approvals.binding:effect, bee.approvals.binding:revalidate]
-    effect: allow
-
 - name: trait_identity_policy
   kind: security.policy
   policy:

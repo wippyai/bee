@@ -3,7 +3,7 @@
 -- paths: the call runs as the binding's subject in its workspace under an
 -- explicit policy set, the host links the approval request and consume
 -- policies, and an approved decision is consumed exactly once under one
--- effect key, revalidated when the approval authority restarted.
+-- effect key.
 local funcs = require("funcs")
 local security = require("security")
 local contract = require("contract")
@@ -196,28 +196,6 @@ function M.approvals(binding: Binding, call_policy: string, extra: {string}?): A
         for _, id in ipairs(extra or {}) do ids[#ids + 1] = id end
         return M.call(binding, ids, "bee.approvals.binding:" .. operation, value)
     end
-end
-
--- consume: bind an approved decision to one effect key. A decision observed
--- under an earlier authority incarnation is revalidated once under the
--- current one; a second restart returns to the caller.
-function M.claim_effect(approvals: Approvals, approval_id: string, proposal_digest: string, effect_key: string,
-    incarnation_raw: unknown): Reply
-    local incarnation = bounds.count(incarnation_raw)
-    if not incarnation or incarnation == 0 then return M.fail("UNAVAILABLE", "approval authority identity missing") end
-    local consumed = approvals("effect", {operation = "claim", approval_id = approval_id, proposal_digest = proposal_digest,
-        effect_key = effect_key, owner_incarnation = incarnation})
-    if not consumed.ok and consumed.error and consumed.error.code == "REVALIDATE" then
-        local state = bounds.object(consumed.value)
-        local current = state and bounds.count(state.current_incarnation)
-        if not current or current == 0 then return M.fail("UNAVAILABLE", "approval authority identity missing") end
-        local validated = approvals("revalidate", {approval_id = approval_id, proposal_digest = proposal_digest,
-            owner_incarnation = current})
-        if not validated.ok then return validated end
-        consumed = approvals("effect", {operation = "claim", approval_id = approval_id, proposal_digest = proposal_digest,
-            effect_key = effect_key, owner_incarnation = current})
-    end
-    return consumed
 end
 
 return M

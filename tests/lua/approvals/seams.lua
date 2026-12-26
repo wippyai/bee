@@ -1,12 +1,7 @@
 -- SPDX-License-Identifier: MIT
-local process = require("process")
 local registry = require("registry")
 
 local M: {[string]: (unknown?) -> unknown} = {}
-
-M["bee.approvals.persist.dispatch.paused"] = function(): unknown
-    return process.registry.lookup("bee.test.effect_dispatch", process.registry.LOCAL) ~= nil
-end
 
 M["bee.approvals.binding.clock"] = function(): unknown
     local entry, problem = registry.get("bee.tests.approvals:fixture_instant")

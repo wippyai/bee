@@ -41,7 +41,7 @@ local function main(value: unknown): Object
     report.visible = visible
     report.read = call("bee.approvals.binding:read", {approval_id = approval_id})
     report.list = call("bee.approvals.binding:list", {workspace_id = workspace})
-    report.consume = call("bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = string.rep("a", 64), effect_key = "e1", owner_incarnation = 1})
+    report.consume = call("bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = string.rep("a", 64), effect_key = "e1"})
     report.service = call("bee.approvals.binding:service", {})
     report.store_after = attempt_store()
     if input.decide == true then

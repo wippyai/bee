@@ -295,14 +295,13 @@ entries:
   method: run
   modules: [registry, uuid]
   security:
-    policies: [bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_owner_policy, bee.security.approvals:grant_adapters_policy]
+    policies: [bee.tests.approvals:apply_test_policy, bee.tests.approvals:store_test_policy, bee.tests.support:schema_policy, bee.security.approvals:approval_store_policy, bee.security.approvals:approval_request_policy, bee.security.approvals:approval_decide_policy, bee.security.approvals:approval_owner_policy]
   meta:
     type: test
     suite: bee
   imports:
     test: wippy.test:test
     environment: bee.placement.docker.env:environment
-    legacy: bee.placement.docker.env:legacy
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     schema: bee.tests.support:schema
@@ -499,14 +498,6 @@ entries:
   kind: function.lua
   source: file://authority_probe.lua
   method: run
-  meta: {type: test_support}
-  imports:
-    environment: bee.placement.docker.service:environment
-    bounds: bee.drivers.values:bounds
-- name: consume_probe
-  kind: function.lua
-  source: file://authority_probe.lua
-  method: consume
   meta: {type: test_support}
   imports:
     environment: bee.placement.docker.service:environment

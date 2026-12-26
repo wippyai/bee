@@ -544,7 +544,8 @@ entries:
     capability_model: bee.capability:model
     binding_store: bee.gateway.persist:binding_store
     credential_store: bee.gateway.persist:credential_store
-    subject_call: bee.gateway.security:subject_call
+    approvals: bee.approvals.binding:decisions
+    transaction: bee.persist:transaction
     hook_store: bee.gateway.persist:hook_store
     authority: bee.approvals.grants:store
     profile_consent: bee.gateway.persist:profile_consent

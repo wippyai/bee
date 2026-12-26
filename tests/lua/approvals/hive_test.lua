@@ -183,7 +183,7 @@ local function define_tests()
             test.is_true(settled.ok == true)
             local grant = assert(bounds.object(assert(bounds.object(settled.value)).window_grant))
             for _, args in ipairs({{operation = "list", workspace_id = workspace}, {operation = "revoke", grant_id = grant.grant_id}}) do
-                local reply = peer_route.serve(relayed("grant_window", args, node))
+                local reply = peer_route.serve(relayed("grant", args, node))
                 test.is_false(reply.ok)
                 test.contains(tostring(reply.error), "unknown approvals operation")
             end

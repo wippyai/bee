@@ -1045,7 +1045,6 @@ return {
     "bee.resources.security:resource_revoke_stop_policy",
     "bee.resources.security:resource_store_policy",
     "bee.resources:contract",
-    "bee.security.approvals:approval_activation_effects_policy",
     "bee.security.approvals:approval_announce_policy",
     "bee.security.approvals:approval_consume_policy",
     "bee.security.approvals:approval_decide_policy",

@@ -4,7 +4,7 @@ entries:
 - name: worker
   kind: library.lua
   source: file://worker.lua
-  modules: [process, channel, time]
+  modules: [process, channel, time, cdc]
   imports:
     demand: bee.process:demand
     seam: bee.process:seam
@@ -33,6 +33,8 @@ entries:
     path: .imports.seam
   - entry: bee.gateway.binding:listener
     path: .imports.seam
+  - entry: bee.gateway.persist:surface_store
+    path: .imports.seam
   - entry: bee.gateway.binding:capabilities
     path: .imports.seam
   - entry: bee.gateway.binding:credentials
@@ -41,9 +43,7 @@ entries:
     path: .imports.seam
   - entry: bee.resources.persist:authority
     path: .imports.seam
-  - entry: bee.gateway.security:publish
-    path: .imports.seam
-  - entry: bee.gateway.security:installation
+  - entry: bee.gateway.security:hub_change
     path: .imports.seam
   - entry: bee.approvals.binding:values
     path: .imports.seam
@@ -114,8 +114,6 @@ entries:
   - entry: bee.harness.app:picker
     path: .imports.seam
   - entry: bee.threads.sessions.binding:peer_directory
-    path: .imports.seam
-  - entry: bee.approvals.persist:dispatch
     path: .imports.seam
   - entry: bee.gov.service:backlog
     path: .imports.seam
@@ -200,7 +198,7 @@ entries:
   kind: security.policy
   policy:
     actions: [funcs.call]
-    resources: ["bee.credentials.service:backlog", "bee.node.persist:test_backlog", "bee.gov.service:backlog", "bee.gateway.service:backlog", "bee.gateway.service:access_backlog", "bee.placement.native.service:backlog"]
+    resources: ["bee.node.persist:test_backlog", "bee.gov.service:backlog", "bee.gateway.service:backlog", "bee.placement.native.service:backlog"]
     effect: allow
 - name: kernel
   kind: registry.entry

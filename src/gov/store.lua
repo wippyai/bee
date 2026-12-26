@@ -10,11 +10,13 @@ local hash = require("hash")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local transaction = require("transaction")
+local outcome = require("outcome")
+local clock = require("clock")
 
 local M = {}
 
 local DB_REF = "bee.gov:database_ref"
-local INSTALL_COLS = "workspace, slot, generation, wanted_digest, approval_id, review, applied_digest, applied_review, previous_digest, previous_review, problem, follow"
+local INSTALL_COLS = "workspace, slot, generation, wanted_digest, approval_id, approved, review, applied_digest, applied_review, previous_digest, previous_review, problem, follow"
 M.DEFAULT_LEASE_TTL_MS = 30000
 M.MAX_LEASE_TTL_MS = 300000
 
@@ -26,7 +28,7 @@ type ArtifactRow = {digest: string, bytes: string, title: string, origin: Origin
 type DatabaseRow = {name: string, id: string, path: string}
 type AllDatabaseRow = {workspace: string, slot: string, name: string, id: string, path: string}
 type InstallRow = {
-    slot: Slot, generation: integer, wanted_digest: string?, approval_id: string?,
+    slot: Slot, generation: integer, wanted_digest: string?, approval_id: string?, approved: boolean?,
     review: Object?, review_malformed: boolean?, applied_digest: string?,
     applied_review: Object?, applied_review_malformed: boolean?,
     previous_digest: string?, previous_review: Object?, previous_review_malformed: boolean?,
@@ -51,6 +53,7 @@ type SlotOptions = {
     check_approval: boolean?, expected_approval: string?,
     expected_review_digest: string?,
 }
+type ApprovalOutcome = {state: outcome.State, result: Object}
 type Patch = {
     wanted_digest: string?, set_wanted: boolean?,
     approval_id: string?, set_approval: boolean?,
@@ -62,6 +65,8 @@ type Patch = {
     problem: Refusal?, set_problem: boolean?,
     follow: boolean?, set_follow: boolean?,
     bump_generation: boolean?,
+    -- what became of the approved change this patch closes
+    outcome: ApprovalOutcome?,
 }
 
 local function refuse(code: string, message: string, target: string?): Refusal
@@ -199,7 +204,7 @@ local function row_to_install(row: Object): InstallRow
         slot = {workspace = tostring(row.workspace), name = tostring(row.slot)},
         generation = math.floor(tonumber(row.generation) or 0),
         wanted_digest = nonempty_str(row.wanted_digest), approval_id = nonempty_str(row.approval_id),
-        review = rev, review_malformed = rev_bad or nil,
+        approved = tonumber(row.approved) == 1 or nil, review = rev, review_malformed = rev_bad or nil,
         applied_digest = nonempty_str(row.applied_digest), applied_review = app_rev, applied_review_malformed = app_bad or nil,
         previous_digest = nonempty_str(row.previous_digest), previous_review = prev_rev, previous_review_malformed = prev_bad or nil,
         problem = prob and (prob :: Refusal) or nil, follow = tonumber(row.follow) == 1,
@@ -462,8 +467,32 @@ function M.list_all_installs(resource: string?): ({InstallRow}?, Refusal?)
     return list_install_rows(resource, "SELECT " .. INSTALL_COLS .. " FROM gov_install ORDER BY workspace ASC, slot ASC")
 end
 
-function M.find_by_approval(approval_id: string, resource: string?): (InstallRow?, Refusal?)
-    return one_install_row(resource, "SELECT " .. INSTALL_COLS .. " FROM gov_install WHERE approval_id = ?", {approval_id})
+-- The install rows one approval decides, inside the transaction deciding it.
+-- approve authorizes the exact generation and review the person read; close
+-- returns the slot to what is installed and says why.
+type ApprovalRows = {
+    approve: (approval_id: string, slot: Slot, generation: integer, review_digest: string) -> string?,
+    close: (approval_id: string, problem: Refusal) -> string?,
+}
+function M.approval_rows(tx: sql.Transaction): ApprovalRows
+    return {
+        approve = function(approval_id: string, slot: Slot, generation: integer, review_digest: string): string?
+            local row, err = read_install_tx(tx, slot)
+            if err then return "STORAGE: " .. tostring(err.message) end
+            if not row or row.approval_id ~= approval_id or row.generation ~= generation or not row.review
+                or review_digest_of(row.review) ~= review_digest then
+                return "CONFLICT: a newer choice for " .. slot.name .. " replaced this request"
+            end
+            local _, update_error = tx:execute("UPDATE gov_install SET approved = 1 WHERE workspace = ? AND slot = ? AND generation = ?",
+                {slot.workspace, slot.name, generation})
+            return update_error and "STORAGE: " .. tostring(update_error) or nil
+        end,
+        close = function(approval_id: string, problem: Refusal): string?
+            local _, update_error = tx:execute([[UPDATE gov_install SET generation = generation + 1, wanted_digest = applied_digest,
+                review = applied_review, approval_id = NULL, approved = 0, problem = ? WHERE approval_id = ?]], {encode_opt(problem), approval_id})
+            return update_error and "STORAGE: " .. tostring(update_error) or nil
+        end,
+    }
 end
 
 type CasOptions = string | SlotOptions
@@ -494,6 +523,13 @@ function M.cas_install(slot_raw: Slot, expected_generation: integer, patch: Patc
         local next_gen = patch.bump_generation == false and (current and current.generation or 0) or ((current and current.generation or 0) + 1)
         local wanted = pick_opt(patch.set_wanted, patch.wanted_digest, current and current.wanted_digest or nil)
         local appr = pick_opt(patch.set_approval, patch.approval_id, current and current.approval_id or nil)
+        local approved = appr ~= nil and current ~= nil and current.approval_id == appr and current.approved == true
+        if current and current.approval_id and current.approved and appr ~= current.approval_id then
+            local superseded: ApprovalOutcome = {state = "canceled", result = {ok = false, applied = false, reason = "superseded"}}
+            local ending = patch.outcome or superseded
+            local report_error = outcome.report(tx, current.approval_id, ending.state, ending.result, clock.stamp(ts))
+            if report_error then return transaction.failure("INTERNAL", report_error) end
+        end
         local rev = pick_opt(patch.set_review, patch.review, current and current.review or nil)
         local app_dig = pick_opt(patch.set_applied, patch.applied_digest, current and current.applied_digest or nil)
         local app_rev = pick_opt(patch.set_applied_review, patch.applied_review, current and current.applied_review or nil)
@@ -501,24 +537,24 @@ function M.cas_install(slot_raw: Slot, expected_generation: integer, patch: Patc
         local prev_rev = pick_opt(patch.set_previous_review, patch.previous_review, current and current.previous_review or nil)
         local prob = pick_opt(patch.set_problem, patch.problem, current and current.problem or nil)
         local follow_val = patch.set_follow and (patch.follow == true) or (not patch.set_follow and current ~= nil and current.follow == true)
-        local values: {unknown} = {next_gen, wanted, appr, encode_opt(rev), app_dig, encode_opt(app_rev),
+        local values: {unknown} = {next_gen, wanted, appr, approved and 1 or 0, encode_opt(rev), app_dig, encode_opt(app_rev),
             prev_dig, encode_opt(prev_rev), encode_opt(prob), follow_val and 1 or 0, ts}
         if not current then
             local _, ierr = tx:execute(
-                "INSERT INTO gov_install(" .. INSTALL_COLS .. ", updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO gov_install(" .. INSTALL_COLS .. ", updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 {slot.workspace, slot.name, table.unpack(values)})
             if ierr then return transaction.sql_failure(ierr, "insert install row") end
         else
             values[#values + 1], values[#values + 2], values[#values + 3] = slot.workspace, slot.name, exp_gen
             local ures, uerr = tx:execute(
-                "UPDATE gov_install SET generation = ?, wanted_digest = ?, approval_id = ?, review = ?, applied_digest = ?, applied_review = ?, previous_digest = ?, previous_review = ?, problem = ?, follow = ?, updated_at = ? WHERE workspace = ? AND slot = ? AND generation = ?",
+                "UPDATE gov_install SET generation = ?, wanted_digest = ?, approval_id = ?, approved = ?, review = ?, applied_digest = ?, applied_review = ?, previous_digest = ?, previous_review = ?, problem = ?, follow = ?, updated_at = ? WHERE workspace = ? AND slot = ? AND generation = ?",
                 values)
             if uerr then return transaction.sql_failure(uerr, "update install row") end
             if not ures or ures.rows_affected == 0 then return transaction.failure("CONFLICT", "concurrent install modification detected") end
         end
         return transaction.success({
             slot = {workspace = slot.workspace, name = slot.name}, generation = next_gen,
-            wanted_digest = wanted, approval_id = appr, review = rev, applied_digest = app_dig, applied_review = app_rev,
+            wanted_digest = wanted, approval_id = appr, approved = approved or nil, review = rev, applied_digest = app_dig, applied_review = app_rev,
             previous_digest = prev_dig, previous_review = prev_rev, problem = prob, follow = follow_val,
         }, false)
     end)

@@ -30,7 +30,6 @@ type Permission = {lease_ref: string?,
     phase: PermissionPhase,
     approval_id: string?,
     decision: PermissionDecision?,
-    incarnation: integer?,
     response: string?,
     deadline_ms: integer?,
 }

@@ -17,12 +17,6 @@ entries:
     comment: An agent's request to use sessions on another bee is decided in the allowance form
   data:
     form: allowance
-- name: allowance_owner
-  kind: registry.entry
-  meta:
-    type: bee.approvals.owner-actor
-    actor_id: bee.sessions.allowance.owner
-    comment: The Sessions allowance owner records the person's answer to a peer question as its decision
 - name: resume_display
   kind: registry.entry
   meta:
@@ -34,12 +28,6 @@ entries:
     duration: One conversation resume
     subject: Existing conversation
     consequence: Approving opens this exact conversation ID in the selected agent window. It does not approve other conversations.
-- name: resume_owner
-  kind: registry.entry
-  meta:
-    type: bee.approvals.owner-actor
-    actor_id: bee.sessions.resume.owner
-    comment: The Sessions resume owner records and consumes one-time person consent to resume an existing conversation over MCP
 - name: contract
   kind: contract.definition
   methods:

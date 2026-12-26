@@ -106,7 +106,7 @@ function M.removal(binding: Binding, component: string, current: Object): (Objec
     }, "Remove " .. component .. " " .. version .. " from this workspace? Saved data stays.", nil
 end
 
-function M.remove(call: Call, binding: Binding, proposal: Object, _receipt: string): Object
+function M.remove(call: Call, binding: Binding, proposal: Object): Object
     local payload = bounds.object(proposal.payload)
     if not payload or payload.route ~= "governed" or payload.action ~= "uninstall"
         or payload.binding_id ~= binding.binding_id or payload.thread_id ~= binding.thread_id

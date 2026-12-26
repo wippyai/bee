@@ -7,7 +7,6 @@ local bounds = require("bounds")
 local tty = require("tty")
 local model = require("model")
 local wire = require("wire")
-local leases = require("leases")
 local view = require("view")
 local question_form = require("question_form")
 local frames = require("frames")
@@ -22,7 +21,7 @@ end
 local function request(id: string, state: string, prompt: string): Object
     return {approval_id = id, workspace_id = "ws-1", requester_id = "bee.test.requester", request_kind = "permission", policy = "inbox-test",
         proposal = {kind = "attempt", ref = "attempt-" .. id, revision = "r1", action_id = "action-" .. id, payload = {tool_name = "Bash", correlation_id = "c-1"}},
-        proposal_digest = string.rep("b", 64), prompt = {text = prompt}, revision = 1, state = state, owner_node = "node-1", owner_incarnation = 2,
+        proposal_digest = string.rep("b", 64), prompt = {text = prompt}, revision = 1, state = state, owner_node = "node-1",
         expires_at = "2026-09-09T10:00:00.000Z", created_at = "2026-09-09T09:00:00.000Z",
         contract = {requester = {actor_id = "bee.test.requester", definition_id = "bee.tests.approvals:requester_app"}}}
 end
@@ -30,7 +29,6 @@ end
 local function new_state(workspaces: {string}): model.State
     local state = model.new(workspaces)
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
-    state.owners = model.owners(registry.find({["meta.type"] = model.OWNER_ACTOR}))
     return state
 end
 -- by_person records the decision as the owner does for a person deciding
@@ -47,7 +45,7 @@ local function define_tests()
             state.requester_names = {["bee.test.requester"] = "Claude Code · hi"}
             model.select(state, "access-card")
             model.apply_read(state, "access-card", reply({ok = true, value = item}))
-            local shown = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local shown = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "")
             local text = tty.text.plain(table.concat(shown.rows, "\n"))
             for _, expected in ipairs({"Let this agent session use Hub and Library?", "From: Claude Code · hi",
                 "Access: Hub and Library", "Reason: Read the installed applications to find the progress app.",
@@ -60,7 +58,7 @@ local function define_tests()
             for _, hit in ipairs(shown.hits) do
                 if hit.kind == "approve" or hit.kind == "deny" then test.eq(hit.y, 30) end
             end
-            local compact = view.draw(40, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local compact = view.draw(40, 12, appearance.defaults(), state, model.rows(state), 0, "")
             for _, hit in ipairs(compact.hits) do test.is_false(hit.kind == "approve" or hit.kind == "deny") end
         end)
         test.it("names the machine of a request that comes from another machine and keeps a local request to its folder", function()
@@ -75,7 +73,7 @@ local function define_tests()
             local names: {[string]: wire.Workspace} = {
                 ["ws-1"] = {label = "work", folder = "root/work", machine = nil},
                 ["ws-2"] = {label = "work", folder = "root/work", machine = "studio"}}
-            local listed = tty.text.plain(table.concat(view.draw(160, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), names).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(160, 30, appearance.defaults(), state, model.rows(state), 0, "", names).rows, "\n"))
             test.contains(listed, "studio · work")
             test.contains(listed, "work / root/work")
             test.is_nil((listed:find("studio · work / ", 1, true)))
@@ -92,11 +90,11 @@ local function define_tests()
                 changes = {{seq = 1, approval_id = "install-far", revision = 1, request = item}}, next_seq = 1, more = false}, replayed = false}))
             model.select(state, "install-far")
             model.apply_read(state, "install-far", reply({ok = true, error = nil, value = item, replayed = false}))
-            local text = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local text = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(text, "made by Claude Code · from studio")
             test.is_nil((text:find("node-far", 1, true)))
             state.machines = {}
-            local unnamed = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local unnamed = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(unnamed, "from another machine")
         end)
         test.it("uses proposal fields in list rows and offers Details on the opened card", function()
@@ -104,13 +102,13 @@ local function define_tests()
             local item = request("structured", "pending", "Let this agent session use Wrong? It asks: Wrong reason")
             item.proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {review = {title = "Use Progress?", access = "Progress", reason = "Track the build"}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Use Progress?")
             test.contains(listed, "Can use Progress")
             test.is_nil((listed:find("Wrong", 1, true)))
             model.select(state, "structured")
             model.apply_read(state, "structured", reply({ok = true, value = item}))
-            local opened = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local opened = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "")
             local found = false
             for _, button in ipairs(assert(opened.controls).overflow) do if button.kind == "technical" and button.key == "T" and button.label == "Details" then found = true end end
             test.is_true(found)
@@ -123,7 +121,7 @@ local function define_tests()
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             model.select(state, "sender-question")
             model.apply_read(state, "sender-question", reply({ok = true, value = item}))
-            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "From: pi · agentB on home-box")
         end)
         test.it("names the requesting agent session once when its title begins with its profile", function()
@@ -134,38 +132,12 @@ local function define_tests()
             model.select(state, "session-card")
             model.apply_read(state, "session-card", reply({ok = true, value = item}))
             state.requester_names = {["bee.test.requester"] = model.session_requester("fin2", "fin2 · list tasks")}
-            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "From: fin2 · list tasks")
             test.is_nil((opened:find("fin2 · fin2", 1, true)))
             test.eq(model.session_requester("fin2", "fin2"), "fin2")
             test.eq(model.session_requester("  ", "fin2"), "fin2")
             test.eq(model.session_requester("fin2", "review notes"), "fin2 · review notes")
-        end)
-        test.it("names a decision Bee recorded on the person's answer as Bee's, never by a service identity", function()
-            local state = new_state({"ws-1"})
-            local item = request("decided-by-bee", "decided", "Allow this agent to message and await sessions on bee remote-box")
-            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {}}
-            item.decision = "approved"
-            item.decider_id = "bee.sessions.allowance.owner"
-            item.decided_at = "2026-09-09T09:30:00.000Z"
-            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner","actor_kind":"bee_owner"}'}}, grants = {}}
-            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
-            test.contains(listed, "Approved by Bee on your answer")
-            test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
-        end)
-        test.it("names an older decision of an actor declared a Bee owner as Bee's when its record holds no actor kind", function()
-            local state = new_state({"ws-1"})
-            local item = request("decided-old", "decided", "Allow this agent to message and await sessions on bee remote-box")
-            item.proposal = {kind = "operation", ref = "bee.threads.sessions:peer_access", revision = "1", payload = {}}
-            item.decision = "approved"
-            item.decider_id = "bee.sessions.allowance.owner"
-            item.decided_at = "2026-09-09T09:30:00.000Z"
-            item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.sessions.allowance.owner","provenance":"authenticated_local_actor"}'}}, grants = {}}
-            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
-            test.contains(listed, "Approved by Bee on your answer")
-            test.is_nil((listed:find("bee.sessions.allowance.owner", 1, true)))
         end)
         test.it("shows the lifetime the person chose on an approved allowance answer", function()
             local function answered(id: string, response: Object): string
@@ -180,7 +152,7 @@ local function define_tests()
                 item.response = response
                 by_person(item)
                 model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-                return tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+                return tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             end
             local forever = answered("answered-forever", {scope = "message"})
             test.contains(forever, "until you revoke it · Approved by you")
@@ -194,7 +166,7 @@ local function define_tests()
             item.policy = "hive-session-agents"
             item.proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1", payload = {peer = "remote-box", scope = "open"}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "lifetime: you choose")
             test.is_nil((listed:find("once", 1, true)))
         end)
@@ -207,7 +179,7 @@ local function define_tests()
             item.decided_at = "2026-09-09T09:30:00.000Z"
             item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.test.alice"}'}}, grants = {}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Approved by bee.test.alice")
             test.is_nil((listed:find("Bee on your answer", 1, true)))
         end)
@@ -220,13 +192,13 @@ local function define_tests()
             item.decided_at = "2026-09-09T09:30:00.000Z"
             by_person(item)
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Let this agent session use Hub and Library?")
             test.contains(listed, "Approved by you · 2026-09-09")
             test.is_nil((listed:find("Decide by", 1, true)))
             model.select(state, "decided-access")
             model.apply_read(state, "decided-access", reply({ok = true, value = item}))
-            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "Approved by you · 2026-09-09")
             test.is_nil((opened:find("Decide by", 1, true)))
         end)
@@ -235,7 +207,7 @@ local function define_tests()
             local item = request("long-review", "pending", string.rep("Read these terms carefully. ", 14) .. "Last consequence: files change.")
             model.select(state, "long-review")
             model.apply_read(state, "long-review", reply({ok = true, value = item}))
-            local shown = view.draw(40, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local shown = view.draw(40, 12, appearance.defaults(), state, model.rows(state), 0, "")
             for _, hit in ipairs(shown.hits) do test.is_false(hit.kind == "approve" or hit.kind == "deny") end
         end)
         test.it("cannot decide when a wide character does not fit the review", function()
@@ -244,7 +216,7 @@ local function define_tests()
             model.select(state, "wide-text")
             model.apply_read(state, "wide-text", reply({ok = true, value = item}))
             for _, width in ipairs({1, 2, 3}) do
-                local drawn = view.draw(width, 40, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                local drawn = view.draw(width, 40, appearance.defaults(), state, model.rows(state), 0, "")
                 test.eq(#drawn.rows, 40)
                 test.is_nil(drawn.review_total)
                 for _, hit in ipairs(drawn.hits) do test.is_false(hit.kind == "approve" or hit.kind == "deny") end
@@ -256,7 +228,7 @@ local function define_tests()
             item.requester_id = "bs:node:workspace:session"
             item.proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {requester_name = "Clock helper", duration = "For this agent session", access_summary = "Find and install apps"}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local shown = tty.text.plain(table.concat(view.draw(120, 40, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local shown = tty.text.plain(table.concat(view.draw(120, 40, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(shown, "Clock helper")
             test.contains(shown, "For this agent session")
             test.is_nil((shown:find("bs:node", 1, true)))
@@ -285,7 +257,7 @@ local function define_tests()
         test.it("never presents a snapshot reset as an unavailable workspace", function()
             local state = new_state({"ws-1"})
             test.is_true(model.apply_inbox(state, "ws-1", {kind = "failure", code = "RESET_REQUIRED", message = "approval snapshot identity mismatch"}))
-            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             test.contains(table.concat(shown.rows, "\n"), "Refreshing approvals")
             for _, row in ipairs(shown.rows) do
                 test.is_nil((tty.text.plain(row):find("unavailable", 1, true)))
@@ -295,7 +267,7 @@ local function define_tests()
         test.it("shows a permanent snapshot failure instead of an unfinished refresh", function()
             local state = new_state({"ws-1"})
             test.is_false(model.apply_inbox(state, "ws-1", {kind = "failure", code = "UNAVAILABLE", message = "approval snapshot identity mismatch"}))
-            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             local text = tty.text.plain(table.concat(shown.rows, "\n"))
             test.contains(text, "unavailable: approval snapshot identity mismatch")
             test.is_nil((text:find("Refreshing approvals", 1, true)))
@@ -305,7 +277,7 @@ local function define_tests()
             local item = request("mcp-card", "pending", "A legacy paragraph with different content")
             item.proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {review = {title = "Pair external MCP client Terminal Claude", access = "Read Bee documentation and this client's thread", reason = "Pair this terminal"}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local shown = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             test.contains(tty.text.plain(shown.rows[3]), "Pair external MCP client Terminal Claude")
             test.contains(tty.text.plain(shown.rows[4]), "Can use Read Bee documentation and this client's thread")
             test.is_nil((tty.text.plain(shown.rows[4]):find("attempt", 1, true)))
@@ -316,7 +288,7 @@ local function define_tests()
             item.window_max_ttl_ms = 1800000
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             for _, width in ipairs({32, 48, 80, 160}) do
-                local shown = view.draw(width, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                local shown = view.draw(width, 24, appearance.defaults(), state, model.rows(state), 0, "")
                 local hit = frames.hit(shown.hits, 2, 3)
                 test.eq(hit and hit.kind, "row")
                 test.eq(hit and hit.height, width < 60 and 2 or 3)
@@ -348,10 +320,10 @@ local function define_tests()
             for _, width in ipairs({40, 80, 160}) do
                 local rows = model.rows(state)
                 model.select(state, rows[1].approval_id)
-                local first = view.draw(width, 18, appearance.defaults(), state, rows, 0, "", leases.new())
+                local first = view.draw(width, 18, appearance.defaults(), state, rows, 0, "")
                 test.eq(first.capacity, width < 60 and 4 or 3)
                 model.move(state, first.capacity)
-                local next = view.draw(width, 18, appearance.defaults(), state, rows, first.offset, "", leases.new())
+                local next = view.draw(width, 18, appearance.defaults(), state, rows, first.offset, "")
                 test.eq(next.offset, 1)
                 local selected = assert(model.selected_row(state))
                 local count = 0
@@ -369,7 +341,7 @@ local function define_tests()
                 model.select(state, assert(clicked).key)
                 test.eq(model.selected_row(state).approval_id, rows[next.offset + 1].approval_id)
                 model.move(state, -1)
-                local back = view.draw(width, 18, appearance.defaults(), state, rows, next.offset, "", leases.new())
+                local back = view.draw(width, 18, appearance.defaults(), state, rows, next.offset, "")
                 test.eq(back.offset, 0)
             end
         end)
@@ -381,7 +353,7 @@ local function define_tests()
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             model.select(state, "window")
             model.apply_read(state, "window", reply({ok = true, value = item}))
-            local drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             local text = table.concat(drawn.rows):gsub("\27%[[0-9;]*m", "")
             -- The prompt leads with the question; identities and scope are details.
             test.ok(text:find("Write exactly one file", 1, true) ~= nil)
@@ -392,42 +364,45 @@ local function define_tests()
             for _, button in ipairs(assert(drawn.controls).overflow) do if button.label == "Re-allow 30 min" then thirty = true end end
             test.is_true(thirty)
             state.technical = true
-            local technical = table.concat(view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows):gsub("\27%[[0-9;]*m", "")
+            local technical = table.concat(view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "").rows):gsub("\27%[[0-9;]*m", "")
             test.ok(technical:find("bee.test.requester", 1, true) ~= nil)
             state.technical = false
             for _, hit in ipairs(drawn.hits) do test.ok(hit.kind ~= "allow_longer") end
             item.window_max_ttl_ms = 14400000
             model.apply_read(state, "window", reply({ok = true, value = item}))
-            drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             text = table.concat(drawn.rows)
             local longer = false
             for _, button in ipairs(assert(drawn.controls).overflow) do if button.label == "Re-allow longer" then longer = true end end
             test.is_true(longer)
         end)
 
-        test.it("names a governance lease grant App updates in Your access", function()
-            local state, slice = new_state({"ws-1"}), leases.new()
+        test.it("shows a grant with its usage and the revoke action in Your access", function()
+            local state = new_state({"ws-1"})
             state.grants_view = true
-            state.grants = {{grant_id = "lease-1", domain = "governance_lease", owner_node = "node-1", workspace_id = "ws-1",
+            state.grants = {{grant_id = "grant-1", domain = "gateway_access", owner_node = "node-1", workspace_id = "ws-1",
                 requester_id = "node-1", granted_by = "person", subject = {principal_id = "node-1"},
                 scope = {type = "exact", parameters = {target = "app"}}, terms = {kind = "until_revoked", time_basis = "absolute"},
-                provenance = {kind = "legacy"}, metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
+                provenance = {kind = "approval"}, metadata = {}, state = "active", revision = 1, used = 2, max_uses = 5,
                 created_at = "2026-09-09T09:00:00.000Z"}}
-            local drawn = view.draw(120, 36, appearance.defaults(), state, {}, 0, "", slice)
-            test.contains(table.concat(drawn.rows), "App updates for")
+            local drawn = view.draw(120, 36, appearance.defaults(), state, {}, 0, "")
+            local text = tty.text.plain(table.concat(drawn.rows))
+            test.contains(text, "Agent access for")
+            test.contains(text, "2 of 5 uses")
+            test.contains(text, "Revoke")
         end)
 
         test.it("keeps Grants discoverable and selectable through shared More at both sizes", function()
             for _, size in ipairs({{80, 24}, {120, 36}}) do
-                local state, slice = new_state({"ws-1"}), leases.new()
+                local state = new_state({"ws-1"})
                 local menu = frames.menu()
-                local drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "Open a pending request before deciding", slice)
+                local drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "Open a pending request before deciding")
                 frames.render(drawn, menu, appearance.defaults())
                 test.contains(drawn.rows[math.floor(size[2])], "R Refresh")
                 test.is_true(drawn.rows[math.floor(size[2])]:find("? help", 1, true) ~= nil)
                 test.contains(drawn.rows[math.floor(size[2])], "F10 More")
                 frames.route(menu, {type = "key", action = "press", key_type = "f10"})
-                drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "", slice)
+                drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "")
                 frames.render(drawn, menu, appearance.defaults())
                 test.is_true(table.concat(drawn.rows):find("U  Your access", 1, true) ~= nil)
                 local event = frames.route(menu, {type = "key", action = "press", key_type = "runes", key = "U"})
@@ -436,21 +411,30 @@ local function define_tests()
                 test.eq(hit and hit.kind, "windows")
                 for _, row in ipairs(drawn.rows) do test.eq(tty.text.width(row), size[1]) end
                 frames.route(menu, {type = "key", action = "press", key_type = "runes", key = "?"})
-                drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "", slice)
+                drawn = view.draw(size[1], size[2], appearance.defaults(), state, {}, 0, "")
                 frames.render(drawn, menu, appearance.defaults())
                 test.is_true(table.concat(drawn.rows):find("U  Your access", 1, true) ~= nil)
                 test.is_nil((table.concat(drawn.rows):find("Approve 0", 1, true)))
             end
         end)
+        test.it("lists each migration an installation runs beside its permissions", function()
+            local item = request("install-migration", "pending", "Install notes 1.0.0?")
+            item.proposal = {kind = "operation", ref = model.ACTIVATION, revision = "r1", payload = {source_workspace = "notes", version = "1.0.0",
+                permission_changes = {"added: Use an isolated application database named notes"},
+                migrations = {{id = "app.notes:create_notes", target_db = "notes"}}}}
+            local text = table.concat(review_lines.permission_lines(assert(wire.decode_view(item))), "\n")
+            test.contains(text, "Change: added: Use an isolated application database named notes")
+            test.contains(text, "Migration: app.notes:create_notes on notes, changes the database for good")
+        end)
         test.it("asks to install an exact app version with approve or deny only, the question first", function()
             local state = new_state({"ws-1"})
             local item = request("install", "pending", "Install Bee application tally 1.0.0. It adds no permissions.")
-            item.proposal = {kind = "operation", ref = leases.ACTIVATION, revision = "r1", payload = {version = "1.0.0"}}
+            item.proposal = {kind = "operation", ref = model.ACTIVATION, revision = "r1", payload = {version = "1.0.0"}}
             item.window_max_ttl_ms = 14400000
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             model.select(state, "install")
             model.apply_read(state, "install", reply({ok = true, value = item}))
-            local drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local drawn = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "")
             local rows: {string} = {}
             for index, row in ipairs(drawn.rows) do rows[index] = row:gsub("\27%[[0-9;]*m", "") end
             test.ok(table.concat(rows):find("Install Bee application tally 1.0.0", 1, true) ~= nil)
@@ -461,9 +445,17 @@ local function define_tests()
             for _, hit in ipairs(drawn.hits) do test.ok(hit.kind ~= "allow_30" and hit.kind ~= "allow_longer") end
             test.is_nil((rows[24]:find("allow once", 1, true)))
         end)
-        test.it("keeps lease and grant decisions out of the primary row", function()
+        test.it("keeps bulk decisions out of the request list", function()
+            local state = new_state({"ws-1"})
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = request("b1", "pending", "One?")},
+                {seq = 2, request = request("b2", "pending", "Two?")}}, next_seq = 2, more = false}}))
+            local drawn = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "")
+            test.is_nil((tty.text.plain(table.concat(drawn.rows)):find("[x]", 1, true)))
+            for _, hit in ipairs(drawn.hits) do test.is_false(hit.kind == "batch_approve" or hit.kind == "batch_deny") end
+        end)
+        test.it("keeps grant decisions out of the primary row", function()
             for _, size in ipairs({{120, 36}, {80, 24}}) do
-                local shown = view.draw(size[1], size[2], appearance.defaults(), new_state({"ws-1"}), {}, 0, "", leases.new())
+                local shown = view.draw(size[1], size[2], appearance.defaults(), new_state({"ws-1"}), {}, 0, "")
                 local row = shown.rows[math.floor(size[2])]
                 test.is_nil((row:find("Approve", 1, true)))
                 test.is_nil((row:find("Deny", 1, true)))
@@ -482,7 +474,7 @@ local function define_tests()
             model.select(state, "permission-command")
             model.apply_read(state, "permission-command", reply({ok = true, value = item}))
             for _, width in ipairs({80, 160}) do
-                local shown = view.draw(width, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                local shown = view.draw(width, 30, appearance.defaults(), state, model.rows(state), 0, "")
                 local plain = table.concat(shown.rows, "\n"):gsub("\27%[[0-9;]*m", "")
                 test.ok(plain:find("inbox-proof.txt", 1, true) ~= nil, plain)
                 test.ok(plain:find("requested%s+marker") ~= nil, plain)
@@ -500,7 +492,7 @@ local function define_tests()
             model.toggle_technical(state)
             for _, width in ipairs({1, 12, 40, 80, 140}) do
                 for _, height in ipairs({1, 3, 8, 14, 30}) do
-                    local frame = view.draw(width, height, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                    local frame = view.draw(width, height, appearance.defaults(), state, model.rows(state), 0, "")
                     test.eq(#frame.rows, height)
                     for _, row in ipairs(frame.rows) do
                         test.eq(tty.text.width(row), width)
@@ -517,7 +509,7 @@ local function define_tests()
                     end
                 end
             end
-            local frame = view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local frame = view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "")
             local text = table.concat(frame.rows, "\n")
             test.is_true(text:find("Effect: Bash", 1, true) ~= nil)
             test.is_true(text:find("Digest", 1, true) ~= nil)
@@ -526,14 +518,14 @@ local function define_tests()
             for _, hit in ipairs(frame.hits) do if hit.kind == "approve" then approve = true end end
             test.is_false(approve)
             model.toggle_technical(state)
-            test.contains(table.concat(view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"), "A Approve")
+            test.contains(table.concat(view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"), "A Approve")
         end)
         test.it("shows saved workspace names and effect cards at both frame sizes", function()
             for _, size in ipairs({{120, 36}, {80, 24}}) do
                 local state = new_state({"ws-1"})
                 local item = request("card-1", "pending", "Run the API checks?")
                 model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-                local shown = view.draw(size[1], size[2], appearance.defaults(), state, model.rows(state), 0, "Decision needed", leases.new(),
+                local shown = view.draw(size[1], size[2], appearance.defaults(), state, model.rows(state), 0, "Decision needed",
                     {["ws-1"] = {label = "Bee", folder = "bee-uisessions"}})
                 test.eq(#shown.rows, size[2])
                 for _, row in ipairs(shown.rows) do test.eq(tty.text.width(row), size[1]) end
@@ -555,7 +547,7 @@ local function define_tests()
                 next_seq = 1, more = false}, replayed = false}))
             model.select(state, "grant-1")
             model.apply_read(state, "grant-1", reply({ok = true, error = nil, value = item, replayed = false}))
-            local frame = view.draw(100, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local frame = view.draw(100, 24, appearance.defaults(), state, model.rows(state), 0, "")
             local visible = table.concat(frame.rows, "\n")
             test.is_true(visible:find("Change: added: Read owned threads", 1, true) ~= nil)
             test.is_true(visible:find("Allows: Read owned threads", 1, true) ~= nil)
@@ -574,7 +566,7 @@ local function define_tests()
                 changes = {{seq = 1, approval_id = "install-1", revision = 1, request = item}}, next_seq = 1, more = false}, replayed = false}))
             model.select(state, "install-1")
             model.apply_read(state, "install-1", reply({ok = true, error = nil, value = item, replayed = false}))
-            local drawn = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local drawn = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "")
             local rows: {string} = {}
             for index, row in ipairs(drawn.rows) do rows[index] = row:gsub("\27%[[0-9;]*m", "") end
             local text = table.concat(rows, "\n")
@@ -619,7 +611,7 @@ local function define_tests()
             model.select(state, "decided-1")
             model.apply_read(state, "decided-1", reply({ok = true, error = nil, value = item, replayed = false}))
             local function drawn_text(): string
-                local rows = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows
+                local rows = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows
                 local plain: {string} = {}
                 for index, row in ipairs(rows) do plain[index] = row:gsub("\27%[[0-9;]*m", "") end
                 return table.concat(plain, "\n")
@@ -638,7 +630,7 @@ local function define_tests()
             local first = text:find("Use an isolated application database named tasks", 1, true)
             local second = text:find("Use an isolated application database named tasks", (first or 0) + 1, true)
             test.is_nil(second)
-            local summary_row = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows[3]
+            local summary_row = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows[3]
             test.contains(tty.text.plain(summary_row), "Install Tasks")
             model.toggle_technical(state)
             test.is_true(drawn_text():find("bee.application:01a06e56ba587c5aa2ab9b0b63c0f001:inbox-instance", 1, true) ~= nil)
@@ -655,12 +647,12 @@ local function define_tests()
                 changes = {{seq = 1, approval_id = "upgrade-1", revision = 1, request = item}}, next_seq = 1, more = false}, replayed = false}))
             model.select(state, "upgrade-1")
             model.apply_read(state, "upgrade-1", reply({ok = true, error = nil, value = item, replayed = false}))
-            local text = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n")
+            local text = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")
             test.is_true(text:find("Now also", 1, true) ~= nil)
             test.is_true(text:find("◆ Read owned threads", 1, true) ~= nil)
             test.is_nil((text:find("added:", 1, true)))
             model.toggle_technical(state)
-            local technical = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n")
+            local technical = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")
             test.is_true(technical:find("Allows: Read owned threads", 1, true) ~= nil)
         end)
         test.it("shows a driver install with the driver glyph and a list row without the paragraph", function()
@@ -671,15 +663,15 @@ local function define_tests()
                     source_workspace = "stub", resolved_capabilities = {}, permission_changes = {}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, error = nil, value = {
                 changes = {{seq = 1, approval_id = "driver-1", revision = 1, request = item}}, next_seq = 1, more = false}, replayed = false}))
-            local listed = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n")
-            local listed_rows = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows
+            local listed = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")
+            local listed_rows = view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows
             test.contains(tty.text.plain(listed_rows[3]), "◷")
             test.contains(tty.text.plain(listed_rows[5]), "pending")
             test.is_true(listed:find("Install driver Stub 1.0.0", 1, true) ~= nil)
             test.is_nil((listed:find("Applies to this exact version", 1, true)))
             model.select(state, "driver-1")
             model.apply_read(state, "driver-1", reply({ok = true, error = nil, value = item, replayed = false}))
-            local text = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n")
+            local text = table.concat(view.draw(120, 36, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")
             test.is_true(text:find("⌁ Install driver Stub 1.0.0", 1, true) ~= nil)
         end)
         test.it("keeps the full bounded capability review visible at desktop height", function()
@@ -699,7 +691,7 @@ local function define_tests()
             model.select(state, "grant-many")
             model.apply_read(state, "grant-many", reply({ok = true, error = nil, value = item, replayed = false}))
             local visible = table.concat(view.draw(100, 30, appearance.defaults(), state,
-                model.rows(state), 0, "", leases.new()).rows, "\n")
+                model.rows(state), 0, "").rows, "\n")
             test.is_true(visible:find("Change: added: Capability 8", 1, true) ~= nil)
             test.is_true(visible:find("Allows: Capability 8", 1, true) ~= nil)
         end)
@@ -708,7 +700,7 @@ local function define_tests()
             model.apply_inbox(state, "ws-1", reply({ok = true, error = nil, value = {changes = {{seq = 1, approval_id = "r1", revision = 1, request = request("r1", "pending", "x")}}, next_seq = 1, more = false}, replayed = false}))
             model.select(state, "r1")
             local function offers(kind: string): boolean
-                local frame = view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+                local frame = view.draw(100, 30, appearance.defaults(), state, model.rows(state), 0, "")
                 for _, hit in ipairs(frame.hits) do if hit.kind == kind then return true end end
                 return false
             end
@@ -721,14 +713,14 @@ local function define_tests()
         end)
         test.it("names the empty inbox's next action and keeps hints beside a status", function()
             local state = new_state({"ws-1"})
-            local empty = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "Refreshed", leases.new())
+            local empty = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "Refreshed")
             local rows: {string} = {}
             for index, row in ipairs(empty.rows) do rows[index] = row:gsub("\27%[[0-9;]*m", "") end
             test.is_true(rows[3]:find("No decisions needed", 1, true) ~= nil)
             test.is_true(rows[4]:find("R refreshes", 1, true) ~= nil)
             test.is_true(rows[18]:find("Refreshed", 1, true) ~= nil)
             test.contains(rows[20], "R Refresh")
-            local idle = view.draw(80, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows[20]:gsub("\27%[[0-9;]*m", "")
+            local idle = view.draw(80, 20, appearance.defaults(), state, model.rows(state), 0, "").rows[20]:gsub("\27%[[0-9;]*m", "")
             test.contains(idle, "R Refresh")
             test.is_true(idle:find("? help", 1, true) ~= nil)
             test.is_nil((idle:find("…", 1, true)))
@@ -741,7 +733,7 @@ local function define_tests()
                 {seq = 1, approval_id = "r1", revision = 1, request = first},
                 {seq = 2, approval_id = "r2", revision = 1, request = second}}, next_seq = 2, more = false}, replayed = false}))
             model.select(state, "r2")
-            local drawn = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local drawn = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "")
             local rows: {string} = {}
             for index, row in ipairs(drawn.rows) do rows[index] = row:gsub("\27%[[0-9;]*m", "") end
             test.is_true(rows[1]:find("2 pending · 2 shown", 1, true) ~= nil)
@@ -749,10 +741,10 @@ local function define_tests()
             test.eq(rows[7]:sub(1, #"›"), "›")
             model.apply_read(state, "r2", reply({ok = true, error = nil, value = request("r2", "pending", "y"), replayed = false}))
             model.toggle_technical(state)
-            local detailed = table.concat(view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n")
+            local detailed = table.concat(view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")
             test.is_true(detailed:find("F10 More", 1, true) ~= nil)
             local details_button = false
-            for _, button in ipairs(assert(view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).controls).overflow) do
+            for _, button in ipairs(assert(view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "").controls).overflow) do
                 if button.kind == "technical" and button.label == "Hide details" then details_button = true end
             end
             test.is_true(details_button)
@@ -767,10 +759,10 @@ local function define_tests()
             end
             local function drawn(state: model.State, item: Object): (string, string)
                 model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-                local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+                local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
                 model.select(state, tostring(item.approval_id))
                 model.apply_read(state, tostring(item.approval_id), reply({ok = true, value = item}))
-                local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+                local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
                 return listed, opened
             end
             local stored = "Allow agents from bee node-far to use sessions here. Choose List sessions, Message and await, or Open sessions, and how long."
@@ -819,7 +811,7 @@ local function define_tests()
         end)
         test.it("shows keyboard guidance when no operation needs attention", function()
             local state = new_state({"ws-1"})
-            local frame = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+            local frame = view.draw(100, 20, appearance.defaults(), state, model.rows(state), 0, "")
             test.is_true(table.concat(frame.rows, "\n"):find("R refreshes", 1, true) ~= nil)
         end)
         test.it("offers quick Approve and Deny on the main list when armed, except for governance reviews", function()
@@ -827,7 +819,7 @@ local function define_tests()
             local normal = request("quick-ok", "pending", "Resume conversation?")
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = normal}}, next_seq = 1, more = false}}))
             model.select(state, "quick-ok")
-            local quick_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true)
+            local quick_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", nil, true)
             local footer = tty.text.plain(quick_frame.rows[24])
             test.contains(footer, "A Approve")
             test.contains(footer, "D Deny")
@@ -839,10 +831,10 @@ local function define_tests()
             test.is_true(has_approve)
             test.is_true(has_deny)
             local gov = request("gov-review", "pending", "Install app?")
-            gov.proposal = {kind = "operation", ref = leases.ACTIVATION, revision = "1", payload = {title = "App", version = "1.0.0"}}
+            gov.proposal = {kind = "operation", ref = model.ACTIVATION, revision = "1", payload = {title = "App", version = "1.0.0"}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 2, request = gov}}, next_seq = 2, more = false}}))
             model.select(state, "gov-review")
-            local gov_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true)
+            local gov_frame = view.draw(120, 24, appearance.defaults(), state, model.rows(state), 0, "", nil, true)
             for _, hit in ipairs(gov_frame.hits) do
                 test.is_false(hit.kind == "approve" or hit.kind == "deny")
             end

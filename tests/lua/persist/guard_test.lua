@@ -134,8 +134,8 @@ local function define_tests()
             test.not_nil(problem)
             test.is_true(tostring(problem):find("Install Bee containing schema " .. FUTURE .. " or newer",1,true) ~= nil)
         end)
-        test.it("bounds approval authority and delivery restarts", function()
-            for _, name in ipairs({"authority_service", "worker_service"}) do
+        test.it("bounds approval service restarts", function()
+            for _, name in ipairs({"hive_service", "worker_service"}) do
                 local entry = assert(registry.get("bee.approvals.service:" .. name))
                 test.eq(entry.data.lifecycle.restart.max_attempts, 10)
             end

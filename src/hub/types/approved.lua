@@ -47,11 +47,7 @@ end
 function M.decision(view_raw: unknown, noun: string): Status
     local view = bounds.object(view_raw) or {}
     if view.state == "pending" then return {status = "pending"} end
-    if view.state == "decided" and view.decision == "approved" then
-        local effect = bounds.object(view.effect)
-        if effect and effect.state == "canceled" then return {status = "refused", code = "CANCELED", message = noun .. " authority ended before execution"} end
-        return {status = "approved"}
-    end
+    if view.state == "decided" and view.decision == "approved" then return {status = "approved"} end
     if view.state == "decided" then return {status = "refused", code = "DENIED", message = "the person refused the " .. noun} end
     local reason = tostring(view.state)
     return {status = "refused", code = reason:upper(), message = "the request " .. reason .. " before a decision"}

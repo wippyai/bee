@@ -77,19 +77,6 @@ function M.accept(state: State, target: Object, gesture: "enter" | "space" | "cl
         state.pending = nil
         return false, "Confirmation ended before this gesture"
     end
-    if value.decision == "approved" then
-        local consumption = {operation = "claim", approval_id = value.approval_id, proposal_digest = value.proposal_digest,
-            effect_key = value.approval_id, owner_incarnation = value.owner_incarnation}
-        local consumed, consume_error, code, conflict = invoke(state, "effect", consumption)
-        if code == "REVALIDATE" and conflict then
-            consumption.owner_incarnation = conflict.current_incarnation
-            local validated, validation_error = invoke(state, "revalidate", {approval_id = value.approval_id,
-                proposal_digest = value.proposal_digest, reviewed_digest = value.reviewed_digest, owner_incarnation = conflict.current_incarnation})
-            if not validated then return false, validation_error end
-            consumed, consume_error = invoke(state, "effect", consumption)
-        end
-        if not consumed then return false, consume_error end
-    end
     state.pending = nil
     return true, nil
 end

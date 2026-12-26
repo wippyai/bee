@@ -1,15 +1,12 @@
--- MIT. The delivery worker: on every wake and at the next instant stored work
+-- MIT. The owner worker: on every committed change of a request and at the next instant stored work
 -- falls due, it expires due requests, forgets what retention allows,
--- announces each committed request change to the node's attention events and
--- drains the outbox through the thread ingress under its own lease name. It
--- never touches the authority incarnation; a worker restart changes delivery
--- ownership only.
+-- announces each committed change to the node's attention events, wakes the
+-- owners whose rows a decision wrote and tells the asking sessions.
 local process = require("process")
 local logger = require("logger")
 local bounds = require("bounds")
 local worker = require("worker")
 local service = require("service")
-local outbox = require("outbox")
 local dispatch = require("dispatch")
 local M = {}
 type Reconcile = () -> service.Reply
@@ -25,9 +22,7 @@ function M.run_pass(reconcile: Reconcile, drain: Drain): string?
         local settled = bounds.object(reply.value)
         if not settled or settled.more ~= true then break end
     end
-    local drain_error = drain()
-    if drain_error then return "drain approval outbox: " .. drain_error end
-    return nil
+    return drain()
 end
 function M.pass(): string?
     return M.run_pass(function(): service.Reply
@@ -36,15 +31,9 @@ function M.pass(): string?
         local db, open_error = service.open()
         if not db then return "open approval store: " .. tostring(open_error or "unavailable") end
         local announce_error = service.announce_changes(db)
-        local drain_error: string? = nil
-        repeat
-            local report, drained_error = outbox.drain(db, tostring(process.pid()), outbox.thread_sender())
-            drain_error = drained_error
-        until drain_error or not report or report.claimed < outbox.BATCH
-        local _, dispatch_error = dispatch.deliver(db, nil)
         local notification_error = dispatch.notify_sessions(db)
         db:release()
-        return announce_error or drain_error or dispatch_error or notification_error
+        return announce_error or notification_error
     end)
 end
 -- A failed pass is reported and runs again after the worker's backoff.
@@ -66,7 +55,9 @@ local function due(): integer?
     if read_error then logger:error("Approval worker deadline unreadable", {cause = read_error}) end
     return at
 end
+-- The requests this node has yet to be told of are marked in the store, so the
+-- first pass announces what changed while no worker ran.
 local function main()
-    worker.run({name = service.WORKER_NAME, wake = service.TOPIC_WAKE, due = due, pass = pass_and_report})
+    worker.run({name = service.WORKER_NAME, changes = {"bee_approval_requests"}, due = due, pass = pass_and_report})
 end
 return {main = main, pass = M.pass, run_pass = M.run_pass}

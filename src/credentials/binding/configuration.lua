@@ -1,7 +1,6 @@
 -- MIT. Credential availability and provider configuration setup.
 local sql = require("sql")
 local hash = require("hash")
-local events = require("events")
 local uuid = require("uuid")
 local security = require("security")
 local env = require("env")
@@ -14,12 +13,12 @@ local store = require("store")
 local sources = require("sources")
 local formats = require("formats")
 local funcs = require("funcs")
+local ask = require("ask")
 local configuration_admission = require("configuration_admission")
 local configuration_check = require("configuration_check")
 local identity = require("identity")
 local seam = require("seam")
 local M = {}
-local ATTENTION = "bee.attention"
 M.MANAGE = "bee.credentials.manage"
 M.MATERIALIZE = "bee.credentials.materialize"
 M.MAX_FILE_BYTES = credential_protocol.MAX_FILE_BYTES
@@ -269,32 +268,13 @@ local function configuration_io(workspace: string, provider: string, base_path: 
             if type(root) ~= "string" or root_error then return nil, "Configuration source path is unavailable." end
             return {content = content, digest = digest, path = root .. "/" .. setup.path}, nil
         end,
-        admitted = function(base: configuration_admission.Base): (boolean?, string?) return store.configuration_admitted(db, workspace, source_ref, setup.path, base.digest) end,
+        admitted = function(base: configuration_admission.Base): (boolean?, string?) return store.configuration_admitted(db, workspace, provider, base_path, base.path, base.digest) end,
         check = function(base: configuration_admission.Base): string?
             if not launch then return "Configuration setup needs the launch it serves." end
             return configuration_check.check(launch, base_path, setup.path, base.content)
         end,
-        finish = function(base: configuration_admission.Base?, approval: string, receipt: {[string]: unknown}): string?
-            return store.finish_configuration(db, workspace, source_ref, setup.path, base and base.digest, approval, receipt)
-        end,
-        receipt = function(approval: string): ({[string]: unknown}?, string?) return store.configuration_receipt(db, approval) end,
-        call = function(target: string, value: {[string]: unknown}): (unknown, string?) return funcs.call(target, value) end,
-        changes = function(): (configuration_admission.Changes?, string?)
-            local subscription, subscribe_error = events.subscribe(ATTENTION)
-            if not subscription then return nil, "Needs you announcements are unavailable: " .. tostring(subscribe_error) end
-            return {
-                next = function(approval_id: string): string?
-                    while true do
-                        local event, ok = subscription:channel():receive()
-                        if not ok then return "Needs you stopped announcing changes before the configuration setup completed." end
-                        local data = type(event) == "table" and bounds.object(event.data) or nil
-                        local changed = data and bounds.object(data.request)
-                        if changed and changed.approval_id == approval_id then return nil end
-                    end
-                end,
-                close = function() subscription:close() end,
-            }, nil
-        end,
+        call = function(target: string, value: {[string]: unknown}): (unknown, unknown) return funcs.call(target, value) end,
+        changes = ask.changes,
     }
     return io, db, setup, nil
 end
@@ -326,66 +306,6 @@ function M.configuration_setup(raw: unknown): credential_protocol.Reply
     if operation == "materialize" then return succeed({content = base.content, digest = base.digest, source_path = setup.path}) end
     return succeed({needs_setup = false, path = base.path})
 end
-function M.configuration_effects(): string?
-    local raw, err = funcs.call("bee.approvals.binding:effect_queue", {destination = configuration_admission.DESTINATION, limit = 64})
-    local reply = bounds.object(raw)
-    local page = reply and reply.ok == true and bounds.object(reply.value)
-    local effects = page and bounds.array(page.effects, 64)
-    if err or not effects then return "Configuration setup effects could not be read: " .. tostring(err or (reply and reply.error)) end
-    for _, item in ipairs(effects) do
-        local view = bounds.object(item)
-        local proposal = view and bounds.object(view.proposal)
-        local payload = proposal and bounds.object(proposal.payload)
-        local workspace = payload and bounds.id(payload.workspace_id)
-        local provider = payload and bounds.id(payload.provider)
-        local path = payload and formats.path(payload.base_path)
-        if not view or not workspace or workspace ~= view.workspace_id or not provider or not path then return "Configuration setup effect has invalid source metadata." end
-        local io, db, _, problem = configuration_io(workspace, provider, path)
-        if not io or not db then return problem and problem.error and problem.error.message or "Configuration setup source is unavailable." end
-        local consume_error = configuration_admission.consume(io, view)
-        db:release()
-        if consume_error then return consume_error end
-    end
-    local cursor = 0
-    while true do
-        local events_raw, events_error = funcs.call("bee.approvals.binding:events", {destination = configuration_admission.DESTINATION, cursor = cursor, limit = 64})
-        local events_reply = bounds.object(events_raw)
-        local events_page = events_reply and events_reply.ok == true and bounds.object(events_reply.value)
-        local events = events_page and bounds.array(events_page.events, 64)
-        local next_cursor = events_page and bounds.count(events_page.cursor)
-        if events_error or not events or not next_cursor then return "Configuration setup events could not be read." end
-        local acknowledgments: {string} = {}
-        local db, open_error = store.open()
-        if not db then return open_error or "Configuration setup receipts are unavailable." end
-        for _, item in ipairs(events) do
-            local event = bounds.object(item)
-            local id = event and bounds.id(event.event_id)
-            local body = event and bounds.object(event.body)
-            local approval = body and bounds.id(body.approval_id)
-            if id and approval and event.acknowledged_at == nil then
-                local receipt, receipt_error = store.configuration_receipt(db, approval)
-                if receipt_error then db:release(); return receipt_error end
-                if receipt then
-                    local effect_raw, effect_error = funcs.call("bee.approvals.binding:effect", {operation = "read", approval_id = approval, proposal_digest = receipt.proposal_digest})
-                    local effect_reply = bounds.object(effect_raw)
-                    local effect_view = effect_reply and effect_reply.ok == true and bounds.object(effect_reply.value)
-                    if effect_error or not effect_view then db:release(); return "Configuration setup effect receipt could not be inspected." end
-                    if effect_view.effect_completed_at ~= nil then acknowledgments[#acknowledgments + 1] = id end
-                end
-            end
-        end
-        db:release()
-        if #acknowledgments > 0 then
-            local acknowledged, acknowledge_error = funcs.call("bee.approvals.binding:events", {destination = configuration_admission.DESTINATION, acknowledge = acknowledgments})
-            local result = bounds.object(acknowledged)
-            if acknowledge_error or not result or result.ok ~= true then return "Configuration setup events could not be acknowledged." end
-        end
-        if #events < 64 then break end
-        cursor = next_cursor
-    end
-    return nil
-end
-
 M.milliseconds = milliseconds
 M.fail = fail
 M.succeed = succeed

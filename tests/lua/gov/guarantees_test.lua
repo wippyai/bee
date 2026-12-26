@@ -14,7 +14,6 @@ local artifact = require("artifact")
 local admission = require("admission")
 local install = require("install")
 local reconcile = require("reconcile")
-local approval = require("approval")
 local store = require("store")
 local migrate = require("migrate")
 local state_guard = require("state_guard")
@@ -56,36 +55,6 @@ local function read_approval(approval_id: string): Object
     local rep = assert(bounds.object(raw))
     test.is_true(rep.ok == true, tostring(rep.error))
     return assert(bounds.object(rep.value))
-end
-
-local function assert_no_activation_leak(approval_ids: {[string]: boolean})
-    local q_raw = funcs.call("bee.approvals.binding:effect_queue", {destination = "gov.activation", limit = 64})
-    local q_rep = assert(bounds.object(q_raw))
-    test.is_true(q_rep.ok == true, tostring(q_rep.error))
-    local q_val = assert(bounds.object(q_rep.value))
-    for _, item in ipairs(assert(bounds.array(q_val.effects, 64))) do
-        local view = assert(bounds.object(item))
-        local aid = tostring(view.approval_id)
-        test.is_false(approval_ids[aid] == true, "leaked uncompleted effect for " .. aid)
-    end
-    local cursor = 0
-    while true do
-        local ev_raw = funcs.call("bee.approvals.binding:events", {destination = "gov.activation", cursor = cursor, limit = 64})
-        local ev_rep = assert(bounds.object(ev_raw))
-        test.is_true(ev_rep.ok == true, tostring(ev_rep.error))
-        local ev_val = assert(bounds.object(ev_rep.value))
-        local evs = assert(bounds.array(ev_val.events, 64))
-        for _, item in ipairs(evs) do
-            local ev = assert(bounds.object(item))
-            local body = assert(bounds.object(ev.body))
-            local aid = tostring(body.approval_id)
-            if approval_ids[aid] then
-                test.not_nil(ev.acknowledged_at, "leaked unacknowledged activation event for " .. aid .. " (" .. tostring(ev.kind) .. ")")
-            end
-        end
-        if #evs < 64 then break end
-        cursor = assert(bounds.count(ev_val.cursor))
-    end
 end
 
 local function approve_outcome(workspace: string, outcome: install.Outcome): install.Outcome
@@ -130,7 +99,6 @@ local function define_tests()
 
             -- Advance to generation 2 with v2, superseding pending v1 approval in production.
             local out2 = assert((install.propose({slot = slot, expected_generation = gen1, artifact = art2.digest, review = rev2})))
-            local approval2 = assert(out2.install.approval_id)
             local installed2 = approve_outcome(workspace, out2)
             test.eq(installed2.phase, "installed")
             test.eq(installed2.install.applied_digest, art2.digest)
@@ -139,9 +107,7 @@ local function define_tests()
             -- Production ended and canceled the superseded pending v1 approval without claiming it.
             local view1 = read_approval(approval1)
             test.eq(view1.state, "superseded")
-            test.eq(assert(bounds.object(view1.effect)).state, "canceled")
-            test.is_nil(view1.consumed_effect)
-            test.not_nil(view1.effect_completed_at)
+            test.is_nil(view1.decision)
 
             local person = harness.person(workspace)
             local dec_raw = person:call("bee.approvals.binding:decide", {
@@ -150,15 +116,9 @@ local function define_tests()
             })
             test.is_false(assert(bounds.object(dec_raw)).ok == true)
 
-            -- Exchanging the stale v1 approval cannot overwrite v2.
-            local exchanged, exchange_err = approval.exchange({slot = slot, expected_generation = gen1, artifact = art1.digest, review = rev1}, approval1)
-            test.is_nil(exchanged)
-            test.eq(assert(exchange_err).code, "CONFLICT")
-
-            -- Replay drain is a safe no-op with zero leaked effects or unacked activation events.
+            -- Replay drain is a safe no-op.
             test.is_true(reconcile.drain())
             test.is_true(reconcile.drain())
-            assert_no_activation_leak({[approval1] = true, [approval2] = true})
 
             local after = assert((install.get(slot)))
             test.eq(after.generation, gen2)

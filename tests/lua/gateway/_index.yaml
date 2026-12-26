@@ -41,17 +41,14 @@ entries:
   meta: {type: test, suite: bee}
   security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy, bee.tests.memory:read_policy]}
   imports: {bounds: 'bee.drivers.values:bounds', clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', traits: 'bee.gateway.security:traits', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
-- name: grant_build_policy
-  kind: security.policy
-  policy: {actions: [funcs.call], resources: ['bee.gateway.security:grant'], effect: allow}
 - name: session_grant_test
   kind: function.lua
   source: file://session_grant_test.lua
   method: run
-  modules: [sql, json, funcs]
+  modules: [sql, json, hash]
   meta: {type: test, suite: bee}
-  security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy, bee.tests.gateway:grant_build_policy]}
-  imports: {clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
+  security: {policies: [bee.tests.gateway:surface_test_policy, bee.tests.support:schema_policy]}
+  imports: {access: 'bee.gateway.security:access', ended: 'bee.approvals.types:ended', clock: 'bee.drivers.values:clock', grants: 'bee.approvals.grants:store', schema: 'bee.tests.support:schema', store: 'bee.gateway.persist:surface_store', retire: 'bee.harness.profiles.persist:grants', test: 'wippy.test:test'}
 - name: profile_consent_test
   kind: function.lua
   source: file://profile_consent_test.lua
@@ -303,16 +300,18 @@ entries:
   source: file://external_hive_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [system, funcs, security, channel]
+  modules: [system, funcs, security, channel, process, time]
   security:
     policies:
     - bee.tests.gateway:external_test_policy
+    - bee.security.approvals:approval_store_policy
     - bee.gateway.security:external_view_policy
     - bee.hive.security:caller
     - bee.hive.security:messaging
   imports:
     test: wippy.test:test
     protocol: bee.hive:protocol
+    database: bee.persist:database
     bounds: bee.drivers.values:bounds
     gateway: bee.gateway.binding:gateway
 - name: node_tools_test
@@ -365,22 +364,6 @@ entries:
 - name: grants_migration_policy
   kind: security.policy
   policy: {actions: [db.get], resources: ['bee.tests.gateway:grants_migration_db'], effect: allow}
-- name: grants_migration_test
-  kind: function.lua
-  source: file://grants_migration_test.lua
-  method: run
-  modules: [json, funcs]
-  meta: {type: test, suite: bee}
-  security: {policies: ['bee.tests.gateway:grants_migration_policy', 'bee.tests.support:schema_policy', 'bee.approvals.inbox.security:grants_policy']}
-  imports:
-    test: wippy.test:test
-    schema: bee.tests.support:schema
-    grants: bee.approvals.grants:store
-    bounds: bee.drivers.values:bounds
-    store: bee.gateway.persist:surface_store
-    clock: bee.drivers.values:clock
-    service: bee.approvals.binding:service
-
 - name: extension_test
   kind: function.lua
   source: file://extension_test.lua

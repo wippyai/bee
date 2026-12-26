@@ -1,5 +1,4 @@
 local funcs = require("funcs")
-local owner_observer = require("owner_observer")
 local approval_effect = require("approval_effect")
 local json = require("json")
 local http_client = require("http_client")
@@ -10,7 +9,6 @@ local traits = require("traits")
 local harness = require("harness")
 local app_identity = require("app_identity")
 local configuration = require("configuration")
-local events = require("events")
 local process = require("process")
 local sql = require("sql")
 local M = {}
@@ -45,7 +43,6 @@ function M.approve(binding: gateway.Binding, approval: string?, trait_id: string
     end
     local person = funcs.new():with_actor(security.new_actor("bee.application:" .. (workspace or M.WORKSPACE) .. ":needs-you", {workspace_id = workspace or M.WORKSPACE, definition_id = "bee.approvals.inbox.app:app"}))
     local question = approval_effect.decide(person, id, "approved")
-    assert(assert(bounds.object(question.effect)).destination == "gateway.access", "approval has no durable access continuation")
     return id .. ":grant", id, question
 end
 function M.bind(owner: harness.Client, session: string, thread: string, trait_id: string, seed: boolean?, prior: gateway.Binding?, action_id: string?, omit_hooks: boolean?, lifecycle: {string}?): (gateway.Binding, {[string]: unknown})
@@ -142,7 +139,6 @@ local function revoke_grant(grant_id: string, workspace: string?)
     assert(not err, tostring(err)); M.value(raw)
 end
 function M.close_all()
-    local updates = assert(events.subscribe("supervisor", "service.update"))
     local tracking = assert(sql.get("bee.tests.support.hygiene:db"))
     local allocated = assert(tracking:query("SELECT session, owner, workspace FROM bee_test_memory_sessions"))
     local bindings = assert(tracking:query("SELECT binding_id FROM bee_test_memory_bindings"))
@@ -158,20 +154,6 @@ function M.close_all()
         local grants = assert(db:query("SELECT DISTINCT grant_id FROM bee_session_traits WHERE session_ref=?", {session}))
         for _, grant in ipairs(grants) do revoke_grant(assert(bounds.id(grant.grant_id)), workspace) end
         db:release()
-        local requester = funcs.new():with_actor(security.new_actor(session, {workspace_id = workspace}))
-        local cursor: integer = 0
-        local acknowledged: {string} = {}
-        repeat
-            local raw, event_error = requester:call("bee.approvals.binding:events", {cursor = cursor, acknowledge = acknowledged})
-            assert(not event_error, tostring(event_error))
-            local page = M.value(raw)
-            local notifications = assert(bounds.array(page.events, 64))
-            cursor = assert(bounds.count(page.cursor))
-            acknowledged = {}
-            for _, notification in ipairs(notifications) do
-                acknowledged[#acknowledged + 1] = assert(bounds.line(assert(bounds.object(notification)).event_id, 512))
-            end
-        until #acknowledged == 0
         harness.close_subscriptions(carrier, {assert(bounds.id(described.thread_ref))})
         if described.state ~= "closed" then
         local cursor: unknown = nil
@@ -197,15 +179,12 @@ function M.close_all()
         harness.value(owner:call("session_transition", {session = session, state = "closing", operation_key = harness.key()}))
         harness.value(owner:call("session_transition", {session = session, state = "closed", operation_key = harness.key()}))
         end
-
     end
     for _, binding in ipairs(bindings) do M.call("bee.gateway.binding:revoke", {binding_id = binding.binding_id}) end
     tracking = assert(sql.get("bee.tests.support.hygiene:db"))
     assert(tracking:execute("DELETE FROM bee_test_memory_sessions"))
     assert(tracking:execute("DELETE FROM bee_test_memory_bindings"))
     tracking:release()
-    owner_observer.stopped("bee.gateway.service:access_service", "bee.gateway.access", updates)
-    updates:close()
 end
 
 function M.revoke(session: Session)

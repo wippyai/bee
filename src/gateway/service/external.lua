@@ -24,14 +24,16 @@ local function main()
     assert(process.registry.register(NAME))
     local requests = assert(process.listen(protocol.FORWARD, {message = true}))
     local lifecycle = assert(process.events())
-    local stream = assert(cdc.stream("bee:changes", {tables = {"bee_gateway_bindings"}, ops = {"update"}}))
-    local changes = assert(stream:channel())
+    local function follow()
+        local opened = assert(cdc.stream("bee:changes", {tables = {"bee_gateway_bindings"}, ops = {"update"}}))
+        return opened, assert(opened:channel())
+    end
+    local stream, changes = follow()
     local attention = assert(events.subscribe(ATTENTION))
-    local announcements = attention:channel()
     local waiting: {Waiting} = {}
     local callers: {[string]: boolean} = {}
     local demanded = assert(process.listen(demand.WAKE, {message = true}))
-    local function drain(kind: string): boolean
+    local function drain(kind: "installation" | "publication"): boolean
         if seam.call("bee.gateway.service.external.drain_disabled", {kind = kind}) == true then return true end
         return effects.drain(kind)
     end
@@ -91,7 +93,7 @@ local function main()
         task.advance(installation)
         task.advance(publication)
         if #waiting == 0 and task.quiet(installation) and task.quiet(publication) then demand.quiet(NAME, generation) end
-        local cases = {lifecycle:case_receive(), requests:case_receive(), changes:case_receive(), announcements:case_receive(), demanded:case_receive(),
+        local cases = {lifecycle:case_receive(), requests:case_receive(), changes:case_receive(), attention:channel():case_receive(), demanded:case_receive(),
             installation.completed:case_receive(), publication.completed:case_receive()}
         local install_retry = task.deadline(installation)
         local publish_retry = task.deadline(publication)
@@ -106,7 +108,13 @@ local function main()
             cases[#cases + 1] = deadline:case_receive()
         end
         local selected = channel.select(cases)
-        if not selected.ok then return end
+        -- A stream ends when more changes pile up than it holds. It opens
+        -- again before what it left is read below.
+        if selected.channel == changes and (not selected.ok or type(selected.value) ~= "table") then
+            stream:close(); stream, changes = follow()
+        elseif selected.channel == attention:channel() and not selected.ok then
+            attention:close(); attention = assert(events.subscribe(ATTENTION))
+        elseif not selected.ok then return end
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then return end
             if selected.value.kind == process.event.EXIT or selected.value.kind == process.event.MONITOR_DOWN then

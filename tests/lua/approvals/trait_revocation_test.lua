@@ -11,7 +11,7 @@ local function define_tests()
             local now = clock.milliseconds()
             for _, ending in ipairs({"revoke","expire"}) do
                 local tx = assert(db:begin())
-                local record: grants.Grant = {grant_id = ending,domain = "gateway_access",owner_node = "node",workspace_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",requester_id = "subject",granted_by = "person",subject = {},scope = {parameters = {payload = {declarations = {{id = "trait"}}}}},terms = {kind = "bounded"},provenance = {kind = "consent"},metadata = {},state = "active",revision = 1,used = 0,reserved = 0,until_ms = now + 100,created_at = clock.stamp(now)}
+                local record: grants.Grant = {grant_id = ending,domain = "gateway_access",owner_node = "node",workspace_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",requester_id = "subject",granted_by = "person",subject = {},scope = {parameters = {payload = {declarations = {{id = "trait"}}}}},terms = {kind = "bounded"},provenance = {kind = "consent"},metadata = {},state = "active",revision = 1,used = 0,until_ms = now + 100,created_at = clock.stamp(now)}
                 assert(not grants.create(tx,record))
                 assert(tx:execute("INSERT INTO bee_thread_heads(thread_id,owner_actor,title,state,revision,head_sequence,created_at) VALUES ('thread','person','Thread','open',1,7,?)",{clock.stamp(now)}))
                 assert(tx:execute("INSERT INTO bee_sessions(session_ref,thread_id,workspace_id,owner_actor,title,state,revision,created_at,updated_at) VALUES ('session','thread','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','person','Session','active',1,?,?)",{clock.stamp(now),clock.stamp(now)}))

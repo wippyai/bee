@@ -13,4 +13,3 @@ entries:
     reader: bee.threads.persist:reader
     transaction: bee.threads.persist:transaction
     authority: bee.threads.service:authority
-    access: bee.threads.service:access

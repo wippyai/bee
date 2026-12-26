@@ -508,7 +508,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
         local provider_home = request.launch.provider_home
         if not provider_home or not provider_home.private then return refused("Folder trust requires an isolated provider home") end
         local grant_id = consent.grant_id
-        if not consent or consent.provenance.kind ~= "consent" or profile_grants.live(db, consent) then return refused("Folder trust requires active person consent") end
+        if not consent or consent.provenance.kind ~= "decision" or profile_grants.live(db, consent) then return refused("Folder trust requires active person consent") end
         local parameters = bounds.object(consent.scope.parameters)
         local approved = parameters and bounds.object(parameters.configuration)
         local provider = approved and bounds.object(approved.provider)

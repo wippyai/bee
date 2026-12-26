@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS gov_install (
     generation INTEGER NOT NULL DEFAULT 0,
     wanted_digest TEXT NULL,
     approval_id TEXT NULL,
+    approved INTEGER NOT NULL DEFAULT 0,
     review TEXT NULL,
     applied_digest TEXT NULL,
     applied_review TEXT NULL,

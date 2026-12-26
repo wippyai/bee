@@ -281,7 +281,6 @@ entries:
   - security
   - ctx
   - uuid
-  - events
   imports:
     resolution: bee.harness.launch:resolution
     definitions: bee.harness.launch:definitions
@@ -293,7 +292,7 @@ entries:
     database: bee.persist:database
     grants: bee.approvals.grants:store
     profile_grants: bee.harness.profiles:grants
-    authority: bee.harness.profiles.persist:grants
+    ask: bee.approvals.binding:ask
 - name: folder_consent_policy
   kind: security.policy.expr
   policy:
@@ -305,7 +304,7 @@ entries:
     - registry.find
     - events.subscribe
     expression: (action == "events.subscribe" && resource == "bee.attention") || (action == "funcs.call" && resource in ["bee.harness.binding:call", "bee.approvals.binding:request", "bee.approvals.binding:read",
-      "bee.approvals.binding:effect", "bee.approvals.binding:consumed_decision"]) || action == "registry.find" || (action == "db.get" && resource == "bee:db") || (action
+      "bee.approvals.binding:read"]) || action == "registry.find" || (action == "db.get" && resource == "bee:db") || (action
       == "exec.get" && resource == "bee.placement.native.env:placement_executor") || (action == "exec.run" && meta.executor
       == "bee.placement.native.env:placement_executor")
     resources: '*'

@@ -9,6 +9,7 @@ local sql = require("sql")
 local uuid = require("uuid")
 local env = require("env")
 local bounds = require("bounds")
+local trust_lifetime = require("trust_lifetime")
 local canonical = require("canonical")
 local types = require("types")
 local request_codec = require("request")
@@ -459,6 +460,8 @@ end
 function M.sweep(): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
+    local trust_error = trust_lifetime.reconcile(db)
+    if trust_error then logger:error("Folder trust of an ended consent not removed", {cause = trust_error}) end
     local rows, err = supervision.rows(db, "native", M.SWEEP_BOUND)
     if err or not rows then
         db:release()
@@ -501,7 +504,7 @@ function M.sweep(): Reply
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
     local watched: {string} = {}
     local next_renewal: integer? = nil
-    local renewal_failed = false
+    local renewal_failed = trust_error ~= nil
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = window_owners[attempt.attempt_id]

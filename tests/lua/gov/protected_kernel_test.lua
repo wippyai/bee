@@ -136,8 +136,8 @@ local function define_tests()
                     test.is_true(protected_kernel.protected_kernel_names(manifest, id), id)
                 end
             end
-            -- 194 retired entries were removed during the gov/threads/approvals refactors; every remaining baseline entry stays protected.
-            test.is_true(present > 1200)
+            -- Entries the refactor retired are absent; every remaining baseline entry stays protected.
+            test.is_true(present > 1135)
             test.is_true(#manifest.entries > #baseline)
         end)
         test.it("protects entries that moved out of the former list's namespaces", function()

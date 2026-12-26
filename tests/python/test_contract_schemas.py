@@ -50,7 +50,7 @@ class ContractSchemaTests(unittest.TestCase):
             method = next(m for m in entries[contract]['methods'] if m['name'] == method)
             return method[direction][position]['definition']
 
-        output = schema('bee.approvals:contract', 'request', 'output_schemas')
+        output = schema('bee.threads:journal', 'session_create', 'output_schemas')
         jsonschema.validate({'ok': False, 'error': {'code': 'DENIED', 'message': 'No authority'}}, output)
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate({'ok': False, 'error': 'No authority'}, output)

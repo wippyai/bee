@@ -46,7 +46,7 @@ local function context(io: IO, declared: Exchange, labels: Labels): permissions.
     local state: permissions.State = {request = {owner_id = labels.owner_id, attempt_id = labels.attempt_id,
             action_id = labels.action_id, thread_id = "thread-1", workspace_id = labels.workspace_id, session_ref = labels.session_ref},
         exchange = declared, plan_digest = labels.plan_digest, epoch = 1, permissions = {}}
-    return {state = state, approvals = "approvals", max_consume_attempts = permissions.MAX_CONSUME_ATTEMPTS,
+    return {state = state, approvals = "approvals",
         now_ms = io.now_ms, waiting = io.waiting, settled = function(): boolean return false end,
         step = function(_: string) end, revalidate = function(): string? return nil end,
         commit = function(_: {Object}): (boolean, string?) return true, nil end,
@@ -152,7 +152,7 @@ local function labels(): Labels
 end
 
 type ApprovalState = {state: string, decision: string?, approval_id: string,
-    owner_incarnation: integer, workspace_id: string}
+    workspace_id: string}
 type Script = {reads: {ApprovalState}, reads_made: integer}
 type Harness = {io: IO, requested: () -> Object?, written: () -> {string}, consumed: () -> integer}
 
@@ -170,8 +170,7 @@ local function script_io(script: Script, calls: {[string]: integer}): Harness
             local digest = hash.sha256(encoded)
             if not digest then error("proposal digests") end
             recorded_digest = digest
-            return {approval_id = "approval-1", proposal_digest = digest,
-                owner_incarnation = 3, state = "pending", decision = nil,
+            return {approval_id = "approval-1", proposal_digest = digest, state = "pending", decision = nil,
                 workspace_id = "workspace-1", expires_at = "2030-01-01T00:00:00Z"}, nil
         end,
         withdraw = function(request: Object): (Object?, string?)
@@ -179,14 +178,13 @@ local function script_io(script: Script, calls: {[string]: integer}): Harness
             test.eq(request.proposal_digest, recorded_digest)
             calls.withdraw = (calls.withdraw or 0) + 1
             return {withdrawn = true, request = {approval_id = "approval-1", workspace_id = "workspace-1",
-                proposal_digest = recorded_digest, owner_incarnation = 3, state = "withdrawn", revision = 2}}, nil
+                proposal_digest = recorded_digest, state = "withdrawn", revision = 2}}, nil
         end,
         read_approval = function(_: string): (Object?, string?)
             script.reads_made = script.reads_made + 1
             local next_state = script.reads[math.min(script.reads_made, #script.reads)]
             calls.read = (calls.read or 0) + 1
-            return {approval_id = next_state.approval_id, revision = 1, proposal_digest = recorded_digest,
-                owner_incarnation = next_state.owner_incarnation, state = next_state.state,
+            return {approval_id = next_state.approval_id, revision = 1, proposal_digest = recorded_digest, state = next_state.state,
                 decision = next_state.decision, workspace_id = next_state.workspace_id,
                 expires_at = "2030-01-01T00:00:00Z"}, nil
         end,
@@ -215,8 +213,7 @@ local function script_io(script: Script, calls: {[string]: integer}): Harness
 end
 
 local function pending_state(): ApprovalState
-    return {state = "pending", decision = nil, approval_id = "approval-1",
-        owner_incarnation = 3, workspace_id = "workspace-1"}
+    return {state = "pending", decision = nil, approval_id = "approval-1", workspace_id = "workspace-1"}
 end
 
 local function decided_state(decision: string): ApprovalState

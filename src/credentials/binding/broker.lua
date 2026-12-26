@@ -32,7 +32,6 @@ local integer = part_configuration.integer
 local file_binding = part_configuration.file_binding
 M.availability = part_configuration.availability
 M.configuration_setup = part_configuration.configuration_setup
-M.configuration_effects = part_configuration.configuration_effects
 M.ISSUE = "bee.credentials.issue"
 M.MAX_TTL_MS = 86400000
 M.DEFAULT_TTL_MS = 3600000

@@ -65,7 +65,7 @@ function M.advance_credential_generation(db: sql.DB, binding_id: string, expecte
 end
 
 -- by_subject lists the bindings issued to one subject.
-function M.by_subject(db: sql.DB | sql.Transaction, subject: string)
+function M.by_subject(db: sql.DB | sql.Transaction | sql.Transaction, subject: string)
     return db:query("SELECT * FROM bee_gateway_bindings WHERE subject = ? ORDER BY created_at, binding_id", {subject})
 end
 
@@ -85,19 +85,19 @@ function M.forget_subject(tx: sql.Transaction, subject: string): (integer?, stri
     return math.floor(tonumber(result.rows_affected) or 0), nil
 end
 
-function M.revoke(db: sql.DB, binding_id: string, at: string)
+function M.revoke(db: sql.DB | sql.Transaction, binding_id: string, at: string)
     return db:execute("UPDATE bee_gateway_bindings SET revoked_at = COALESCE(revoked_at, ?), sealed_at = COALESCE(sealed_at, ?) WHERE binding_id = ?", {at, at, binding_id})
 end
 
-function M.seal(db: sql.DB, binding_id: string, at: string)
+function M.seal(db: sql.DB | sql.Transaction, binding_id: string, at: string)
     return db:execute("UPDATE bee_gateway_bindings SET sealed_at = COALESCE(sealed_at, ?) WHERE binding_id = ?", {at, binding_id})
 end
 
-function M.origins(db: sql.DB, attempt_id: string, carrier_epoch: integer)
-    return db:query("SELECT binding_id FROM bee_gateway_bindings WHERE attempt_id = ? AND carrier_epoch <= ?", {attempt_id, carrier_epoch})
+function M.origins(db: sql.DB | sql.Transaction, attempt_id: string, carrier_epoch: integer)
+    return db:query("SELECT binding_id, subject FROM bee_gateway_bindings WHERE attempt_id = ? AND carrier_epoch <= ?", {attempt_id, carrier_epoch})
 end
 
-function M.revoke_attempt(db: sql.DB, attempt_id: string, carrier_epoch: integer, at: string)
+function M.revoke_attempt(db: sql.DB | sql.Transaction, attempt_id: string, carrier_epoch: integer, at: string)
     return db:execute("UPDATE bee_gateway_bindings SET revoked_at = ? WHERE attempt_id = ? AND carrier_epoch <= ? AND revoked_at IS NULL", {at, attempt_id, carrier_epoch})
 end
 

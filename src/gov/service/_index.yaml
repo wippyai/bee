@@ -52,11 +52,6 @@ entries:
   method: worker_main
   modules: [logger, system, events, fs, funcs, io]
   imports: *rec_imports
-  meta:
-    type: bee.approvals.effect-consumer
-    destination: gov.activation
-    operation_ref: bee.gov:establish-overlay
-    worker_name: bee.gov.activation_worker
 - name: activation_service
   meta:
     title: Library · activation
@@ -75,7 +70,6 @@ entries:
       actor: {id: bee.gov.activation}
       policies:
       - bee.gov:service_policy
-      - bee.security.approvals:approval_activation_effects_policy
       - bee.gov:activation_announce_policy
       - bee.gov:activation_worker_policy
       - bee.process:backlog_policy

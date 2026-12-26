@@ -16,11 +16,9 @@ local state = require("state")
 local seam = require("seam")
 local M = {}
 local ALLOWED: {[string]: boolean} = {
-    ["bee.credentials.service:configuration_service"] = true,
     ["bee.node.service:tests_service"] = true,
     ["bee.gov.service:activation_service"] = true,
     ["bee.gateway.service:external_service"] = true,
-    ["bee.gateway.service:access_service"] = true,
     ["bee.placement.native.service:sweeper_service"] = true,
 }
 -- A dispatch carries the signal's data for the service, and hive, the

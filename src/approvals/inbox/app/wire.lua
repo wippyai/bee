@@ -18,17 +18,17 @@ type ApprovalState = states.ApprovalState
 type RequestKind = states.RequestKind
 type ProposalKind = "operation" | "attempt"
 type Prompt = {text: string, artifact_ref: nil} | {text: nil, artifact_ref: string}
-type OperationProposal = {grant_adapter: string?, kind: "operation", ref: string, revision: string, action_id: nil, input_digest: string?, payload: Object}
-type AttemptProposal = {grant_adapter: string?, kind: "attempt", ref: string, revision: string, action_id: string?, input_digest: string?, payload: Object}
+type OperationProposal = {kind: "operation", ref: string, revision: string, action_id: nil, input_digest: string?, payload: Object}
+type AttemptProposal = {kind: "attempt", ref: string, revision: string, action_id: string?, input_digest: string?, payload: Object}
 type Proposal = OperationProposal | AttemptProposal
 type ApprovalView = {contract: Object?, effect: Object?, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer?, reallow: boolean?, requesting_session: string?,
-    approval_id: string, owner_node: string, owner_incarnation: integer, workspace_id: string,
+    approval_id: string, owner_node: string, workspace_id: string,
     lifecycle_records: Object?, requester_id: string, request_kind: RequestKind, policy: string, proposal: Proposal,
     proposal_digest: string, reviewed_digest: string?, prompt: Prompt, revision: integer, state: ApprovalState,
     decision: Decision?, decider_id: string?, expires_at: string, created_at: string,
     response_schema: Object?, thread_id: string?, binding: Object?, response: unknown,
-    decided_at: string?, validated_incarnation: integer?, validated_by: string?, validated_at: string?,
-    consumer_id: string?, consumed_effect: string?, consumed_at: string?, effect_completed_at: string?,
+    decided_at: string?,
+    effect_completed_at: string?,
     effect_result: unknown, updated_at: string?, source_approval_id: string?, source_workspace_id: string?,
 }
 type Reply =
@@ -95,14 +95,12 @@ end
 local function decode_proposal(value: unknown): (Proposal?, string?)
     local proposal = object(value)
     if not proposal then return nil, "approval proposal is not an object" end
-    local extra = bounds.fields(proposal, {"kind", "ref", "revision", "action_id", "input_digest", "payload", "grant_adapter"})
+    local extra = bounds.fields(proposal, {"kind", "ref", "revision", "action_id", "input_digest", "payload"})
     if extra then return nil, extra end
     local kind = proposal_kind(proposal.kind)
     local ref, revision = bounds.id(proposal.ref), bounds.id(proposal.revision)
     local payload = object(proposal.payload)
     local action, action_valid = optional_id(proposal.action_id)
-    local adapter, adapter_valid = optional_id(proposal.grant_adapter)
-    if not adapter_valid then return nil, "approval proposal grant_adapter is invalid" end
     local digest: string? = nil
     local raw_digest: unknown = proposal.input_digest
     if raw_digest ~= nil then
@@ -114,22 +112,22 @@ local function decode_proposal(value: unknown): (Proposal?, string?)
     if not kind or not ref or not revision or not payload or not action_valid then return nil, "approval proposal has invalid fields" end
     if kind == "operation" then
         if action ~= nil then return nil, "operation proposal carries an action_id" end
-        return {grant_adapter = adapter, kind = "operation", ref = ref, revision = revision, action_id = nil, input_digest = digest, payload = payload}, nil
+        return {kind = "operation", ref = ref, revision = revision, action_id = nil, input_digest = digest, payload = payload}, nil
     end
-    return {grant_adapter = adapter, kind = "attempt", ref = ref, revision = revision, action_id = action, input_digest = digest, payload = payload}, nil
+    return {kind = "attempt", ref = ref, revision = revision, action_id = action, input_digest = digest, payload = payload}, nil
 end
 
 function M.decode_view(value: unknown): (ApprovalView?, string?)
     local view = object(value)
     if not view then return nil, "approval view is not an object" end
-    local extra = bounds.fields(view, {"approval_id", "owner_node", "owner_incarnation", "workspace_id", "requester_id", "request_kind", "policy",
+    local extra = bounds.fields(view, {"approval_id", "owner_node", "workspace_id", "requester_id", "request_kind", "policy",
         "proposal", "proposal_digest", "prompt", "response_schema", "thread_id", "binding", "revision", "state", "decision", "decider_id",
-        "decided_at", "response", "validated_incarnation", "validated_by", "validated_at", "consumer_id", "consumed_effect", "consumed_at",
-        "window_grant", "allowed_by_grant", "window_max_ttl_ms", "reallow", "effect_completed_at", "effect_result", "expires_at", "created_at", "updated_at", "source_approval_id", "source_workspace_id", "requesting_session", "request_digest", "contract_version", "contract", "reviewed_digest", "effect_admission_ms", "effect", "lifecycle_records"})
+        "decided_at", "response",
+        "window_grant", "allowed_by_grant", "window_max_ttl_ms", "reallow", "effect_completed_at", "effect_result", "expires_at", "created_at", "updated_at", "source_approval_id", "source_workspace_id", "requesting_session", "request_digest", "contract_version", "contract", "reviewed_digest", "effect", "lifecycle_records"})
     if extra then return nil, extra end
     local approval_id, owner_node, workspace_id = bounds.id(view.approval_id), bounds.id(view.owner_node), bounds.id(view.workspace_id)
     local requester_id, policy = bounds.id(view.requester_id), bounds.id(view.policy)
-    local owner_incarnation, revision = bounds.count(view.owner_incarnation), bounds.count(view.revision)
+    local revision = bounds.count(view.revision)
     local request_kind_value = states.request_kind(view.request_kind)
     local state = states.approval_state(view.state)
     local proposal, proposal_error = decode_proposal(view.proposal)
@@ -139,7 +137,6 @@ function M.decode_view(value: unknown): (ApprovalView?, string?)
     if not workspace_id then return nil, "approval view workspace_id is invalid" end
     if not requester_id then return nil, "approval view requester_id is invalid" end
     if not policy then return nil, "approval view policy is invalid" end
-    if not owner_incarnation or owner_incarnation < 1 then return nil, "approval view owner_incarnation is invalid" end
     if not revision or revision < 1 then return nil, "approval view revision is invalid" end
     if not request_kind_value then return nil, "approval view request_kind is invalid" end
     if not state then return nil, "approval view state is invalid" end
@@ -169,29 +166,21 @@ function M.decode_view(value: unknown): (ApprovalView?, string?)
     end
     local thread_id, thread_valid = optional_id(view.thread_id)
     local decider_id, decider_valid = optional_id(view.decider_id)
-    local validated_by, validated_valid = optional_id(view.validated_by)
-    local consumer_id, consumer_valid = optional_id(view.consumer_id)
-    local consumed_effect, effect_valid = optional_id(view.consumed_effect)
     local source_approval_id, source_approval_valid = optional_id(view.source_approval_id)
     local source_workspace_id, source_workspace_valid = optional_id(view.source_workspace_id)
     local expires_at, created_at = bounds.timestamp(view.expires_at), bounds.timestamp(view.created_at)
-    if not thread_valid or not decider_valid or not validated_valid or not consumer_valid or not effect_valid
+    if not thread_valid or not decider_valid
         or not source_approval_valid or not source_workspace_valid or not expires_at or not created_at then
         return nil, "approval view has invalid optional fields"
-    end
-    local validated_incarnation: integer? = nil
-    if view.validated_incarnation ~= nil then
-        validated_incarnation = bounds.count(view.validated_incarnation)
-        if not validated_incarnation or validated_incarnation < 1 then return nil, "approval validated_incarnation is invalid" end
     end
     local function optional_timestamp(raw: unknown): string?
         if raw == nil then return nil end
         return bounds.timestamp(raw)
     end
-    local decided_at, validated_at = optional_timestamp(view.decided_at), optional_timestamp(view.validated_at)
-    local consumed_at, effect_completed_at, updated_at = optional_timestamp(view.consumed_at), optional_timestamp(view.effect_completed_at), optional_timestamp(view.updated_at)
-    if (view.decided_at ~= nil and not decided_at) or (view.validated_at ~= nil and not validated_at)
-        or (view.consumed_at ~= nil and not consumed_at) or (view.effect_completed_at ~= nil and not effect_completed_at)
+    local decided_at = optional_timestamp(view.decided_at)
+    local effect_completed_at, updated_at = optional_timestamp(view.effect_completed_at), optional_timestamp(view.updated_at)
+    if (view.decided_at ~= nil and not decided_at)
+        or (view.effect_completed_at ~= nil and not effect_completed_at)
         or (view.updated_at ~= nil and not updated_at) then return nil, "approval view has invalid timestamps" end
     local requesting_session = view.requesting_session == nil and nil or bounds.id(view.requesting_session)
     if view.requesting_session ~= nil and (not requesting_session or not requesting_session:match("^bs:[^:]+:[^:]+:[^:]+$")) then return nil, "requesting session is invalid" end
@@ -217,15 +206,15 @@ function M.decode_view(value: unknown): (ApprovalView?, string?)
         return {actor_id = actor, definition_id = bounds.id(principal.definition_id)}
     end
     local effect = bounds.object(view.effect)
-    if view.effect ~= nil and (not effect or not bounds.member(effect.state, {"waiting", "authorized", "reserved", "admitted", "started", "succeeded", "failed", "canceled", "uncertain"})) then
+    if view.effect ~= nil and (not effect or not bounds.member(effect.state, {"succeeded", "failed", "canceled"})) then
         return nil, "approval effect state is invalid"
     end
-    local decoded_view: ApprovalView = {effect = effect and {state = effect.state, receipt = bounds.object(effect.receipt)}, contract = contract and {presentation = bounds.member(contract.presentation, {"inbox", "inline", "dialog"}), requester = requester_principal(contract)}, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = cap, reallow = view.reallow == true, requesting_session = requesting_session, approval_id = approval_id, owner_node = owner_node, owner_incarnation = owner_incarnation, workspace_id = workspace_id,
+    local decoded_view: ApprovalView = {effect = effect and {state = effect.state, receipt = bounds.object(effect.receipt)}, contract = contract and {presentation = bounds.member(contract.presentation, {"inbox", "inline", "dialog"}), requester = requester_principal(contract)}, window_grant = grant, allowed_by_grant = automatic, window_max_ttl_ms = cap, reallow = view.reallow == true, requesting_session = requesting_session, approval_id = approval_id, owner_node = owner_node, workspace_id = workspace_id,
         requester_id = requester_id, request_kind = request_kind_value, policy = policy, proposal = proposal, proposal_digest = proposal_digest, reviewed_digest = bounds.id(view.reviewed_digest),
         prompt = prompt, revision = revision, state = state, decision = approval_decision, decider_id = decider_id,
         expires_at = expires_at, created_at = created_at, response_schema = response_schema, thread_id = thread_id, binding = binding,
-        response = view.response, decided_at = decided_at, validated_incarnation = validated_incarnation, validated_by = validated_by,
-        lifecycle_records = bounds.object(view.lifecycle_records), validated_at = validated_at, consumer_id = consumer_id, consumed_effect = consumed_effect, consumed_at = consumed_at,
+        response = view.response, decided_at = decided_at,
+        lifecycle_records = bounds.object(view.lifecycle_records),
         effect_completed_at = effect_completed_at, effect_result = view.effect_result, updated_at = updated_at,
         source_approval_id = source_approval_id, source_workspace_id = source_workspace_id}
     return decoded_view, nil

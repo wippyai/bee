@@ -15,7 +15,6 @@ type Address = {source: Source, approval_id: string}
 type AddressBook = {[string]: Address}
 type Catchup = {reply: model.Reply, reset: boolean}
 type Client = {
-    lease: (Client, string, unknown) -> unknown?,
     workspaces: {string}, sources: {[string]: Source}, addresses: {[string]: Address},
     states: {[string]: sync.State}, refreshes: {[string]: integer}, call: Call,
     invoke: (Client, string, unknown) -> model.Reply?,
@@ -255,7 +254,7 @@ local function invoke(self: Client, target: string, value: unknown): model.Reply
         return refresh(self, source)
     end
     if target == "bee.approvals.binding:grant" then
-        if not bounds.member(request.operation, {"list", "read", "history", "revoke"}) then
+        if not bounds.member(request.operation, {"list", "read", "revoke"}) then
             return failure("DENIED", "operation is not a grant management action")
         end
         local source: Source? = nil
@@ -272,15 +271,6 @@ local function invoke(self: Client, target: string, value: unknown): model.Reply
             return failure("DENIED", "grants belong to the local authoritative node")
         end
         return invoke_owner(self, source, target, request)
-    end
-    if target == "bee.approvals.binding:grant_window" then
-        local workspace = bounds.id(request.workspace_id)
-        local source = workspace and self.sources[workspace]
-        if not source or not source.local_owner then return failure("DENIED", "approval windows belong to the local authoritative node") end
-        local outbound: Object = {}
-        for key, item in pairs(request) do outbound[key] = item end
-        outbound.workspace_id = source.workspace_id
-        return invoke_owner(self, source, target, outbound)
     end
     if target == "bee.approvals.binding:decide_batch" then return decide_batch(self, request) end
     if target ~= "bee.approvals.binding:read" and target ~= "bee.approvals.binding:decide" and target ~= "bee.approvals.binding:withdraw" then
@@ -322,21 +312,8 @@ local function invoke(self: Client, target: string, value: unknown): model.Reply
     end
     return failure("INVALID_REPLY", "approval owner returned no request view")
 end
--- Lease operations belong to the governance owner of a local workspace; the
--- reply keeps governance's own result shape.
-local function lease(self: Client, source_id: string, value: unknown): unknown?
-    local source = self.sources[source_id]
-    local request = bounds.object(value)
-    if not source or not source.local_owner or not request then return nil end
-    local outbound: Object = {}
-    for key, item in pairs(request) do outbound[key] = item end
-    outbound.workspace_id = source.workspace_id
-    local raw, err = self.call(source, "bee.gov:destination_call", outbound)
-    if err then return nil end
-    return raw
-end
 function M.new(configured: source_config.Config, call: Call): Client
-    local self: Client = {workspaces = configured.workspaces, sources = configured.sources, addresses = {}, states = {}, refreshes = {}, call = call, invoke = invoke, lease = lease}
+    local self: Client = {workspaces = configured.workspaces, sources = configured.sources, addresses = {}, states = {}, refreshes = {}, call = call, invoke = invoke}
     return self
 end
 return M

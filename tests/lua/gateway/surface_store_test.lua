@@ -16,7 +16,7 @@ local function begin(db: sql.DB): sql.Transaction
     return tx
 end
 local function authorize(tx: sql.Transaction, id: string, binding: string, traits: {string})
-    local record: grants.Grant = {grant_id = id .. ":grant",domain = "gateway_access",owner_node = "node",workspace_id = "workspace",requester_id = "author",granted_by = "person",subject = {principal_id = "author",audience = binding},scope = {type = "exact",parameters = {}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "decision"},metadata = {binding_id = binding,traits = traits},state = "active",revision = 1,used = 0,reserved = 0,created_at = clock.now()}
+    local record: grants.Grant = {grant_id = id .. ":grant",domain = "gateway_access",owner_node = "node",workspace_id = "workspace",requester_id = "author",granted_by = "person",subject = {principal_id = "author",audience = binding},scope = {type = "exact",parameters = {}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "decision"},metadata = {binding_id = binding,traits = traits},state = "active",revision = 1,used = 0,created_at = clock.now()}
     assert(not grants.create(tx,record))
 end
 local function run()
@@ -25,7 +25,7 @@ local function run()
             local db = open()
             local tx = begin(db)
             local bee = {mcp = {{tool = "app_tools",scope = {}}}, permission_answers = "ask"}
-            local record: grants.Grant = {grant_id = "saved-consent",domain = "profile_choices",owner_node = "node",workspace_id = "workspace",requester_id = "person",granted_by = "person",subject = {principal_id = "node",audience = "profile"},scope = {type = "exact",parameters = {configuration = {bee = bee}}},terms = {kind = "until_revoked",time_basis = "absolute"},provenance = {kind = "legacy"},metadata = {},state = "active",revision = 1,used = 0,reserved = 0,created_at = clock.now()}
+            local record: grants.Grant = {grant_id = "saved-consent",domain = "profile_choices",owner_node = "node",workspace_id = "workspace",requester_id = "person",granted_by = "person",subject = {principal_id = "node",audience = "profile"},scope = {type = "exact",parameters = {configuration = {bee = bee}}},terms = {kind = "until_revoked",time_basis = "absolute"},provenance = {kind = "legacy"},metadata = {},state = "active",revision = 1,used = 0,created_at = clock.now()}
             assert(not grants.create(tx,record))
             local declaration: {[string]: unknown} = {authority_grant_id = record.grant_id,profile = bee,base_tools = {"app_tools","thread_read"}}
             test.not_nil((store.profile_authority(tx,"binding","workspace",declaration)))

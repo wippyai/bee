@@ -12,7 +12,6 @@ local RESIDENT = {
     ["bee.placement.native.service:runner_service"] = "bee.placement.runners",
 }
 local DEMAND = {
-    ["bee.credentials.service:worker"] = true,
     ["bee.gateway.service:external"] = true,
     ["bee.gov.service:activation_worker"] = true,
     ["bee.node.service:tests"] = true,

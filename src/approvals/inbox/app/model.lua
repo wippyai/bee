@@ -15,8 +15,8 @@ local typed_form = require("typed_form")
 local states = require("states")
 local wire = require("wire")
 local M = {}
+M.ACTIVATION = "bee.gov:establish-overlay"
 M.DISPLAY = "bee.approvals.display"
-M.OWNER_ACTOR = "bee.approvals.owner-actor"
 M.MAX_ROWS = 256
 type Object = wire.Object
 type Decision = wire.Decision
@@ -35,7 +35,6 @@ type Row = {
     request_kind: RequestKind,
     requester_id: string,
     owner_node: string,
-    owner_incarnation: integer,
     policy: string,
     expires_at: string,
     created_at: string,
@@ -49,14 +48,13 @@ type Pending =
     {kind: "decide", request_id: string, approval_id: string, revision: integer, decision: Decision} |
     {kind: "withdraw", request_id: string, approval_id: string, revision: integer, decision: nil}
 type Intent = {target: string, request: Object}
-type Confirmation = {approval_id: string, revision: integer, proposal_digest: string, reviewed_digest: string?, owner_node: string, owner_incarnation: integer}
+type Confirmation = {approval_id: string, revision: integer, proposal_digest: string, reviewed_digest: string?, owner_node: string}
 type Display = {requester: string?, duration: string?, consequence: string?, lasting: boolean, subject: string?, approved: string?, form: string?,
     answered_where_asked: boolean, effect_field: string?, target_field: string?}
 type State = {
     machines: {[string]: string},
     requester_names: {[string]: string}?,
     displays: {[string]: Display}?,
-    owners: {[string]: boolean},
     resyncing: {[string]: boolean},
     grant_line_count: integer?, grant_detail: {string}?, grants_view: boolean, grants: {grants.Grant}, grant_selected: integer, longer: boolean, longer_choices: {windows.Choice},
     workspaces: {string},
@@ -151,18 +149,6 @@ function M.displays(entries: unknown): {[string]: Display}
     end
     return result
 end
--- owners reads the actors components declare as Bee owners: a decision one
--- of them records answers for the person.
-function M.owners(entries: unknown): {[string]: boolean}
-    local result: {[string]: boolean} = {}
-    for _, raw in ipairs(bounds.dense_list(entries, 256, "approval owner actors") or {}) do
-        local entry = bounds.object(raw)
-        local meta = entry and bounds.object(entry.meta)
-        local actor = meta and meta.type == M.OWNER_ACTOR and bounds.id(meta.actor_id) or nil
-        if actor then result[actor] = true end
-    end
-    return result
-end
 function M.display(view: ApprovalView, displays: {[string]: Display}?): Display?
     return displays and displays[view.proposal.ref] or nil
 end
@@ -203,8 +189,7 @@ function M.summary(view: ApprovalView, seq: integer, displays: {[string]: Displa
     local decider = view.decider_id
     local row: Row = {approval_id = wire.text(view.approval_id, 200), workspace_id = wire.text(view.workspace_id, 200), seq = seq, revision = view.revision,
         state = view.state, decision = decision, decider_id = decider,
-        request_kind = view.request_kind, requester_id = wire.text(view.requester_id, 200), owner_node = wire.text(view.owner_node, 200),
-        owner_incarnation = view.owner_incarnation, policy = wire.text(view.policy, 200), expires_at = wire.text(view.expires_at, 40), created_at = wire.text(view.created_at, 40),
+        request_kind = view.request_kind, requester_id = wire.text(view.requester_id, 200), owner_node = wire.text(view.owner_node, 200), policy = wire.text(view.policy, 200), expires_at = wire.text(view.expires_at, 40), created_at = wire.text(view.created_at, 40),
         effect = effect, target = target, prompt = wire.text(M.prompt(view), wire.TEXT_LIMIT), view = view}
     return row
 end
@@ -217,7 +202,7 @@ function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
 function M.new(workspaces: {string}): State
-    return {machines = {}, owners = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+    return {machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- inbox_intent: the next bounded page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
@@ -374,13 +359,12 @@ function M.confirmation(state: State): Confirmation?
     local detail = state.detail
     if not detail or detail.approval_id ~= state.selected or detail.state ~= "pending" or M.answered_where_asked(detail, state.displays) then return nil end
     return {approval_id = detail.approval_id, revision = detail.revision, proposal_digest = detail.proposal_digest, reviewed_digest = detail.reviewed_digest,
-        owner_node = detail.owner_node, owner_incarnation = detail.owner_incarnation}
+        owner_node = detail.owner_node,}
 end
 function M.confirmation_matches(state: State, asked: Confirmation): boolean
     local current = M.confirmation(state)
     return current ~= nil and current.approval_id == asked.approval_id and current.revision == asked.revision
         and current.proposal_digest == asked.proposal_digest and current.reviewed_digest == asked.reviewed_digest and current.owner_node == asked.owner_node
-        and current.owner_incarnation == asked.owner_incarnation
 end
 function M.apply_read(state: State, approval_id: string, reply: Reply)
     if reply.kind == "success" then
@@ -500,14 +484,13 @@ end
 -- Who decided, as the person reads it: a decision the owner recorded from
 -- an application principal is the person's own, "you"; any other approver
 -- is named by the last part of its identity.
-function M.decider(view: ApprovalView, decider_id: string?, owners: {[string]: boolean}?): string
+function M.decider(view: ApprovalView, decider_id: string?): string
     if not decider_id then return "unknown" end
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)
     local record = decisions and decisions[#decisions] and bounds.object(decisions[#decisions])
     local raw = record and bounds.text(record.decider_json, 4096)
     local principal = raw and bounds.object(json.decode(raw))
     if principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) then return "you" end
-    if principal and principal.actor_id == decider_id and (principal.actor_kind == "bee_owner" or (principal.actor_kind == nil and owners ~= nil and owners[decider_id] == true)) then return "Bee on your answer" end
     return wire.text(decider_id:match("([^:]+)$") or decider_id, 40)
 end
 -- The decision line of a request: what was decided and by whom, or why it is
@@ -520,7 +503,7 @@ function M.assurance(view: ApprovalView): string?
     if not assurance or assurance.kind ~= "explicit_gesture" then return nil end
     return wire.text(assurance.gesture, 32) .. " · " .. wire.text(assurance.presentation, 32)
 end
-function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, owners: {[string]: boolean}?, machines: {[string]: string}?): string
+function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, machines: {[string]: string}?): string
     local effect = bounds.object(view.effect)
     local display = M.display(view, displays)
     local label = display and display.subject or "Action"
@@ -530,7 +513,7 @@ function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, own
         local verb = view.decision == "approved" and (display and display.approved or "Approved") or "Denied"
         local peer = view.decider_id and M.peer_machine(view.decider_id, machines)
         if peer then return verb .. " on " .. peer .. " by its person" end
-        return verb .. " by " .. M.decider(view, view.decider_id, owners)
+        return verb .. " by " .. M.decider(view, view.decider_id)
     end
     if view.state == "pending" then return "Waiting for your decision" end
     if view.state == "withdrawn" then return "Withdrawn" end
@@ -539,7 +522,7 @@ end
 local function outcome_text(state: State, view: ApprovalView): string
     local peer = view.decider_id and M.peer_machine(view.decider_id, state.machines)
     if view.state == "decided" and view.decision and peer then return wire.text(view.decision, 40) .. " on " .. peer .. " by its person" end
-    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id, state.owners) end
+    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id) end
     return view.state
 end
 -- apply_answer: the owner's answer to the in-flight request. A conflict or

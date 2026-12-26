@@ -24,7 +24,7 @@ local function value(raw: unknown): {[string]: unknown}
 end
 local function define_tests()
     test.describe("Gateway demand", function()
-        test.it("probes both registered consumer queues under their separate execution scopes", function()
+        test.it("probes the approved Hub changes of both kinds", function()
             test.eq(type(effects.pending()), "boolean")
         end)
         test.it("starts the routed owner while absent and stops after the call drains", function()
@@ -126,7 +126,7 @@ local function define_tests()
                 local data = entry.data
                 test.is_true(data.kind == "installation" or data.kind == "publication")
                 for _, id in ipairs(data.policies) do
-                    if data.kind == "installation" then test.neq(id, "bee.gateway.security:publication_queue_policy")
+                    if data.kind == "installation" then test.neq(id, "bee.gateway.security:publication_apply_policy")
                     else test.neq(id, "bee.gateway.security:installation_apply_policy") end
                 end
                 count = count + 1

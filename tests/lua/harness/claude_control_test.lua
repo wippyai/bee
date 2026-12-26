@@ -27,7 +27,6 @@ local exec = require("exec")
 local hash = require("hash")
 local catalog = require("catalog")
 local adapter = require("adapter")
-local approvals = require("approvals")
 local placement_fixture = require("placement_fixture")
 local principals = require("principals")
 local ACTOR = "bee.test.claude_control"
@@ -473,26 +472,6 @@ local function define_tests()
                 for _, item in ipairs(records) do
                     test.is_nil((json.encode(item):find(SENTINEL, 1, true)))
                 end
-            end
-            -- Authority restart between revalidation and consumption.
-            do
-                local marker, thread_id, workspace, _, launch_request = open_case("authority")
-                local pid = spawn_faulted(launch_request, "open", nil, "permission_revalidated")
-                local view = await_request(workspace)
-                local db = assert(approvals.open())
-                assert(approvals.establish(db))
-                decide(view, "approved")
-                assert(approvals.establish(db))
-                db:release()
-                process.send(pid, "bee.carrier.continue", {go = true})
-                local settlement = settlement_of(await_carrier(pid, "authority restart"), "authority restart")
-                local effects = finish(marker)
-                test.eq(settlement.outcome, "succeeded")
-                test.eq(effects, 1)
-                local records = records_of(thread_id)
-                test.eq(count(phases(records), "revalidated"), 2)
-                test.eq(count(phases(records), "consumed"), 1)
-                test.eq(tool_results(records, "succeeded"), 1)
             end
             -- Runner lost before dispatch: the write is uncertain, nothing
             -- is resent, no effect happens.

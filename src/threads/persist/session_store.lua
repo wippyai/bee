@@ -198,8 +198,13 @@ function M.session_describe(db: sql.DB, actor: string, request: unknown): Result
     local input = object(request)
     local session_ref = input and has_only(input, {session = true}) and ref(input.session) or nil
     if not session_ref then return missing_request() end
+    return M.describe(db, target_workspace(session_ref, workspace), session_ref)
+end
+-- describe reads one session of a workspace, or of any when none is named, for
+-- a part of this node that already decided who may.
+function M.describe(db: sql.DB, workspace: string?, session_ref: string): Result
     return transaction.read(db, function(tx: sql.Transaction): Result
-        local session, query_error = journal.session(tx, session_ref, target_workspace(session_ref, workspace))
+        local session, query_error = journal.session(tx, session_ref, workspace)
         if query_error then return transaction.storage_failure(query_error) end
         if not session then return failure("NOT_FOUND", "session does not exist") end
         local rows, count_error = journal.work_counts(tx, session_ref)

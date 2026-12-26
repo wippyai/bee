@@ -9,7 +9,8 @@ local time = require("time")
 local process = require("process")
 local sql = require("sql")
 local service = require("service")
-local demand = require("demand")
+local outcome = require("outcome")
+local clock = require("clock")
 local schema = require("schema")
 local thread_harness = require("thread_harness")
 local function new()
@@ -32,7 +33,7 @@ local function new()
         {definition_id = "bee.approvals.inbox.app:app", workspace_id = "0123456789abcdef0123456789abcdef"})
     local other_app = caller("bee.application:0123456789abcdef0123456789abcdef:other-instance",
         {"bee.security.approvals:approval_decide_policy"}, {definition_id = "bee.settings.app:app"})
-    local owner = caller(OUTBOX, {"bee.security.approvals:approval_owner_policy", "bee.threads.security:approval", "bee.threads.security:approval_client", "bee.threads.security:store"})
+    local owner = caller(OUTBOX, {"bee.security.approvals:approval_owner_policy", "bee.threads.security:store"})
     local function call(client: funcs.Executor, method: string, value: unknown): service.Reply
         local reply, err = client:call("bee.approvals.binding:" .. method, value)
         if err then error(method .. ": " .. tostring(err)) end
@@ -57,7 +58,10 @@ local function new()
         return principals.replayed_reply(data)
     end
     local function open_test_store(): sql.DB
-        return schema.open(TEST_STORE, "bee.approvals.migrations")
+        local db = schema.open(TEST_STORE, "bee.approvals.migrations")
+        -- The agent connections a request names as its origin.
+        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings (binding_id TEXT PRIMARY KEY, revoked_at TEXT, sealed_at TEXT)"))
+        return db
     end
     local function executed(result: {ok: boolean, code: string?, message: string?, value: unknown, replayed: boolean}): {[string]: unknown}
         if not result.ok then error(tostring(result.code) .. ": " .. tostring(result.message)) end
@@ -160,72 +164,42 @@ local function new()
     local function until_notices(thread_id: string, count: integer): {{[string]: unknown}}
         return await_records(thread_id, {"message"}, count)
     end
-    local function effect_wake(approval_id: string, destination: string, name: string, mutate: () -> ())
+    -- effect_wake runs mutate and waits until the demand supervisor wakes name.
+    local function effect_wake(name: string, mutate: () -> ())
         local wakes = assert(process.listen("bee.test.effect_delivery", {message = true}))
         assert(process.registry.register("bee.test.effect_delivery"))
         local ok, problem = pcall(function()
             mutate()
             while true do
                 local message = assert((wakes:receive()), "committed approval wake is not delivered")
-                local supervisor = assert(process.registry.lookup(demand.SUPERVISOR, process.registry.LOCAL))
-                test.eq(tostring(message:from()), tostring(supervisor))
                 local delivered = assert(bounds.object(message:payload():data()))
-                for _, raw in ipairs(assert(bounds.array(delivered.requests, 64))) do
-                    local request = assert(bounds.object(raw))
-                    local data = assert(bounds.object(request.data))
-                    local effect = bounds.object(data.effect)
-                    if effect and effect.approval_id == approval_id then
-                        test.eq(delivered.name, name)
-                        test.is_true(type(delivered.pid) == "string")
-                        test.is_true(assert(bounds.integer(delivered.generation)) > 0)
-                        test.eq(data.topic, service.TOPIC_WAKE)
-                        test.eq(data.request_id, effect.event_id)
-                        test.eq(effect.contract_version, 2)
-                        test.eq(effect.revision, 2)
-                        test.eq(effect.destination, destination)
-                        return
-                    end
-                end
+                if delivered.name == name then return end
             end
         end)
         process.registry.unregister("bee.test.effect_delivery")
         process.unlisten(wakes)
         if not ok then error(tostring(problem)) end
     end
-    local function retire_owned_effects()
-        local db = assert(sql.get("bee:db"))
-        local rows = assert(db:query("SELECT r.approval_id FROM bee_approval_requests r JOIN bee_approval_effects e ON e.approval_id=r.approval_id WHERE r.requester_id=? AND e.destination IN ('gateway.installation','gateway.publication','gov.activation') AND r.state<>'pending' AND r.effect_completed_at IS NULL", {REQUESTER}))
-        for _, row in ipairs(rows) do
-            local current = value(call(requester, "read", {approval_id = row.approval_id}))
-            local effect = assert(bounds.object(current.effect))
-            local effect_key = current.consumed_effect or effect.effect_id
-            if effect.state == "authorized" then
-                value(call(requester, "effect", {operation = "claim", approval_id = row.approval_id,
-                    proposal_digest = current.proposal_digest, reviewed_digest = current.reviewed_digest,
-                    effect_key = effect_key, owner_incarnation = current.validated_incarnation or current.owner_incarnation}))
-            end
-            value(call(requester, "effect", {operation = "complete", approval_id = row.approval_id,
-                proposal_digest = current.proposal_digest, reviewed_digest = current.reviewed_digest,
-                effect_key = effect_key, state = "canceled", result = {closed = true}}))
-        end
-        local destinations: {[string]: {string}} = {}
-        for _, row in ipairs(assert(db:query("SELECT e.event_id,e.destination FROM bee_approval_events e JOIN bee_approval_requests r ON r.approval_id=e.approval_id WHERE r.requester_id=? AND e.acknowledged_at IS NULL AND e.destination IN ('gateway.installation','gateway.publication','gov.activation')", {REQUESTER}))) do
-            local destination = assert(bounds.id(row.destination))
-            destinations[destination] = destinations[destination] or {}
-            table.insert(destinations[destination], assert(bounds.id(row.event_id)))
-        end
-        db:release()
-        for destination, ids in pairs(destinations) do value(call(owner, "events", {destination = destination, acknowledge = ids})) end
+    -- approved_publication files a Hub publication for a session and approves
+    -- it, leaving its work with the gateway.
+    local function approved_publication(db: sql.DB, workspace: string, session: string, text: string): {[string]: unknown}
+        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_hub_changes (approval_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL, kind TEXT NOT NULL)"))
+        local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
+            {proposal = {kind = "operation", ref = "bee.hub:publish", revision = "1", payload = {binding_id = "binding"}},
+                origin = {session_id = session}, prompt = {text = text}}), 1000, nil))
+        return executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
+            proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
     end
-
-    local function setup(store: string, establish: boolean)
+    local function report(db: sql.DB, approval_id: unknown, state: outcome.State, result: {[string]: unknown})
+        local tx = assert(db:begin())
+        local problem = outcome.report(tx, tostring(approval_id), state, result, clock.now())
+        if problem then assert(tx:rollback()); error(problem) end
+        assert(not problem, problem)
+        assert(tx:commit())
+    end
+    local function setup(store: string)
         TEST_STORE = store
         install_policy()
-        if establish then
-            local db = open_test_store()
-            assert(service.establish(db))
-            db:release()
-        end
     end
 
     return {
@@ -272,7 +246,8 @@ local function new()
         until_records = until_records,
         until_notices = until_notices,
         effect_wake = effect_wake,
-        retire_owned_effects = retire_owned_effects,
+        approved_publication = approved_publication,
+        report = report,
         setup = setup,
     }
 end

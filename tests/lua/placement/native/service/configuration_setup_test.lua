@@ -10,7 +10,6 @@ local types = require("types")
 local runner_fixture = require("runner_fixture")
 local principals = require("approval_principals")
 local fs = require("fs")
-local funcs = require("funcs")
 local service = require("service")
 local native_fixture = require("native_fixture")
 local function cases()
@@ -90,10 +89,6 @@ local function cases()
                         end
                     end
                 end
-                if settled and not outcome then
-                    local problem, call_error = funcs.call("bee.credentials.binding:configuration_effects")
-                    test.is_nil(call_error); test.is_nil(problem)
-                end
             end
             changes:close()
             runner_fixture.release(runner)
@@ -122,12 +117,8 @@ local function cases()
             local completed_reply = assert(bounds.object(completed_raw))
             test.eq(completed_reply.ok, true)
             local completed = assert(bounds.object(completed_reply.value))
-            local effect = assert(bounds.object(completed.effect))
             test.eq(completed.contract_version, 2)
-            test.eq(effect.destination, "credentials.configuration")
-            test.eq(effect.state, decision == "approved" and "succeeded" or "canceled")
-            test.not_nil(completed.effect_completed_at)
-            test.eq(assert(bounds.object(completed.effect_result)).ok, decision == "approved")
+            test.eq(completed.decision, decision)
             db:release()
         end)
         end

@@ -26,7 +26,7 @@ function M.define()
             local db = assert(store.open())
             local grant = assert(authority.save(db, native_fixture.OWNER, profile, profile, 1,
                 {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}},
-                "person", false, "2026-10-01T00:00:00.000Z"))
+                "person"))
             db:release()
             local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "trust")
             request.configuration_digest = nil
@@ -40,8 +40,8 @@ function M.define()
                 scope = {type = "exact", parameters = {parent_grant_id = grant.grant_id,
                     canonical_workdir = assert(resources.directory(native_fixture.ROOT)) .. "/" .. workdir,
                     configuration = {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}}},
-                terms = grant.terms, provenance = grant.provenance, metadata = {profile_id = profile, folder_profile_grant = grant.grant_id},
-                state = "active", revision = 1, used = 0, reserved = 0, created_at = grant.created_at}
+                terms = grant.terms, provenance = {kind = "decision"}, metadata = {profile_id = profile, folder_profile_grant = grant.grant_id},
+                state = "active", revision = 1, used = 0, created_at = grant.created_at}
             assert(not grants.create(db, scoped)); db:release()
             local grants_list = principals.objects(request.resources)
             request.resources = grants_list
@@ -113,14 +113,14 @@ function M.define()
         native_fixture.shell(quote.line({"mkdir", "-p", root .. "/" .. folder .. "/.git", root .. "/" .. folder .. "-other/.git"}))
         local db = assert(store.open())
         local base = assert(authority.save(db, native_fixture.OWNER, profile, profile, 1,
-            {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}, "person", false, "2026-10-01T00:00:00.000Z"))
+            {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}, "person"))
         local consent: grants.Grant = {grant_id = native_fixture.fresh("folder-consent-grant"), domain = "profile_choices",
             owner_node = base.owner_node, workspace_id = base.workspace_id, requester_id = base.requester_id,
             granted_by = base.granted_by, subject = base.subject,
             scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = base.grant_id,
                 canonical_workdir = root .. "/" .. folder, configuration = {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}}},
-            terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent", source = "saved_profile"},
-            metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, reserved = 0, created_at = base.created_at}
+            terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "decision"},
+            metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, created_at = base.created_at}
         assert(not grants.create(db, consent)); db:release()
         for index, path in ipairs({folder, folder, folder .. "-other", folder}) do
             if index == 4 then

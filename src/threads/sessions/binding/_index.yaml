@@ -49,13 +49,15 @@ entries:
 - name: resume_proposal
   kind: library.lua
   source: file://resume_proposal.lua
-  modules:
-  - funcs
-  - hash
-  - security
+  modules: [sql, funcs, hash]
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
+    clock: bee.drivers.values:clock
+    database: bee.persist:database
+    transaction: bee.persist:transaction
+    ask: bee.approvals.binding:ask
+    outcome: bee.approvals.binding:outcome
 - name: open
   kind: function.lua
   source: file://owner.lua
@@ -2200,24 +2202,37 @@ entries:
     permission_action: bee.sessions.workspace
     outbound_action: bee.sessions.remote
     origin_provider: bee.threads.sessions.binding:source_identity
+- name: access_grants
+  kind: library.lua
+  source: file://access_grants.lua
+  imports:
+    ended: bee.approvals.types:ended
+    grants: bee.approvals.grants:store
+    clock: bee.drivers.values:clock
+    bounds: bee.drivers.values:bounds
 - name: allowances
   kind: library.lua
   source: file://allowances.lua
   modules:
+  - sql
   - registry
   - security
   - hash
-  - funcs
   - ctx
   - system
   - uuid
   imports:
+    access_grants: bee.threads.sessions.binding:access_grants
+    approvals: bee.approvals.binding:service
+    grants: bee.approvals.grants:store
+    transaction: bee.persist:transaction
+    database: bee.persist:database
+    clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
-    windows: bee.approvals.types:windows
-    replies: bee.threads.sessions.binding:replies
+    snapshot: bee.threads.sessions.binding:snapshot
     machines: bee.node:machines
-    journal: bee.threads.sessions.binding:threads_journal
+    session_store: bee.threads.persist:session_store
     titles: bee.app:titles
 - name: allowance
   kind: function.lua
@@ -2291,7 +2306,7 @@ entries:
     - wippy.bootloader:bootloader.service
     - bee:changes
     - bee.threads.service:service
-    - bee.approvals.service:authority_service
+    - bee.approvals.service:worker_service
     security:
       actor:
         id: bee.sessions.requests

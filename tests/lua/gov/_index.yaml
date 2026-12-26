@@ -13,7 +13,6 @@ entries:
     - bee.tests.gov:app_expiry_test_policy
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
   imports:
     test: wippy.test:test
     fixtures: bee.tests.support:fixtures
@@ -22,7 +21,6 @@ entries:
     admission: bee.gov:admission
     install: bee.gov:install
     reconcile: bee.gov:reconcile
-    approval: bee.gov:approval
     store: bee.gov:store
     migrate: bee.gov:migrate
     state_guard: bee.persist:state_guard
@@ -39,7 +37,6 @@ entries:
     - bee.tests.gov:app_expiry_test_policy
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
   imports:
     test: wippy.test:test
     fixtures: bee.tests.support:fixtures
@@ -48,7 +45,6 @@ entries:
     admission: bee.gov:admission
     install: bee.gov:install
     reconcile: bee.gov:reconcile
-    approval: bee.gov:approval
     migrate: bee.gov:migrate
     share: bee.gov:share
     harness: bee.tests.gov:delivery_harness
@@ -99,7 +95,6 @@ entries:
     - bee.tests.gov:app_expiry_test_policy
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
   imports:
     test: wippy.test:test
     fixtures: bee.tests.support:fixtures
@@ -120,7 +115,6 @@ entries:
     - bee.tests.gov:app_expiry_test_policy
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
   imports:
     test: wippy.test:test
     fixtures: bee.tests.support:fixtures
@@ -544,7 +538,6 @@ entries:
   security:
     policies:
     - bee.gov:service_policy
-    - bee.security.approvals:approval_activation_effects_policy
 - name: process_grant_call_policy
   kind: security.policy
   meta: {type: test_support}
@@ -656,7 +649,6 @@ entries:
   security:
     policies:
     - bee.gov:service_policy
-    - bee.security.approvals:approval_activation_effects_policy
     - bee.gov:activation_announce_policy
     - bee.gov:activation_worker_policy
   imports:

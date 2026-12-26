@@ -11,12 +11,12 @@ local forms = require("forms")
 local bounds = require("bounds")
 local model = require("model")
 local wire = require("wire")
-local lease_form = require("lease_form")
+local question_form = require("question_form")
 local M = {}
 M.REF = "bee.gateway:access"
 M.MAX_TRAITS = 16
 type Object = {[string]: unknown}
-type Frame = lease_form.Frame
+type Frame = question_form.Frame
 type Saved = {workspace_id: string, profile_id: string, revision: integer, name: string, profile: Object}
 type State = {form: forms.Form, view: model.ApprovalView, saved: Saved?, status: string}
 type Choice = {choice: string, reason: string?}
@@ -184,9 +184,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
 end
 
-function M.input(state: State, event: tty.TTYEvent, drawn: Frame): string?
-    if event.type == "paste" then forms.key(state.form, event); return nil end
-    return lease_form.input(state, event, drawn)
-end
+M.input = question_form.input
 
 return M

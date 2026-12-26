@@ -739,7 +739,6 @@ entries:
     - bee.approvals.binding:request
     - bee.approvals.binding:read
     - bee.approvals.binding:consume
-    - bee.approvals.binding:revalidate
     - bee.approvals.binding:list
     - bee.threads.binding:subscribe
     - bee.threads.binding:page
@@ -1790,12 +1789,10 @@ entries:
     - bee.tests.harness:installation_client_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:installation_policy
-    - bee.gateway.security:installation_queue_policy
     - bee.gateway.security:installation_resolver_policy
     - bee.gateway.security:installation_worker_policy
     - bee.gateway.security:access_reference_policy
     - bee.gateway.security:access_policy_read_policy
-    - bee.security.approvals:approval_installation_effects_policy
   imports:
     hub_override: bee.tests.gateway:hub_override
     bounds: bee.drivers.values:bounds
@@ -1837,12 +1834,10 @@ entries:
     - bee.tests.harness:publication_client_policy
     - bee.gateway.security:execute_policy
     - bee.gateway.security:publication_policy
-    - bee.gateway.security:publication_queue_policy
     - bee.gateway.security:installation_resolver_policy
     - bee.gateway.security:installation_worker_policy
     - bee.gateway.security:access_reference_policy
     - bee.gateway.security:access_policy_read_policy
-    - bee.security.approvals:approval_publication_effects_policy
   imports:
     hub_override: bee.tests.gateway:hub_override
     bounds: bee.drivers.values:bounds
@@ -2735,11 +2730,6 @@ entries:
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
     schema: bee.tests.support:schema
-- name: spec_boundary_migration_db
-  kind: db.sql.sqlite
-  file: .wippy/spec-boundary-migration.db
-  lifecycle: {auto_start: true}
-  meta: {type: test_support}
 - name: spec_boundary_migration_policy
   kind: security.policy
   policy: {actions: [db.get], resources: ['bee.tests.harness:spec_boundary_migration_db'], effect: allow}
@@ -3143,18 +3133,6 @@ entries:
   meta: {type: test_support}
   file: .wippy/harness-driver-bindings-migration-test.db
   lifecycle: {auto_start: true}
-- name: driver_bindings_migration_test
-  kind: function.lua
-  source: file://driver_bindings_migration_test.lua
-  method: run
-  meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [sql, funcs, json]
-  imports:
-    test: wippy.test:test
-    canonical: bee.drivers.values:canonical
-    sources: bee.credentials.binding:sources
-  security:
-    policies: [bee.tests.harness:driver_bindings_migration_policy, bee.tests.support:schema_policy]
 - name: driver_bindings_migration_policy
   kind: security.policy
   meta: {type: test_support}

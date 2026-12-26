@@ -126,7 +126,7 @@ entries:
         "bee.threads.sessions.binding:attach",
         "bee.resources.binding:grant",
         "bee.threads.binding:create",
-        "bee.approvals.binding:runtime_lease"
+        "bee.approvals.binding:grant"
       ])
 - name: catalog_consumers_test
   kind: function.lua

@@ -216,9 +216,6 @@ state. A successful metadata probe checks presence only, without opening login
 contents. Projection still reads only the provider's host-admitted files.
 Writes, creates, renames and deletes retain root containment.
 
-Configuration admission has one on-demand effect owner. Contract 2 discovers
-its consumer through registry metadata and dispatches terminal events through
-Hive demand. A wake starts an absent owner; boot probes recover terminal
-effects and unacknowledged consumer events through the approval API under the
-configuration worker's scope. The owner retains failure retries, drains bounded
-batches, and requests quiet stop only when durable work is empty.
+Configuration admission is a set of rows keyed by workspace, provider and base
+path. The person's decision writes the admission in its own transaction, so an
+approved configuration is admitted as soon as the decision commits.

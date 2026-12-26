@@ -58,28 +58,6 @@ local function call_approval(executor: funcs.Executor, operation: string, body: 
     return reply, nil
 end
 
-local function claim_effect(executor: funcs.Executor, approval_id: string, proposal_digest: string, reviewed_digest: string,
-    effect_key: string, incarnation_raw: unknown): (Object?, Object?)
-    local incarnation = bounds.count(incarnation_raw)
-    if not incarnation or incarnation < 1 then return nil, fail("UNAVAILABLE", "approval authority identity missing") end
-    local body: Object = {operation = "claim", approval_id = approval_id, proposal_digest = proposal_digest,
-        reviewed_digest = reviewed_digest, effect_key = effect_key, owner_incarnation = incarnation}
-    local claimed, err = call_approval(executor, "effect", body)
-    if claimed then return claimed, nil end
-    local fault = err and bounds.object(err.error)
-    if fault and fault.code == "REVALIDATE" then
-        local state = err and bounds.object(err.value)
-        local current = state and bounds.count(state.current_incarnation)
-        if not current or current < 1 then return nil, fail("UNAVAILABLE", "approval authority identity missing") end
-        local validated, val_err = call_approval(executor, "revalidate", {approval_id = approval_id,
-            proposal_digest = proposal_digest, reviewed_digest = reviewed_digest, owner_incarnation = current})
-        if not validated then return nil, val_err end
-        body.owner_incarnation = current
-        return call_approval(executor, "effect", body)
-    end
-    return nil, err
-end
-
 local function verify_view(view: Object, ref: profile_proposal.BindingRef, workspace_id: string, policy_name: string,
     expected: profile_proposal.Expected?): (Object?, string?)
     if view.workspace_id ~= workspace_id or view.requester_id ~= ref.subject or view.policy ~= policy_name
@@ -115,9 +93,9 @@ local function status_view(view: Object, payload: Object): Object
     local effect = bounds.object(view.effect)
     local effect_state = effect and bounds.id(effect.state) or nil
     local status = tostring(view.decision or view.state)
-    if view.state == "decided" and view.decision == "approved" and effect_state ~= "succeeded" and effect_state ~= "admitted" then
+    if view.state == "decided" and view.decision == "approved" and effect_state ~= "succeeded" then
         local derived = grant_status(view)
-        if derived then status = derived elseif effect_state == "canceled" then status = "canceled" end
+        if derived then status = derived end
     end
     local result: Object = {
         approval_id = view.approval_id,
@@ -161,8 +139,6 @@ local function propose(binding: gateway.Binding, ref: profile_proposal.BindingRe
     local draft: profile_proposal.Draft = {workspace_id = workspace_id, profile_id = profile_id, expected_revision = 0,
         idempotency_key = idempotency_key, profile = profile, draft_digest = draft_digest, storage_digest = storage_digest}
     local proposal_obj, scope_params, prompt_text = profile_proposal.build(ref, draft, gateway.external_name(binding.binding_id))
-    local expires = clock.parse(binding.expires_at)
-    local admission_ms = expires and math.floor(expires:unix_nano() / 1000000) or nil
     local requested, req_err = call_approval(executor, "request", {
         contract_version = 2,
         workspace_id = workspace_id,
@@ -176,7 +152,6 @@ local function propose(binding: gateway.Binding, ref: profile_proposal.BindingRe
         proposal = proposal_obj,
         prompt = {text = prompt_text},
         thread_id = binding.thread_id,
-        effect_admission_ms = admission_ms,
     })
     if not requested then return req_err, nil end
     local view = bounds.object(requested.value)
@@ -228,29 +203,7 @@ local function approved_put(ref: profile_proposal.BindingRef, workspace_id: stri
     if view.state ~= "decided" or view.decision ~= "approved" then
         return fail("DENIED", "Profile proposal is " .. tostring(view.decision or view.state) .. "; person approval in Needs you is required before saving"), nil
     end
-    local proposal_digest = bounds.digest_hex(view.proposal_digest)
-    local reviewed_digest = bounds.digest_hex(view.reviewed_digest)
-    if not proposal_digest or not reviewed_digest then return fail("UNAVAILABLE", "approval digest missing"), nil end
-    local effect_key = profile_proposal.effect_key(approval_id)
-    local claimed, claim_err = claim_effect(executor, approval_id, proposal_digest, reviewed_digest, effect_key, view.owner_incarnation)
-    if not claimed then
-        local fault = claim_err and bounds.object(claim_err.error)
-        local message = fault and bounds.text(fault.message, 4096) or "profile approval cannot be consumed"
-        return fail("DENIED", message), nil
-    end
-    local saved_raw, save_error = executor:call("bee.harness.binding:profile_tool", request)
-    if save_error then return nil, save_error end
-    local saved = bounds.object(saved_raw)
-    if saved and saved.ok == true then
-        local saved_value = bounds.object(saved.value)
-        if saved_value then
-            call_approval(executor, "effect", {operation = "complete", approval_id = approval_id,
-                proposal_digest = proposal_digest, reviewed_digest = reviewed_digest, effect_key = effect_key,
-                state = "succeeded", result = {ok = true, profile_id = saved_value.profile_id,
-                    revision = saved_value.revision, grant_id = saved_value.grant_id}})
-        end
-    end
-    return saved_raw, nil
+    return executor:call("bee.harness.binding:profile_tool", request)
 end
 
 function M.run(binding: gateway.Binding, bound: gateway.BoundSurface, executor: funcs.Executor, request: Object): (unknown, unknown)

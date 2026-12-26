@@ -77,45 +77,35 @@ local function define_tests()
             test.is_true(tostring(denied.message):find("person write", 1, true) ~= nil)
         end)
 
-        test.it("records folder consent from a person decision and refuses the same decision to an agent", function()
+        test.it("grants folder trust with the person's decision, only to the Agents app that asked", function()
             local person = caller("bee.node", "bee.tests.harness.profiles:test_write")
             local saved = value(call(person, put(fresh(), 0, fresh(), "Folder consent")))
             local target = {parent_grant_id = saved.grant_id, canonical_workdir = "/canonical/folder",
                 driver_binding_ref = "bee.drivers.codex.binding:binding", folder_trust = "approved-workdir"}
-            local raw, err = person:call("bee.approvals.binding:request", {contract_version = 2, workspace_id = WORKSPACE,
-                idempotency_key = fresh(), request_kind = "permission", policy = "configuration-setup", presentation = "inbox",
-                proposal = {kind = "operation", ref = "bee.approvals:confirmation", revision = "1",
-                    payload = {action = "profile.folder_trust", target = target}}, scope = {type = "exact", parameters = target}, prompt = {text = "Trust this folder?"}})
-            assert(not err, tostring(err))
-            local requested = value(assert(bounds.object(raw)))
             local reviewer = caller("profile-inbox", "bee.tests.harness.profiles:test_write"):with_actor(security.new_actor("profile-inbox", {definition_id = "bee.approvals.inbox.app:app"}))
-            raw, err = reviewer:call("bee.approvals.binding:decide", {approval_id = requested.approval_id, expected_revision = requested.revision,
-                proposal_digest = requested.proposal_digest, reviewed_digest = requested.reviewed_digest,
-                decision = "allow_once", assurance = {kind = "explicit_gesture", gesture = "enter", presentation = "inbox"}})
-            assert(not err, tostring(err)); value(assert(bounds.object(raw)))
-            raw, err = person:call("bee.approvals.binding:effect", {operation = "claim", approval_id = requested.approval_id,
-                proposal_digest = requested.proposal_digest, effect_key = requested.approval_id, owner_incarnation = requested.owner_incarnation})
-            assert(not err, tostring(err)); value(assert(bounds.object(raw)))
-            raw, err = person:call("bee.approvals.binding:consumed_decision", {approval_id = requested.approval_id, workspace_id = WORKSPACE, effect_key = requested.approval_id})
-            assert(not err, tostring(err)); test.eq(assert(bounds.object(raw)).ok, true)
-            raw, err = reviewer:call("bee.approvals.binding:consumed_decision", {approval_id = requested.approval_id, workspace_id = WORKSPACE, effect_key = requested.approval_id})
-            assert(not err, tostring(err)); test.eq(assert(bounds.object(raw)).ok, false)
-            raw, err = person:call("bee.approvals.binding:consumed_decision", {approval_id = requested.approval_id, workspace_id = "another-workspace", effect_key = requested.approval_id})
-            assert(not err, tostring(err)); test.eq(assert(bounds.object(raw)).ok, false)
-            local agent = caller("profile-agent", "bee.tests.harness.profiles:test_delegated_write"):with_actor(security.new_actor("profile-agent", {definition_id = "fixture:agent"}))
-            agent = assert(agent:with_context({["bee.gateway.binding"] = {subject = "profile-agent", approving_grant_id = saved.grant_id}}))
-            local input = {parent_grant_id = saved.grant_id, canonical_workdir = target.canonical_workdir,
-                driver_binding_ref = target.driver_binding_ref, approval_id = requested.approval_id}
-            raw, err = agent:call("bee.tests.harness.profiles:folder_consent_write", input)
+            local function decided(definition: string, proposal: {[string]: unknown}): ({[string]: unknown}, unknown)
+                local asker = caller("profile-asker", "bee.tests.harness.profiles:test_write"):with_actor(security.new_actor("profile-asker", {definition_id = definition}))
+                local raw, err = asker:call("bee.approvals.binding:request", {contract_version = 2, workspace_id = WORKSPACE,
+                    idempotency_key = fresh(), request_kind = "permission", policy = "configuration-setup", presentation = "inbox",
+                    proposal = {kind = "operation", ref = "bee.harness.profiles:folder_trust", revision = "1", payload = proposal}, prompt = {text = "Trust this folder?"}})
+                assert(not err, tostring(err))
+                local requested = value(assert(bounds.object(raw)))
+                raw, err = reviewer:call("bee.approvals.binding:decide", {approval_id = requested.approval_id, expected_revision = requested.revision,
+                    proposal_digest = requested.proposal_digest, decision = "approved"})
+                assert(not err, tostring(err))
+                return assert(bounds.object(raw)), requested.approval_id
+            end
+            test.eq((decided("fixture:agent", target)).ok, false)
+            local other_driver = {parent_grant_id = saved.grant_id, canonical_workdir = "/canonical/folder",
+                driver_binding_ref = "bee.drivers.claude.binding:binding", folder_trust = "approved-workdir"}
+            test.eq((decided("bee.harness.app:app", other_driver)).ok, false)
+            local reply, approval = decided("bee.harness.app:app", target)
+            value(reply)
+            local raw, err = reviewer:call("bee.approvals.binding:grant", {operation = "read", grant_id = tostring(approval) .. ":grant"})
             assert(not err, tostring(err))
-            local denied = assert(bounds.object(raw))
-            test.eq(denied.ok, false)
-            test.is_true(tostring(denied.message):find("person write", 1, true) ~= nil)
-            local elevated_agent = caller("profile-agent", "bee.tests.harness.profiles:test_write"):with_actor(security.new_actor("profile-agent", {definition_id = "fixture:agent"}))
-            raw, err = elevated_agent:call("bee.tests.harness.profiles:folder_consent_write", input)
-            assert(not err, tostring(err)); test.eq(assert(bounds.object(raw)).ok, false)
-            raw, err = person:call("bee.tests.harness.profiles:folder_consent_write", input)
-            assert(not err, tostring(err)); test.eq(assert(bounds.object(raw)).ok, true)
+            local grant = assert(bounds.object(value(assert(bounds.object(raw))).grant))
+            test.eq(grant.domain, "profile_choices")
+            test.eq(assert(bounds.object(grant.metadata)).folder_profile_grant, saved.grant_id)
         end)
 
         test.it("round trips editor traits, role and context through profile CAS", function()

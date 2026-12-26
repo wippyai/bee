@@ -68,7 +68,6 @@ M.application_runtime = part_surfaces.application_runtime
 M.select_surface = part_surfaces.select_surface
 M.request_access = part_surfaces.request_access
 M.access_status = part_surfaces.access_status
-M.apply_access = part_surfaces.apply_access
 M.request_capability = part_capabilities.request_capability
 M.capability_status = part_capabilities.capability_status
 M.elevation = part_capabilities.elevation

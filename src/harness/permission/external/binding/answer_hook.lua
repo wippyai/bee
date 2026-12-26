@@ -151,7 +151,7 @@ local function handle(raw: unknown): Reply
         end
         return true, nil
     end
-    local ctx: exchange.Context = {state = state, approvals = "bee.approvals.binding", max_consume_attempts = exchange.MAX_CONSUME_ATTEMPTS,
+    local ctx: exchange.Context = {state = state, approvals = "bee.approvals.binding",
         now_ms = function(): integer return math.floor(time.now():unix_nano() / 1000000) end,
         recovered = true, digest_of = digest, step = function(_: string) end, call = call, commit = commit, revalidate = revalidate,
         waiting = function(): boolean
@@ -177,8 +177,7 @@ local function handle(raw: unknown): Reply
                 local refusal = revalidate()
                 if refusal then return fail(refusal) end
                 if item.lease_ref then
-                    local _, err = value("bee.approvals.binding:runtime_lease", {operation = "use", lease_ref = item.lease_ref,
-                        workspace_id = workspace, tool = item.tool_name, input_digest = item.input_digest, effect_key = item.effect_key})
+                    local _, err = value("bee.approvals.binding:consume", exchange.lease_use(item, workspace))
                     if err then return fail(err) end
                 end
                 return {ok = true, value = {permission_response = item.response}}

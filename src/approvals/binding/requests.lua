@@ -11,7 +11,7 @@ local store = require("store")
 local runtime_lease = require("runtime_lease")
 local windows = require("windows")
 local lifecycle = require("lifecycle")
-local part_authority = require("part_authority")
+local handlers = require("handlers")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
 local part_records = require("part_records")
@@ -32,7 +32,6 @@ local response_schema_bytes = part_values.response_schema_bytes
 local decode_row = part_records.decode_row
 local load = part_records.load
 local proposal_of = part_records.proposal_of
-local incarnation = part_authority.incarnation
 local record_change = part_projections.record_change
 local settle = part_projections.settle
 local function thread_reply(executor: funcs.Executor, target: string, request: Object): (Object?, Result?)
@@ -56,7 +55,7 @@ end
 -- is an active owner or participant of the thread, and an attempt proposal
 -- names an attempt the thread prepared under the named action. The binding
 -- is persisted so delivery never depends on later membership.
-local function prepare_request(executor: funcs.Executor, actor: string, object: Object): (Object?, Result?)
+local function prepare_request(executor: funcs.Executor, actor: string, object: Object, _db: sql.DB): (Object?, Result?)
     if object.thread_id == nil then return nil, nil end
     local thread_id = bounds.id(object.thread_id)
     if not thread_id then return nil, failure("INVALID_ARGUMENT", "thread_id is not an identifier") end
@@ -105,7 +104,7 @@ end
 -- exact proposal under a host policy; the same key replays, a different
 -- request under it conflicts.
 local function op_request(tx: sql.Transaction, actor: string, object: Object, now: integer, binding: Object?): Result
-    local unknown_field = bounds.fields(object, {"workspace_id", "idempotency_key", "request_kind", "policy", "proposal", "prompt", "response_schema", "thread_id", "ttl_ms", "contract_version", "subject", "origin", "scope", "evidence", "presentation", "continuation", "effect_admission_ms"})
+    local unknown_field = bounds.fields(object, {"workspace_id", "idempotency_key", "request_kind", "policy", "proposal", "prompt", "response_schema", "thread_id", "ttl_ms", "contract_version", "subject", "origin", "scope", "evidence", "presentation"})
     if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
     local workspace_id, key = bounds.id(object.workspace_id), bounds.id(object.idempotency_key)
     if not workspace_id then return failure("INVALID_ARGUMENT", "workspace_id is not an identifier") end
@@ -144,7 +143,7 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
         if declared > policy.max_ttl_ms then return failure("FORBIDDEN", "ttl_ms exceeds the policy ceiling of " .. tostring(policy.max_ttl_ms)) end
         ttl = declared
     end
-    local contract, contract_error = lifecycle.prepare(actor, object, proposal, proposal_digest, now + policy.max_ttl_ms, policy)
+    local contract, contract_error = lifecycle.prepare(actor, object, proposal, proposal_digest, policy)
     if not contract then return failure("INVALID_ARGUMENT", contract_error or "approval contract") end
     local request_digest, _, digest_error = digest_of(object, part_model.MAX_PROPOSAL_BYTES + part_model.MAX_SCHEMA_BYTES + 16384)
     if not request_digest then return failure("INVALID_ARGUMENT", "request: " .. tostring(digest_error)) end
@@ -161,9 +160,9 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
     local origin = bounds.object(contract.value.origin)
     local instance = origin and bounds.id(origin.instance_id)
     if instance then
-        local closed, closed_error = tx:query("SELECT instance_id FROM bee_approval_closed_origins WHERE requester_id = ? AND instance_id = ?", {actor, instance})
-        if closed_error or not closed then return storage("read closed approval origin") end
-        if #closed > 0 then return failure("INVALID_STATE", "approval origin is closed") end
+        local closed, closed_error = handlers.origin_closed(tx, instance)
+        if closed_error then return storage(closed_error) end
+        if closed then return failure("INVALID_STATE", "approval origin is closed") end
     end
     local pending_count_value, pending_error = store.pending_count(tx, actor)
     if pending_error then return storage("count pending requests") end
@@ -172,8 +171,6 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
     if pending_count >= part_model.MAX_PENDING then return failure("LIMIT_EXCEEDED", "requester has " .. tostring(part_model.MAX_PENDING) .. " pending requests") end
     local owner, node_error = node()
     if not owner then return failure("UNAVAILABLE", node_error or "native node identity is unavailable") end
-    local owner_incarnation, unavailable = incarnation(tx, owner)
-    if not owner_incarnation then return unavailable or storage("authority incarnation") end
     local approval_id, id_error = uuid.v7()
     if id_error or not approval_id then return storage("approval id") end
     local prompt_json, prompt_encode_error = canonical.encode(prompt)
@@ -186,21 +183,19 @@ local function op_request(tx: sql.Transaction, actor: string, object: Object, no
     end
     local expires = now + ttl
     local at = stamp(now)
-    local insert_error = store.insert_request(tx, {approval_id = approval_id, owner_node = owner, owner_incarnation = owner_incarnation,
+    local insert_error = store.insert_request(tx, {approval_id = approval_id, owner_node = owner,
         workspace_id = workspace_id, requester_id = actor, requester_key = key, request_digest = request_digest,
         request_kind = request_kind, policy = policy_name, proposal_json = proposal_json, proposal_digest = proposal_digest,
         prompt_json = prompt_json, response_schema_json = schema_json, thread_id = thread_id, binding_json = binding_json,
         expires_ms = expires, expires_at = stamp(expires), created_at = at, contract_version = lifecycle.VERSION,
         contract_json = contract.encoded, reviewed_digest = contract.reviewed_digest,
-        effect_admission_ms = contract.effect_admission_ms, requesting_session = contract.requesting_session})
+        requesting_session = contract.requesting_session})
     if insert_error then return storage("record approval request") end
-    local attach_error = lifecycle.attach(tx, approval_id, contract, at)
-    if attach_error then return storage(attach_error) end
     local row, load_error = load(tx, approval_id)
     if not row then return storage(load_error or "read approval request") end
     local body: Object = {approval_id = approval_id, request_kind = request_kind, requester_id = actor, operation_ref = proposal.ref, prompt = prompt,
         response_schema = schema, expires_at = stamp(expires), state = "pending"}
-    local _, change_error = record_change(tx, row, 1, "pending", nil, actor, "requested", now, body)
+    local change_error = record_change(tx, row, 1, "pending", nil, body)
     if change_error then return storage(change_error) end
     if request_kind == "permission" and contract.value.reviewed_required ~= true then
         local scope_digest, scope_error = windows.scope_digest(proposal)

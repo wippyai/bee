@@ -7,41 +7,22 @@ entries:
   modules:
   - sql
   imports:
-    canonical: bee.drivers.values:canonical
     grants: bee.approvals.grants:store
-    lifecycle: bee.approvals.persist:lifecycle
     windows: bee.approvals.types:windows
     bounds: bee.drivers.values:bounds
-- name: outbox
-  kind: library.lua
-  source: file://outbox.lua
-  modules:
-  - sql
-  - json
-  - funcs
-  imports:
-    transaction: bee.persist:transaction
-    resources: bee.approvals.env:resources
-    clock: bee.drivers.values:clock
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
 - name: lifecycle
   kind: library.lua
   source: file://lifecycle.lua
-  modules: [sql, json, hash, security, registry, funcs]
+  modules: [sql, hash, security]
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     resources: bee.approvals.env:resources
     grants: bee.approvals.grants:store
-    clock: bee.drivers.values:clock
 - name: dispatch
   kind: library.lua
   source: file://dispatch.lua
   modules: [sql, json, funcs, security, hash, logger]
   imports:
-    clock: bee.drivers.values:clock
-    demand: bee.process:demand
-    resources: bee.approvals.env:resources
     bounds: bee.drivers.values:bounds
-    seam: bee.process:seam
+    store: bee.approvals.persist:store

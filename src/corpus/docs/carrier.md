@@ -229,7 +229,7 @@ for image preparation and host network prerequisites.
 When host policy enables a permission adapter, the carrier records a permission
 intent and its deterministic approval key in the same checkpoint transaction,
 then follows the approval and write rules in [approvals](approvals.md).
-Authority incarnation, plan measurements, placement grants and proposal digest
+Plan measurements, placement grants and proposal digest
 are revalidated before consumption or recovery dispatch. A wake notification or
 approval projection only prompts a fresh owner read; it never authorizes a
 write. Shipped profiles leave this exchange disabled unless the host has an

@@ -80,7 +80,6 @@ entries:
     - bee.threads.binding:claim
     - bee.threads.binding:commit
     - bee.threads.binding:checkpoint
-    - bee.threads.binding:append
     - bee.threads.binding:register_app_alias
     - bee.threads.binding:retire_app_alias
     - bee.threads.binding:fence_app
@@ -248,7 +247,10 @@ entries:
   meta:
     type: test
     suite: bee
+  modules: [sql]
   imports:
+    ingress: bee.threads.approvals:ingress
+    transaction: bee.threads.persist:transaction
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     harness: bee.tests.threads:harness

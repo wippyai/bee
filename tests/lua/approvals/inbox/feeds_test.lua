@@ -15,7 +15,7 @@ local function reply_code(reply: model.Reply?): string?
 end
 local function view(revision: integer): Object
     local state = revision == 1 and "pending" or "decided"
-    return {approval_id = "approval-a", owner_node = "node-a", owner_incarnation = 1, workspace_id = "ws", requester_id = "requester",
+    return {approval_id = "approval-a", owner_node = "node-a", workspace_id = "ws", requester_id = "requester",
         request_kind = "permission", policy = "policy", proposal = {kind = "operation", ref = "bee.test:run", revision = "r1", payload = {}},
         proposal_digest = string.rep("a", 64), prompt = {text = "Allow the operation?"}, revision = revision, state = state,
         decision = state == "decided" and "approved" or nil, expires_at = "2026-09-10T13:00:00.000Z",
@@ -68,11 +68,11 @@ local function define_tests()
                 test.eq(target, "bee.approvals.binding:grant")
                 return {ok = true, value = {grants = {}, more = false}, replayed = false}, nil
             end)
-            for _, operation in ipairs({"list", "read", "history", "revoke"}) do
+            for _, operation in ipairs({"list", "read", "revoke"}) do
                 local reply = client:invoke("bee.approvals.binding:grant", {operation = operation, grant_id = "grant-a"})
                 test.eq(reply and reply.kind, "success")
             end
-            test.eq(calls, 4)
+            test.eq(calls, 3)
             test.eq(reply_code(client:invoke("bee.approvals.binding:grant", {operation = "use", grant_id = "grant-a"})), "DENIED")
             test.eq(reply_code(client:invoke("bee.approvals.binding:grant", {operation = "list", workspace_id = "foreign"})), "DENIED")
             local absent = feeds.new(assert(source_config.configure("node-a", {})), function(source: Source, target: string, request: unknown): (unknown, string?)
@@ -80,7 +80,7 @@ local function define_tests()
                 return nil, "no local owner"
             end)
             test.eq(reply_code(absent:invoke("bee.approvals.binding:grant", {operation = "list"})), "DENIED")
-            test.eq(calls, 4)
+            test.eq(calls, 3)
         end)
         test.it("uses a typed incremental page, then purges and replaces a reset source", function()
             local snapshots, reads = 0, 0
@@ -324,7 +324,7 @@ local function define_tests()
                     key = key + 1
                     local id = "approval-" .. string.format("%03d", key)
                     items[#items + 1] = projection(source, {
-                        approval_id = id, owner_node = source.node_id, owner_incarnation = 1, workspace_id = "ws", requester_id = "requester",
+                        approval_id = id, owner_node = source.node_id, workspace_id = "ws", requester_id = "requester",
                         request_kind = "permission", policy = "policy", proposal = {kind = "operation", ref = "bee.test:run", revision = "r1", payload = {}},
                         proposal_digest = string.rep("a", 64), prompt = {text = "Allow?"}, revision = 1, state = "pending",
                         expires_at = "2026-09-10T13:00:00.000Z", created_at = "2026-09-10T12:00:00.000Z"}, key)
@@ -410,21 +410,6 @@ local function define_tests()
                 {approval_id = remote_ui, expected_revision = 1, proposal_digest = string.rep("a", 64), decision = "approved"}}})
             test.eq(reply_code(mixed), "INVALID_ARGUMENT")
             test.eq(reply_code(client:invoke("bee.approvals.binding:decide_batch", {decisions = {}})), "INVALID_ARGUMENT")
-        end)
-        test.it("sends lease operations to a local governance owner only", function()
-            local configured = assert(source_config.configure("node-a", {"ws"}, {{node_id = "node-b", workspace_id = "ws-b"}}))
-            local sent: Object? = nil
-            local client = feeds.new(configured, function(_source: Source, target: string, request: unknown): (unknown, string?)
-                test.eq(target, "bee.gov:destination_call")
-                sent = assert(bounds.object(request))
-                return {ok = true, value = {leases = {}}}, nil
-            end)
-            local answer = assert(bounds.object(client:lease("ws", {operation = "lease_list", workspace_id = "ignored"})))
-            test.is_true(answer.ok == true)
-            test.eq((assert(bounds.object(sent))).workspace_id, "ws")
-            local remote_id: string? = nil
-            for _, id in ipairs(configured.workspaces) do if id ~= "ws" then remote_id = id end end
-            test.is_nil(client:lease(remote_id, {operation = "lease_list"}))
         end)
     end)
 end

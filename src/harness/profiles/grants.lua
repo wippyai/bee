@@ -1,7 +1,9 @@
 local grants = require("grants")
 local bounds = require("bounds")
 local clock = require("clock")
+local ended = require("ended")
 local M = {}
+M.FOLDER_TRUST = "bee.harness.profiles:folder_trust"
 function M.live(tx: sql.Transaction | sql.DB, record: grants.Grant): string?
     local seen: {[string]: boolean} = {}
     local current = record
@@ -29,10 +31,38 @@ function M.folder(tx: sql.Transaction | sql.DB, parent: grants.Grant, workdir: s
         local configuration = parameters and bounds.object(parameters.configuration)
         local provider = configuration and bounds.object(configuration.provider)
         local options = provider and bounds.object(provider.options)
-        if record.provenance.kind == "consent" and parameters and parameters.parent_grant_id == parent.grant_id
+        if record.provenance.kind == "decision" and parameters and parameters.parent_grant_id == parent.grant_id
             and parameters.canonical_workdir == workdir and configuration and configuration.driver_binding_ref == binding
             and options and options.folder_trust == "approved-workdir" and not M.live(tx, record) then return record, nil end
     end
     return nil, nil
+end
+-- folder_decided keeps the person's trust of one folder with the saved
+-- profile consent it was asked under. Only the person's own Agents app asks.
+type FolderRows = {consent: (string) -> (grants.Grant?, string?)}
+function M.folder_rows(tx: sql.Transaction): FolderRows
+    return {consent = function(id: string): (grants.Grant?, string?)
+        local grant, err = grants.read(tx, id)
+        if not grant or grant.domain ~= "profile_choices" or M.live(tx, grant) then return nil, err or "Profile consent is no longer active" end
+        return grant, nil
+    end}
+end
+function M.folder_decided(rows: FolderRows, issue: grants.Issue, request: ended.Ended): string?
+    if request.outcome ~= "approved" then return nil end
+    if request.requester_definition ~= "bee.harness.app:app" then return "DENIED: folder trust is asked by the Agents app" end
+    local target = request.payload
+    local workdir, binding, id = bounds.text(target.canonical_workdir, 4096), bounds.id(target.driver_binding_ref), bounds.id(target.parent_grant_id)
+    if not workdir or not binding or not id or target.folder_trust ~= "approved-workdir" then return "INVALID_STATE: the folder trust request is malformed" end
+    local parent, err = rows.consent(id)
+    if not parent or parent.workspace_id ~= request.workspace_id then return "DENIED: " .. (err or "Profile consent belongs to another workspace") end
+    local parameters = bounds.object(parent.scope.parameters)
+    local configuration = parameters and bounds.object(parameters.configuration)
+    local profile = bounds.id(parent.metadata.profile_id)
+    if not configuration or configuration.driver_binding_ref ~= binding or not profile then return "DENIED: Folder trust selects a different profile driver" end
+    return issue({domain = "profile_choices", subject = bounds.id(parent.subject.principal_id), audience = bounds.id(parent.subject.audience),
+        scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = id, canonical_workdir = workdir,
+            configuration = {driver_binding_ref = binding, provider = {options = {folder_trust = "approved-workdir"}}}}},
+        terms = {kind = "until_revoked", time_basis = "absolute"},
+        metadata = {profile_id = profile, folder_profile_grant = id, canonical_workdir = workdir}})
 end
 return M

@@ -15,7 +15,6 @@ local model = require("model")
 local wire = require("wire")
 local feeds = require("feeds")
 local source_config = require("source_config")
-local leases = require("leases")
 local app_caller = require("caller")
 local view = require("view")
 local appearance = require("appearance")
@@ -100,17 +99,16 @@ local function decide(state: model.State, owner: Owner, decision: string): strin
     return request_id
 end
 local function frame_text(state: model.State): string
-    local frame = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new())
+    local frame = view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "")
     return table.concat(frame.rows, "\n")
 end
 local function define_tests()
     test.describe("Approvals inbox surface", function()
         install_policy()
-        test.it("decodes an owner approval with a registered grant adapter through the Inbox feed", function()
+        test.it("decodes an owner approval through the Inbox feed", function()
             local workspace = "ws-" .. key():sub(1, 8)
             local raw, err = requester:call("bee.approvals.binding:request", {workspace_id = workspace, idempotency_key = key(),
-                request_kind = "permission", policy = POLICY, proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1",
-                    grant_adapter = "bee.gateway.security:grant", payload = {}}, prompt = {text = "Use session memory?"}})
+                request_kind = "permission", policy = POLICY, proposal = {kind = "operation", ref = "bee.gateway:access", revision = "1", payload = {}}, prompt = {text = "Use session memory?"}})
             assert(not err, tostring(err))
             local reply = assert(bounds.object(raw))
             assert(reply.ok == true, assert(json.encode(reply.error)))
@@ -125,7 +123,6 @@ local function define_tests()
             model.apply_inbox(state, workspace, page)
             test.eq(#model.rows(state), 1)
             open(state, through(alice), assert(bounds.id(value.approval_id)))
-            test.eq(state.detail and assert(bounds.object(state.detail.proposal)).grant_adapter, "bee.gateway.security:grant")
         end)
         test.it("lists a pending request with its proposed effect and opens the owner's record", function()
             local workspace = "ws-" .. key():sub(1, 8)

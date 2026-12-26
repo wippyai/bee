@@ -11,51 +11,6 @@ entries:
   method: run
   imports:
     migration: wippy.migration:migration
-- name: profile_grants
-  kind: function.lua
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-15T00:00:00Z'}
-  source: file://profile_grants.lua
-  method: run
-  modules: [hash, json]
-  imports:
-    migration: wippy.migration:migration
-    authority: bee.harness.profiles.persist:grants
-    bounds: bee.drivers.values:bounds
-- name: profile_consent_traits
-  kind: function.lua
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-16T00:00:00Z'}
-  source: file://profile_consent_traits.lua
-  method: run
-  modules: [hash, json]
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-- name: driver_options
-  kind: function.lua
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-21T00:00:00Z'}
-  source: file://driver_options.lua
-  method: run
-  modules: [json]
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    protocol: bee.harness.profiles:protocol
-- name: driver_options_all
-  kind: function.lua
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-22T00:01:00Z'}
-  source: file://driver_options_all.lua
-  method: run
-  modules: [json, registry]
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    profile_migration: bee.harness.profiles.persist:migration
 - name: tool_selections
   kind: function.lua
   source: file://tool_selections.lua
@@ -79,26 +34,6 @@ entries:
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-24T00:02:00Z'}
   imports:
     migration: wippy.migration:migration
-- name: driver_bindings
-  kind: function.lua
-  source: file://driver_bindings.lua
-  method: run
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-24T00:04:00Z'}
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-- name: profile_names
-  kind: function.lua
-  source: file://profile_names.lua
-  method: run
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-11-01T00:01:00Z'}
-  modules: [json, registry]
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    protocol: bee.harness.profiles:protocol
 - name: tool_folds
   kind: function.lua
   source: file://tool_folds.lua

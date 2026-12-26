@@ -2,7 +2,6 @@
 local sql = require("sql")
 local hash = require("hash")
 local json = require("json")
-local security = require("security")
 local bounds = require("bounds")
 local mcp = require("mcp")
 local surface = require("surface")
@@ -226,62 +225,19 @@ function M.request_access(binding: Binding, request: unknown): Reply
     if authority_failure then return authority_failure end
     return access.request(binding, current.configuration, current.digest, request)
 end
+-- access_status reports the decision and, once it granted, the traits.
 function M.access_status(binding: Binding, approval_id: string): Reply
-    local current, failure = M.surface(binding)
-    if not current then return failure or fail("STORAGE", "read surface") end
-    local grant, pending = access.approved(binding, current.configuration, current.digest, approval_id)
-    if not grant then return pending or fail("UNAVAILABLE", "approval status missing") end
+    local status, message, refused = access.status(binding, approval_id)
+    if not status then return refused or fail("UNAVAILABLE", "approval status missing") end
+    if status ~= "approved" then return succeed({approval_id = approval_id, status = status, message = message}) end
     local db, open_failure = open()
     if not db then return open_failure or fail("STORAGE", "read access receipt") end
     local receipts, err = surface_store.receipt(db, binding.binding_id, approval_id)
     db:release()
-    if not receipts or err then return fail("STORAGE", "read access receipt") end
-    return succeed({approval_id = approval_id, status = #receipts > 0 and "granted" or "approved", revision = current.revision, traits = grant.traits})
-end
-function M.apply_access(binding: Binding, approval_id: string): Reply
-    if not security.can("bee.approvals.own", "gateway.access") then return fail("DENIED", "only the access effect consumer applies decisions") end
+    local traits = receipts and #receipts == 1 and bounds.ids(json.decode(tostring(receipts[1].traits_json)), true)
+    if not traits or err then return fail("STORAGE", "read access receipt") end
     local current, failure = M.surface(binding)
     if not current then return failure or fail("STORAGE", "read surface") end
-    local receipt_db, receipt_failure = open()
-    if not receipt_db then return receipt_failure or fail("STORAGE", "read access receipt") end
-    local receipts, receipt_error = surface_store.receipt(receipt_db, binding.binding_id, approval_id)
-    receipt_db:release()
-    if not receipts or receipt_error then return fail("STORAGE", "read access receipt") end
-    if #receipts > 0 then
-        local receipt = bounds.object(receipts[1])
-        local encoded = receipt and bounds.text(receipt.traits_json, 8192)
-        local raw: unknown, decode_error: unknown = nil, nil
-        if encoded then raw, decode_error = json.decode(encoded) end
-        local traits = encoded and not decode_error and bounds.ids(raw, true) or nil
-        if not traits then return fail("STORAGE", "invalid access receipt") end
-        return succeed({approval_id = approval_id, status = "granted", revision = current.revision, traits = traits})
-    end
-    local grant, pending = access.approved(binding, current.configuration, current.digest, approval_id)
-    if not grant then return pending or fail("UNAVAILABLE", "approval status missing") end
-    local encoded, encode_error = json.encode(grant.traits)
-    if not encoded or encode_error then return fail("STORAGE", "encode grant") end
-    local db, open_failure = open()
-    if not db then return open_failure or fail("STORAGE", "open grant store") end
-    local tx, tx_error = db:begin()
-    if not tx or tx_error then db:release(); return fail("STORAGE", "begin grant") end
-    local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
-    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
-    local row = rows and bounds.object(rows[1])
-    local expires = row and bounds.text(row.expires_at)
-    if read_error or not row or not expires or row.revoked_at ~= nil or row.sealed_at ~= nil or expires <= stamp(now_ms())
-        or integer(row.credential_generation) ~= binding.credential_generation then
-        return abort("DENIED", "agent binding is no longer current")
-    end
-    local stored, stored_error = surface_store.read(tx, binding.binding_id)
-    if not stored then return abort("STORAGE", stored_error and stored_error.message or "read surface") end
-    if hash.sha256(stored.surface_json) ~= current.digest then return abort("CONFLICT", "MCP declaration changed") end
-    local trait_error = session_traits.approve(tx, grant.approval_id .. ":grant")
-    if trait_error then return abort("DENIED", trait_error) end
-    local updated, update_error = surface_store.grant(tx, binding.binding_id, grant.approval_id, grant.proposal_digest, encoded, now_ms())
-    if not updated then return abort(update_error and update_error.code or "STORAGE", update_error and update_error.message or "apply grant") end
-    local _, commit_error = tx:commit()
-    db:release()
-    if commit_error then return fail("STORAGE", "grant commit outcome unknown; retry the same approval") end
-    return succeed({approval_id = approval_id, status = "granted", revision = updated.revision, traits = grant.traits})
+    return succeed({approval_id = approval_id, status = "granted", revision = current.revision, traits = traits})
 end
 return M

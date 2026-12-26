@@ -452,10 +452,8 @@ local function define_tests()
                             return raw, err and tostring(err) or nil
                         end, send = function(_: string, _: string, _: unknown) end, self_pid = function(): string return process.pid() end,
                         now_ms = function(): integer return 0 end, key = function(): string return fresh("key") end}, carrier_fixtures.request(launch)))
-                    local projection = credential("issue_projection", {workspace_id = workspace, name = "grok_login", audience = ACTOR,
-                        attempt_id = launch.attempt_id, profile_id = "batch", profile_digest = plan.profile_digest,
-                        binding_digest = plan.binding_digest, launch_policy_digest = carrier_fixtures.request(launch).choice.policy.digest, idempotency_key = fresh("key")})
-                    launch.projections = {projection.projection_id}
+                    local projection = credential("select", {workspace_id = workspace, name = "grok_login"})
+                    launch.secrets = {projection}
                     local pid = spawn_carrier(scenario.crash and "bee.tests.harness:carrier_faulted" or "bee.harness.service:carrier", launch, "open", scenario.crash)
                     if scenario.crash then
                         local crashed = await_carrier(pid)

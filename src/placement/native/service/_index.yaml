@@ -39,6 +39,7 @@ entries:
   - fs
   - hash
   imports:
+    credential_protocol: bee.credentials:protocol
     formats: bee.drivers.credentials:format
     types: bee.placement:types
     bounds: bee.drivers.values:bounds

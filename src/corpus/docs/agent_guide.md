@@ -122,7 +122,7 @@ any file the OS user can read outside its workdir. Treat the brief, workdir
 and home as the containment boundary and keep Hive keys, Bee state and other
 provider logins outside every granted folder and home. Placement is described
 in [placement](component/placement) and [native placement](component/placement:native),
-credential projection in [credentials](component/credentials).
+credentials in [credentials](component/credentials).
 
 Each driver declares its provider login evidence as a path relative to the
 provider home. Missing evidence yields a typed `LOGIN_REQUIRED` notice from

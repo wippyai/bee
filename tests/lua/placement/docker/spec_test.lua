@@ -129,7 +129,7 @@ local function run()
                 profile_id = "session", binding_digest = string.rep("c", 64), profile_digest = string.rep("c", 64),
                 placement_profile = profile,
                 launch = {executable = "claude", argv = {}, environment = {}, readiness = "protocol:system.init", provider_home = {provider = "claude", private = true, files = {}}},
-                resources = {}, environment = {}, environment_refs = {}, projections = {},
+                resources = {}, environment = {}, environment_refs = {}, secrets = {},
                 required_cleanup = "contained_tree", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 5000, drain_ms = 5000, retain_ms = 30000},
             })

@@ -2,7 +2,7 @@
 -- Inject only filesystem outcomes. Admission state/evidence uses the real store.
 local real = require("real")
 local M = {publications = 0, creations = 0, configuration = ""}
-M.decode_login_source = real.decode_login_source
+M.login_destination = real.login_destination
 M.login_replayed = real.login_replayed
 M.retain_login = real.retain_login
 M.write_protected = real.write_protected

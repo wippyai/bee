@@ -705,16 +705,16 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         local scope_error = "backend cleanup is incomplete"
         if backend then writeback_ready, scope_error = backend.absent(request) end
         if writeback_ready then
-            for _, result in ipairs(materialization.write_back(materialized.home_path, materialized.writebacks, request.owner_id, attempt_id)) do
+            for _, result in ipairs(materialization.write_back(materialized.home_path, materialized.writebacks, attempt_id)) do
                 if result.ok then
-                    evidence(db, attempt_id, "credential.write_back", "projection " .. result.projection_id .. (result.written and " refreshed token persisted" or " token unchanged"))
+                    evidence(db, attempt_id, "credential.write_back", "credential " .. result.name .. (result.written and " refreshed token persisted" or " token unchanged"))
                 else
-                    evidence(db, attempt_id, "credential.write_back_failed", "projection " .. result.projection_id .. ": " .. tostring(result.message or result.code or "UNAVAILABLE"))
+                    evidence(db, attempt_id, "credential.write_back_failed", "credential " .. result.name .. ": " .. tostring(result.message))
                 end
             end
         else
             for _, candidate in ipairs(materialized.writebacks) do
-                evidence(db, attempt_id, "credential.write_back_failed", "projection " .. candidate.projection_id .. ": " .. scope_error)
+                evidence(db, attempt_id, "credential.write_back_failed", "credential " .. candidate.name .. ": " .. scope_error)
             end
         end
     end

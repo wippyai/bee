@@ -11,7 +11,7 @@ function M.define()
     test.it("seeds fixed private login destinations and preserves harness-refreshed bytes", function()
         local session_key = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("login-session")))
         local session_path = assert(homes.ensure_session(session_key))
-        local source = {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.codex_login", definition_revision = 1}
+        local source = native_fixture.login("codex", "bee.test.codex_login", native_fixture.CODEX_LOGIN_FORMAT)
         local seeded, seed_error, resumed = homes.retain_login(session_path, source, "initial-login-bytes")
         test.not_nil(seeded)
         test.is_nil(seed_error)
@@ -28,14 +28,14 @@ function M.define()
         local claude_key = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("claude-login-session")))
         local claude_session = assert(homes.ensure_session(claude_key))
         local claude = assert(homes.retain_login(claude_session,
-            {provider = "claude", format = native_fixture.CLAUDE_LOGIN_FORMAT, definition_id = "bee.test.claude_login", definition_revision = 1}, "claude-login-bytes"))
+            native_fixture.login("claude", "bee.test.claude_login", native_fixture.CLAUDE_LOGIN_FORMAT), "claude-login-bytes"))
         test.is_true(claude:find("/.claude/.credentials.json", 1, true) ~= nil)
         local claude_home, home_error = homes.os_path(claude_session .. "/home")
         if not claude_home then error(tostring(home_error)) end
         test.eq(native_fixture.shell("cat " .. quote.posix(claude_home .. "/.claude/.claude.json")), '{"hasCompletedOnboarding":true}')
         test.eq(native_fixture.shell("printf private-settings > " .. quote.posix(claude_home .. "/.claude/.claude.json")), "")
         local _, replay_error = homes.retain_login(claude_session,
-            {provider = "claude", format = native_fixture.CLAUDE_LOGIN_FORMAT, definition_id = "bee.test.claude_login", definition_revision = 1}, "stale-login")
+            native_fixture.login("claude", "bee.test.claude_login", native_fixture.CLAUDE_LOGIN_FORMAT), "stale-login")
         test.is_nil(replay_error)
         test.eq(native_fixture.shell("cat " .. quote.posix(claude_home .. "/.claude/.claude.json")), "private-settings")
     end)
@@ -45,7 +45,7 @@ function M.define()
         local session_path, session_error = homes.ensure_session(key)
         if not session_path then error(tostring(session_error)) end
         local target, seed_error = homes.retain_login(session_path,
-            {provider = "claude", format = native_fixture.CLAUDE_LOGIN_FORMAT, definition_id = "bee.test.claude_login", definition_revision = 1, optional = true}, nil)
+            native_fixture.login("claude", "bee.test.claude_login", native_fixture.CLAUDE_LOGIN_FORMAT, true), nil)
         test.not_nil(target)
         test.is_nil(seed_error)
         local home, home_error = homes.os_path(session_path .. "/home")
@@ -55,7 +55,7 @@ function M.define()
     test.it("retains optional login absence and preserves later private sign-in and sign-out", function()
         local session_key = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("optional-login")))
         local session_path = assert(homes.ensure_session(session_key))
-        local source = {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.optional_login", definition_revision = 1, optional = true}
+        local source = native_fixture.login("codex", "bee.test.optional_login", native_fixture.CODEX_LOGIN_FORMAT, true)
         local created: {[string]: boolean} = {}
         local target, seed_error = homes.retain_login(session_path, source, nil, created)
         test.not_nil(target)
@@ -74,12 +74,12 @@ function M.define()
         test.is_nil(logout_error)
         test.eq(native_fixture.shell("test ! -e " .. home .. "/.codex/auth.json && printf absent"), "absent")
         local _, changed_error = homes.retain_login(session_path,
-            {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.optional_login", definition_revision = 1}, "machine-login")
-        test.eq(changed_error, "retained login source changed")
+            native_fixture.login("codex", "bee.test.optional_login", native_fixture.CODEX_LOGIN_FORMAT), "machine-login")
+        test.eq(changed_error, "this session's private home was signed in from another login; start a new session to use the new one")
         local _, empty_error = homes.retain_login(session_path, source, "")
         test.eq(empty_error, "login bytes exceed bound")
         local _, required_error = homes.retain_login(session_path,
-            {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.required_login", definition_revision = 1}, nil)
+            native_fixture.login("codex", "bee.test.required_login", native_fixture.CODEX_LOGIN_FORMAT), nil)
         test.eq(required_error, "required login bytes missing")
     end)
     test.it("publishes admitted setup when an optional login is absent", function()
@@ -88,7 +88,7 @@ function M.define()
         local format = {schema_revision = "bee.credential-format@2", environments = {}, file = {
             path = ".grok/auth.json", content_format = "json",
             initialize = {{path = ".grok/.bee-global-config.toml", content = "[ui]\ntheme = \"system\"\n", on_missing_login = true}}}}
-        local source = {provider = "grok", format = format, definition_id = "bee.test.grok_login", definition_revision = 1, optional = true}
+        local source = native_fixture.login("grok", "bee.test.grok_login", format, true)
         local created: {[string]: boolean} = {}
         local target, seed_error, replayed = homes.retain_login(session_path, source, nil, created)
         test.not_nil(target)
@@ -115,15 +115,14 @@ function M.define()
     test.it("refuses changed or incomplete retained login state without exposing bytes", function()
         local session_key = assert(homes.session_key(native_fixture.OWNER, native_fixture.fresh("login-reject-session")))
         local session_path = assert(homes.ensure_session(session_key))
-        local source = {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.login_source", definition_revision = 1}
+        local source = native_fixture.login("codex", "bee.test.login_source", native_fixture.CODEX_LOGIN_FORMAT)
         assert(homes.retain_login(session_path, source, "opaque-login-not-in-errors"))
         for _, changed in ipairs({
-            {provider = "claude", format = native_fixture.CLAUDE_LOGIN_FORMAT, definition_id = "bee.test.login_source", definition_revision = 1},
-            {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.other_login_source", definition_revision = 1},
-            {provider = "codex", format = native_fixture.CODEX_LOGIN_FORMAT, definition_id = "bee.test.login_source", definition_revision = 2},
+            native_fixture.login("claude", "bee.test.login_source", native_fixture.CLAUDE_LOGIN_FORMAT),
+            native_fixture.login("codex", "bee.test.other_login_source", native_fixture.CODEX_LOGIN_FORMAT),
         }) do
             local _, changed_error = homes.retain_login(session_path, changed, "different-opaque-login-bytes")
-            test.eq(changed_error, "retained login source changed")
+            test.eq(changed_error, "this session's private home was signed in from another login; start a new session to use the new one")
             test.is_nil((changed_error:find("opaque-login-not-in-errors", 1, true)))
             test.is_nil((changed_error:find("different-opaque-login-bytes", 1, true)))
         end
@@ -147,7 +146,7 @@ function M.define()
         local format = {schema_revision = "bee.credential-format@2", environments = {}, file = {
             path = ".gemini/antigravity-cli/antigravity-oauth-token", content_format = "opaque",
             initialize = {{path = ".gemini/antigravity-cli/initialized", content = "ready"}}}}
-        local source = {provider = "agy", definition_id = "bee.test.nested_login", definition_revision = 1, format = format}
+        local source = native_fixture.login("agy", "bee.test.nested_login", format)
         local created: {[string]: boolean} = {}
         local target, seed_error = homes.retain_login(session, source, "opaque\0login", created)
         if not target then error(tostring(seed_error)) end
@@ -167,8 +166,8 @@ function M.define()
         local refused, refusal = homes.retain_login(bad_session, source, "secret")
         test.is_nil(refused)
         test.eq(refusal, "retained login parent already exists")
-        local reserved, reserved_error = homes.decode_login_source({provider = "fixture", definition_id = "fixture", definition_revision = 1,
-            format = {schema_revision = "bee.credential-format@2", environments = {}, file = {path = ".bee-retained-login-ready.json", content_format = "opaque"}}})
+        local reserved, reserved_error = native_fixture.login_destination("fixture", "fixture",
+            {schema_revision = "bee.credential-format@2", environments = {}, file = {path = ".bee-retained-login-ready.json", content_format = "opaque"}})
         test.is_nil(reserved)
         test.eq(reserved_error, "login format overlaps retained identity")
     end)

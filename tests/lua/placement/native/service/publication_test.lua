@@ -30,7 +30,7 @@ local function launch(session: string): types.Spec
         binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
         launch = {executable = "sh", argv = {}, environment = {}, readiness = "none", home_ref = "session"},
         session_ref = session, resources = {{name = "session", grant_ref = assert(bounds.id(session_grant.grant_id)), root_ref = "bee.placement.native.env:root",
-            subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, projections = {}, required_cleanup = "process_group",
+            subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, secrets = {}, required_cleanup = "process_group",
         required_exit_observation = "independent", timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
         delivery = {arguments = {}, files = {{revision = "fixture@1", path = "config.json", content = "approved",
             digest = assert(hash.sha256("approved")), provider_ref = "bee.test:provider"}}}})

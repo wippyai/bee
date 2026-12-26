@@ -45,7 +45,7 @@ local function cases()
                 launch = {executable = "sh", argv = {}, environment = {}, readiness = "none", home_ref = "session",
                     provider_home = {provider = "opencode", private = false, files = {}}},
                 session_ref = id, resources = {{name = "session", grant_ref = assert(bounds.id(session_grant.grant_id)), root_ref = "bee.placement.native.env:root",
-                    subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, projections = {},
+                    subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, secrets = {},
                 required_cleanup = "process_group", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
                 delivery = delivery})

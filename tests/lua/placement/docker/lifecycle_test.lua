@@ -664,10 +664,8 @@ local function home_tests()
                 local id = prefix .. "-launch-" .. tostring(index)
                 local selected = request(id)
                 selected.workspace_id = workspace
-                local projection = credential("issue_projection", {workspace_id = workspace, name = "dockerhome-login", audience = OWNER,
-                    attempt_id = id, profile_id = "batch", profile_digest = selected.profile_digest, binding_digest = selected.binding_digest,
-                    launch_policy_digest = string.rep("a", 64), idempotency_key = id})
-                selected.projections = {assert(bounds.id(projection.projection_id))}
+                local projection = credential("select", {workspace_id = workspace, name = "dockerhome-login"})
+                selected.secrets = {projection}
                 selected.authority_grant_id = assert(bounds.id(saved.grant_id))
                 selected.launch.argv = {"-c", "set -eu; grep -q fixture-broker-token \"$HOME/.codex/auth.json\"; " .. script}
                 selected.launch.stdin, selected.launch.stdin_eof = "fixture-broker-token", true

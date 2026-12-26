@@ -118,6 +118,30 @@ local function define_tests()
             native_fixture.call(OWNER, "stop", {attempt_id = open})
         end)
 
+        test.it("stops an attempt in the step that replaces its credential, says to start it again, and ends one not yet started", function()
+            native_fixture.admit_credential_source()
+            local workspace = native_fixture.fresh("ws")
+            local definition = {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}}
+            native_fixture.credential_call("define", definition)
+            local function given(): string
+                local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group")
+                request.secrets = {native_fixture.credential_call("select", {workspace_id = workspace, name = "anthropic"})}
+                return prepare(request)
+            end
+            local running, waiting = given(), given()
+            test.eq(start(running), "running")
+            native_fixture.credential_call("define", definition)
+            local after = state_of(running)
+            test.is_true(after == "stopping" or after == "exited", after)
+            test.eq(state_of(waiting), "start_failed")
+            local told = false
+            for _, item in ipairs(principals.objects(native_fixture.value(native_fixture.call(OWNER, "evidence", {attempt_id = running, limit = 64})).evidence)) do
+                if item.kind == "credential.replaced" and tostring(item.detail):find("start the agent again", 1, true) then told = true end
+            end
+            test.is_true(told)
+            ended(running)
+        end)
+
         test.it("keeps a session signed out after the person signs out of its private home", function()
             local source = "bee.tests.credentials:codex_login_fixture"
             native_fixture.admit_login_source(source)
@@ -128,9 +152,7 @@ local function define_tests()
             local function run(marker: string)
                 local request = native_fixture.retained_launch(OWNER, session_ref, marker)
                 local id = assert(bounds.id(request.attempt_id))
-                request.projections = {native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = OWNER, attempt_id = id,
-                    profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                    launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("login-key")}).projection_id}
+                request.secrets = {native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})}
                 native_fixture.attempt_of(native_fixture.call(OWNER, "prepare", request))
                 native_fixture.attempt_of(native_fixture.call(OWNER, "start", {attempt_id = id}))
                 ended(id)

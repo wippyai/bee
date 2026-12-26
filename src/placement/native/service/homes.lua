@@ -7,6 +7,7 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local resources = require("resources")
 local formats = require("formats")
+local credential_protocol = require("credential_protocol")
 local types = require("types")
 local M = {}
 M.ATTEMPTS = "attempts"
@@ -18,7 +19,7 @@ M.REPLAY_CHUNK_BYTES = 4096
 -- the harness may refresh them while it owns the private home.
 M.MAX_LOGIN_BYTES = 65536
 M.MAX_LOGIN_IDENTITY_BYTES = 2048
-type LoginSource = {provider: string, definition_id: string, definition_revision: integer, optional: boolean?}
+type LoginSource = {provider: string, workspace_id: string, name: string, source_ref: string, optional: boolean?}
 type LoginDestination = {path: string, identity_path: string, source: LoginSource, format: formats.Format}
 local function key(kind: string, id: string): (string?, string?)
     local digest, err = hash.sha256(kind .. "\n" .. id)
@@ -248,25 +249,12 @@ function M.publish_configuration(home_path: string, relative: string, content: s
     end
     return target, nil, false
 end
--- The authorized broker supplies the frozen layout. Definition identity binds
--- that layout while preserving the existing retained-home identity encoding.
-function M.decode_login_source(value: unknown): (LoginDestination?, string?)
-    local object = bounds.object(value)
-    if not object then return nil, "login source must be an object" end
-    local unknown_field = bounds.fields(object, {"provider", "definition_id", "definition_revision", "optional", "format"})
-    if unknown_field then return nil, unknown_field end
-    local provider = bounds.id(object.provider)
-    if not provider then return nil, "login provider is unsupported" end
-    local definition_id = bounds.id(object.definition_id)
-    if not definition_id then return nil, "login definition_id is not an identifier" end
-    local definition_revision = bounds.integer(object.definition_revision)
-    if not definition_revision or definition_revision < 1 then return nil, "login definition_revision is not positive" end
-    if object.optional ~= nil and type(object.optional) ~= "boolean" then return nil, "login optional must be boolean" end
-    local source: LoginSource = {provider = provider, definition_id = definition_id, definition_revision = definition_revision}
-    -- Required sources retain their existing identity encoding.
-    if object.optional == true then source.optional = true end
-    local format, format_error = formats.decode(object.format)
-    if not format or not format.file then return nil, format_error or "login format has no file" end
+-- login_destination is where a delivered login goes in a home, with the name of
+-- the source that home stays bound to.
+function M.login_destination(secret: credential_protocol.Secret, format: formats.Format): (LoginDestination?, string?)
+    if not format.file then return nil, "login format has no file" end
+    local source: LoginSource = {provider = secret.provider, workspace_id = secret.workspace_id, name = secret.name, source_ref = secret.source_ref,
+        optional = secret.optional or nil}
     local marker = ".bee-retained-login-ready.json"
     local paths: {string} = {format.file.path}
     for _, item in ipairs(format.file.initialize) do paths[#paths + 1] = item.path end
@@ -370,9 +358,7 @@ end
 -- Inspect the retained login commit marker without changing the home. Placement
 -- uses this before binding setup-file digests, so a new marker can never become
 -- visible before the external binding that makes its configuration reusable.
-function M.login_replayed(home_path: string, value: unknown): (boolean?, string?)
-    local destination, decode_error = M.decode_login_source(value)
-    if not destination then return nil, decode_error end
+function M.login_replayed(home_path: string, destination: LoginDestination): (boolean?, string?)
     local identity, identity_error = canonical.encode(destination.source)
     if not identity then return nil, "encode retained login identity: " .. tostring(identity_error) end
     if #identity > M.MAX_LOGIN_IDENTITY_BYTES then return nil, "retained login identity exceeds bound" end
@@ -389,7 +375,7 @@ function M.login_replayed(home_path: string, value: unknown): (boolean?, string?
     end
     local found, read_error = read_bounded(vol, identity_target, M.MAX_LOGIN_IDENTITY_BYTES, "retained login identity")
     if not found then return nil, read_error end
-    if found ~= identity then return nil, "retained login source changed" end
+    if found ~= identity then return nil, "this session's private home was signed in from another login; start a new session to use the new one" end
     if not vol:exists(target) and destination.source.optional ~= true then return nil, "retained login is incomplete" end
     return true, nil
 end
@@ -397,9 +383,7 @@ end
 -- the non-secret source identity and leaves the destination untouched: the
 -- harness's opaque refresh is therefore retained without applying immutable
 -- configuration replay rules to authentication bytes.
-function M.retain_login(home_path: string, value: unknown, opaque: string?, created: {[string]: boolean}?): (string?, string?, boolean?)
-    local destination, decode_error = M.decode_login_source(value)
-    if not destination then return nil, decode_error end
+function M.retain_login(home_path: string, destination: LoginDestination, opaque: string?, created: {[string]: boolean}?): (string?, string?, boolean?)
     if opaque == nil then
         if destination.source.optional ~= true then return nil, "required login bytes missing" end
     elseif #opaque == 0 or #opaque > M.MAX_LOGIN_BYTES then return nil, "login bytes exceed bound" end
@@ -418,7 +402,7 @@ function M.retain_login(home_path: string, value: unknown, opaque: string?, crea
     if identity_exists then
         local found, read_error = read_bounded(vol, identity_target, M.MAX_LOGIN_IDENTITY_BYTES, "retained login identity")
         if not found then return nil, read_error end
-        if found ~= identity then return nil, "retained login source changed" end
+        if found ~= identity then return nil, "this session's private home was signed in from another login; start a new session to use the new one" end
         if not target_exists and destination.source.optional ~= true then return nil, "retained login is incomplete" end
         return target, nil, true
     end
@@ -454,9 +438,7 @@ end
 -- same broker-decoded login and setup files, each created once below the new
 -- private home. The token file remains writable to its provider process and
 -- can be returned through the broker's exact-file write-back operation.
-function M.project_attempt_login(home_path: string, value: unknown, opaque: string?, created: {[string]: boolean}?): (string?, string?)
-    local destination, decode_error = M.decode_login_source(value)
-    if not destination then return nil, decode_error end
+function M.project_attempt_login(home_path: string, destination: LoginDestination, opaque: string?, created: {[string]: boolean}?): (string?, string?)
     if opaque == nil then
         if destination.source.optional ~= true then return nil, "required login bytes missing" end
     elseif #opaque == 0 or #opaque > M.MAX_LOGIN_BYTES then

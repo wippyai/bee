@@ -41,7 +41,7 @@ local function launch_request(required: {driver_types.RequiredFile}?, environmen
     if required then value.required_files = required end
     local request = spec_fixture.spec({idempotency_key = "k", attempt_id = "a", owner_id = "bee.tests.harness:codex_profile_test", owner_incarnation = 1, action_id = "a",
         binding_ref = "bee.drivers.codex.binding:binding", policy_ref = CODEX_NAMED_BATCH, profile_id = "named_batch", binding_digest = string.rep("b", 64),
-        profile_digest = string.rep("c", 64), launch = value, resources = {}, environment = environment or {}, environment_refs = refs or {}, projections = {},
+        profile_digest = string.rep("c", 64), launch = value, resources = {}, environment = environment or {}, environment_refs = refs or {}, secrets = {},
         required_cleanup = "process_group", required_exit_observation = "independent",
         timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})
     return request

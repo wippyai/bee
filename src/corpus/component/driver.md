@@ -6,7 +6,7 @@ preferences, configuration delivery, and host-evidence-based location. It does
 not execute a process, read credentials, or write thread records.
 
 A provider binding is selected by the host. The host decides which provider
-bindings are active, the executable each may use, its credential projections,
+bindings are active, the executable each may use, its credentials,
 launch policy, resources and MCP ceiling; installing a component grants none of
 those.
 

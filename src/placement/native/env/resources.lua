@@ -21,7 +21,6 @@ M.DOCKER_WAKE = "bee.placement.docker.wake"
 -- The demand name of the native sweeper.
 M.SWEEPER = "bee.placement.sweeper"
 M.CREDENTIAL_CHECK = "bee.credentials.binding:check"
-M.CREDENTIAL_RENEW = "bee.credentials.binding:renew_attempt"
 M.CREDENTIAL_MATERIALIZE = "bee.credentials.binding:materialize"
 M.CREDENTIAL_WRITE_BACK = "bee.credentials.binding:write_back"
 M.GATEWAY_CHECK = "bee.gateway.binding:check"

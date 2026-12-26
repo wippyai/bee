@@ -91,7 +91,7 @@ local function make_request(attempt_id: string, options: types.WorkdirOptions?):
         resources = {},
         environment = {},
         environment_refs = {},
-        projections = {},
+        secrets = {},
         required_cleanup = "direct_process",
         required_exit_observation = "eof_gated",
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},

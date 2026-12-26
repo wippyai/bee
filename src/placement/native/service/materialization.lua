@@ -31,8 +31,8 @@ local M = {}
 local launch_checks = require("launch_checks")
 local launch_environment = require("launch_environment")
 local STOPPED: {[string]: string} = {docker = "containers/create: cancelled during materialization before child creation", native = "stopped during materialization before child creation"}
-type WriteBack = {projection_id: string, generation: integer, source_digest: string, path: string}
-type WriteBackResult = {projection_id: string, ok: boolean, code: string?, message: string?, written: boolean?}
+type WriteBack = {name: string, source_digest: string, path: string}
+type WriteBackResult = {name: string, ok: boolean, message: string?, written: boolean?}
 type Prepared = {environment: {[string]: string}, working_directory: string, arguments: {string}, home_path: string, writebacks: {WriteBack}}
 local function provider_home_matches(home: types.ProviderHome, source_path: string, format: formats.Format, source_write_back: boolean): boolean
     local file = format.file
@@ -59,36 +59,21 @@ local function provider_home_matches(home: types.ProviderHome, source_path: stri
     end
     return true
 end
-function M.write_back(home_path: string, writebacks: {WriteBack}, owner_id: string, attempt_id: string): {WriteBackResult}
+function M.write_back(home_path: string, writebacks: {WriteBack}, attempt_id: string): {WriteBackResult}
     local results: {WriteBackResult} = {}
     for index, candidate in ipairs(writebacks) do
         local content, read_error = homes.read_provider_file(home_path, candidate.path)
-        if not content then
-            results[index] = {projection_id = candidate.projection_id, ok = false, code = read_error and "UNAVAILABLE" or "NOT_FOUND", message = read_error}
-        else
-            local raw, call_error = funcs.call(resources.CREDENTIAL_WRITE_BACK, {projection_id = candidate.projection_id, subject = owner_id,
-                audience = owner_id, attempt_id = attempt_id, generation = candidate.generation, source_digest = candidate.source_digest, value = content})
-            local reply: service_reply.Reply? = nil
-            local reply_error: string? = nil
-            if not call_error then reply, reply_error = service_reply.decode(raw) end
-            if call_error or not reply or not reply.ok then
-                results[index] = {projection_id = candidate.projection_id, ok = false,
-                    code = call_error and "UNAVAILABLE" or reply and not reply.ok and reply.error.code or "UNAVAILABLE",
-                    message = call_error and tostring(call_error) or reply_error}
-            else
-                local result = bounds.object(reply.value)
-                if not result then
-                    results[index] = {projection_id = candidate.projection_id, ok = false, code = "UNAVAILABLE", message = "credential write-back returned malformed data"}
-                else
-                    local unknown_field = bounds.fields(result, {"written"})
-                    if unknown_field or type(result.written) ~= "boolean" then
-                        results[index] = {projection_id = candidate.projection_id, ok = false, code = "UNAVAILABLE", message = "credential write-back returned malformed data"}
-                    else
-                        results[index] = {projection_id = candidate.projection_id, ok = true, written = result.written}
-                    end
-                end
-            end
+        local problem = not content and (read_error or "NOT_FOUND") or nil
+        local written: boolean? = nil
+        if content then
+            local raw, call_error = funcs.call(resources.CREDENTIAL_WRITE_BACK, {attempt_id = attempt_id, name = candidate.name,
+                source_digest = candidate.source_digest, value = content})
+            local reply, reply_error = service_reply.decode(raw)
+            local value = reply and reply.ok and bounds.object(reply.value) or nil
+            if value and type(value.written) == "boolean" then written = value.written
+            else problem = tostring(call_error or reply_error or (reply and not reply.ok and reply.error.code) or "credential write-back returned malformed data") end
         end
+        results[index] = {name = candidate.name, ok = problem == nil, message = problem, written = written}
     end
     return results
 end
@@ -172,112 +157,53 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if environment[name] ~= nil and environment[name] ~= value then return refused("profile environment conflicts with a host-selected variable: " .. name) end
         environment[name] = value
     end
-    -- Credential replies carry bytes only to their selected destination.
-    -- File logins run before immutable driver configuration so their provider
-    -- parent remains runner-owned for this materialization.
+    -- A credential's bytes go only to its selected destination. File logins
+    -- run before immutable driver configuration so their provider parent
+    -- remains runner-owned for this materialization.
     local rules = request.rules
     local descriptor = rules.descriptor
     local function configuration_refusal(path: string, content: string): string?
         if not descriptor then return nil end
         return effective_schema.check_config(descriptor, rules.policy, path, content, rules.placement, rules.options)
     end
-    local file_projection = false
     local composition_bases: {[string]: string} = {}
     local composed: {[string]: boolean} = {}
     for _, file in ipairs(delivery.files) do
         if file.composition then composed[file.composition.base_path] = true end
     end
-    for index, projection_id in ipairs(request.projections) do
-        local generation_key = attempt_id .. ":" .. tostring(index)
-        local credential_request: {[string]: unknown} = {projection_id = projection_id, subject = request.owner_id, audience = request.owner_id,
-            attempt_id = attempt_id, generation_key = generation_key}
-        local provider_home = request.launch.provider_home
-        local checked_projection: credential_protocol.CheckedProjection? = nil
-        if provider_home and provider_home.private then
-            local checked_raw, check_error = funcs.call(resources.CREDENTIAL_CHECK, {projection_id = projection_id,
-                subject = request.owner_id, audience = request.owner_id, attempt_id = attempt_id})
-            if not owns_attempt() then
-                return refused("attempt no longer owns configuration materialization")
-            end
-            local checked_reply: service_reply.Reply? = nil
-            if not check_error then checked_reply = service_reply.decode(checked_raw) end
-            if check_error or not checked_reply then
-                local code = "UNAVAILABLE"
-                evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": " .. code)
-                return refused("projection " .. projection_id .. ": " .. code)
-            end
-            if checked_reply.ok == false then
-                local code = checked_reply.error.code
-                evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": " .. code)
-                return refused("projection " .. projection_id .. ": " .. code)
-            end
-            local projection, projection_error = credential_protocol.checked_projection(checked_reply.value, projection_id)
-            if not projection then
-                evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": INVALID")
-                return refused("projection " .. projection_id .. ": " .. tostring(projection_error))
-            end
-            if projection.subject ~= request.owner_id or projection.audience ~= request.owner_id or projection.attempt_id ~= attempt_id
-                or projection.profile_id ~= request.profile_id or projection.profile_digest ~= request.profile_digest
-                or projection.binding_digest ~= request.binding_digest then
-                evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": DENIED")
-                return refused("projection " .. projection_id .. ": DENIED")
-            end
-            checked_projection = projection
-            if projection.projection_kind == "file" and projection.provider == provider_home.provider then
-                local provider_files: {{source_path: string, path: string, optional: boolean}} = {}
-                for _, file in ipairs(provider_home.files) do
-                    if file.kind == "config" and file.source_path then
-                        provider_files[#provider_files + 1] = {source_path = file.source_path, path = file.path, optional = file.optional}
-                    end
+    local provider_home = request.launch.provider_home
+    for _, secret in ipairs(request.secrets) do
+        local label = "credential " .. secret.name
+        local function denied(reason: string): (Prepared?, string?, string?)
+            evidence(db, attempt_id, "credential.refused", label .. ": " .. reason)
+            return refused(label .. ": " .. reason)
+        end
+        local provider_files: {{source_path: string, path: string, optional: boolean}} = {}
+        if secret.form == "file" and provider_home and provider_home.private and provider_home.provider == secret.provider then
+            for _, file in ipairs(provider_home.files) do
+                if file.kind == "config" and file.source_path then
+                    provider_files[#provider_files + 1] = {source_path = file.source_path, path = file.path, optional = file.optional}
                 end
-                if #provider_files > 0 then credential_request.provider_files = provider_files end
             end
         end
-        local raw, call_error = funcs.call(resources.CREDENTIAL_MATERIALIZE, credential_request)
+        local raw, call_error = funcs.call(resources.CREDENTIAL_MATERIALIZE, {attempt_id = attempt_id, name = secret.name,
+            provider_files = #provider_files > 0 and provider_files or nil})
         -- Credential materialization reads an external source and can yield
         -- while the owner stops this attempt. Fence the reply before touching
         -- retained login state or recording materialization evidence.
         if not owns_attempt() then
             return refused("attempt no longer owns configuration materialization")
         end
-        local reply: service_reply.Reply? = nil
-        if not call_error then reply = service_reply.decode(raw) end
-        if call_error or not reply then
-            local code = "UNAVAILABLE"
-            evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": " .. code)
-            return refused("projection " .. projection_id .. ": " .. code)
-        end
-        if reply.ok == false then
-            local code = reply.error.code
-            evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": " .. code)
-            return refused("projection " .. projection_id .. ": " .. code)
-        end
-        local expected: credential_protocol.Expected = {projection_id = projection_id, generation_key = generation_key}
-        if checked_projection then
-            expected.projection_kind = checked_projection.projection_kind
-            expected.destination = checked_projection.destination
-        end
-        local projected, projection_error = credential_protocol.materialization(reply.value, expected)
-        if not projected then
-            evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": INVALID")
-            return refused("projection " .. projection_id .. ": " .. tostring(projection_error))
-        end
-        if projected.projection_kind == "file" then
-            local provider_home = request.launch.provider_home
-            if file_projection or (not retained_home and (not provider_home or not provider_home.private)) then
-                evidence(db, attempt_id, "credential.refused", "invalid file login projection")
-                return refused("invalid file login projection")
-            end
-            local source = homes.decode_login_source({provider = projected.provider,
-                definition_id = projected.definition_id, definition_revision = projected.definition_revision,
-                optional = projected.optional, format = projected.format})
-            local destination_name = source and source.path:match("[^/]+$") or nil
-            if not source or not destination_name or projected.destination ~= destination_name then
-                evidence(db, attempt_id, "credential.refused", "invalid file login projection")
-                return refused("invalid file login projection")
-            end
-            if provider_home and (provider_home.provider ~= source.source.provider
-                or not provider_home_matches(provider_home, projected.source_path, projected.format, projected.write_back)) then
+        local reply = not call_error and service_reply.decode(raw) or nil
+        if not reply then return denied("UNAVAILABLE") end
+        if reply.ok == false then return denied(reply.error.code .. ": " .. reply.error.message) end
+        local delivered, delivery_error = credential_protocol.delivery(reply.value, secret)
+        if not delivered then return denied(tostring(delivery_error)) end
+        if secret.form == "file" then
+            local source, source_error = homes.login_destination(secret, delivered.format)
+            if not source then return denied(source_error or "invalid login file") end
+            if provider_home and (provider_home.provider ~= secret.provider
+                or not provider_home_matches(provider_home, tostring(delivered.source_path), delivered.format, delivered.write_back)) then
                 evidence(db, attempt_id, "credential.refused", "provider login files do not match the driver declaration")
                 return refused("provider login files do not match the driver declaration")
             end
@@ -298,9 +224,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                 end
                 source.format = projected_format
             end
-            local login_path = source.path
-            if not login_path then return refused("file login path unavailable") end
-            local protected: {string} = {login_path}
+            local protected: {string} = {source.path}
             local login_file = source.format.file
             if not login_file then return refused("file login format unavailable") end
             -- A composed base holds the person's own configuration and enters
@@ -320,16 +244,13 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                 evidence(db, attempt_id, "configuration.refused", "configuration overlaps provider login state")
                 return refused("configuration overlaps provider login state")
             end
-            local login_value = {provider = source.source.provider, definition_id = source.source.definition_id,
-                definition_revision = source.source.definition_revision, optional = source.source.optional, format = source.format}
             local replayed = false
             if retained_home then
                 local session_ref = request.session_ref
                 if not session_ref then return refused("file login session unavailable") end
-                local replay_value, replay_error = homes.login_replayed(selected_home_path, login_value)
+                local replay_value, replay_error = homes.login_replayed(selected_home_path, source)
                 if replay_value == nil then
-                    evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": file login refused")
-                    return refused(replay_error or "file login projection refused")
+                    return denied(replay_error or "file login refused")
                 end
                 replayed = replay_value
                 for _, item in ipairs(login_file.initialize) do
@@ -354,55 +275,33 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                     end
                     composition_bases[item.path] = expected
                 end
-            local _, login_error, retained_replay = homes.retain_login(selected_home_path, login_value, projected.value, created_parents)
-                if login_error or retained_replay ~= replayed then
-                    evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": file login refused")
-                    return refused("file login projection refused")
-                end
+                local _, login_error, retained_replay = homes.retain_login(selected_home_path, source, delivered.value, created_parents)
+                if login_error or retained_replay ~= replayed then return denied(login_error or "file login refused") end
             else
                 for _, item in ipairs(login_file.initialize) do
                     local expected, digest_error = hash.sha256(item.content)
                     if not expected or digest_error then return refused("provider setup digest failed") end
                     composition_bases[item.path] = expected
                 end
-                local _, login_error = homes.project_attempt_login(selected_home_path, login_value, projected.value, created_parents)
-                if login_error then
-                    evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": file login refused")
-                    return refused("file login projection refused")
-                end
-                if projected.present and provider_home then
-                    local declared_generation = projected.generation
-                    for _, item in ipairs(provider_home.files) do
-                        if item.path == source.path and item.kind == "login" and item.write_back then
-                            if not projected.write_back or declared_generation < 1 then
-                                return refused("provider token write-back metadata is invalid")
-                            end
-                            writebacks[#writebacks + 1] = {projection_id = projection_id, generation = declared_generation,
-                                source_digest = projected.source_digest, path = item.path}
-                        end
+                local _, login_error = homes.project_attempt_login(selected_home_path, source, delivered.value, created_parents)
+                if login_error then return denied(login_error) end
+                for _, item in ipairs(delivered.source_digest and provider_home and provider_home.files or {}) do
+                    if item.path == source.path and item.kind == "login" and item.write_back then
+                        if not delivered.write_back then return denied("provider token write-back is not admitted") end
+                        writebacks[#writebacks + 1] = {name = secret.name, source_digest = tostring(delivered.source_digest), path = item.path}
                     end
                 end
             end
-            file_projection = true
-            evidence(db, attempt_id, "credential.materialized", "projection " .. projection_id .. " file login " .. (replayed and "retained" or (projected.present and "seeded" or "unseeded")))
+            evidence(db, attempt_id, "credential.materialized", label .. " file login " .. (replayed and "retained" or (delivered.value and "seeded" or "unseeded")))
+        elseif not delivered.value then
+            evidence(db, attempt_id, "credential.materialized", label .. " optional environment absent")
         else
-            if not projected.present then
-                evidence(db, attempt_id, "credential.materialized", "projection " .. projection_id .. " optional environment absent")
-            else
-                local secret = projected.value
-                if #secret == 0 or secret:find("[%z\r\n]") then
-                    evidence(db, attempt_id, "credential.refused", "invalid environment projection")
-                    return refused("invalid environment projection")
-                end
-                local gateway = request.gateway
-                if environment[projected.destination] ~= nil or (gateway and (projected.destination == gateway.destination or projected.destination == gateway.hook_destination)) then
-                    local conflict = "environment destination " .. projected.destination .. " is already assigned"
-                    evidence(db, attempt_id, "credential.refused", "projection " .. projection_id .. ": " .. conflict)
-                    return refused(conflict)
-                end
-                environment[projected.destination] = secret
-                evidence(db, attempt_id, "credential.materialized", "projection " .. projection_id .. " into " .. projected.destination)
+            local gateway = request.gateway
+            if environment[secret.destination] ~= nil or (gateway and (secret.destination == gateway.destination or secret.destination == gateway.hook_destination)) then
+                return denied("environment destination " .. secret.destination .. " is already assigned")
             end
+            environment[secret.destination] = delivered.value
+            evidence(db, attempt_id, "credential.materialized", label .. " into " .. secret.destination)
         end
     end
     local arguments: {string} = {}
@@ -449,7 +348,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     local trust_mapping: {[string]: unknown}? = nil
     local trusted_path: string? = nil
     local trust_written = false
-    local isolated = request.launch.provider_home and request.launch.provider_home.private
+    local isolated = provider_home and provider_home.private
     if isolated then
         local fields = descriptor and bounds.object(descriptor.options.fields)
         local field = fields and bounds.object(fields.folder_trust)
@@ -473,7 +372,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     end
     if consent then
         if guest_home then return refused("Folder trust requires a canonical native launch workdir") end
-        local provider_home = request.launch.provider_home
         if not provider_home or not provider_home.private then return refused("Folder trust requires an isolated provider home") end
         if consent.provenance.kind ~= "decision" or profile_grants.live(db, consent) then return refused("Folder trust requires active person consent") end
         local parameters = bounds.object(consent.scope.parameters)
@@ -501,7 +399,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     for _, file in ipairs(delivery.files) do
         local base: string? = nil
         if file.composition then
-            local provider_home = request.launch.provider_home
             if not retained_home and (not provider_home or not provider_home.private) then
                 local reason = "This profile needs a provider home for its configuration. Open Agents and choose a profile with a private or retained home."
                 evidence(db, attempt_id, "configuration.refused", reason)
@@ -613,7 +510,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             return refused(clear_error or "Folder trust consent ended during materialization")
         end
     end
-    local provider_home = request.launch.provider_home
     if retained_home and not guest_home and provider_home and provider_home.private and provider_home.provider == "agy" then
         if request.account_ref then
             local executor, executor_error = resources.executor()

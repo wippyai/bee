@@ -44,7 +44,7 @@ Aggregates and caches are projections an owner can rebuild.
 | `threads/sessions` | `bee.threads.sessions` | The Sessions contract, client and protocol over the journal |
 | `approvals` | `bee.approvals` | Owner-scoped approval requests, decisions, policy, the feed and the Needs you app (`bee.approvals.inbox.app`) |
 | `capability` | `bee.capability` | The capability catalog and the model that compares grants |
-| `credentials` | `bee.credentials` | Credential sources and projections |
+| `credentials` | `bee.credentials` | Named credential sources and entered values |
 | `harness` | `bee.harness` | Agent profiles, launch admission, hooks, the carrier of a running attempt and the Agents app (`bee.harness.app`) |
 | `driver` | `bee.drivers` | Agent drivers: `claude`, `codex`, `agy`, `grok`, `muse`, `opencode` and the native `wippy` driver, over shared descriptors, profiles, codec, permission and transport |
 | `placement` | `bee.placement` | Launch plans and attempts; `native` and `docker` place them |

@@ -57,8 +57,8 @@ function M.main()
     -- delay, when it ends.
     local container_events: channel.Channel<string> = channel.new(64)
     local close_events: (() -> ())? = nil
-    -- A revoked grant marks the attempts it ends; the pass it wakes stops
-    -- their containers.
+    -- A revoked grant or replaced credential marks the attempts it ends; the
+    -- pass it wakes stops their containers.
     local grant_changes: channel.Channel<unknown>? = nil
     local close_grants: (() -> ())? = nil
     local reopen_ms = 1000
@@ -69,7 +69,7 @@ function M.main()
         if (stopping or not live) and close_events then close_events(); close_events = nil end
         if (stopping or not live) and close_grants then close_grants(); close_grants, grant_changes = nil, nil end
         if live and not stopping and not grant_changes then
-            local stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_grants"}, ops = {"update"}}))
+            local stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_grants", "bee_secret_sources", "bee_secret_values"}, ops = {"update", "delete"}}))
             grant_changes, close_grants = assert(stream:channel()), function() stream:close() end
         end
         if stopping or not live or close_events or (reopen_at and reopen_at > clock.milliseconds()) then return end

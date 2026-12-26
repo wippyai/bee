@@ -39,7 +39,7 @@ Failures are recorded as placement evidence.
 - One attempt is one row of `bee_attempts`, written once by
   `bee.harness.launch:start` with the `Spec` (`placement/types.lua`) it runs:
   the owner, action and attempt, the driver launch with its host-bound
-  executable, the granted folders, environment, credential projections,
+  executable, the granted folders, environment, credentials by name,
   gateway, timeouts, required cleanup and what its carrier works with. The
   entry resolves it from one registry snapshot; its caller receives ids and
   needs `bee.harness.launch` on the definition.

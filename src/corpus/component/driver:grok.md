@@ -18,4 +18,4 @@ are not written back.
 Login evidence accepts the cached `.grok/auth.json` file or the declared
 API-key environment names (`XAI_API_KEY`, `GROK_CODE_XAI_API_KEY`).
 Configuration existence alone is not login evidence. Launch policies select the
-`grok_login` credential projection.
+`grok_login` credential.

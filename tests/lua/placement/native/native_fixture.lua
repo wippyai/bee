@@ -36,6 +36,8 @@ local resources = require("resources")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
 local homes = require("homes")
+local formats = require("formats")
+local credential_protocol = require("credential_protocol")
 local quote = require("quote")
 local types = require("types")
 local placement_decode = require("placement_decode")
@@ -259,6 +261,16 @@ local function await(future: funcs.Future): unknown
     if type(data) ~= "table" then error("prepare race reply returned " .. type(data)) end
     return data
 end
+-- login_destination is where a login of a fixture source goes in a home.
+local function login_destination(provider: string, name: string, format: unknown, optional: boolean?)
+    local decoded = assert(formats.decode(format))
+    local secret: credential_protocol.Secret = {workspace_id = "fixture", name = name, revision = 1, provider = provider, form = "file", source_ref = "bee.test:login",
+        destination = "login", optional = optional == true}
+    return homes.login_destination(secret, decoded)
+end
+local function login(provider: string, name: string, format: unknown, optional: boolean?)
+    return assert(login_destination(provider, name, format, optional))
+end
 local function launch(command: {string}, required: string): {[string]: unknown}
     local argv: {string} = {}
     for index = 2, #command do argv[index - 1] = command[index] end
@@ -346,7 +358,7 @@ local function retained_launch(owner: string, session_ref: string, marker: strin
     resources[#resources + 1] = {name = "session", grant_ref = "session-grant", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
     return request
 end
-local function grok_composition_request(attempt_id: string, session_ref: string, projection_id: string,
+local function grok_composition_request(attempt_id: string, session_ref: string, secret: credential_protocol.Secret,
     base_path: string): types.Spec
     local decoded_launch, launch_error = grok_launch.decode({profile_id = "window", brief = "", permission_mode = "default",
         gateway_tools = {"thread_read"}, gateway_hooks = {}})
@@ -368,7 +380,7 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
             {name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
             {name = "session", grant_ref = "session-grant", root_ref = ROOT, subpath = "", access = "write", purpose = "session"},
         },
-        environment = {}, environment_refs = {}, projections = {projection_id},
+        environment = {}, environment_refs = {}, secrets = {secret},
         required_cleanup = "direct_process", required_exit_observation = "eof_gated",
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},
         delivery = {arguments = {}, files = {gateway_file}},
@@ -535,6 +547,8 @@ return {
     fixture_home_file = fixture_home_file,
     has = has,
     CODEX_LOGIN_FORMAT = CODEX_LOGIN_FORMAT,
+    login = login,
+    login_destination = login_destination,
     CLAUDE_LOGIN_FORMAT = CLAUDE_LOGIN_FORMAT,
     OWNER = OWNER,
     DIGEST = DIGEST,

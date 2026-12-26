@@ -90,7 +90,7 @@ local function define_tests()
                 workdir = {"../outside", "/etc", long}, thread_id = {long}, thread_title = {long, "two\nlines"}, parent_action_id = {long}, expected_plan_digest = {"short"},
                 overrides = {"traits", {unknown = true}, {context = {note = long}}}, session_key = {"", long, "two\nlines"}, progress_recipient = {"", long},
                 requester_session = {"someone"}, continuation = {{}, "attempt"}, saved_profile_revision = {0, 1},
-                spec = {{}}, resources = {{}}, environment = {{PATH = "/tmp"}}, projections = {{}}, account_ref = {"work"}, resume_ref = {"other"}, timeouts = {{}},
+                spec = {{}}, resources = {{}}, environment = {{PATH = "/tmp"}}, secrets = {{}}, account_ref = {"work"}, resume_ref = {"other"}, timeouts = {{}},
                 gateway = {{}}, required_cleanup = {"none"}, configuration = {{target = "bee.tests:any"}}, plan = {{}},
             }
             for field, values in pairs(wrong) do

@@ -30,7 +30,7 @@ local function executable_capability(value: unknown): (ExecutableCapability?, st
     local capabilities = bounds.object(value)
     if not capabilities then return nil, "capabilities must be an object" end
     local capability_fields = bounds.fields(capabilities, {"capability", "exit_observation", "stdin_close", "detail", "executable_measurement",
-        "revocation_enforcement", "credential_broker", "credential_projections", "max_chunk_bytes", "gateway", "max_write_bytes",
+        "revocation_enforcement", "credential_broker", "max_chunk_bytes", "gateway", "max_write_bytes",
         "max_outstanding_chunks", "max_spool_bytes", "max_evidence_page", "canonical"})
     if capability_fields then return nil, "capabilities: " .. capability_fields end
     local report = bounds.object(capabilities.executable_measurement)
@@ -310,7 +310,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         binding_digest = binding.binding_digest.entry, profile_digest = binding.profile_digest.entry,
         placement_binding = placement_binding, placement_profile = choice.placement_profile, authority_grant_id = preferences and preferences.authority_grant_id or nil,
         launch = launch, executable = measurement, gateway = gateway, resources = request.resources, environment = environment, environment_refs = environment_refs,
-        projections = request.projections or {}, session_ref = request.session_ref, account_ref = request.account_ref, resume_ref = request.resume_ref, options = request.options,
+        secrets = request.secrets, session_ref = request.session_ref, account_ref = request.account_ref, resume_ref = request.resume_ref, options = request.options,
         required_cleanup = launch_policy.required_cleanup, required_exit_observation = launch_policy.required_exit_observation,
         timeouts = {stop_grace_ms = launch_policy.stop_grace_ms, drain_ms = launch_policy.runner_drain_ms, retain_ms = launch_policy.retain_ms, hook_drain_ms = launch_policy.drain_ms},
         rules = {policy_ref = launch_policy.ref, policy = choice.policy_data, descriptor = choice.descriptor, placement = choice.placement, options = preferences and preferences.options or {}},

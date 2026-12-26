@@ -57,8 +57,6 @@ entries:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
     sources: bee.credentials.binding:sources
-    formats: bee.drivers.credentials:format
-    canonical: bee.drivers.values:canonical
   security:
     policies:
     - bee.credentials.security:credential_login_admission_policy
@@ -154,8 +152,6 @@ entries:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
     sources: bee.credentials.binding:sources
-    formats: bee.drivers.credentials:format
-    canonical: bee.drivers.values:canonical
   security:
     policies:
     - bee.credentials.security:credential_login_admission_policy

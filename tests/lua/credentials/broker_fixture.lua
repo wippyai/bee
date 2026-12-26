@@ -1,7 +1,6 @@
--- MIT. The credential broker with a sentinel secret: definitions stay under
--- the host allowlist, projections bind exactly, only an admitted
--- materializer receives bytes, and the sentinel never appears anywhere but
--- in that one reply.
+-- MIT. The credential broker with a sentinel secret: sources stay under the
+-- host allowlist, an attempt gets only what it was given, only its placement
+-- receives bytes, and the sentinel never appears anywhere but in that reply.
 local shared_authority = require("shared_authority")
 local test = require("test")
 local bounds = require("bounds")
@@ -13,6 +12,10 @@ local json = require("json")
 local fs = require("fs")
 local credential_protocol = require("credential_protocol")
 local store = require("store")
+local process = require("process")
+local attempts = require("attempts")
+local arrange = require("arrange")
+local spec_fixture = require("spec_fixture")
 local SENTINEL = "sentinel-secret-7f3a9c"
 local SOURCE = "bee.tests.credentials:sentinel_key"
 local MISSING_SOURCE = "bee.tests.credentials:missing_key"
@@ -35,7 +38,6 @@ local GROK_FILE_SENTINEL = '{"access_token":"sentinel-grok-token-789"}'
 local MANAGER, USER, OTHER, RUNNER = "bee.test.cred.manager", "bee.test.cred.user", "bee.test.cred.other", "bee.test.cred.runner"
 local DIGEST = string.rep("c", 64)
 local counter = 0
-local fixture_milliseconds: integer? = nil
 local function fresh(prefix: string): string
     counter = counter + 1
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
@@ -53,18 +55,7 @@ local function bound(client: Principal, workspace_id: unknown): funcs.Executor
     return funcs.new():with_actor(principals.actor(client.id, workspace_id)):with_scope(scope(client.names))
 end
 local function executor(client: Principal, value: unknown): funcs.Executor
-    local current = bound(client, principals.workspace(value))
-    if fixture_milliseconds then return current:with_context({["bee.test.credentials.milliseconds"] = fixture_milliseconds}) end
-    return current
-end
-local function with_clock(body: () -> ())
-    fixture_milliseconds = math.floor(time.now():unix_nano() / 1000000)
-    local ok, problem = pcall(body)
-    fixture_milliseconds = nil
-    if not ok then error(tostring(problem)) end
-end
-local function advance(milliseconds: integer)
-    fixture_milliseconds = assert(fixture_milliseconds) + milliseconds
+    return bound(client, principals.workspace(value))
 end
 local manager = caller(MANAGER, {"bee.credentials.security:credential_manage_policy"})
 local user = caller(USER, {"bee.credentials.security:credential_issue_policy"})
@@ -166,11 +157,44 @@ local function admit_sources(workspace: string)
     local applied, err = changes:apply()
     if not applied then error("admit sources: " .. tostring(err)) end
 end
-local function issue(client: Principal, workspace: string, name: string, attempt: string, extra: {[string]: unknown}?): {[string]: unknown}
-    local request: {[string]: unknown} = {workspace_id = workspace, name = name, audience = USER, attempt_id = attempt, profile_id = "batch", profile_digest = DIGEST,
-        binding_digest = DIGEST, launch_policy_digest = DIGEST, idempotency_key = fresh("key")}
-    for key, item in pairs(extra or {}) do request[key] = item end
-    return value(call(client, "issue_projection", request))
+-- state puts an attempt into a state, or tells which one it is in.
+local recorded: {string} = {}
+local function state(attempt: string, execution: string?): string
+    local db = assert(store.open())
+    if execution then
+        local put = arrange.put(db, attempt, {execution = execution, fields = {runner_pid = tostring(process.pid())}, evidence = {kind = "fixture.state", detail = execution}})
+        assert(put.ok, put.message)
+    end
+    local row = assert(attempts.row(db, attempt))
+    db:release()
+    return tostring(row.execution_state)
+end
+-- issue selects a credential and gives it to an attempt that is starting,
+-- which it records for the first one.
+local function issue(client: Principal, workspace: string, name: string, attempt: string): {[string]: unknown}
+    local selected = value(call(client, "select", {workspace_id = workspace, name = name}))
+    local secret = assert(credential_protocol.secret(selected))
+    local db = assert(store.open())
+    local row = attempts.row(db, attempt)
+    if not row then
+        local spec = spec_fixture.spec({owner_id = USER, attempt_id = attempt, action_id = fresh("action"), idempotency_key = fresh("key"), binding_ref = "bee.test:binding", launch = {}, delivery = {arguments = {}, files = {}}, secrets = {secret}})
+        local intended = arrange.intend(db, spec, DIGEST, {kind = "native", capability = "direct_process", exit_observation = "independent"})
+        assert(intended.ok, intended.message)
+        recorded[#recorded + 1] = attempt
+        db:release()
+        state(attempt, "starting")
+        return selected
+    end
+    local spec = assert(attempts.spec(row))
+    local given: {credential_protocol.Secret} = {secret}
+    for _, item in ipairs(spec.secrets) do if item.name ~= name then given[#given + 1] = item end end
+    spec.secrets = given
+    assert(db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {assert(json.encode(spec)), attempt}))
+    db:release()
+    return selected
+end
+local function finish()
+    for _, attempt in ipairs(recorded) do state(attempt, "start_failed") end
 end
 
-return {USER = USER, OTHER = OTHER, SENTINEL = SENTINEL, SOURCE = SOURCE, MISSING_SOURCE = MISSING_SOURCE, OTHER_SOURCE = OTHER_SOURCE, BROKEN_SOURCE = BROKEN_SOURCE, CODEX_LOGIN_SOURCE = CODEX_LOGIN_SOURCE, CLAUDE_LOGIN_SOURCE = CLAUDE_LOGIN_SOURCE, INVALID_LOGIN_SOURCE = INVALID_LOGIN_SOURCE, MISSING_LOGIN_SOURCE = MISSING_LOGIN_SOURCE, UNPRIVILEGED_LOGIN_SOURCE = UNPRIVILEGED_LOGIN_SOURCE, UNREADABLE_LOGIN_SOURCE = UNREADABLE_LOGIN_SOURCE, AGY_ONBOARDING = AGY_ONBOARDING, ONBOARDING_SENTINEL = ONBOARDING_SENTINEL, GROK_CONFIG = GROK_CONFIG, GROK_PRIVATE_BASE = GROK_PRIVATE_BASE, GROK_CONFIG_SENTINEL = GROK_CONFIG_SENTINEL, CODEX_FILE_SENTINEL = CODEX_FILE_SENTINEL, CLAUDE_FILE_SENTINEL = CLAUDE_FILE_SENTINEL, GROK_FILE_SENTINEL = GROK_FILE_SENTINEL, DIGEST = DIGEST, fresh = fresh, caller = caller, bound = bound, with_clock = with_clock, advance = advance, manager = manager, user = user, other = other, runner = runner, outsider = outsider, call = call, async_call = async_call, await_call = await_call, value = value, code = code, clean = clean, write_file = write_file, fixture_file = fixture_file, has = has, admit_sources = admit_sources, issue = issue}
+return {USER = USER, OTHER = OTHER, SENTINEL = SENTINEL, SOURCE = SOURCE, MISSING_SOURCE = MISSING_SOURCE, OTHER_SOURCE = OTHER_SOURCE, BROKEN_SOURCE = BROKEN_SOURCE, CODEX_LOGIN_SOURCE = CODEX_LOGIN_SOURCE, CLAUDE_LOGIN_SOURCE = CLAUDE_LOGIN_SOURCE, INVALID_LOGIN_SOURCE = INVALID_LOGIN_SOURCE, MISSING_LOGIN_SOURCE = MISSING_LOGIN_SOURCE, UNPRIVILEGED_LOGIN_SOURCE = UNPRIVILEGED_LOGIN_SOURCE, UNREADABLE_LOGIN_SOURCE = UNREADABLE_LOGIN_SOURCE, AGY_ONBOARDING = AGY_ONBOARDING, ONBOARDING_SENTINEL = ONBOARDING_SENTINEL, GROK_CONFIG = GROK_CONFIG, GROK_PRIVATE_BASE = GROK_PRIVATE_BASE, GROK_CONFIG_SENTINEL = GROK_CONFIG_SENTINEL, CODEX_FILE_SENTINEL = CODEX_FILE_SENTINEL, CLAUDE_FILE_SENTINEL = CLAUDE_FILE_SENTINEL, GROK_FILE_SENTINEL = GROK_FILE_SENTINEL, DIGEST = DIGEST, fresh = fresh, caller = caller, bound = bound, manager = manager, user = user, other = other, runner = runner, outsider = outsider, call = call, async_call = async_call, await_call = await_call, value = value, code = code, clean = clean, write_file = write_file, fixture_file = fixture_file, has = has, admit_sources = admit_sources, issue = issue, state = state, finish = finish}

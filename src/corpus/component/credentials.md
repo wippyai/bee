@@ -1,48 +1,39 @@
 # bee.credentials
 
-The owner-local credential broker. A definition names a credential in a
-workspace from a source the host admits (`bee.credentials.env:credential_sources`: an
-`env.variable` entry, the workspace or `*`, the audience or `*`, a provider,
-the projection kinds allowed); its digest covers configuration and source
-identity, never bytes, and redefining it moves to the next revision so
-existing projections stop resolving. `define` accepts `expected_revision`: zero
-creates only when absent; a positive revision replaces only that exact definition.
-The revision check, write and returned view share one transaction. A mismatch
-returns `CONFLICT` without invalidating projections. Omission preserves explicit
-unconditional replacement. First-use setup must use zero and inspect a conflict
-rather than replace an existing login configuration. The allowlist is checked again at
-every `check` and `materialize`, so removing a source or an audience takes
-effect for projections already issued. A projection binds the authenticated subject, an audience, one
-attempt, the profile, binding and launch-policy digests, the provider's
-frozen declared destination, the materializer identity, an expiry and the workspace
-authorization epoch. `check` re-checks the bindings without bytes and reports
-file-source `source_present` from a stat when its host-selected source is
-available; an unavailable source leaves this field absent.
-`availability` is a manager-only metadata probe for an existing file
-definition and reports whether its admitted login file is present;
-`materialize` re-checks them for an admitted materializer and returns the
-value once, in a reply nothing persists, recording the generation key, the
-generation and the materializer's actor. A generation key is accepted once
-per projection: a lost reply is never repaired by a silent second read; the
-runner refuses the attempt instead. The source is read at materialization,
-so a rotation at an unchanged reference reaches the next materialization. A
-value that an environment cannot carry (NUL, line breaks, over 8 KiB) is
-refused without being echoed. Materializer authentication is entry-scoped:
-the materialize action is attached to the placement service and runner
-entries and to no caller-selectable scope.
+The owner-local credential broker. A workspace names its credentials; each name
+has one source the host admits (`bee.credentials.env:credential_sources`: an
+`env.variable` entry or a login folder, the workspace or `*`, the audience or
+`*`, a provider, the forms allowed). The row keeps the source, its revision and
+a digest of everything the host says of it - format, destination, paths, setup
+and write-back - and never a value. A value the person enters is kept apart,
+sealed by the node encryption key.
 
-`define` accepts `optional: true` for file and environment sources. A missing
-optional source consumes the generation and returns its definition metadata
-with `present: false` and no `value`; the next generation can try again.
-Populated projections return `present: true` and the optional flag alongside
-their bounded bytes. Optional environment absence also carries its fixed
-destination and UTF-8 encoding so placement can validate the reply before
-omitting the variable. Missing required sources, permission failures, invalid
-JSON and other source failures remain errors.
-File materialization opens the admitted path directly and treats only a
-`NOT_FOUND` open error as absence. An existence probe cannot distinguish a
-missing file from an unreadable path; permission-denied open errors refuse an
-optional projection too.
+A start calls `select` for each credential its launch names, in the requester's
+own authority, and records what it returns in the attempt: the name, the
+revision, the source and where the value goes. That record is all an attempt has
+of a credential. There is no lease to renew and no receipt to revoke.
+
+One check serves every use: the name still has the revision the attempt was
+given, and the host still says the same of the source. `select` makes it at the
+start, `check` when placement starts the attempt and while it supervises it,
+`materialize` when the value is delivered and `write_back` when a refreshed
+login returns. `materialize` answers only for an attempt that is starting and
+only for a credential its record names. The value is read then, so a rotation at
+an unchanged source reaches the next start. A value that an environment cannot
+carry (NUL, line breaks, over 8 KiB) is refused without being echoed.
+
+Replacing a source with `define`, or changing or clearing an entered value,
+marks every attempt that was given it in the same transaction: one that runs is
+told to stop, one that has not started ends. Its record says
+`credential.replaced` and tells the person to start the agent again; the next
+start uses the new source. A value already inside a running child cannot be
+scrubbed, so the child is stopped. A host that withdraws or changes a source is
+found by the next check.
+
+An `optional` credential without a value is delivered as absent. Missing
+required sources, permission failures, invalid JSON and other source failures
+remain errors. A login file is opened directly and only a `NOT_FOUND` open error
+counts as absence: an unreadable file refuses an optional credential too.
 
 The host's `data.formats` map selects reviewed component-owned registry entries
 whose data declares an environment destination or a relative login layout.
@@ -72,45 +63,36 @@ Materialization reads that optional path from the same source. JSON setup is
 bounded to 4 KiB; opaque setup is bounded to 64 KiB. It appends the bytes to the
 transient returned format as an initializer that may be installed even when an
 optional login is absent. The setup declaration and its contents are never
-stored in a definition or projection, and a missing setup file is allowed. The
+stored, and a missing setup file is allowed. The
 host's `bee.credentials.security:credential_file_policy` grants filesystem
-access separately from source metadata for availability, checks and bounded
+access separately from source metadata for selection and bounded
 materialization reads. Only the `write_back` binding receives the separate
-`credential_file_write_policy`. Write-back serializes the source comparison and
-atomic replacement, revalidates the projection, attempt, generation, provider
-path and original source digest, and replaces only that login file. A newer
+`credential_file_write_policy`. Write-back compares the source and replaces it
+atomically in one step: it needs the credential the attempt was given to still
+hold, and the login file to still have the digest that was delivered. A newer
 source login causes a conflict and remains untouched. Configuration and state
 files are never written back.
 Registry source metadata in `bee.credentials.env:credential_sources` alone cannot grant filesystem
 read: if a source ref is admitted by metadata but absent from
-`bee.credentials.security:credential_file_policy`, availability and materialization fail closed
+`bee.credentials.security:credential_file_policy`, selection and materialization fail closed
 (`UNAVAILABLE`). Adding another source requires an explicit host policy grant
 naming the login root.
 
-Ordinary callers (workspace managers, projection subjects, and outsiders) cannot
-directly read login files or invoke `check` or `materialize`. The broker methods
-accessible to ordinary callers (`define`, `issue_projection`, `list`, `availability`,
-`revoke`, `revoke_all`, `capabilities`) and error replies carry only identifiers, digests
-and status views; they never echo secret bytes. Secret file contents are strictly
-absent from persisted database state: definitions, projections, generations,
-epochs, and the schema migration ledger (`bee_credential_schema_migrations`) never
-hold secret bytes. Only the admitted placement materializer holding
-`bee.credentials.security:credential_materialize_policy` receives bytes once per generation key in a
-transient RPC reply that nothing persists.
+Ordinary callers cannot read login files or invoke `check`, `materialize` or
+`write_back`. What they can call (`define`, `set_value`, `select`, `list`,
+`capabilities`) and every refusal carry only names, digests and whether a value
+is there. Only the placement that runs an attempt, holding
+`bee.credentials.security:credential_materialize_policy`, receives bytes, while
+that attempt starts, in a reply that nothing persists.
 
 Login file reads stop after 64 KiB plus one byte; supplemental JSON and opaque
 setup reads stop after 4 KiB and 64 KiB plus one byte respectively. Login and
 present setup files reject empty or oversized content. An explicitly admitted
 empty opaque composition base is the only exception.
 JSON formats additionally require a JSON object or array; opaque formats preserve
-arbitrary bytes and report encoding `bytes`. Both return bytes only in the
-authorized transient materialization reply.
-Definition IDs/revisions accompany file replies so placement can bind retained
-login state to the selected source without hashing its contents. The broker
-never searches or exports the OS keyring: when credentials exist only there,
-a file projection is unavailable. Provider-specific JSON fields are opaque.
-
-Definitions and projections freeze the decoded host-selected format (`format_json`, nonsecret). Issue, availability and use compare the saved layout with the current declaration; changing the declaration requires explicit redefinition and a fresh projection, so it cannot redirect a previously admitted credential.
+arbitrary bytes. The broker never searches or exports the OS keyring: when
+credentials exist only there, a login file is unavailable. Provider-specific
+JSON fields are opaque.
 
 The pure `formats` decoder bounds paths, environment names and initialization
 files, rejecting traversal, sparse arrays, duplicate files and file/directory
@@ -134,23 +116,19 @@ provider configuration is composed separately by the selected driver.
 
 The host source allowlist admits token write-back for these login files only.
 When a child refreshes its login, the runner returns the changed file after
-exit; the broker requires the same active projection generation and an
+exit; the broker requires the credential the attempt was given and an
 unchanged original source digest. Codex private routes preserve
 `--profile NAME` by projecting only `.codex/NAME.config.toml` through its
 host-admitted auxiliary-file rule.
 
-The host links the exact placement binding persisted on new projection receipts;
-an unlinked materializer fails projection issuance closed, and caller or artifact
-input cannot select it. Existing projection rows retain their recorded binding.
-
-Native placement accepts file projections only with a selected retained session
-home or a driver's declared private attempt home. Retained homes preserve
-provider-refreshed bytes when the recorded definition identity matches;
-attempt homes are disposable and return token changes through guarded
-write-back. Changed identity or a partial retained seed refuses reuse. See
-component/placement:native for the delivery and
-filesystem guarantees. File contents never enter the environment projection
-route.
+Native placement accepts a login file only with a selected retained session
+home or a driver's declared private attempt home. A retained home stays bound to
+the login it was signed in from - workspace, name, source and whether it is
+optional - and keeps the bytes its provider refreshed; naming the same source
+again leaves it usable, another source needs a new session. Attempt homes are
+disposable and return token changes through write-back. A partial retained seed
+refuses reuse. See component/placement:native for the delivery and filesystem
+guarantees.
 
 First-use harness setup can create definition-declared credential names from
 host-selected source configuration, without reading the secret. Built-in batch
@@ -161,28 +139,21 @@ are never created. Agy may import its onboarding JSON, and Grok may import only
 `.grok/config.toml` into retained `.grok/.bee-global-config.toml`. Placement
 structurally inserts Bee's scoped MCP subtree into the private
 `.grok/config.toml`; it never writes the machine or project trees. The host allowlist owns the relative source path; callers cannot supply
-it. Source metadata and path are bound in the definition digest and rechecked
-before availability or projection use. A changed source requires explicit
-redefinition. Existing definitions with an older digest are refused rather than
-silently retargeted.
-
-Revocation stops future materialization; a live attempt is stopped by placement at its next
-reconciliation, which the placement sweeper schedules on a fixed delay and
-which is reported as pending until the exit is proven, with
-`credential.revoked` evidence; an environment value already inside a running
-child cannot be scrubbed.
+it. `define` with `keep` serves this setup: a name that already has the source
+stays as it is, one whose host declaration changed is measured again, and one
+with another source is refused.
 
 | Namespace | Responsibility |
 |---|---|
-| `bee.credentials` | Credential contract (`define`, `issue_projection`, `check`, `renew_attempt`, `availability`, `materialize`, `write_back`, `revoke`, `revoke_all`, `list`), bounded protocol and pure provider-format decoder |
-| `bee.credentials.binding` | Broker authorization, source admission, projection use and transient materialization and write-back; the local contract binding is `bee.credentials.binding:local` |
-| `bee.credentials.persist` | SQL metadata repository opened through `bee.persist` and generation receipts; no credential bytes |
-| `bee.credentials.env` | Linked host-selected database, materializer and source allowlist |
+| `bee.credentials` | Credential contract (`define`, `select`, `check`, `materialize`, `write_back`, `configuration_setup`, `list`) and what an attempt records of a credential |
+| `bee.credentials.binding` | Broker authorization, source admission, delivery and write-back; the local contract binding is `bee.credentials.binding:local` |
+| `bee.credentials.persist` | SQL repository opened through `bee.persist`: `bee_secret_sources`, `bee_secret_values` and admitted configuration files |
+| `bee.credentials.env` | Linked host-selected source allowlist |
 | `bee.credentials.migrations` | Schema migrations |
 | `bee.credentials.security` | Credential policy entries selected by the host |
 
-Actions: `bee.credentials.manage` (define, list, revoke any, revoke_all;
-`bee.credentials.security:credential_manage_policy`), `bee.credentials.issue` (issue for oneself;
+Actions: `bee.credentials.manage` (define, set_value, list;
+`bee.credentials.security:credential_manage_policy`), `bee.credentials.issue` (select for one's own start;
 `bee.credentials.security:credential_issue_policy`, only in the workspace the caller's host-issued
 identity is bound to through `actor.meta.workspace_id`),
 `bee.credentials.materialize` (check and materialize;
@@ -204,7 +175,7 @@ configuration naming a missing or undeclared dependency refuses before start.
 ## Machine login links
 
 Bee selects `link_policy: owner_safe` only on `bee.env:machine_login_source`.
-The existing broker availability/check and projection reads use that directory;
+The broker's checks and reads use that directory;
 there is no separate absolute-path credential reader. On Unix, external symlink
 chains have a 40-link limit and loop detection. The canonical target must be a
 regular file. Its owner and every canonical parent's owner through filesystem
@@ -212,10 +183,9 @@ root must be the process UID or root, and every mode must satisfy `mode & 022 ==
 Sticky directories have no exemption. This uses the owner/mode rule from
 [OpenSSH `misc.c` `safe_path`](https://github.com/openssh/openssh-portable/blob/master/misc.c).
 
-Runtime refusals name the path and cause. Availability, projection checks and
-materialization retain that reason; the Agent catalog shows it in the login-needed
-state. A successful metadata probe checks presence only, without opening login
-contents. Projection still reads only the provider's host-admitted files.
+Runtime refusals name the path and cause, and a refused start keeps that
+reason. Selecting a credential checks presence only, without opening login
+contents.
 Writes, creates, renames and deletes retain root containment.
 
 Configuration admission is a set of rows keyed by workspace, provider and base

@@ -147,18 +147,6 @@ local function stop_endpoint()
     if endpoint_executor then endpoint_executor:release() end
     endpoint_handle, endpoint_executor = nil, nil
 end
-local function measured(binding_ref: string, policy_ref: string): (string, string, string)
-    local snapshot = assert(catalog.snapshot())
-    local usable = assert(catalog.usable(snapshot))
-    for _, candidate in ipairs(usable) do
-        if candidate.binding_id == binding_ref then
-            local pinned, policy_error = policy.load(policy_ref)
-            if not pinned then error(tostring(policy_error)) end
-            return tostring(candidate.binding_digest.entry), tostring(candidate.profile_digest.entry), tostring(pinned.digest)
-        end
-    end
-    error("binding " .. binding_ref .. " is not usable on this host")
-end
 local function endpoint_address(): string
     local entry = registry.get("bee.gateway.api:gateway_endpoint")
     if not entry then error("gateway endpoint entry") end
@@ -188,19 +176,16 @@ local function thread(): string
     if type(created.thread_id) ~= "string" then error("invalid fixture created.thread_id") end
     return created.thread_id
 end
-local function projection_for(workspace: string, attempt_id: string, name: string, provider: string, source: string, binding_ref: string, policy_ref: string): string
-    call("bee.credentials.binding:define", {workspace_id = workspace, name = name, provider = provider, source = {kind = "env_variable", ref = source}})
-    local binding_digest, profile_digest, policy_digest = measured(binding_ref, policy_ref)
-    local issued = call("bee.credentials.binding:issue_projection", {workspace_id = workspace, name = name, audience = ACTOR, attempt_id = attempt_id, profile_id = "batch",
-        profile_digest = profile_digest, binding_digest = binding_digest, launch_policy_digest = policy_digest, idempotency_key = fresh("key")})
-    if type(issued.projection_id) ~= "string" then error("invalid fixture issued.projection_id") end
-    return issued.projection_id
+local function secret_for(workspace: string, name: string, provider: string, source: string): Object
+    call("bee.credentials.binding:define", {workspace_id = workspace, name = name, provider = provider, source = {kind = "env_variable", ref = source}, keep = true})
+    local issued = call("bee.credentials.binding:select", {workspace_id = workspace, name = name})
+    return issued
 end
-local function request(thread_id: string, attempt_id: string, binding_ref: string, policy_ref: string, projections: {string}): Object
+local function request(thread_id: string, attempt_id: string, binding_ref: string, policy_ref: string, secrets: {Object}): Object
     local placement = placement_fixture.resolve()
     return {thread_id = thread_id, action_id = "action-" .. attempt_id, attempt_id = attempt_id, owner_id = ACTOR, owner_incarnation = 1, binding_ref = binding_ref,
         profile_id = "batch", brief = "read the thread", policy_ref = policy_ref, resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
-        environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", projections = projections, placement_binding_ref = placement.binding_id,
+        environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", secrets = secrets, placement_binding_ref = placement.binding_id,
         placement_binding_digest = placement.binding_digest}
 end
 local function spawn_carrier(request_value: Object): string
@@ -305,8 +290,8 @@ local function through_placement(harness: Harness)
     open_gateway()
     local workspace = fresh("ws")
     local thread_id, attempt_id = thread(), fresh("attempt")
-    local projection_id = projection_for(workspace, attempt_id, harness.credential, harness.provider, harness.source, harness.binding, harness.policy)
-    local outcome = await_carrier(spawn_carrier(request(thread_id, attempt_id, harness.binding, harness.policy, {projection_id})), harness.name .. " run")
+    local secret = secret_for(workspace, harness.credential, harness.provider, harness.source)
+    local outcome = await_carrier(spawn_carrier(request(thread_id, attempt_id, harness.binding, harness.policy, {secret})), harness.name .. " run")
     stop_endpoint()
     if not outcome.value then error(harness.name .. " run failed: " .. tostring(outcome.error)) end
     local settlement = assert(bounds.object(outcome.value.settlement))

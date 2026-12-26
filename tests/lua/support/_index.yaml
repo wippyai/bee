@@ -148,7 +148,6 @@ entries:
     gov: bee.tests.gov:seams
     sync: bee.tests.sync:seams
     gateway: bee.tests.gateway:seams
-    credentials: bee.tests.credentials:seams
     hub: bee.tests.hub:seams
     threads: bee.tests.threads:seams
 - name: seam_binding_test

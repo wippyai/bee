@@ -33,23 +33,6 @@ local function define_tests()
             test.is_true(native_fixture.wait_for(function() return status(attempt_id) == "exited" end, 5000))
         end)
 
-        test.it("L3 stops an attempt whose credential source the person replaced", function()
-            native_fixture.admit_credential_source()
-            local workspace = native_fixture.fresh("ws")
-            local definition = {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}}
-            native_fixture.credential_call("define", definition)
-            local request = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group")
-            request.projections = {native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "anthropic", audience = OWNER,
-                attempt_id = request.attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("key")}).projection_id}
-            local attempt_id = prepare(request)
-            test.eq(start(attempt_id), "running")
-            native_fixture.credential_call("define", definition)
-            local after = status(attempt_id)
-            native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "forced"})
-            test.is_true(after == "stopping" or after == "exited", after)
-        end)
-
         test.it("L6 shares only login and conversations between two sessions of one named account", function()
             local account = "row-" .. native_fixture.fresh("account"):sub(-10):gsub("[^a-z0-9]", "0")
             local homes: {string} = {}

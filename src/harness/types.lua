@@ -1,6 +1,7 @@
 local classify = require("classify")
 local driver_types = require("driver_types")
 local placement_types = require("placement_types")
+local credential_protocol = require("credential_protocol")
 local policy = require("policy")
 local checkpoint = require("checkpoint")
 local stream_json = require("stream_json")
@@ -58,7 +59,7 @@ type Request = {
     resume_ref: string?,
     previous_attempt_id: string?,
     working_directory: string?,
-    projections: {string}?,
+    secrets: {credential_protocol.Secret},
     workspace_id: string?,
     parent_action_id: string?,
     origin_view: {view_id: string, instance_id: string}?,

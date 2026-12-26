@@ -1,6 +1,6 @@
 -- MIT. Launch admission: admit a resolved plan for the authenticated
 -- requester, obtaining its thread, its window session, and attempt-bound
--- grants and credential projections in that requester's own authority. Every
+-- grants and credentials in that requester's own authority. Every
 -- acquisition keys on the request id, so a retry replays.
 local funcs = require("funcs")
 local process = require("process")
@@ -13,6 +13,7 @@ local store = require("store")
 local setup = require("setup")
 local harness_types = require("harness_types")
 local placement_types = require("placement_types")
+local credential_protocol = require("credential_protocol")
 local continuation = require("continuation")
 local interrupted = require("interrupted")
 local identity = require("identity")
@@ -135,7 +136,7 @@ function M.open(request: Request, plan: resolution.Plan): ({thread_id: string, s
     return {thread_id = thread_id, session_ref = session}, nil
 end
 -- admit: for the authenticated requester, settle the plan's thread, find the
--- folders it works in, obtain its credential projections in the requester's
+-- folders it works in, select its credentials in the requester's
 -- own authority, and return what planning freezes.
 function M.admit(request: Request, plan: resolution.Plan, workdir: string?, session_operation_key: string?): (Admitted?, resolution.Reply?)
     local requester = actor()
@@ -289,31 +290,31 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
         if not folder then return nil, refused end
         profile_grants[#profile_grants + 1] = {workspace_id = file.workspace_id, name = file.resource, root_ref = folder.root_ref, subpath = folder.subpath, access = file.access, grant_ref = ""}
     end
-    local projections: {string} = {}
+    local secrets: {credential_protocol.Secret} = {}
     local credentials = launch.credentials
     local selected_keys = plan.saved_profile_id ~= nil and profile.bee.credential_refs ~= nil
-    for index, credential in ipairs(credentials) do
+    for _, credential in ipairs(credentials) do
         -- Named agy accounts authenticate directly via official `bee account login agy NAME`
         -- in their isolated account home, never by cloning host agy_login tokens.
         if account_ref and credential == "agy_login" then goto continue_credential end
-        local issued, issue_refused = call(M.CREDENTIALS .. ":issue_projection", {workspace_id = request.workspace_id, name = credential, audience = requester, attempt_id = ids.attempt_id,
-            profile_id = plan.profile_id, profile_digest = plan.profile_digest, binding_digest = plan.binding_digest, launch_policy_digest = plan.policy_digest,
-            idempotency_key = "launch:" .. request.request_id .. ":credential:" .. tostring(index), require_value = selected_keys})
-        if not issued then return nil, issue_refused end
+        local selected, select_refused = call(M.CREDENTIALS .. ":select", {workspace_id = request.workspace_id, name = credential, require_value = selected_keys})
+        if not selected then return nil, select_refused end
+        local secret, secret_error = credential_protocol.secret(selected)
+        if not secret then return nil, resolution.fail("UNAVAILABLE", secret_error or "credential is malformed") end
         for name, value in pairs(profile.provider.env or {}) do
-            if value.kind == "credential" and value.credential_ref == credential and (issued.projection_kind ~= "environment" or issued.destination ~= name) then
+            if value.kind == "credential" and value.credential_ref == credential and (secret.form ~= "environment" or secret.destination ~= name) then
                 return nil, resolution.fail("DENIED", "provider.env." .. name .. ": credential broker destination differs; references cannot retarget credentials")
-            elseif value.kind == "literal" and issued.projection_kind == "environment" and issued.destination == name then
-                return nil, resolution.fail("DENIED", "provider.env." .. name .. ": literal conflicts with an admitted credential projection")
+            elseif value.kind == "literal" and secret.form == "environment" and secret.destination == name then
+                return nil, resolution.fail("DENIED", "provider.env." .. name .. ": literal conflicts with an admitted credential")
             end
         end
-        projections[#projections + 1] = tostring(issued.projection_id)
+        secrets[#secrets + 1] = secret
         ::continue_credential::
     end
     local launch_opts: placement_types.WorkdirOptions? = profile.worktree == "dedicated" and {worktree = "dedicated"} or launch.options
     local carrier_request: harness_types.Request = {title = plan.title, request_key = request.request_id, choice = plan.choice, profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id,
         owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id, brief = request.brief, resources = resources, environment = {},
-        working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
+        working_directory = working, secrets = secrets, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
         previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, origin_view = request.origin_view, options = launch_opts}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,
         thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, session_ref = session_ref}, nil

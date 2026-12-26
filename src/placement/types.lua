@@ -9,6 +9,7 @@ local driver_placement = require("driver_placement")
 local configuration_types = require("configuration_types")
 local placement_profiles = require("placement_profiles")
 local permission = require("permission")
+local credential_protocol = require("credential_protocol")
 type Preferences = preferences.Value
 type Capability = "direct_process" | "process_group" | "contained_tree"
 -- How a runtime lets the runner learn the exit: independently of the pipes,
@@ -81,7 +82,7 @@ type ProfileGrant = {workspace_id: string, name: string, root_ref: string, subpa
 -- The names a launch selects its host choices by.
 type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: Preferences?}
 -- What one attempt runs, as its launch resolved it, and the only thing any
--- later step reads: only its grants, credential projections, gateway binding
+-- later step reads: only its grants, credential values, gateway binding
 -- and the driver's window observer are looked up again.
 type Spec = {
     workspace_id: string?,
@@ -104,7 +105,7 @@ type Spec = {
     resources: {ResourceGrant},
     environment: {[string]: string},
     environment_refs: {[string]: string},
-    projections: {string},
+    secrets: {credential_protocol.Secret},
     session_ref: string?,
     account_ref: string?,
     resume_ref: string?,

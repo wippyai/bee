@@ -44,14 +44,11 @@ local function define_tests()
                 value(call_as(foreign_owner, "bee.threads.binding:create", {thread_id = foreign_thread,
                     idempotency_key = fresh("foreign-create"), title = "Foreign"}))
                 local before = value(call_as(foreign_owner, "bee.threads.binding:read_after", {thread_id = foreign_thread, cursor = 0}))
-                local credentials_before = value(call("bee.credentials.binding:list", {workspace_id = workspace}))
                 local refused = call("bee.tests.harness.launch:admit", {request_id = fresh("foreign-agent"), definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "must not start", thread_id = foreign_thread})
                 test.eq(code(refused), "DENIED")
                 local after = value(call_as(foreign_owner, "bee.threads.binding:read_after", {thread_id = foreign_thread, cursor = 0}))
                 test.eq(#(principals.items(after.records)), #(principals.items(before.records)))
-                local credentials_after = value(call("bee.credentials.binding:list", {workspace_id = workspace}))
-                test.eq(#(principals.items(credentials_after.projections)), #(principals.items(credentials_before.projections)))
             end)
             entry.data = original
             apply(entry)

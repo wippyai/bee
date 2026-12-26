@@ -807,6 +807,7 @@ entries:
   - funcs
   - uuid
   imports:
+    credential_protocol: bee.credentials:protocol
     resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
     carrier_types: bee.harness:types
@@ -1351,7 +1352,7 @@ entries:
     - bee.harness.launch:start
     - bee.tests.resources:associate
     - bee.credentials.binding:define
-    - bee.credentials.binding:issue_projection
+    - bee.credentials.binding:select
     - bee.credentials.binding:list
     - bee.threads.binding:create
     - bee.threads.binding:get
@@ -2230,7 +2231,7 @@ entries:
     - funcs.call
     resources:
     - bee.credentials.binding:define
-    - bee.credentials.binding:issue_projection
+    - bee.credentials.binding:select
     effect: allow
 - name: codex_runner_test
   kind: function.lua
@@ -2536,6 +2537,7 @@ entries:
   - funcs
   - uuid
   imports:
+    credential_protocol: bee.credentials:protocol
     resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
     carrier_types: bee.harness:types
@@ -3240,6 +3242,7 @@ entries:
     type: test_support
   modules: [process, time, funcs, uuid]
   imports:
+    credential_protocol: bee.credentials:protocol
     resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
     carrier_types: bee.harness:types

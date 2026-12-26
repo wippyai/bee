@@ -10,6 +10,7 @@ local original_write_policy = assert(registry.get("bee.credentials.security:cred
 local function define_tests()
     test.describe("Credential broker", function()
         test.after_all(function()
+            support.finish()
             local restore = assert(registry.snapshot()):changes()
             assert(restore:update(shipped_sources))
             assert(restore:update(original_file_policy))

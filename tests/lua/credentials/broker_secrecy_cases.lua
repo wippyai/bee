@@ -3,7 +3,6 @@ local test = require("test")
 local json = require("json")
 local store = require("store")
 local support = require("support")
-local USER = support.USER
 local SENTINEL = support.SENTINEL
 local SOURCE = support.SOURCE
 local CODEX_LOGIN_SOURCE = support.CODEX_LOGIN_SOURCE
@@ -11,7 +10,6 @@ local CLAUDE_LOGIN_SOURCE = support.CLAUDE_LOGIN_SOURCE
 local ONBOARDING_SENTINEL = support.ONBOARDING_SENTINEL
 local CODEX_FILE_SENTINEL = support.CODEX_FILE_SENTINEL
 local CLAUDE_FILE_SENTINEL = support.CLAUDE_FILE_SENTINEL
-local DIGEST = support.DIGEST
 local fresh = support.fresh
 local manager = support.manager
 local user = support.user
@@ -21,9 +19,10 @@ local call = support.call
 local clean = support.clean
 local write_file = support.write_file
 local admit_sources = support.admit_sources
+local issue = support.issue
 local M = {}
 function M.define(workspace: string)
-    test.it("proves secrets absent from definition/projection/materialization ledger DB and non-materialization replies", function()
+    test.it("keeps secrets out of every table and every reply but the delivery", function()
         local ws = fresh("ws")
         admit_sources(ws)
         write_file(CODEX_LOGIN_SOURCE, "auth.json", CODEX_FILE_SENTINEL)
@@ -47,37 +46,20 @@ function M.define(workspace: string)
         clean(listed)
 
         local attempt = fresh("attempt")
-        local codex_proj = call(user, "issue_projection", {workspace_id = ws, name = "codex_login", audience = USER, attempt_id = attempt, profile_id = "batch", profile_digest = DIGEST, binding_digest = DIGEST, launch_policy_digest = DIGEST, idempotency_key = fresh("k")})
-        test.is_true(codex_proj.ok)
-        clean(codex_proj)
-        local proj_id = codex_proj.value.projection_id
-
-        local claude_proj = call(user, "issue_projection", {workspace_id = ws, name = "claude_login", audience = USER, attempt_id = attempt, profile_id = "batch", profile_digest = DIGEST, binding_digest = DIGEST, launch_policy_digest = DIGEST, idempotency_key = fresh("k")})
-        test.is_true(claude_proj.ok)
-        clean(claude_proj)
-
-        local checked = call(runner, "check", {projection_id = proj_id, subject = USER, audience = USER, attempt_id = attempt})
+        for _, name in ipairs({"codex_login", "claude_login", "env_login"}) do
+            local selected = call(user, "select", {workspace_id = ws, name = name})
+            test.is_true(selected.ok)
+            clean(selected)
+            issue(user, ws, name, attempt)
+        end
+        local checked = call(runner, "check", {attempt_id = attempt})
         test.is_true(checked.ok)
         clean(checked)
-
-        -- Materialize returns bytes once to admitted runner
-        local mat = call(runner, "materialize", {projection_id = proj_id, subject = USER, audience = USER, attempt_id = attempt, generation_key = fresh("gk")})
-        test.is_true(mat.ok)
-
-        -- Subsequent replay conflict reply carries no secret bytes
-        local conflict = call(runner, "materialize", {projection_id = proj_id, subject = USER, audience = USER, attempt_id = attempt, generation_key = mat.value.generation_key})
-        test.is_false(conflict.ok)
-        clean(conflict)
-
-        -- Revocation reply carries no secret bytes
-        local rev = call(user, "revoke", {projection_id = proj_id})
-        test.is_true(rev.ok)
-        clean(rev)
-
-        -- Workspace epoch advance reply carries no secret bytes
-        local rev_all = call(manager, "revoke_all", {workspace_id = ws})
-        test.is_true(rev_all.ok)
-        clean(rev_all)
+        test.is_true(call(runner, "materialize", {attempt_id = attempt, name = "codex_login"}).ok)
+        support.state(attempt, "running")
+        local late = call(runner, "materialize", {attempt_id = attempt, name = "codex_login"})
+        test.is_false(late.ok)
+        clean(late)
 
         -- Capabilities reply carries no secret bytes
         local caps = call(outsider, "capabilities", {})
@@ -88,7 +70,7 @@ function M.define(workspace: string)
         local db, derr = store.open()
         if not db then error("open db: " .. tostring(derr)) end
 
-        local tables = {"bee_credential_definitions", "bee_credential_projections", "bee_credential_generations", "bee_credential_epochs", "_migrations"}
+        local tables = {"bee_secret_sources", "bee_secret_values", "bee_attempts", "_migrations"}
         for _, tbl in ipairs(tables) do
             local found, qerr = db:query("SELECT * FROM " .. tbl)
             if not found then error("query " .. tbl .. ": " .. tostring(qerr)) end

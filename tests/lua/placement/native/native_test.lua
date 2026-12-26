@@ -84,7 +84,7 @@ local function home_tests()
                 local attempt_home, home_error = homes.create_attempt(key)
                 if not attempt_home then error(tostring(home_error)) end
                 local projected, project_error = homes.project_attempt_login(attempt_home,
-                    {provider = case.provider, definition_id = "bee.test." .. case.provider .. "_login", definition_revision = 1, format = format}, login, {})
+                    native_fixture.login(case.provider, "bee.test." .. case.provider .. "_login", format), login, {})
                 if not projected then error(case.provider .. " fixture projection: " .. tostring(project_error)) end
                 test.eq(native_fixture.fixture_home_file(attempt_home, login_path), login)
                 for path, expected_bytes in pairs(expected) do
@@ -107,9 +107,7 @@ local function home_tests()
             local workspace = native_fixture.fresh("claude-private-home-workspace")
             native_fixture.credential_call("define", {workspace_id = workspace, name = "claude_login", provider = "claude", source = {kind = "fs_directory", ref = source}})
             local attempt_id = native_fixture.fresh("claude-private-home-attempt")
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "claude_login", audience = native_fixture.OWNER,
-                attempt_id = attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("claude-private-home-key")})
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "claude_login"})
             local decoded = assert(claude_launch.decode({profile_id = "batch", brief = "fixture"}))
             local spec = claude_launch.specification(decoded)
             local provider_home = assert(bounds.object(spec.provider_home))
@@ -152,7 +150,7 @@ local function home_tests()
                 .. ' && printf claude-private-home-ok'
             local request = native_fixture.launch({"sh", "-c", script}, "process_group")
             request.attempt_id = attempt_id
-            request.projections = {projection.projection_id}
+            request.secrets = {projection}
             (assert(bounds.object(request.launch))).provider_home = provider_home
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))
@@ -187,7 +185,7 @@ local function home_tests()
                 path = ".codex/auth.json", content_format = "json", initialize = {}}}
             local login = '{"fixture":"provider-login"}'
             local projected, project_error = homes.project_attempt_login(attempt_home,
-                {provider = "codex", definition_id = "bee.test.codex_link_login", definition_revision = 1, format = format}, login, {})
+                native_fixture.login("codex", "bee.test.codex_link_login", format), login, {})
             if not projected then error(tostring(project_error)) end
             local target = ".codex/auth.json"
             local file_path = assert(homes.os_path(attempt_home .. "/home/" .. target))

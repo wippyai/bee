@@ -13,7 +13,7 @@ local function request(required: {driver_types.RequiredFile}?, environment: {[st
     local value = spec_fixture.spec({idempotency_key = "k", attempt_id = "a", owner_id = "bee.test.required_file",
         owner_incarnation = 1, action_id = "a", binding_ref = "bee.drivers.codex.binding:binding", policy_ref = "bee.test:policy",
         profile_id = "window", binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
-        launch = launch, resources = {}, environment = environment or {}, environment_refs = {}, projections = {},
+        launch = launch, resources = {}, environment = environment or {}, environment_refs = {}, secrets = {},
         required_cleanup = "process_group", required_exit_observation = "independent",
         timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})
     return value

@@ -12,7 +12,6 @@ local shell = require("shell")
 local gov = require("gov")
 local sync = require("sync")
 local gateway = require("gateway")
-local credentials = require("credentials")
 local hub = require("hub")
 local threads = require("threads")
-return {placement_native, placement_docker, harness, process, hive, approvals, inbox, node, shell, gov, sync, gateway, credentials, hub, threads}
+return {placement_native, placement_docker, harness, process, hive, approvals, inbox, node, shell, gov, sync, gateway, hub, threads}

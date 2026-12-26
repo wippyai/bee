@@ -241,7 +241,7 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
         if not noted.ok then return noted end
         return M.stop_loaded(loaded, {mode = "forced"})
     end
-    local unrenewed, next_renewal = local_attempts.renew_leases(loaded.row, loaded.request)
+    local unrenewed, next_renewal = local_attempts.renew_lease(loaded.row, loaded.request)
     if unrenewed then
         local noted = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
         if not noted.ok then return noted end
@@ -486,7 +486,7 @@ function M.capabilities(value: unknown): Reply
         detail = "digest-pinned Docker route; container stop and absence by exact container ID",
         executable_measurement = {streaming = false, read_only_volume = true, detail = "immutable runtime image"},
         revocation_enforcement = "container_stop",
-        credential_broker = true, credential_projections = {"file", "environment"}}
+        credential_broker = true}
     local request = bounds.object(value)
     if request and request.placement_profile_ref ~= nil then
         if bounds.fields(request, {"placement_profile_ref", "runtime_name", "probe_argv"}) then return fail("INVALID", "invalid Docker readiness request") end

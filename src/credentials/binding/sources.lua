@@ -5,7 +5,6 @@ local formats = require("formats")
 local funcs = require("funcs")
 local M = {}
 M.SOURCES_REF = "bee.credentials.env:sources_ref"
-M.MATERIALIZER_REF = "bee.credentials.env:materializer_ref"
 type Setup = {path: string, destination: string, content_format: string, initialize_empty: boolean}
 type AuxiliaryFile = {source_prefix: string, destination_prefix: string, suffix: string, content_format: string}
 type ProjectionKind = "environment" | "file"
@@ -23,9 +22,6 @@ local function reference(id: string, field: string, label: string): (string?, st
     local ref = type(data) == "table" and data[field] or nil
     if type(ref) ~= "string" or ref == "" then return nil, label .. " reference is not linked" end
     return ref, nil
-end
-function M.materializer(): (string?, string?)
-    return reference(M.MATERIALIZER_REF, "binding_ref", "credential materializer")
 end
 -- Host sources: env.variable entries a workspace may define credentials
 -- from, with the provider, the projection kinds and the audience (the

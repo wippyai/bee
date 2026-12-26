@@ -1,4 +1,5 @@
--- MIT. Credential availability and provider configuration setup.
+-- MIT. What the host says of a credential source, and provider configuration
+-- setup.
 local sql = require("sql")
 local hash = require("hash")
 local uuid = require("uuid")
@@ -17,18 +18,10 @@ local ask = require("ask")
 local configuration_admission = require("configuration_admission")
 local configuration_check = require("configuration_check")
 local identity = require("identity")
-local seam = require("seam")
 local M = {}
 M.MANAGE = "bee.credentials.manage"
 M.MATERIALIZE = "bee.credentials.materialize"
 M.MAX_FILE_BYTES = credential_protocol.MAX_FILE_BYTES
-type Row = {[string]: unknown}
-type TransactionResult = {ok: boolean, code: string?, message: string?, value: unknown, replayed: boolean, commit: boolean?}
-local function milliseconds(): integer
-    return math.floor(seam.now("bee.credentials.binding.clock"):unix_nano() / 1000000)
-end
-type AvailabilityRequest = {workspace_id: string, name: string}
-type Availability = {workspace_id: string, name: string, definition_id: string, revision: integer, provider: string, source_kind: string, projection_kind: string, destination: string, format: unknown, present: boolean, optional: boolean}
 local function fail(code: string, message: string): credential_protocol.Reply
     return {ok = false, error = {code = code, message = message}, value = nil}
 end
@@ -42,43 +35,7 @@ local function open(): (sql.DB?, credential_protocol.Reply?)
     if not db then return nil, fail("STORAGE", open_error or "open credential store") end
     return db, nil
 end
-local digest_of = canonical.digest
-
-local function text(value: unknown): string?
-    if type(value) ~= "string" then return nil end
-    return value
-end
-local function canonical_format(value: formats.Format): (string?, string?)
-    return canonical.encode(value)
-end
-local function stored_format(row: Row): (formats.Format?, string?)
-    local encoded = text(row.format_json)
-    if not encoded or encoded == "" then return nil, "credential format is not frozen" end
-    local ok, parsed = pcall(json.decode, encoded)
-    if not ok then return nil, "frozen credential format is invalid" end
-    local decoded, decode_error = formats.decode(parsed)
-    if not decoded then return nil, decode_error or "frozen credential format is invalid" end
-    return decoded, nil
-end
-local function format_matches(row: Row, selected: formats.Format): boolean
-    local frozen = stored_format(row)
-    if not frozen then return false end
-    local frozen_json = canonical_format(frozen)
-    local selected_json = canonical_format(selected)
-    return frozen_json ~= nil and selected_json ~= nil and frozen_json == selected_json
-end
-local function format_for(admitted: sources.SourceSet, provider: string, kind: string): (formats.Format?, string?, string?)
-    local selected, selected_error = sources.format(admitted, provider)
-    if not selected then return nil, selected_error or "credential format is unavailable", nil end
-    local destination = sources.destination(selected, kind)
-    if not destination then return nil, "credential format has no " .. kind .. " destination", nil end
-    local encoded, encode_error = canonical_format(selected)
-    if not encoded then return nil, encode_error or "credential format is invalid", nil end
-    return selected, nil, encoded
-end
-local function integer(value: unknown): integer?
-    return bounds.integer(value)
-end
+type Measured = {format: formats.Format, destination: string, digest: string, path: string?, setup: sources.Setup?, write_back: boolean}
 local function read_source_file(volume: fs.FS, path: string, content_format: string, bound: integer, label: string): (string?, string?, string?)
     local file, open_error = volume:open("/" .. path, "r")
     if not file then
@@ -114,131 +71,41 @@ local function read_source_file(volume: fs.FS, path: string, content_format: str
     end
     return content, "PRESENT", nil
 end
-local function file_binding(admitted: sources.SourceSet, definition: Row, workspace_id: string, audience: string?): (string?, credential_protocol.Reply?, sources.Setup?, boolean?)
-    local ref, provider = text(definition.source_ref) or "", text(definition.provider) or ""
-    if not sources.admits(admitted, ref, workspace_id, provider, "file", audience) then
-        return nil, fail("FORBIDDEN", "the host no longer admits this file source")
+-- measure reads what the host says today of one source for a provider, and
+-- digests all of it. A named source keeps that digest: it is used only while
+-- the host still says the same.
+local function measure(admitted: sources.SourceSet, ref: string, workspace_id: string, provider: string, form: credential_protocol.Form,
+    optional: boolean, audience: string?): (Measured?, credential_protocol.Reply?)
+    if not sources.admits(admitted, ref, workspace_id, provider, form, audience) then
+        return nil, fail("FORBIDDEN", "the host does not admit source " .. ref .. " for " .. provider .. " in workspace " .. workspace_id)
     end
-    local selected_format, format_error = format_for(admitted, provider, "file")
-    if not selected_format then return nil, fail("CONFLICT", format_error or "credential format is unavailable") end
-    if not format_matches(definition, selected_format) then
-        return nil, fail("CONFLICT", "credential format changed; redefine before use")
+    local format, format_error = sources.format(admitted, provider)
+    local destination = format and sources.destination(format, form) or nil
+    if not format or not destination then return nil, fail("CONFLICT", format_error or "credential format has no " .. form .. " destination") end
+    local measured: Measured = {format = format, destination = destination, digest = "", write_back = false}
+    local said: {[string]: unknown} = {provider = provider, form = form, source_ref = ref, destination = destination, optional = optional, format = format}
+    if form == "environment" then
+        local variable, variable_error = sources.variable(ref)
+        if not variable then return nil, fail("INVALID", variable_error or "credential source is not a variable") end
+        said.variable = variable
+    else
+        local directory, directory_error = sources.directory(ref)
+        if not directory then return nil, fail("INVALID", directory_error or "file source unavailable") end
+        local path, path_error = sources.file_path(admitted, ref, workspace_id, provider, audience, format)
+        if not path then return nil, fail("FORBIDDEN", path_error or "file source unavailable") end
+        local setup, setup_error = sources.setup(admitted, ref, workspace_id, provider, audience)
+        if setup_error then return nil, fail("FORBIDDEN", setup_error) end
+        local auxiliary_files, auxiliary_error = sources.auxiliary_rules(admitted, ref, workspace_id, provider, audience)
+        if not auxiliary_files then return nil, fail("FORBIDDEN", auxiliary_error or "host auxiliary file declarations unavailable") end
+        local write_back, write_back_error = sources.token_write_back(admitted, ref, workspace_id, provider, audience)
+        if write_back_error or write_back == nil then return nil, fail("FORBIDDEN", write_back_error or "file write-back admission unavailable") end
+        measured.path, measured.setup, measured.write_back = path, setup, write_back
+        said.directory, said.path, said.setup, said.auxiliary_files, said.write_back = directory, path, setup, auxiliary_files, write_back
     end
-    local path, path_error = sources.file_path(admitted, ref, workspace_id, provider, audience, selected_format)
-    if not path then return nil, fail("FORBIDDEN", path_error or "file source unavailable") end
-    local setup, setup_error = sources.setup(admitted, ref, workspace_id, provider, audience)
-    if setup_error then return nil, fail("FORBIDDEN", setup_error) end
-    local auxiliary_files, auxiliary_error = sources.auxiliary_rules(admitted, ref, workspace_id, provider, audience)
-    if not auxiliary_files then return nil, fail("FORBIDDEN", auxiliary_error or "host auxiliary file declarations unavailable") end
-    local write_back, write_back_error = sources.token_write_back(admitted, ref, workspace_id, provider, audience)
-    if write_back_error or write_back == nil then return nil, fail("FORBIDDEN", write_back_error or "file write-back admission unavailable") end
-    local directory, directory_error = sources.directory(ref)
-    if not directory then return nil, fail("INVALID", directory_error or "file source unavailable") end
-    local optional_value = integer(definition.optional)
-    if optional_value ~= 0 and optional_value ~= 1 then return nil, fail("STORAGE", "credential optional flag is corrupt") end
-    local digest_payload: {[string]: unknown} = {provider = provider, source_kind = "fs_directory", source_ref = ref, directory = directory,
-        path = path, setup = setup, auxiliary_files = auxiliary_files, write_back = write_back,
-        projection_kind = "file", destination = definition.destination, optional = optional_value == 1}
-    local digest = digest_of(digest_payload)
-    if not digest or digest ~= definition.digest then return nil, fail("CONFLICT", "credential source changed; redefine before use") end
-    return path, nil, setup, write_back
-end
-local function decode_availability(value: unknown): (AvailabilityRequest?, string?)
-    local object = bounds.object(value)
-    if not object then return nil, "request must be an object" end
-    local unknown_field = bounds.fields(object, {"workspace_id", "name"})
-    if unknown_field then return nil, unknown_field end
-    local workspace_id, name = bounds.id(object.workspace_id), bounds.id(object.name)
-    if not workspace_id then return nil, "workspace_id is not an identifier" end
-    if not name then return nil, "name is not an identifier" end
-    return {workspace_id = workspace_id, name = name}, nil
-end
-local function availability_view(request: AvailabilityRequest, definition_id: string, revision: integer, provider: string,
-    source_kind: string, projection_kind: string, destination: string, format: unknown, present: boolean, optional: boolean): Availability
-    return {workspace_id = request.workspace_id, name = request.name, definition_id = definition_id, revision = revision,
-        provider = provider, source_kind = source_kind, projection_kind = projection_kind, destination = destination, format = format, present = present, optional = optional}
-end
-function M.availability(value: unknown): credential_protocol.Reply
-    local request, decode_error = decode_availability(value)
-    if not request then return fail("INVALID", decode_error or "invalid request") end
-    if not actor() then return fail("UNAUTHENTICATED", "no actor") end
-    if not security.can(M.MANAGE, request.workspace_id) then
-        return fail("DENIED", "caller does not manage workspace " .. request.workspace_id)
-    end
-    local admitted, admitted_error = sources.host_sources()
-    if not admitted then return fail("STORAGE", admitted_error or "host sources") end
-    local db, open_failure = open()
-    if not db then return open_failure end
-    local definition, definition_error = store.definition(db, request.workspace_id, request.name)
-    if definition_error then
-        db:release()
-        return fail("STORAGE", definition_error)
-    end
-    if not definition then
-        db:release()
-        return fail("NOT_FOUND", "credential definition does not exist")
-    end
-    local provider = bounds.id(definition.provider)
-    local source_kind = text(definition.source_kind)
-    local projection_kind = text(definition.projection_kind)
-    local source_ref = bounds.id(definition.source_ref)
-    local definition_id = bounds.id(definition.definition_id)
-    local revision = integer(definition.revision)
-    local optional_value = integer(definition.optional)
-    local destination = provider and text(definition.destination) or nil
-    if not provider or source_kind ~= "fs_directory" or projection_kind ~= "file" or not source_ref
-        or not definition_id or not revision or revision < 1 or (optional_value ~= 0 and optional_value ~= 1) or not destination then
-        db:release()
-        if projection_kind ~= "file" then return fail("INVALID", "availability only supports file projections") end
-        return fail("INVALID", "credential definition has invalid file metadata")
-    end
-    if not sources.admits(admitted, source_ref, request.workspace_id, provider, "file") then
-        db:release()
-        return fail("FORBIDDEN", "the host no longer admits this source")
-    end
-    local selected_format, format_error = format_for(admitted, provider, "file")
-    if not selected_format then
-        db:release()
-        return fail("CONFLICT", format_error or "credential format is unavailable")
-    end
-    if not format_matches(definition, selected_format) then
-        db:release()
-        return fail("CONFLICT", "credential format changed; redefine before use")
-    end
-    local selected_destination = sources.destination(selected_format, "file")
-    if not selected_destination or destination ~= selected_destination then
-        db:release()
-        return fail("CONFLICT", "credential destination changed; redefine before use")
-    end
-    local directory, directory_error = sources.directory(source_ref)
-    if not directory then
-        db:release()
-        return fail("INVALID", directory_error or "credential source is invalid")
-    end
-    -- Keep the source directory lookup as an explicit configuration check;
-    -- the fs handle is still obtained from the source registry reference, so
-    -- callers cannot substitute the directory metadata or a path.
-    if type(directory.directory) ~= "string" or directory.directory == "" then
-        db:release()
-        return fail("INVALID", "credential source directory is invalid")
-    end
-    local path, binding_error = file_binding(admitted, definition, request.workspace_id, nil)
-    if not path then db:release(); return binding_error or fail("INVALID", "file source unavailable") end
-    local volume = fs.get(source_ref)
-    if not volume then
-        db:release()
-        return fail("UNAVAILABLE", "credential source volume unavailable")
-    end
-    local info, stat_error = volume:stat("/" .. path)
-    db:release()
-    if info then
-        if info.type ~= "file" or info.is_dir == true then return fail("INVALID", "provider login path is not a file") end
-        return succeed(availability_view(request, definition_id, revision, provider, source_kind, projection_kind, destination, selected_format, true, optional_value == 1))
-    end
-    if stat_error and stat_error:kind() == errors.NOT_FOUND then
-        return succeed(availability_view(request, definition_id, revision, provider, source_kind, projection_kind, destination, selected_format, false, optional_value == 1))
-    end
-    return fail("UNAVAILABLE", "provider login path could not be inspected: " .. tostring(stat_error or "unknown filesystem error"))
+    local digest, digest_error = canonical.digest(said)
+    if not digest then return nil, fail("INVALID", digest_error or "credential source is not measurable") end
+    measured.digest = digest
+    return measured, nil
 end
 local function configuration_io(workspace: string, provider: string, base_path: string, launch: configuration_check.Context?): (configuration_admission.IO?, sql.DB?, sources.Setup?, credential_protocol.Reply?)
     local admitted, source_error = sources.host_sources()
@@ -306,21 +173,10 @@ function M.configuration_setup(raw: unknown): credential_protocol.Reply
     if operation == "materialize" then return succeed({content = base.content, digest = base.digest, source_path = setup.path}) end
     return succeed({needs_setup = false, path = base.path})
 end
-M.milliseconds = milliseconds
 M.fail = fail
 M.succeed = succeed
 M.actor = actor
 M.open = open
-M.digest_of = digest_of
-M.text = text
-M.canonical_format = canonical_format
-M.stored_format = stored_format
-M.format_matches = format_matches
-M.format_for = format_for
-M.integer = integer
+M.measure = measure
 M.read_source_file = read_source_file
-M.file_binding = file_binding
-M.decode_availability = decode_availability
-M.availability_view = availability_view
-M.configuration_io = configuration_io
 return M

@@ -101,8 +101,7 @@ entries:
     - bee.tests.resources:associate
     - bee.tests.resources:revoke
     - bee.credentials.binding:define
-    - bee.credentials.binding:issue_projection
-    - bee.credentials.binding:revoke
+    - bee.credentials.binding:select
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
     effect: allow
@@ -469,6 +468,8 @@ entries:
   - exec
   - json
   imports:
+    formats: bee.drivers.credentials:format
+    credential_protocol: bee.credentials:protocol
     attempt_feed: bee.placement.native.persist:attempt_feed
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -750,6 +751,8 @@ entries:
     - bee.credentials.security:credential_store_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    formats: bee.drivers.credentials:format
+    credential_protocol: bee.credentials:protocol
     arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound

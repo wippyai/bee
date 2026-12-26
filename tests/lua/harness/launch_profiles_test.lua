@@ -77,7 +77,7 @@ local function define_tests()
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("private-provider-admit"),
                     definition_ref = DEFINITION, workspace_id = target, brief = "Fixture", expected_plan_digest = plan.plan_digest,
                     saved_profile_id = saved_id, saved_profile_revision = 1}))
-                test.eq(#assert(bounds.array(assert(bounds.object(admitted.request)).projections, 64)), 1)
+                test.eq(#assert(bounds.array(assert(bounds.object(admitted.request)).secrets, 64)), 1)
             end)
         end)
         test.it("admits an OpenCode custom-provider profile and stores its entered key outside the profile", function()
@@ -121,7 +121,7 @@ local function define_tests()
             assert(setup_reply.ok == true, tostring(setup_reply.error))
             local admitted = value(call("bee.tests.harness.launch:admit", {workspace_id = target, definition_ref = ref, request_id = fresh("custom-admit"),
                 expected_plan_digest = plan.plan_digest, saved_profile_id = saved_id, saved_profile_revision = 1, brief = "Fixture"}))
-            test.eq(#assert(bounds.array(assert(bounds.object(admitted.request)).projections, 64)), 2)
+            test.eq(#assert(bounds.array(assert(bounds.object(admitted.request)).secrets, 64)), 2)
             local saved = value(call("bee.harness.binding:call", {operation = "get", workspace_id = target, profile_id = saved_id}))
             test.is_nil((assert(json.encode(saved)):find(secret, 1, true)))
             test.is_nil((assert(json.encode(admitted)):find(secret, 1, true)))

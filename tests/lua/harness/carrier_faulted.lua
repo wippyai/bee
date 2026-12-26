@@ -4,6 +4,7 @@
 local process = require("process")
 local carrier = require("carrier_process")
 local carrier_types = require("carrier_types")
+local credential_protocol = require("credential_protocol")
 local machine = require("machine")
 local bounds = require("bounds")
 local principals = require("principals")
@@ -77,8 +78,8 @@ local function request(raw: unknown): Request
         end
         profile_grants = grants
     end
-    local projections: {string}? = nil
-    if value.projections ~= nil then projections = principals.strings(value.projections) end
+    local secrets: {credential_protocol.Secret} = {}
+    for index, item in ipairs(bounds.array(value.secrets) or {}) do secrets[index] = assert(credential_protocol.secret(item)) end
     local preferences: placement_types.Preferences? = nil
     if value.preferences ~= nil then preferences = assert(preferences_codec.decode(value.preferences)) end
     local options: placement_types.WorkdirOptions? = nil
@@ -95,7 +96,7 @@ local function request(raw: unknown): Request
     return {title = "Fixture", request_key = value.attempt_id, thread_id = value.thread_id, action_id = value.action_id, attempt_id = value.attempt_id,
         owner_id = value.owner_id, owner_incarnation = owner_incarnation, choice = choice,
         brief = value.brief, resources = resources, environment = environment,
-        profile_grants = profile_grants, projections = projections, options = options, origin_view = origin_view,
+        profile_grants = profile_grants, secrets = secrets, options = options, origin_view = origin_view,
         session_ref = optional_text(value.session_ref), previous_attempt_id = optional_text(value.previous_attempt_id), working_directory = optional_text(value.working_directory),
         workspace_id = optional_text(value.workspace_id), parent_action_id = optional_text(value.parent_action_id)}
 end

@@ -17,7 +17,7 @@ writes them. A shared database does not share table authority.
 | `bee.approvals` | `bee_approval_*` |
 | `bee.gov` | `bee_governance_*` |
 | `bee.gateway` | `bee_gateway_*` |
-| `bee.credentials` | `bee_credential_*` |
+| `bee.credentials` | `bee_secret_sources`, `bee_secret_values`, `bee_configuration_admissions` |
 | `bee.placement` | `bee_attempts`, `bee_placement_*` |
 | `bee.sync` | `bee_sync_*` |
 

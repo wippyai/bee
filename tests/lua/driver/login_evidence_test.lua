@@ -68,7 +68,7 @@ local function define_tests()
                     owner_id = "bee.test.default-login", owner_incarnation = 1,
                     binding_ref = tostring(definition.binding_ref), policy_ref = tostring(definition.policy_ref),
                     profile_id = "window", binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
-                    launch = case.launch, resources = {}, environment = {}, projections = {},
+                    launch = case.launch, resources = {}, environment = {}, secrets = {},
                     environment_refs = private and {} or {HOME = "bee.env:machine_home"}, required_cleanup = "process_group",
                     required_exit_observation = "independent",
                     timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})

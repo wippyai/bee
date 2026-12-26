@@ -16,11 +16,11 @@ local function watch(swept: service.Reply): boolean
     return true
 end
 -- A sweep reports the delay after which its attempts' leases next need renewing; the
--- worker wakes then, for an exit of a watched owner and when a given grant
--- changes, and otherwise stays asleep.
+-- worker wakes then, for an exit of a watched owner and when a given grant or
+-- credential changes, and otherwise stays asleep.
 local function main()
     local renew_in: integer? = nil
-    worker.run({name = resources.SWEEPER, demand = true, active = service.pending, exits = true, changes = {"bee_approval_grants"}, change_ops = {"update"},
+    worker.run({name = resources.SWEEPER, demand = true, active = service.pending, exits = true, changes = {"bee_approval_grants", "bee_secret_sources", "bee_secret_values"}, change_ops = {"update", "delete"},
         due = function(): integer? return renew_in end, pass = function(): boolean
             local swept = service.sweep()
             if swept.ok and not watch(swept) then swept = service.sweep() end

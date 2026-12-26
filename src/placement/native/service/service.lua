@@ -109,32 +109,19 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
     end
     transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = detail}})
 end
--- renew_leases extends the leases a live attempt holds: its
--- credential projections and gateway binding, each renewed by its authority
--- for the term it was issued with. The first refusal is returned; otherwise
--- the delay after which the earliest of those leases next needs renewing,
--- when any.
-function M.renew_leases(row: store.Row, request: types.Spec): (Reply?, integer?)
-    local renewals: {{target: string, input: {[string]: unknown}}} = {}
-    if #request.projections > 0 then
-        renewals[#renewals + 1] = {target = resources.CREDENTIAL_RENEW, input = {attempt_id = request.attempt_id, subject = request.owner_id, audience = request.owner_id}}
-    end
+-- renew_lease extends the gateway binding a live attempt holds for the term it
+-- was issued with. It returns a refusal, or the delay after which the binding
+-- next needs renewing.
+function M.renew_lease(row: store.Row, request: types.Spec): (Reply?, integer?)
     local carrier_epoch = bounds.count(row.attachment_generation)
-    if request.gateway and carrier_epoch and carrier_epoch > 0 then
-        renewals[#renewals + 1] = {target = resources.GATEWAY_RENEW, input = {attempt_id = request.attempt_id, carrier_epoch = carrier_epoch}}
-    end
-    local next_renewal: integer? = nil
-    for _, renewal in ipairs(renewals) do
-        local raw, call_error = funcs.call(renewal.target, renewal.input)
-        if call_error then return fail("UNAVAILABLE", renewal.target .. " did not answer: " .. tostring(call_error)) end
-        local reply, reply_error = decode_reply(raw)
-        if not reply then return fail("UNAVAILABLE", renewal.target .. " returned an invalid reply: " .. tostring(reply_error)) end
-        if reply.ok == false then return fail(reply.error.code, renewal.target .. ": " .. reply.error.message) end
-        local value = bounds.object(reply.value)
-        local renew_at = value and bounds.count(value.renew_in_ms)
-        if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
-    end
-    return nil, next_renewal
+    if not request.gateway or not carrier_epoch or carrier_epoch == 0 then return nil, nil end
+    local raw, call_error = funcs.call(resources.GATEWAY_RENEW, {attempt_id = request.attempt_id, carrier_epoch = carrier_epoch})
+    if call_error then return fail("UNAVAILABLE", "the gateway did not answer: " .. tostring(call_error)), nil end
+    local reply, reply_error = decode_reply(raw)
+    if not reply then return fail("UNAVAILABLE", "the gateway returned an invalid reply: " .. tostring(reply_error)), nil end
+    if reply.ok == false then return fail(reply.error.code, "gateway binding: " .. reply.error.message), nil end
+    local value = bounds.object(reply.value)
+    return nil, value and bounds.count(value.renew_in_ms) or nil
 end
 -- Start admission ends when a durable attempt is monitored, before execution.
 function M.start_local(value: unknown, runner_ref: string?): Reply
@@ -378,7 +365,7 @@ function M.reconcile(value: unknown): Reply
     return M.reconcile_attempt(attempt)
 end
 -- sweep: placement's own supervision reconciles every live attempt, which
--- bounds how long a revoked grant or projection stays in use.
+-- bounds how long revoked authority stays in use.
 -- wake_supervision asks the attempt's supervision owner to run. The Docker
 -- owner is a permanent service woken directly; the native sweeper is woken
 -- through the Hive supervisor. The attempt's state is durable and each owner
@@ -537,7 +524,7 @@ function M.deliver_stop(attempt: types.Attempt, row: store.Row)
     process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = "cooperative",
         grace_ms = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS})
 end
--- A live attempt keeps the authority it still holds: its leases are renewed.
+-- A live attempt keeps the authority it still holds: its lease is renewed.
 -- One whose grant does not resolve, or whose recorded request cannot be
 -- decoded so its grants cannot be verified, is stopped; enforcement stays
 -- pending until the exit is proven. Besides the enforcement, it reports the
@@ -562,7 +549,7 @@ function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     end
     local refused, subject = M.check_grants(row, request)
     if not refused then
-        local unrenewed, next_renewal = M.renew_leases(row, request)
+        local unrenewed, next_renewal = M.renew_lease(row, request)
         if unrenewed then
             local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
             if not noted.ok then return noted, nil, true end
@@ -633,7 +620,7 @@ function M.capabilities(): Reply
     return succeed({capability = measured.capability, exit_observation = measured.exit_observation, stdin_close = measured.stdin_close, detail = measured.detail,
         executable_measurement = {streaming = measurement.streaming, read_only_volume = measurement.read_only_volume, detail = measurement.detail},
         revocation_enforcement = {mode = "stop_on_reconcile", reconcile_timeout_ms = M.RECONCILE_TIMEOUT_MS, stop_grace_ms = "per attempt", sweep_bound = M.SWEEP_BOUND},
-        credential_broker = true, credential_projections = {"environment", "file"}, max_chunk_bytes = protocol.MAX_CHUNK_BYTES,
+        credential_broker = true, max_chunk_bytes = protocol.MAX_CHUNK_BYTES,
         gateway = {materialization = "placement_authorized_key", token_projection = "environment", takeover_grace_ms = protocol.TAKEOVER_GRACE_MS, seal_on = {"child_exit"}, revocation_on = {"refused_start", "carrier_loss_without_takeover", "reconcile_end", "carrier_close"},
             hook_events = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}, shutdown_events_not_admitted = {"SessionEnd", "StopFailure"}},
         max_write_bytes = protocol.MAX_WRITE_BYTES, max_outstanding_chunks = protocol.MAX_OUTSTANDING_CHUNKS, max_spool_bytes = protocol.MAX_SPOOL_BYTES,

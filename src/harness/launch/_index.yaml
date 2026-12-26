@@ -19,6 +19,7 @@ entries:
   - process
   - security
   imports:
+    credential_protocol: bee.credentials:protocol
     store: bee.placement.native.persist:store
     setup: bee.harness.launch:setup
     harness_types: bee.harness:types

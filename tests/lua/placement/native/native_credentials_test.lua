@@ -17,6 +17,8 @@ local arrange = require("arrange")
 local resources = require("resources")
 local protocol = require("protocol")
 local homes = require("homes")
+local formats = require("formats")
+local credential_protocol = require("credential_protocol")
 local quote = require("quote")
 local types = require("types")
 local native_fixture = require("native_fixture")
@@ -53,11 +55,9 @@ local function credentials_tests()
                 local workspace = native_fixture.fresh("named-config")
                 native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
                 local attempt = native_fixture.fresh("named-config-attempt")
-                local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER,
-                    attempt_id = attempt, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                    launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("projection")})
+                local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})
                 local request = native_fixture.launch({"sh", "-c", "exit 0"}, "direct_process")
-                request.attempt_id, request.projections = attempt, {projection.projection_id}
+                request.attempt_id, request.secrets = attempt, {projection}
                 request.binding_ref, request.policy_ref = "bee.drivers.codex.binding:binding", native_fixture.NO_PROVIDER_POLICY
                 local launch = assert(bounds.object(request.launch))
                 launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {
@@ -77,12 +77,10 @@ local function credentials_tests()
             native_fixture.credential_call("define", {workspace_id = workspace, name = "custom", provider = "local_endpoint",
                 source = {kind = "env_variable", ref = "bee.tests.credentials:custom_key"}})
             native_fixture.credential_call("set_value", {workspace_id = workspace, name = "custom", value = secret})
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "custom",
-                audience = native_fixture.OWNER, attempt_id = attempt, profile_id = "batch", profile_digest = native_fixture.DIGEST,
-                binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("custom-key")})
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "custom"})
             local digest = assert(hash.sha256(secret))
             local request = native_fixture.launch({"sh", "-c", 'digest=$(printf %s "$LOCAL_ENDPOINT_API_KEY" | sha256sum); test "${digest%% *}" = ' .. quote.posix(digest)}, "direct_process")
-            request.attempt_id, request.projections = attempt, {projection.projection_id}
+            request.attempt_id, request.secrets = attempt, {projection}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt}))
             test.is_true(native_fixture.wait_for(function()
@@ -104,11 +102,10 @@ local function credentials_tests()
             local workspace = native_fixture.fresh("ws")
             native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
             local attempt_id = native_fixture.fresh("attempt")
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER, attempt_id = attempt_id, profile_id = "batch",
-                profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("key")})
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})
             local request = native_fixture.launch({"sh", "-c", "exit 0"}, "direct_process")
             request.attempt_id = attempt_id
-            request.projections = {projection.projection_id}
+            request.secrets = {projection}
             local refused = native_fixture.call(native_fixture.OWNER, "prepare", request)
             test.is_false(refused.ok)
             test.eq(refused.error.code, "DENIED")
@@ -129,9 +126,7 @@ local function credentials_tests()
             local workspace = native_fixture.fresh("private-provider-home-workspace")
             native_fixture.credential_call("define", {workspace_id = workspace, name = "codex_ambient", provider = "codex", source = {kind = "fs_directory", ref = source}})
             local attempt_id = native_fixture.fresh("private-provider-home-attempt")
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "codex_ambient", audience = native_fixture.OWNER,
-                attempt_id = attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("private-provider-home-key")})
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "codex_ambient"})
             local script = 'case "$HOME" in */attempts/*/home) ;; *) exit 41;; esac'
                 .. ' && test -s "$CODEX_HOME/auth.json" && test -s "$CODEX_HOME/config.toml"'
                 .. ' && test -s "$CODEX_HOME/fixture-profile.config.toml" && test ! -e "$HOME/.codex/other-profile.config.toml"'
@@ -139,7 +134,7 @@ local function credentials_tests()
                 .. ' && printf projected-fixture-ok && printf %s ' .. quote.posix(refreshed_login) .. ' > "$CODEX_HOME/auth.json"'
             local request = native_fixture.launch({"sh", "-c", script}, "process_group")
             request.attempt_id = attempt_id
-            request.projections = {projection.projection_id}
+            request.secrets = {projection}
             local declared_launch = assert(bounds.object(request.launch))
             declared_launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex",
                 files = {{source_path = ".codex/auth.json", path = ".codex/auth.json", kind = "login", optional = true, write_back = true},
@@ -190,14 +185,12 @@ local function credentials_tests()
 
             test.eq(native_fixture.shell("printf %s " .. quote.posix(original_login) .. " > " .. source_root .. "/.codex/auth.json"), "")
             local unsafe_attempt = native_fixture.fresh("private-provider-descendant")
-            local unsafe_projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "codex_ambient", audience = native_fixture.OWNER,
-                attempt_id = unsafe_attempt, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("private-provider-descendant-key")})
+            local unsafe_projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "codex_ambient"})
             local holders = native_fixture.holder_watch()
             local unsafe_request = native_fixture.launch({"sh", "-c", "exec 9>" .. quote.posix(holders.path) .. "; printf %s " .. quote.posix(refreshed_login)
                 .. " > \"$CODEX_HOME/auth.json\"; (sleep 2) >/dev/null 2>&1 &"}, "direct_process")
             unsafe_request.attempt_id = unsafe_attempt
-            unsafe_request.projections = {unsafe_projection.projection_id}
+            unsafe_request.secrets = {unsafe_projection}
             (assert(bounds.object(unsafe_request.timeouts))).retain_ms = 100
             (assert(bounds.object(unsafe_request.launch))).provider_home = declared_launch.provider_home
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", unsafe_request))
@@ -222,10 +215,8 @@ local function credentials_tests()
             local session_ref = native_fixture.fresh("optional-login-session")
             local request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "optional-login")
             local attempt_id = request.attempt_id
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER,
-                attempt_id = attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("optional-login-key")})
-            request.projections = {projection.projection_id}
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})
+            request.secrets = {projection}
             local launch_value = assert(bounds.object(request.launch))
             launch_value.argv = {"-c", 'test ! -e "$HOME/.codex/auth.json" && printf private-login > "$HOME/.codex/auth.json"'}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
@@ -249,9 +240,8 @@ local function credentials_tests()
             local workspace = native_fixture.fresh("login-workspace")
             native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
             local session_ref = native_fixture.fresh("login-session")
-            local function issue(attempt_id: string): {[string]: unknown}
-                return native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER, attempt_id = attempt_id, profile_id = "batch",
-                    profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("login-key")})
+            local function issue(): {[string]: unknown}
+                return native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})
             end
             local first_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "first-login")
             local first_id = first_request.attempt_id
@@ -260,7 +250,7 @@ local function credentials_tests()
             -- auth.json before its env builtin observes them.
             first_launch.executable = "/usr/bin/env"
             first_launch.argv = {}
-            first_request.projections = {issue(first_id).projection_id}
+            first_request.secrets = {issue()}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", first_request))
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "attach", {attempt_id = first_id, recipient = process.pid(), generation = 1}))
@@ -299,7 +289,7 @@ local function credentials_tests()
             test.eq(native_fixture.shell("printf '{\"fixture\":\"refreshed\"}' > " .. home .. "/.codex/auth.json"), "")
             local second_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "second-login")
             local second_id = second_request.attempt_id
-            second_request.projections = {issue(second_id).projection_id}
+            second_request.secrets = {issue()}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", second_request))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = second_id}))
             if not native_fixture.wait_for(function()
@@ -311,10 +301,19 @@ local function credentials_tests()
                 test.is_nil((tostring(item.detail):find("refreshed", 1, true)))
             end
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = second_id}))
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
+            local again_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "again-login")
+            again_request.secrets = {issue()}
+            local again_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", again_request)).attempt_id
+            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = again_id}))
+            test.is_true(native_fixture.wait_for(function()
+                return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = again_id})).execution_state == "exited"
+            end, 8000), "the same source, named again, serves the session it signed in")
+            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = again_id}))
             local changed_request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "changed-login")
             local changed_id = changed_request.attempt_id
-            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}})
-            changed_request.projections = {issue(changed_id).projection_id}
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "codex", source = {kind = "fs_directory", ref = source}, optional = true})
+            changed_request.secrets = {issue()}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", changed_request))
             local refused = native_fixture.call(native_fixture.OWNER, "start", {attempt_id = changed_id})
             test.is_true(refused.ok)
@@ -327,14 +326,11 @@ local function credentials_tests()
             local source_root = ".wippy/codex-login-fixture"
             native_fixture.admit_grok_login_source(source)
 
-            local function projection(attempt_id: string): ({[string]: unknown}, {[string]: unknown}, string)
+            local function projection(): (credential_protocol.Secret, string)
                 local workspace = native_fixture.fresh("grok-composition-workspace")
-                local definition = native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "grok",
+                native_fixture.credential_call("define", {workspace_id = workspace, name = "login", provider = "grok",
                     source = {kind = "fs_directory", ref = source}, optional = true})
-                local issued = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER,
-                    attempt_id = attempt_id, profile_id = "window", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                    launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("grok-composition-projection")})
-                return definition, issued, workspace
+                return assert(credential_protocol.secret(native_fixture.credential_call("select", {workspace_id = workspace, name = "login"}))), workspace
             end
             local function session_path(session_ref: string): (string, string)
                 local key, key_error = homes.session_key(native_fixture.OWNER, session_ref)
@@ -345,15 +341,11 @@ local function credentials_tests()
                 if not os_home then error(tostring(os_error or "Grok composition OS home")) end
                 return path, os_home
             end
-            local function preseed(session_ref: string, definition: {[string]: unknown}, initialize: {unknown})
+            local function preseed(session_ref: string, secret: credential_protocol.Secret, initialize: {unknown})
                 local path = session_path(session_ref)
-                if type(definition.definition_id) ~= "string" or type(definition.revision) ~= "number" then
-                    error("Grok credential definition has invalid identity")
-                end
-                local target, seed_error = homes.retain_login(path, {provider = "grok",
-                    definition_id = definition.definition_id, definition_revision = math.floor(definition.revision),
-                    optional = true, format = {schema_revision = "bee.credential-format@2", environments = {}, file = {
-                        path = ".grok/auth.json", content_format = "json", initialize = initialize}}}, nil, {})
+                local format = assert(formats.decode({schema_revision = "bee.credential-format@2", environments = {}, file = {
+                    path = ".grok/auth.json", content_format = "json", initialize = initialize}}))
+                local target, seed_error = homes.retain_login(path, assert(homes.login_destination(secret, format)), nil, {})
                 if not target then error(tostring(seed_error or "preseed Grok retained identity")) end
                 local db, db_error = store.open()
                 if not db then error(tostring(db_error or "open placement store for retained base binding")) end
@@ -401,10 +393,9 @@ local function credentials_tests()
             -- retained home instead of a permanently unbound ready session.
             test.eq(native_fixture.shell("mkdir -p " .. source_root .. "/.grok && rm -f " .. source_root .. "/.grok/config.toml"), "")
             local binding_attempt, binding_session = native_fixture.fresh("grok-binding-attempt"), native_fixture.fresh("grok-binding-session")
-            local _, binding_projection = projection(binding_attempt)
-            if type(binding_projection.projection_id) ~= "string" then error("invalid fixture binding_projection.projection_id") end
+            local binding_projection = projection()
             local binding_request = native_fixture.grok_composition_request(binding_attempt, binding_session,
-                binding_projection.projection_id, grok_configuration.BASE_PATH)
+                binding_projection, grok_configuration.BASE_PATH)
             local binding_prepared, binding_error, binding_db = prepare(binding_request, "injected retained configuration binding failure")
             if binding_prepared then error("Grok configuration survived a failed external binding") end
             test.eq(binding_error, "injected retained configuration binding failure")
@@ -420,13 +411,12 @@ local function credentials_tests()
             -- authority source. Only the initializer path can be composed.
             test.eq(native_fixture.shell("mkdir -p " .. source_root .. "/.grok && rm -f " .. source_root .. "/auth.json " .. source_root .. "/.grok/config.toml"), "")
             local arbitrary_attempt, arbitrary_session = native_fixture.fresh("grok-arbitrary-attempt"), native_fixture.fresh("grok-arbitrary-session")
-            local arbitrary_definition, arbitrary_projection = projection(arbitrary_attempt)
-            preseed(arbitrary_session, arbitrary_definition, {{path = ".grok/.bee-global-config.toml", content = "", on_missing_login = true}})
+            local arbitrary_projection = projection()
+            preseed(arbitrary_session, arbitrary_projection, {{path = ".grok/.bee-global-config.toml", content = "", on_missing_login = true}})
             local _, arbitrary_home = session_path(arbitrary_session)
             test.eq(native_fixture.shell("printf 'untrusted = true\\n' > " .. quote.posix(arbitrary_home .. "/.grok/arbitrary.toml")), "")
-            if type(arbitrary_projection.projection_id) ~= "string" then error("invalid fixture arbitrary_projection.projection_id") end
             local arbitrary_request = native_fixture.grok_composition_request(arbitrary_attempt, arbitrary_session,
-                arbitrary_projection.projection_id, ".grok/arbitrary.toml")
+                arbitrary_projection, ".grok/arbitrary.toml")
             local arbitrary_prepared, arbitrary_error, arbitrary_db = prepare(arbitrary_request)
             if arbitrary_prepared then error("arbitrary retained Grok base was accepted") end
             test.eq(arbitrary_error, "Bee needs permission to use this profile's configuration file. Open Agents, choose Setup, then approve the request in Needs you.")
@@ -439,12 +429,11 @@ local function credentials_tests()
             -- A retained identity cannot turn a missing admitted base into an
             -- implicit empty document. Replay skips seeding and must refuse.
             local missing_attempt, missing_session = native_fixture.fresh("grok-missing-attempt"), native_fixture.fresh("grok-missing-session")
-            local missing_definition, missing_projection = projection(missing_attempt)
-            preseed(missing_session, missing_definition, {})
+            local missing_projection = projection()
+            preseed(missing_session, missing_projection, {})
             local _, missing_home = session_path(missing_session)
-            if type(missing_projection.projection_id) ~= "string" then error("invalid fixture missing_projection.projection_id") end
             local missing_request = native_fixture.grok_composition_request(missing_attempt, missing_session,
-                missing_projection.projection_id, grok_configuration.BASE_PATH)
+                missing_projection, grok_configuration.BASE_PATH)
             local missing_prepared, missing_error, missing_db = prepare(missing_request)
             if missing_prepared then error("missing admitted Grok base was accepted") end
             test.eq(missing_error, "retained configuration binding is missing")
@@ -463,10 +452,9 @@ local function credentials_tests()
             }) do
                 test.eq(native_fixture.shell("printf %s " .. quote.posix(own) .. " > " .. source_root .. "/.grok/config.toml"), "")
                 local own_attempt, own_session = native_fixture.fresh("grok-own-attempt"), native_fixture.fresh("grok-own-session")
-                local _, own_projection = projection(own_attempt)
-                if type(own_projection.projection_id) ~= "string" then error("invalid fixture own_projection.projection_id") end
+                local own_projection = projection()
                 local own_request = native_fixture.grok_composition_request(own_attempt, own_session,
-                    own_projection.projection_id, grok_configuration.BASE_PATH)
+                    own_projection, grok_configuration.BASE_PATH)
                 local own_prepared, own_error, own_db = prepare(own_request)
                 if own_prepared then error("an unadmitted Grok configuration was composed") end
                 test.eq(own_error, "Bee needs permission to use this profile's configuration file. Open Agents, choose Setup, then approve the request in Needs you.")
@@ -483,10 +471,9 @@ local function credentials_tests()
             -- once, publishes once and preserves exactly one MCP allow pair.
             test.eq(native_fixture.shell("rm -f " .. source_root .. "/.grok/config.toml"), "")
             local empty_attempt, empty_session = native_fixture.fresh("grok-empty-attempt"), native_fixture.fresh("grok-empty-session")
-            local _, empty_projection, empty_workspace = projection(empty_attempt)
-            if type(empty_projection.projection_id) ~= "string" then error("invalid fixture empty_projection.projection_id") end
+            local empty_projection, empty_workspace = projection()
             local empty_request = native_fixture.grok_composition_request(empty_attempt, empty_session,
-                empty_projection.projection_id, grok_configuration.BASE_PATH)
+                empty_projection, grok_configuration.BASE_PATH)
             local empty_prepared, empty_error, empty_db = prepare(empty_request)
             if not empty_prepared then error(tostring(empty_error or "compose admitted empty Grok base")) end
             test.eq(#empty_prepared.arguments, 2)
@@ -507,12 +494,9 @@ local function credentials_tests()
             -- to replace a composition base.
             test.eq(native_fixture.shell("printf 'changed = true\\n' > " .. quote.posix(empty_home .. "/.grok/.bee-global-config.toml")), "")
             local changed_attempt = native_fixture.fresh("grok-changed-base-attempt")
-            local changed_projection = native_fixture.credential_call("issue_projection", {workspace_id = empty_workspace, name = "login", audience = native_fixture.OWNER,
-                attempt_id = changed_attempt, profile_id = "window", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("grok-composition-projection")})
-            if type(changed_projection.projection_id) ~= "string" then error("invalid fixture changed_projection.projection_id") end
+            local changed_projection = assert(credential_protocol.secret(native_fixture.credential_call("select", {workspace_id = empty_workspace, name = "login"})))
             local changed_request = native_fixture.grok_composition_request(changed_attempt, empty_session,
-                changed_projection.projection_id, grok_configuration.BASE_PATH)
+                changed_projection, grok_configuration.BASE_PATH)
             local changed_prepared, changed_error, changed_db = prepare(changed_request)
             if changed_prepared then error("changed retained Grok base was accepted") end
             test.eq(changed_error, "configuration base differs from admitted content. Open Agents and choose Setup to approve the current configuration file.")
@@ -533,10 +517,8 @@ local function credentials_tests()
             request.required_cleanup = "process_group"
             request.required_exit_observation = "independent"
             local attempt_id = request.attempt_id
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "login", audience = native_fixture.OWNER,
-                attempt_id = attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("materialization-fence-key")})
-            request.projections = {projection.projection_id}
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "login"})
+            request.secrets = {projection}
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
 
             -- The fixture writer's FIFO open returns only after the real
@@ -610,16 +592,15 @@ local function credentials_tests()
             end, 8000) then error("successor retained launch did not exit") end
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = successor_attempt.attempt_id}))
         end)
-        test.it("materializes a credential projection into the child and keeps the secret out of evidence", function()
+        test.it("delivers a credential into the child, stops it when the credential is replaced and keeps the secret out of evidence", function()
             native_fixture.admit_credential_source()
             local workspace = native_fixture.fresh("ws")
             native_fixture.credential_call("define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}})
             local attempt_id = native_fixture.fresh("attempt")
-            local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "anthropic", audience = native_fixture.OWNER, attempt_id = attempt_id, profile_id = "batch",
-                profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("key")})
+            local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = "anthropic"})
             local request = native_fixture.launch({"sh", "-c", 'test -z "${ANTHROPIC_API_KEY+x}" && echo credential:${#CLAUDE_CODE_OAUTH_TOKEN}'}, "direct_process")
             request.attempt_id = attempt_id
-            request.projections = {projection.projection_id}
+            request.secrets = {projection}
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             test.eq(prepared.execution_state, "intended")
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))
@@ -648,37 +629,18 @@ local function credentials_tests()
             local row = store.row(db, assert(bounds.id(attempt_id)))
             db:release()
             if tostring(row and row.spec_json):find(native_fixture.SENTINEL, 1, true) then error("sentinel leaked into the stored request") end
-            local other_attempt = native_fixture.fresh("attempt")
-            local foreign = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            foreign.attempt_id = other_attempt
-            foreign.projections = {projection.projection_id}
-            local scoped = native_fixture.call(native_fixture.OWNER, "prepare", foreign)
-            test.eq(scoped.error and scoped.error.code, "DENIED")
             local revoked_attempt = native_fixture.fresh("attempt")
-            local revocable = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "anthropic", audience = native_fixture.OWNER, attempt_id = revoked_attempt, profile_id = "batch",
-                profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("key")})
+            local revocable = native_fixture.credential_call("select", {workspace_id = workspace, name = "anthropic"})
             local sleeping = native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "direct_process")
             sleeping.attempt_id = revoked_attempt
-            sleeping.projections = {revocable.projection_id}
+            sleeping.secrets = {revocable}
             local exits = assert(process.listen(protocol.TOPIC_EXIT, {message = true}))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", sleeping))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "attach", {attempt_id = revoked_attempt, recipient = process.pid(), generation = 1}))
             local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = revoked_attempt}))
             test.eq(started.execution_state, "running")
-            native_fixture.credential_call("revoke", {projection_id = revocable.projection_id})
-            local db = assert(store.open())
-            service.wake_supervision(db, revoked_attempt, "native")
-            db:release()
-            local function reconciled_kinds(): boolean
-                for _, kind in ipairs(native_fixture.kinds(revoked_attempt)) do
-                    if kind == "credential.revoked" or kind:sub(1, 10) == "reconcile." then return true end
-                end
-                return false
-            end
-            test.is_true(native_fixture.wait_for(reconciled_kinds, 30000), "the supervised sweeper did not reconcile the attempt")
-            if capability ~= "process_group" then
-                native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = revoked_attempt, mode = "forced"}))
-            end
+            native_fixture.credential_call("define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = "bee.tests.placement.native:sentinel_key"}})
+            test.is_true(native_fixture.has(native_fixture.kinds(revoked_attempt), "credential.replaced"))
             while true do
                 local message = assert((exits:receive()))
                 local outcome = assert(bounds.object(message:payload():data()))
@@ -691,22 +653,17 @@ local function credentials_tests()
             process.unlisten(exits)
             local recorded = native_fixture.kinds(revoked_attempt)
             test.is_true(native_fixture.has(recorded, "child.exited"))
-            if capability == "process_group" then
-                test.is_true(native_fixture.has(recorded, "credential.revoked"))
-                test.is_false(native_fixture.has(recorded, "grant.revoked"), "credential revocation was also recorded as a resource grant revocation")
-                test.is_true(native_fixture.has(recorded, "stop.requested"))
-            end
+            test.is_false(native_fixture.has(recorded, "grant.revoked"), "a replaced credential was also recorded as a revoked folder grant")
             local reported = native_fixture.value(service.capabilities())
             local enforcement = assert(bounds.object(reported.revocation_enforcement))
             test.eq(enforcement.mode, "stop_on_reconcile")
             test.eq(enforcement.reconcile_timeout_ms, 5000)
             test.eq(enforcement.sweep_bound, 64)
             local missing_attempt = native_fixture.fresh("attempt")
-            local missing = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = "anthropic", audience = native_fixture.OWNER, attempt_id = missing_attempt, profile_id = "batch",
-                profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST, launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("key")})
+            local missing = native_fixture.credential_call("select", {workspace_id = workspace, name = "anthropic"})
             local unrunnable = native_fixture.launch({"/nonexistent/binary/for/bee", "--flag"}, "direct_process")
             unrunnable.attempt_id = missing_attempt
-            unrunnable.projections = {missing.projection_id}
+            unrunnable.secrets = {missing}
             local completions = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", unrunnable))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "attach", {attempt_id = missing_attempt, recipient = process.pid(), generation = 1}))
@@ -741,14 +698,12 @@ local function credentials_tests()
             for _, duplicate_projection in ipairs({false, true}) do
                 local request = native_fixture.launch({"sh", "-c", "echo child-must-not-run"}, "direct_process")
                 local attempt_id = request.attempt_id
-                local projections: {string} = {}
+                local secrets: {unknown} = {}
                 for _, name in ipairs(duplicate_projection and {"first", "second"} or {"first"}) do
-                    local projection = native_fixture.credential_call("issue_projection", {workspace_id = workspace, name = name, audience = native_fixture.OWNER,
-                        attempt_id = attempt_id, profile_id = "batch", profile_digest = native_fixture.DIGEST, binding_digest = native_fixture.DIGEST,
-                        launch_policy_digest = native_fixture.DIGEST, idempotency_key = native_fixture.fresh("projection")})
-                    projections[#projections + 1] = projection.projection_id
+                    local projection = native_fixture.credential_call("select", {workspace_id = workspace, name = name})
+                    secrets[#secrets + 1] = projection
                 end
-                request.projections = projections
+                request.secrets = secrets
                 if not duplicate_projection then
                     (request.environment).CLAUDE_CODE_OAUTH_TOKEN = "policy-value"
                 end

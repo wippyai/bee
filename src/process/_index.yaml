@@ -39,8 +39,6 @@ entries:
     path: .imports.seam
   - entry: bee.gateway.binding:credentials
     path: .imports.seam
-  - entry: bee.credentials.binding:configuration
-    path: .imports.seam
   - entry: bee.gateway.security:hub_change
     path: .imports.seam
   - entry: bee.approvals.binding:values

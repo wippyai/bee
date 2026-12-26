@@ -19,7 +19,7 @@ entries:
     - bee.threads.binding:turn_observation
     - bee.harness.binding:call
     - bee.approvals.binding:consume
-    - bee.credentials.binding:issue_projection
+    - bee.credentials.binding:select
     - bee.placement.native.binding:attach
     - bee.placement.native.binding:close_stdin
     - bee.placement.native.binding:start

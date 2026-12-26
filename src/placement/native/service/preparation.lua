@@ -1,5 +1,5 @@
 -- MIT. Records one attempt from the spec its launch resolved: the grants,
--- projections and gateway binding it holds, what this runtime can promise,
+-- credentials and gateway binding it holds, what this runtime can promise,
 -- and the driver configuration rendered for its home. Only the entry that
 -- starts an agent calls it; every later step names the attempt.
 local configuration_types = require("configuration_types")
@@ -44,40 +44,23 @@ local function transition(attempt_id: string, update: store.Update): Reply
     if not result.ok then return fail(result.code or "STORAGE", result.message or "transition failed") end
     return succeed(result.attempt)
 end
--- Checks one credential projection's bindings without bytes. File logins are
--- meaningful only in a caller-selected retained home: an attempt home would
--- discard them on cleanup.
-local function check_projection(request: types.Spec, projection_id: string): (Reply?, string?, boolean?, string?, string?)
-    local raw, call_error = funcs.call(resources.CREDENTIAL_CHECK, {projection_id = projection_id, subject = request.owner_id, audience = request.owner_id, attempt_id = request.attempt_id})
-    if call_error then return fail("UNAVAILABLE", "credential broker did not answer for projection " .. projection_id .. ": " .. tostring(call_error)), nil end
-    local reply, reply_error = decode_reply(raw)
-    if not reply then return fail("UNAVAILABLE", "credential broker returned an invalid reply for projection " .. projection_id .. ": " .. tostring(reply_error)), nil end
-    if reply.ok == false then return fail(reply.error.code, "projection " .. projection_id .. ": " .. reply.error.code), nil end
-    local projection, projection_error = credential_protocol.checked_projection(reply.value, projection_id)
-    if not projection then
-        return fail("DENIED", "projection " .. projection_id .. " has invalid metadata: " .. tostring(projection_error)), nil
+-- file_secret finds the login file an attempt was given. One is meaningful
+-- only in a home its agent keeps for itself, and only for the provider that
+-- home belongs to.
+local function file_secret(spec: types.Spec): (credential_protocol.Secret?, string?)
+    local found: credential_protocol.Secret? = nil
+    local home = spec.launch.provider_home
+    for _, secret in ipairs(spec.secrets) do
+        if secret.form == "file" then
+            if found then return nil, "only one login file may select a retained home" end
+            if (not spec.session_ref or not spec.launch.home_ref) and not (home and home.private) then
+                return nil, "a login file requires a selected retained or declared private provider home"
+            end
+            if home and home.provider ~= secret.provider then return nil, "login file provider differs from the driver provider home" end
+            found = secret
+        end
     end
-    if projection.subject ~= request.owner_id or projection.audience ~= request.owner_id or projection.attempt_id ~= request.attempt_id
-        or projection.profile_id ~= request.profile_id or projection.profile_digest ~= request.profile_digest
-        or projection.binding_digest ~= request.binding_digest then
-        return fail("DENIED", "projection " .. projection_id .. " belongs to another launch"), nil
-    end
-    if projection.projection_kind == "environment" then return nil, "environment" end
-    local provider_home = request.launch.provider_home
-    local private_home = provider_home ~= nil and provider_home.private == true
-    if (not request.session_ref or not request.launch.home_ref) and not private_home then
-        return fail("DENIED", "file credential projections require a selected retained or declared private provider home"), nil
-    end
-    local source, source_error = homes.decode_login_source({provider = projection.provider,
-        definition_id = projection.definition_id, definition_revision = projection.definition_revision, format = projection.format})
-    local destination_name = source and source.path:match("[^/]+$") or nil
-    if not source or not destination_name or projection.destination ~= destination_name then
-        return fail("DENIED", "projection " .. projection_id .. " has invalid file login metadata"), nil
-    end
-    if provider_home and provider_home.provider ~= source.source.provider then
-        return fail("DENIED", "file credential provider differs from the driver provider home"), nil
-    end
-    return nil, "file", projection.source_present == true, source.source.provider, source.path
+    return found, nil
 end
 -- Checks the gateway binding an attempt holds under its attached carrier
 -- epoch; bindings, never bytes.
@@ -95,7 +78,7 @@ local function check_gateway(row: store.Row, request: types.Spec): Reply?
     if not checked.valid then return fail("DENIED", "gateway binding: " .. tostring(checked.reason or "binding is invalid")) end
     return nil
 end
--- Rechecks every recorded grant, projection and gateway binding of an
+-- Rechecks every recorded grant, credential and gateway binding of an
 -- attempt; nil means all still hold. The second value names what failed.
 function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
     local db, open_error = store.open()
@@ -107,14 +90,11 @@ function M.check_grants(row: store.Row, request: types.Spec): (Reply?, string?)
         end
     end
     db:release()
-    local file_projection = false
-    for _, projection_id in ipairs(request.projections) do
-        local refused, kind = check_projection(request, projection_id)
-        if refused then return refused, "credential" end
-        if kind == "file" then
-            if file_projection then return fail("DENIED", "only one file credential projection may select a retained home"), "credential" end
-            file_projection = true
-        end
+    if #request.secrets > 0 then
+        local raw, call_error = funcs.call(resources.CREDENTIAL_CHECK, {attempt_id = request.attempt_id})
+        local reply, reply_error = decode_reply(raw)
+        if call_error or not reply then return fail("UNAVAILABLE", "the credential broker did not answer for attempt " .. request.attempt_id .. ": " .. tostring(call_error or reply_error)), "credential" end
+        if reply.ok == false then return fail(reply.error.code, reply.error.message), "credential" end
     end
     if request.gateway then
         local refused = check_gateway(row, request)
@@ -202,18 +182,11 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, 
     local home_directory, home_error = configured_home(spec)
     if context then home_directory, home_error = context.home_directory, nil end
     if not home_directory then return fail("UNAVAILABLE", home_error or "configuration home unavailable") end
-    local file_projection = false
+    local login, login_error = file_secret(spec)
+    if login_error then return fail("DENIED", login_error) end
     local projected_login_path: string? = nil
-    for _, projection_id in ipairs(spec.projections) do
-        local refused, kind, present, provider, path = check_projection(spec, projection_id)
-        if refused then return refused end
-        if kind == "file" then
-            if file_projection then return fail("DENIED", "only one file credential projection may select a retained home") end
-            file_projection = true
-            if present and spec.launch.login and provider == spec.launch.login.provider and path then
-                projected_login_path = home_directory .. "/" .. path
-            end
-        end
+    if login and login.present and login.path and spec.launch.login and login.provider == spec.launch.login.provider then
+        projected_login_path = home_directory .. "/" .. login.path
     end
     spec.notice = launch_checks.prepare_login_notice(spec, home_directory, projected_login_path)
     local measured: capability.Measurement

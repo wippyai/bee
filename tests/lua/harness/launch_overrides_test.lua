@@ -24,7 +24,7 @@ local with_overrides = fixture.with_overrides
 local function define_tests()
     test.describe("Launch overrides", function()
         local workspace = fixture.prepare()
-        test.it("admits for the requester, obtaining an attempt-bound grant and projection in the requester's authority", function()
+        test.it("admits for the requester, naming its folder and credential in the requester's authority", function()
             local request_id = fresh("request")
             local admitted = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(admitted.requester, REQUESTER)
@@ -36,20 +36,14 @@ local function define_tests()
             local resources = principals.objects(carrier_request.resources)
             test.eq(#resources, 1)
             test.eq(resources[1].root_ref, ROOT)
-            local projections = principals.strings(carrier_request.projections)
-            test.eq(#projections, 1)
-            local listed = value(call("bee.credentials.binding:list", {workspace_id = workspace}))
-            local found = false
-            for _, projection in ipairs(principals.objects(listed.projections)) do
-                if projection.projection_id == projections[1] then
-                    found = true
-                    test.eq(projection.subject, REQUESTER)
-                    test.eq(projection.attempt_id, "attempt:" .. request_id)
-                end
-            end
-            test.is_true(found)
+            local secrets = principals.objects(carrier_request.secrets)
+            test.eq(#secrets, 1)
+            test.eq(secrets[1].workspace_id, workspace)
+            local named = principals.objects(value(call("bee.credentials.binding:list", {workspace_id = workspace})).definitions)
+            test.eq(secrets[1].name, named[1].name)
+            test.eq(secrets[1].revision, named[1].revision)
             local replay = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
-            test.eq((principals.strings((assert(bounds.object(replay.request))).projections))[1], projections[1])
+            test.eq(principals.objects(assert(bounds.object(replay.request)).secrets)[1].source_ref, secrets[1].source_ref)
             test.eq(code(call("bee.tests.harness.launch:admit", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping", thread_id = "t"})), "FORBIDDEN")
             -- Bound to the same workspace, so the refusal is the launch policy's.
             local outsider = funcs.new():with_actor(principals.actor("bee.test.other", workspace)):with_scope(scope())

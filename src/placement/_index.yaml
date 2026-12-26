@@ -5,6 +5,7 @@ entries:
   kind: library.lua
   source: file://types.lua
   imports:
+    credential_protocol: bee.credentials:protocol
     configuration_types: bee.drivers:configuration_types
     descriptors: bee.drivers.descriptor:descriptor
     driver_placement: bee.drivers.descriptor:placement

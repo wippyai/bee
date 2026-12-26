@@ -120,21 +120,6 @@ local function stop_endpoint()
     if endpoint_executor then endpoint_executor:release() end
     endpoint_handle, endpoint_executor = nil, nil
 end
-local function measured(): (string, string, string)
-    local snapshot = assert(catalog.snapshot())
-    local usable = assert(catalog.usable(snapshot))
-    for _, candidate in ipairs(usable) do
-        if candidate.binding_id == BINDING then
-            local pinned, policy_error = policy.load(POLICY)
-            if not pinned then error(tostring(policy_error)) end
-            local binding_digest: string = tostring(candidate.binding_digest.entry)
-            local profile_digest: string = tostring(candidate.profile_digest.entry)
-            local policy_digest: string = tostring(pinned.digest)
-            return binding_digest, profile_digest, policy_digest
-        end
-    end
-    error("the Codex binding is not usable on this host")
-end
 local function prepare_host(port: string, codex: string)
     local provider = registry.get(PROVIDER)
     if not provider then error("provider entry") end
@@ -156,19 +141,16 @@ local function thread(): string
     if type(created.thread_id) ~= "string" then error("invalid fixture created.thread_id") end
     return created.thread_id
 end
-local function projection_for(workspace: string, attempt_id: string): string
-    call("bee.credentials.binding:define", {workspace_id = workspace, name = "openai", provider = "codex", source = {kind = "env_variable", ref = SOURCE}})
-    local binding_digest, profile_digest, policy_digest = measured()
-    local issued = call("bee.credentials.binding:issue_projection", {workspace_id = workspace, name = "openai", audience = ACTOR, attempt_id = attempt_id, profile_id = "batch",
-        profile_digest = profile_digest, binding_digest = binding_digest, launch_policy_digest = policy_digest, idempotency_key = fresh("key")})
-    if type(issued.projection_id) ~= "string" then error("invalid fixture issued.projection_id") end
-    return issued.projection_id
+local function secret_for(workspace: string): Object
+    call("bee.credentials.binding:define", {workspace_id = workspace, name = "openai", provider = "codex", source = {kind = "env_variable", ref = SOURCE}, keep = true})
+    local issued = call("bee.credentials.binding:select", {workspace_id = workspace, name = "openai"})
+    return issued
 end
-local function request(thread_id: string, attempt_id: string, policy_ref: string, projections: {string}): Object
+local function request(thread_id: string, attempt_id: string, policy_ref: string, secrets: {Object}): Object
     local selected = placement_fixture.resolve()
     return {thread_id = thread_id, action_id = "action-" .. attempt_id, attempt_id = attempt_id, owner_id = ACTOR, owner_incarnation = 1, binding_ref = BINDING,
         profile_id = "batch", brief = "say hi", policy_ref = policy_ref, resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
-        environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", projections = projections, placement_binding_ref = selected.binding_id,
+        environment = {PATH = "/usr/bin:/bin"}, working_directory = "project", secrets = secrets, placement_binding_ref = selected.binding_id,
         placement_binding_digest = selected.binding_digest}
 end
 local function spawn_carrier(entry: string, request_value: Object, mode: string, crash_after: string?): string
@@ -250,7 +232,7 @@ local function define_tests()
                 prepare_host(port, codex)
                 local workspace, thread_id = fresh("ws"), thread()
                 local first_id, second_id, session_ref = fresh("attempt"), fresh("attempt"), fresh("session")
-                local first = request(thread_id, first_id, POLICY, {projection_for(workspace, first_id)})
+                local first = request(thread_id, first_id, POLICY, {secret_for(workspace)})
                 first.session_ref = session_ref
                 first.brief = "First native prompt"
                 local resources = principals.objects(first.resources)
@@ -267,7 +249,7 @@ local function define_tests()
                     before = before + 1
                     initial_messages = math.max(initial_messages, tonumber(item.input_items) or 0)
                 end
-                local second = request(thread_id, second_id, POLICY, {projection_for(workspace, second_id)})
+                local second = request(thread_id, second_id, POLICY, {secret_for(workspace)})
                 second.action_id, second.session_ref = first.action_id, session_ref
                 second.previous_attempt_id = first_id
                 second.resources = resources
@@ -315,8 +297,8 @@ local function define_tests()
             prepare_host(port, codex)
             local workspace = fresh("ws")
             local thread_id, attempt_id = thread(), fresh("attempt")
-            local projection_id = projection_for(workspace, attempt_id)
-            local launch_request = request(thread_id, attempt_id, POLICY, {projection_id})
+            local secret = secret_for(workspace)
+            local launch_request = request(thread_id, attempt_id, POLICY, {secret})
             if capabilities.stdin_close ~= true then
                 stop_endpoint()
                 shell("rm -rf " .. root)
@@ -373,7 +355,7 @@ local function define_tests()
             -- An attempt runs what was recorded: a provider that changed
             -- before its child started changes nothing about it.
             local changed_thread, changed_attempt = thread(), fresh("attempt")
-            local changed_request = request(changed_thread, changed_attempt, POLICY, {projection_for(workspace, changed_attempt)})
+            local changed_request = request(changed_thread, changed_attempt, POLICY, {secret_for(workspace)})
             local crashed = await_carrier(spawn_carrier("bee.tests.harness:carrier_faulted", changed_request, "open", "attached"), "attach crash")
 
             local provider = registry.get(PROVIDER)

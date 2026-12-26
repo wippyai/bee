@@ -130,9 +130,9 @@ environment values that collide with those names, and refuses a shared
 tool/hook destination, before recording intent. Materialization checks those
 assignments again for a retained request.
 
-Credential projections cannot overwrite a policy value, another projection, the
-native home or a gateway destination. Such a conflict ends materialization before
-the child starts. Error replies and evidence name the destination and projection;
+A credential cannot overwrite a policy value, another credential, the native
+home or a gateway destination. Such a conflict ends materialization before the
+child starts. Error replies and evidence name the destination and credential;
 they contain no credential bytes. Policies supply nonsecret configuration while
 the credential broker supplies secrets; precedence is not used to hide conflicts.
 
@@ -157,7 +157,7 @@ Private attempt homes are created empty. A private `provider_home` declaration
 selects the provider's machine-home source paths, private destinations, runtime
 home variables and whether its login can be returned after exit. The declaration's
 file list may be empty for an account-free CLI; its private home receives no
-ambient file projections. The credential broker supplies bounded bytes only
+ambient login files. The credential broker supplies bounded bytes only
 for source paths admitted by the host;
 placement compares every returned login and setup path with the driver
 declaration before creating files. It never scans the source home or copies
@@ -290,33 +290,36 @@ The runner deduplicates writes by write id while it lives. A runner lost
 after bytes were written and before the acknowledgment was recorded leaves
 those writes uncertain; the recipient must not write them again on its own.
 
-## Credential projections
+## Credentials
 
-A launch names credential projection ids. A start checks each binding
-through `bee.credentials.binding:check` for the owner it admitted with the attempt
-as scope. Environment projections materialize right before the child starts
-at the provider's fixed environment destination. An absent optional environment
-projection is validated and omitted; placement never creates an empty variable.
-A populated projection must explicitly report `present: true`, its optional flag
-and UTF-8 encoding before placement adds it to the exact child environment. A
-file projection requires the selected retained session home, validates its frozen declared login
-destination and nonsecret definition identity, then writes its opaque bytes
-before immutable driver configuration. One file projection may select a
-retained home; matching later resumes preserve provider-refreshed bytes.
-Evidence carries only the projection id and outcome, and the stored request
-never carries a value. `start` and `reconcile` re-check the bindings.
+A launch records which credentials its attempt was given: name, revision,
+source, destination, whether one is optional and whether its login file was
+there. It never records a value. A start checks them all through
+`bee.credentials.binding:check`, and each value is delivered through
+`bee.credentials.binding:materialize` right before the child starts, for the
+credential the attempt's row names. An environment value goes to the provider's
+fixed variable; an absent optional one is omitted and placement never creates an
+empty variable. A login file requires the selected retained session home or a
+private provider home, goes to the provider's declared destination and is
+written before immutable driver configuration; an attempt holds at most one.
+Later resumes of a retained home keep the bytes its provider refreshed. Evidence
+carries only the credential's name and outcome.
+
+A credential whose source or value is replaced ends the attempts given it:
+their rows change in the transaction that replaces it, with
+`credential.replaced` evidence that says to start the agent again.
 
 ## Supervision
 
 `sweeper_service` (registered as `bee.placement.sweeper`) reconciles up to
 `sweep_bound` live attempts every scheduling delay through the
-owner-independent `reconcile_attempt` and `stop_attempt`, so a revoked grant
-or projection is stopped within a bound rather than at the next owner call.
+owner-independent `reconcile_attempt` and `stop_attempt`, so an attempt
+whose authority no longer holds is stopped without waiting for the next owner call.
 `capabilities` reports `revocation_enforcement` with the scheduling delay,
 the reconcile timeout, the per-attempt stop grace and the sweep bound as
 separate figures, because the sweep interval alone is not a stop deadline.
-Evidence names what failed: `grant.revoked` or `credential.revoked`,
-`grant.refused` or `credential.refused`. An environment value already
+Evidence names what failed: `grant.revoked`, `credential.replaced` or
+`credential.revoked`, `grant.refused` or `credential.refused`. An environment value already
 inside a running child cannot be scrubbed; enforcement is the stop. Startup
 refusals retain the exact operation cause in `child.start_failed`; grant and
 credential enforcement evidence names the refused authorization without

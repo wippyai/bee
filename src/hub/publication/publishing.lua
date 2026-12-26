@@ -6,28 +6,22 @@
 -- broker or the registry.
 local bounds = require("bounds")
 local canonical = require("canonical")
-local hash = require("hash")
 local semver = require("semver")
+local approved = require("approved")
 local M = {}
 M.REF = "bee.hub:publish"
 M.SOURCE = "hub-publish"
 type Object = {[string]: unknown}
 type Decoded = {component: string, version: string, visibility: string, source: string}
-type Context = {binding_id: string, thread_id: string, action_id: string, attempt_id: string}
+type Context = approved.Context
 type Request = {action: string, component: string, version: string, visibility: string,
     digest: string, organization: string, source: string}
 type Measured = {component: string, version: string, digest: string, visibility: string,
     organization: string, source: string}
 type Verified = {request: Request, digest: string}
-type Status = {status: string, code: string?, message: string?, state: string?, replayed: boolean?}
+type Status = approved.Status
 
-local hex = bounds.digest_hex
-
-local function component_name(value: unknown): string?
-    local name = bounds.line(value, 160)
-    if not name or not name:match("^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$") then return nil end
-    return name
-end
+local component_name = approved.component
 
 local function source_path(value: unknown): string?
     local path = bounds.text(value, 8192)
@@ -64,7 +58,7 @@ local function measured_value(value: unknown): (Measured?, string?)
     if not component or not version or not semver.parse(version) then
         return nil, "measured publication names a malformed component or version"
     end
-    local digest = hex(object.digest)
+    local digest = bounds.digest_hex(object.digest)
     local visibility = bounds.member(object.visibility, {"public", "private"})
     local organization = bounds.line(object.organization, 128)
     local source = source_path(object.source)
@@ -83,10 +77,7 @@ end
 -- uploads only the staged file that hashes to it.
 function M.plan_digest(raw: unknown): string?
     local measured, _ = measured_value(raw)
-    if not measured then return nil end
-    local encoded = canonical.encode(measured)
-    if not encoded then return nil end
-    return hash.sha256(encoded)
+    return measured and (canonical.digest(measured)) or nil
 end
 
 -- proposal: the exact approval body for measured bytes. The person sees the
@@ -105,35 +96,15 @@ function M.proposal(raw: unknown, context: Context): (Object?, string?, string?)
     return proposal, prompt, nil
 end
 
--- The idempotency key binds the asking gateway attempt to the exact measured
--- bytes, so a retried request replays one approval instead of asking twice.
-function M.idempotency_key(context: Context, digest: string): string?
-    local encoded = canonical.encode({binding_id = context.binding_id, attempt_id = context.attempt_id, plan_digest = digest})
-    local sum = encoded and hash.sha256(encoded) or nil
-    return sum and "hub-publish:" .. sum or nil
-end
+function M.idempotency_key(context: Context, digest: string): string? return approved.idempotency_key("hub-publish", context, digest) end
 
 -- verify: the approval the agent names must be its own request for this
 -- thread and attempt under the host policy. The publication fields and
 -- digest come from the recorded proposal, never from the agent.
 function M.verify(view_raw: unknown, subject: string, workspace_id: string, policy: string,
     context: Context): (Verified?, string?)
-    local view = bounds.object(view_raw)
-    local proposal = view and bounds.object(view.proposal) or nil
-    local payload = proposal and bounds.object(proposal.payload) or nil
-    if not view or not proposal or not payload or proposal.ref ~= M.REF then
-        return nil, "request is not a Hub publication request"
-    end
-    if view.requester_id ~= subject or view.thread_id ~= context.thread_id or view.workspace_id ~= workspace_id
-        or view.policy ~= policy then
-        return nil, "request does not belong to this agent, thread and workspace"
-    end
-    if payload.binding_id ~= context.binding_id or payload.attempt_id ~= context.attempt_id
-        or payload.action_id ~= context.action_id then
-        return nil, "request does not belong to this attempt"
-    end
-    local digest = hex(payload.plan_digest)
-    if not digest or proposal.input_digest ~= digest then return nil, "recorded proposal is malformed" end
+    local payload, digest, refused = approved.payload(view_raw, M.REF, "publication", subject, workspace_id, policy, context)
+    if not payload or not digest then return nil, refused end
     local measured, measured_error = measured_value({component = payload.component, version = payload.version,
         digest = payload.digest, visibility = payload.visibility, organization = payload.organization, source = payload.source})
     if not measured then return nil, measured_error end
@@ -143,56 +114,9 @@ function M.verify(view_raw: unknown, subject: string, workspace_id: string, poli
         source = measured.source}, digest = digest}, nil
 end
 
--- The decision the approval owner records, before any effect.
-function M.decision(view_raw: unknown): Status
-    local view = bounds.object(view_raw) or {}
-    if view.state == "pending" then return {status = "pending"} end
-    if view.state == "decided" and view.decision == "approved" then
-        local effect = bounds.object(view.effect)
-        if effect and effect.state == "canceled" then return {status = "refused", code = "CANCELED", message = "publication authority ended before execution"} end
-        return {status = "approved"}
-    end
-    if view.state == "decided" then
-        return {status = "refused", code = "DENIED", message = "the person refused the publication"}
-    end
-    local reason = tostring(view.state)
-    return {status = "refused", code = reason:upper(), message = "the request " .. reason .. " before a decision"}
-end
-
--- status: the publish effect reply as the agent's outcome. An uncertain or
--- unavailable upload stays approved so the owner worker can repeat the same
--- digest-bound effect; agent polling only reads status and recorded receipts.
-function M.status(reply_raw: unknown): Status
-    local reply = bounds.object(reply_raw) or {}
-    local receipt = bounds.object(reply.value)
-    local code = bounds.line(reply.code, 160)
-    local message = bounds.text(reply.message, 4096)
-    local state = receipt and bounds.line(receipt.state, 80) or nil
-    if receipt and not message then message = bounds.text(receipt.message, 4096) end
-    if reply.ok == true and (state == "published" or state == "complete") then
-        return {status = "applied", state = state, message = message, replayed = reply.replayed == true}
-    end
-    if reply.ok ~= true and (code == "UNCERTAIN" or code == "UNAVAILABLE" or code == "NOT_FOUND") then
-        return {status = "approved", code = code, message = message, replayed = reply.replayed == true}
-    end
-    return {status = "failed", code = code or "FAILED", state = state,
-        message = message or "the Hub publication did not complete", replayed = reply.replayed == true}
-end
-
--- effect_result: keep the status receipt the agent needs without copying
--- uploader output, which never enters durable records.
-function M.effect_result(reply_raw: unknown): Object
-    local reply = bounds.object(reply_raw) or {}
-    local receipt = bounds.object(reply.value)
-    local state = receipt and bounds.line(receipt.state, 80) or nil
-    local message = bounds.text(reply.message, 4096)
-    if receipt and not message then message = bounds.text(receipt.message, 4096) end
-    local applied = reply.ok == true and (state == "published" or state == "complete")
-    local result: Object = {ok = applied, replayed = reply.replayed == true}
-    if not applied then result.code = bounds.line(reply.code, 160) or "FAILED" end
-    if message then result.message = message end
-    if state then result.value = {state = state, message = message} end
-    return result
-end
+local DONE: {[string]: boolean} = {published = true, complete = true}
+function M.decision(view_raw: unknown): Status return approved.decision(view_raw, "publication") end
+function M.status(reply_raw: unknown): Status return approved.status(reply_raw, DONE, "the Hub publication did not complete") end
+function M.effect_result(reply_raw: unknown): Object return approved.effect_result(reply_raw, DONE) end
 
 return M

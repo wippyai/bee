@@ -10,9 +10,8 @@ entries:
 - name: publishing
   kind: library.lua
   source: file://publishing.lua
-  modules:
-  - hash
   imports:
+    approved: bee.hub.types:approved
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     semver: bee.hub.package:semver

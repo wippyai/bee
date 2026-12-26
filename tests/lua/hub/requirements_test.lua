@@ -32,7 +32,7 @@ local function define_tests()
             test.is_nil(problem); test.not_nil(selected)
             if selected then
                 test.eq(#selected.requirements, declared)
-                local projected, projection_error = requirements.migration_targets(entries, selected)
+                local projected, projection_error = requirements.linked(entries, selected)
                 test.is_nil(projection_error); test.not_nil(projected)
                 if projected then test.eq(#projected, #entries) end
             end
@@ -44,12 +44,12 @@ local function define_tests()
             end
             local selected, problem = requirements.read(entries, {})
             test.is_nil(problem); test.not_nil(selected)
-            if selected then test.not_nil(requirements.migration_targets(entries, selected)) end
+            if selected then test.not_nil(requirements.linked(entries, selected)) end
             entries[#entries + 1] = {id = "growth:overflow", kind = "registry.entry", meta = {}, data = {}}
             local oversized, overflow = requirements.read(entries, {})
             test.is_nil(oversized)
             test.eq(overflow, "package entries exceeds " .. tostring(requirements.MAX_PACKAGE_ENTRIES) .. " items")
-            if selected then test.is_nil(requirements.migration_targets(entries, selected)) end
+            if selected then test.is_nil(requirements.linked(entries, selected)) end
         end)
         test.it("validates declared field types, enum values and nested required properties", function()
             local entries: {unknown} = {{id = "demo:options", kind = "ns.requirement",
@@ -76,7 +76,7 @@ local function define_tests()
             test.contains(tostring(problem), "meta.application.capabilities")
         end)
 
-        test.it("projects selected migration database holes without changing artifact entries", function()
+        test.it("writes requirement values into their targets as the native linker does without changing artifact entries", function()
             local entries: {requirements.Entry} = {
                 {id = "demo:first", kind = "function.lua", meta = {type = "migration", target_db = "demo:raw"}, data = {}},
                 {id = "demo:ordinary", kind = "library.lua", meta = {target_db = "demo:raw"}, data = {}},
@@ -85,22 +85,53 @@ local function define_tests()
                 has_selected = false, targets = {{entry = "demo:first", path = ".meta.target_db"},
                     {entry = "demo:ordinary", path = ".meta.target_db"}}}
             local resolved: requirements.Result = {requirements = {hole}, missing = {}}
-            local defaults, problem = requirements.migration_targets(entries, resolved)
+            local defaults, problem = requirements.linked(entries, resolved)
             test.is_nil(problem); test.not_nil(defaults)
-            if defaults then test.eq(defaults[1].meta.target_db, "demo:default"); test.eq(defaults[2].meta.target_db, "demo:raw") end
+            if defaults then test.eq(defaults[1].meta.target_db, "demo:default"); test.eq(defaults[2].meta.target_db, "demo:default") end
             hole.selected, hole.has_selected = "host:database", true
-            local chosen, chosen_problem = requirements.migration_targets(entries, resolved)
+            local chosen, chosen_problem = requirements.linked(entries, resolved)
             test.is_nil(chosen_problem); test.not_nil(chosen)
             if chosen then test.eq(chosen[1].meta.target_db, "host:database") end
             test.eq(entries[1].meta.target_db, "demo:raw")
-            hole.selected = false
-            test.is_nil(requirements.migration_targets(entries, resolved))
+            hole.targets[2].path = ".modules +="
+            hole.selected = "json"
+            local appended = assert((requirements.linked(assert((requirements.linked(entries, resolved))), resolved)))
+            test.eq(table.concat((appended[2].data :: {[string]: unknown}).modules :: {string}, ","), "json")
+            hole.targets[2].path = ".meta"
+            test.is_nil(requirements.linked(entries, resolved))
+            hole.targets[2].path = ".meta.target_db.deep"
+            test.is_nil(requirements.linked(entries, resolved))
+            hole.targets[2].path = ".meta.other"
             hole.selected = "host:database"
             resolved.requirements[2] = {id = "demo:other", default = "host:other", has_default = true,
                 has_selected = false, targets = {{entry = "demo:first", path = "meta.target_db"}}}
-            test.is_nil(requirements.migration_targets(entries, resolved))
+            test.is_nil(requirements.linked(entries, resolved))
             resolved.requirements[2].targets[1].path = ".data.target_db"
-            test.not_nil(requirements.migration_targets(entries, resolved))
+            test.not_nil(requirements.linked(entries, resolved))
+        end)
+        test.it("writes in the linker's order and refuses what it cannot write", function()
+            local function linked(rows: {any}, entries: {any}): (string?, string?)
+                local list: {any} = {{id = "demo:target", kind = "function.lua", meta = {}, data = {}}}
+                for _, entry in ipairs(entries) do list[#list + 1] = entry end
+                local out, problem = requirements.linked(list, {requirements = rows, missing = {}} :: any)
+                return out and tostring((out[1].data :: any).security.policies[1]) or nil, problem
+            end
+            local function row(id: string, path: string, value: unknown, entry: string?): any
+                return {id = id, targets = {{entry = entry or "demo:target", path = path}}, has_selected = false, has_default = true, default = value}
+            end
+            test.eq((linked({row("demo:b", ".security.policies", {"demo:late"}), row("demo:a", ".security", {policies = {"demo:early"}})}, {})), "demo:late")
+            for name, bad in pairs({
+                ["unqualified id"] = row("demo", ".security.policies", {"x"}, "target"), ["function value"] = row("demo:a", ".security.policies", function() end),
+                ["infinite value"] = row("demo:a", ".security.policies", math.huge), ["selector past a list"] = row("demo:a", ".security..policies", {"x"}),
+                ["wide space"] = row("demo:a", ".security.policies\194\160", {"x"}), ["whole section"] = row("demo:a", ".meta", {}),
+            } :: {[string]: any}) do
+                local out, problem = linked({bad}, {})
+                test.is_nil(out, name)
+                test.not_nil(problem, name)
+            end
+            local out, problem = linked({row("demo:a", ".x", "y", "demo:odd")}, {{id = "demo:odd", kind = "function.lua", meta = {}, data = {run = function() end}}})
+            test.is_nil(out)
+            test.contains(assert(problem), "demo:odd")
         end)
         test.it("keeps declared defaults apart from supplied values and lists missing requirements", function()
             local result, err = requirements.read(package_entries(), parameters({{name = "demo:selected", value = "provided"}}))

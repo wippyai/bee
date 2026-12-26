@@ -3,7 +3,6 @@ local hub = require("hub")
 local bounds = require("bounds")
 local requirements = require("requirements")
 local inspection = require("inspection")
-local limits = require("limits")
 local seam = require("seam")
 local M = {}
 local function client(): typeof(hub)
@@ -30,25 +29,10 @@ local function read(raw: unknown, complete: boolean): (inspection.Inspection?, s
     if #digest ~= 64 or not digest:match("^[0-9a-f]+$") then
         return nil, "Hub artifact has no SHA-256 measurement"
     end
-    if #entries > limits.MAX_PACKAGE_ENTRIES then return nil, "artifact entry count exceeds planning bound" end
     local result, requirement_error = requirements.read(entries, request.parameters)
     if not result then return nil, requirement_error end
-    local decoded: {inspection.Entry} = {}
-    local seen: {[string]: boolean} = {}
-    for _, raw_entry in ipairs(entries) do
-        local entry = bounds.object(raw_entry)
-        if not entry then return nil, "invalid package entry" end
-        local id, kind = bounds.id(entry.id), bounds.id(entry.kind)
-        if not id or not kind or seen[id] then return nil, "invalid or duplicate package entry identity" end
-        seen[id] = true
-        local meta: {[string]: unknown} = {}
-        if entry.meta ~= nil then
-            local supplied = bounds.object(entry.meta)
-            if not supplied then return nil, "invalid package metadata" end
-            meta = supplied
-        end
-        decoded[#decoded + 1] = {id = id, kind = kind, meta = meta, data = entry.data}
-    end
+    local decoded, decode_error = inspection.entries(entries)
+    if not decoded then return nil, decode_error end
     local page = complete and {entries = decoded, next_offset = nil, eof = true}
         or inspection.page(decoded, request.entry_offset, request.entry_limit, request.include_data)
     return {component = request.component, version = version, digest = digest, requirements = result,

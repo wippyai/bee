@@ -53,6 +53,40 @@ entries:
     share: bee.gov:share
     harness: bee.tests.gov:delivery_harness
     replica_fixture: bee.tests.gov:replica_fixture
+- name: hub_manage_policy
+  kind: security.policy
+  meta: {type: test_support, comment: What the hub.manage capability grants an application}
+  policy: {actions: [bee.hub.read, bee.hub.manage], resources: '*', effect: allow}
+- name: attack_cases
+  kind: library.lua
+  source: file://attack_cases.lua
+  meta: {type: test_support}
+- name: install_attacks_test
+  kind: function.lua
+  source: file://install_attacks_test.lua
+  method: run
+  modules: [registry, system, uuid, funcs, security, json]
+  meta: {type: test, suite: bee, timeout: 480s}
+  security:
+    policies:
+    - bee.tests.gov:app_database_test_policy
+    - bee.tests.gov:app_expiry_test_policy
+    - bee.gov:service_policy
+  imports:
+    test: wippy.test:test
+    fixtures: bee.tests.support:fixtures
+    bounds: bee.drivers.values:bounds
+    artifact: bee.gov:artifact
+    admission: bee.gov:admission
+    share: bee.gov:share
+    store: bee.gov:store
+    materialize: bee.gov:materialize
+    harness: bee.tests.gov:delivery_harness
+    cases: bee.tests.gov:attack_cases
+    libraries: bee.tests.hub:libraries_data
+    installation: bee.hub.activation:installation
+    requirements: bee.hub.package:requirements
+    replica_fixture: bee.tests.gov:replica_fixture
 - name: admission_security_test
   kind: function.lua
   source: file://admission_security_test.lua
@@ -119,6 +153,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide
     artifact: bee.gov:artifact
     admission: bee.gov:admission
@@ -606,6 +641,7 @@ entries:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     application: bee.node:application
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide
     harness: bee.tests.gov:delivery_harness
     workspace_applications: bee.gov:admission
@@ -680,10 +716,14 @@ entries:
     library: bee.apps.library.app:model
     principals: bee.tests.support.principals:bound
     test_fixtures: bee.tests.support:fixtures
+- name: counter_example
+  kind: library.lua
+  source: file://counter_example.lua
 - name: hub_fixture_catalog
   kind: library.lua
   source: file://hub_fixture_catalog.lua
   imports:
+    cases: bee.tests.gov:attack_cases
     artifact: bee.gov:artifact
     requirements: bee.hub.package:requirements
     graph: bee.hub.package:graph
@@ -904,4 +944,5 @@ entries:
     corpus: bee.docs.binding:corpus
     resources: bee.docs.env:resources
     incoming: bee.hub.package:incoming
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide

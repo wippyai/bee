@@ -49,11 +49,11 @@ local function define_tests()
 
             local rev2, err2 = make({
                 base_app(),
-                {id = "app.reqdemo:secpath", kind = "ns.requirement", meta = {schema = {type = "string"}},
-                    data = {default = "x", targets = {{entry = "app.reqdemo:app", path = ".security.policies"}}}},
+                {id = "app.reqdemo:secpath", kind = "ns.requirement", meta = {schema = {type = "array"}},
+                    data = {default = {"bee.gov:service_policy"}, targets = {{entry = "app.reqdemo:app", path = ".security.policies"}}}},
             })
             test.is_nil(rev2)
-            test.eq(assert(err2).code, "REQUIREMENT_TARGET_DENIED")
+            test.eq(assert(err2).code, "GRANT_DENIED")
         end)
     end)
 end

@@ -108,6 +108,7 @@ entries:
     bounds: bee.drivers.values:bounds
     wire: bee.approvals.inbox.app:wire
     titles: bee.app:titles
+    broad: bee.approvals.types:broad
 - name: leases
   kind: library.lua
   source: file://leases.lua
@@ -153,6 +154,7 @@ entries:
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     review_lines: bee.approvals.inbox.app:review_lines
+    broad: bee.approvals.types:broad
     windows: bee.approvals.types:windows
     clock: bee.drivers.values:clock
     names: bee.app:names

@@ -553,6 +553,7 @@ entries:
     part_records: bee.approvals.binding:records
     part_authority: bee.approvals.binding:authority
     part_projections: bee.approvals.binding:projections
+    broad: bee.approvals.types:broad
 - name: effects
   kind: library.lua
   source: file://effects.lua

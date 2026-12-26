@@ -61,6 +61,10 @@ entries:
 - name: root_pack_data
   kind: library.lua
   source: file://root_pack_data.lua
+- name: libraries_data
+  kind: library.lua
+  meta: {type: test_support}
+  source: file://libraries_data.lua
 - name: root_pack_fixture
   kind: library.lua
   source: file://root_pack_fixture.lua

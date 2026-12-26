@@ -14,3 +14,9 @@ entries:
   source: file://operations.lua
   imports:
     bounds: bee.drivers.values:bounds
+- name: approved
+  kind: library.lua
+  source: file://approved.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical

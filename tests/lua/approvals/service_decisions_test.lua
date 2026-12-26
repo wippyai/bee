@@ -54,6 +54,33 @@ local function define_tests()
             test.eq(assert(bounds.object(update.value.data)).count, 0)
             test.eq(value(call(alice, "read", {approval_id = first.approval_id})).state, "decided")
         end)
+        test.it("decides a request for broad authority only on its own", function()
+            local workspace = "ws-batch-broad-" .. key()
+            local plain = value(call(requester, "request", request_of(workspace)))
+            local asked = proposal()
+            assert(bounds.object(asked.payload)).broad = {"acme.lib:main can grant itself any permission"}
+            local broad = value(call(requester, "request", request_of(workspace, {proposal = asked})))
+            local function item(view: {[string]: unknown}, decision: string): {[string]: unknown}
+                return {approval_id = view.approval_id, expected_revision = view.revision, proposal_digest = view.proposal_digest,
+                    reviewed_digest = view.reviewed_digest, decision = decision}
+            end
+            test.eq(code(call(alice, "decide_batch", {decisions = {item(plain, "approved"), item(broad, "approved")}})), "INVALID_ARGUMENT")
+            test.eq(value(call(alice, "read", {approval_id = plain.approval_id})).state, "pending")
+            local windowed = item(broad, "approved")
+            windowed.window_ttl_ms = 1800000
+            local lasting = call(alice, "decide", windowed)
+            test.eq(code(lasting), "INVALID_ARGUMENT")
+            test.contains(assert(lasting.error).message, "for this request alone")
+            test.eq(value(call(alice, "decide", item(broad, "approved"))).decision, "approved")
+            for _, malformed in ipairs({"acme.lib:main can grant itself any permission", {count = 1}, {1}, {""}} :: {unknown}) do
+                local unreadable = proposal()
+                assert(bounds.object(unreadable.payload)).broad = malformed
+                local view = value(call(requester, "request", request_of(workspace, {proposal = unreadable})))
+                test.eq(code(call(alice, "decide", item(view, "approved"))), "INVALID_ARGUMENT")
+                test.eq(code(call(alice, "decide_batch", {decisions = {item(view, "approved")}})), "INVALID_ARGUMENT")
+                test.eq(value(call(alice, "decide", item(view, "denied"))).decision, "denied")
+            end
+        end)
         test.it("refuses a batch across requesters or with a stale item without deciding any", function()
             local workspace = "ws-batch-mixed-" .. key()
             local mine = value(call(requester, "request", request_of(workspace)))

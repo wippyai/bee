@@ -37,10 +37,7 @@ local function timestamp(raw: unknown): string?
     return bounds.line(raw, 160)
 end
 
-local function digest(raw: unknown): string?
-    if type(raw) ~= "string" or #raw ~= 64 or not raw:match("^[0-9a-f]+$") then return nil end
-    return raw
-end
+local digest = bounds.digest_hex
 
 local function measure(kind: string, meta: {[string]: unknown}, data: unknown): (string?, string?)
     local encoded, encode_error = canonical.encode({kind = kind, meta = meta, data = data})
@@ -292,6 +289,17 @@ function M.capture_removed(state: unknown, components: {[string]: boolean}): (Wo
     local work, problem = M.decode({entries = entries, rows = {}})
     if not work then return nil, problem end
     return M.capture_databases(work, nil, state)
+end
+
+-- command runs every captured migration of the work in one direction.
+function M.command(work: Work, operation: string): migrations.Request
+    local request: migrations.Request = {operation = operation, entry_ids = {}, components = {}}
+    local seen: {[string]: boolean} = {}
+    for _, entry in ipairs(work.entries) do
+        request.entry_ids[#request.entry_ids + 1] = entry.id
+        if not seen[entry.component] then request.components[#request.components + 1] = entry.component; seen[entry.component] = true end
+    end
+    return request
 end
 
 function M.entries(work: Work): {migrations.Entry}

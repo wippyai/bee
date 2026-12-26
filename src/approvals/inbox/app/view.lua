@@ -6,6 +6,7 @@ local appearance = require("appearance")
 local frame = require("frame")
 local model = require("model")
 local review_lines = require("review_lines")
+local broad_authority = require("broad")
 local wire = require("wire")
 local leases = require("leases")
 local names = require("names")
@@ -224,6 +225,9 @@ function M.quick_decidable(row: model.Row?, displays: {[string]: model.Display}?
     if not row or row.state ~= "pending" then return false end
     if model.answered_where_asked(row.view, displays) then return false end
     if row.view.proposal.ref == leases.ACTIVATION then return false end
+    -- A list row cuts long lines, so broad authority is decided on the opened card.
+    local broad = broad_authority.items(row.view.proposal.payload.broad)
+    if not broad or #broad > 0 then return false end
     return not leases.is_review(row.view)
 end
 

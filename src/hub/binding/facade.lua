@@ -46,17 +46,8 @@ local function handle(raw: unknown): Result
         resource = request.component
         self_update = request.component == "bee/bee"
     elseif operation == "status" then
-        if value.expected_digest ~= nil then
-            if value.request ~= nil then return hub_result.failure("INVALID", "receipt lookup takes no request body") end
-        else
-            local request = bounds.object(value.request == nil and {} or value.request)
-            if not request or bounds.fields(request, {"page"}) then return hub_result.failure("INVALID", "invalid operation history request") end
-            if request.page ~= nil then
-                local decoded_page = bounds.count(request.page)
-                if not decoded_page or decoded_page < 1 or decoded_page > 10000 then
-                    return hub_result.failure("INVALID", "invalid operation history page")
-                end
-            end
+        if value.expected_digest ~= nil and value.request ~= nil then
+            return hub_result.failure("INVALID", "receipt lookup takes no request body")
         end
     elseif operation == "updates" then
         resource = "updates"
@@ -84,7 +75,8 @@ local function handle(raw: unknown): Result
     if not scope then return hub_result.failure("UNAVAILABLE", tostring(scope_error)) end
     local executor, executor_error = funcs.new():with_scope(scope)
     if not executor then return hub_result.failure("DENIED", tostring(executor_error)) end
-    local result, call_error = executor:call(BACKEND, {operation = operation, request = value.request or {}, expected_digest = value.expected_digest})
+    local result, call_error = executor:call(BACKEND, {operation = operation, request = value.request or {}, expected_digest = value.expected_digest,
+        approved = operation == "apply" and security.can("bee.hub.broad", resource)})
     if call_error then return hub_result.failure("UNCERTAIN", tostring(call_error)) end
     return hub_result.decode(result)
 end

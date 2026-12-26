@@ -115,6 +115,41 @@ function M.follows(kind: string): boolean
         or kind == "contract.definition" or kind == "ns.dependency" or kind == "ns.requirement"
 end
 
+-- The fields a definition names the entries it runs with in.
+local REFERENCE_FIELDS: {[string]: boolean} = {parent = true, config = true, fs = true, func = true, env = true, set = true, store = true,
+    storage = true, bucket = true, host = true, process = true, driver = true, queue = true, client = true, server = true, router = true,
+    network = true, token_store = true, contract = true}
+local REFERENCE_COLLECTIONS: {[string]: boolean} = {depends_on = true, requires = true, imports = true, middleware = true,
+    post_middleware = true, policies = true, methods = true}
+
+-- references lists the entries a definition runs with: the code and wiring it
+-- names, and the policies that `members` places in the groups it selects.
+function M.references(entry: Object, members: {[string]: {string}}): {string}
+    local found: {[string]: boolean} = {}
+    local function add(raw: unknown)
+        if type(raw) == "string" and #raw <= 160 and raw:match("^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$") then found[raw] = true end
+    end
+    local function scan(value: unknown, key: string, collected: boolean)
+        if type(value) ~= "table" then
+            if collected or REFERENCE_FIELDS[key] or (key ~= "operation_ref" and (key:match("_ref$") or key:match("_env$"))) then add(value) end
+            return
+        end
+        for child_key, child in pairs(value :: {[unknown]: unknown}) do
+            local name = type(child_key) == "string" and child_key or key
+            if name == "groups" and type(child) == "string" then
+                local group = child:find(":", 1, true) and child or namespace_of(tostring(entry.id)) .. ":" .. child
+                for _, policy in ipairs(members[group] or {}) do found[policy] = true end
+            end
+            scan(child, name, collected or REFERENCE_COLLECTIONS[name] == true)
+        end
+    end
+    scan(entry.meta, "meta", false)
+    scan(entry.data, "data", false)
+    local out: {string} = {}
+    for id in pairs(found) do out[#out + 1] = id end
+    return out
+end
+
 function M.names(manifest: ProtectedManifest, id: string): boolean
     for _, v in ipairs(manifest.entries) do if v == id then return true end end
     return false

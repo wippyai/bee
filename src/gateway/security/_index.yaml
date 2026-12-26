@@ -420,6 +420,7 @@ entries:
   policy:
     actions:
     - bee.hub.manage
+    - bee.hub.broad
     resources: '*'
     effect: allow
 - name: installation

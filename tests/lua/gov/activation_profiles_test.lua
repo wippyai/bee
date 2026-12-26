@@ -34,27 +34,26 @@ local function define_tests()
             test.is_nil((admission.profile_for(WS, "driver.stub_bad", "local", {local_node = "local"})))
         end)
 
-        test.it("ships workspace_applications, workspace_drivers, and packages ceilings as data in src/gov/_index.yaml", function()
+        test.it("ships workspace_applications, workspace_drivers, and libraries ceilings as data in src/gov/_index.yaml", function()
             local entry = assert(registry.get("bee.gov:activation_profiles"))
             local data = assert(bounds.object(entry.data))
             local narrow = assert(bounds.object(data.workspace_applications))
-            local narrow_kinds = assert(bounds.array(narrow.kinds, 32)) :: {string}
+            local narrow_kinds = assert(bounds.array(narrow.kinds, 64)) :: {string}
             test.is_true(contains(narrow_kinds, "process.lua"))
             test.is_true(contains(narrow_kinds, "function.lua"))
             test.is_false(contains(narrow_kinds, "security.policy"))
-            local wide = assert(bounds.object(data.packages))
-            local wide_kinds = assert(bounds.array(wide.kinds, 32)) :: {string}
-            for _, kind in ipairs({"process.lua", "function.lua", "library.lua", "ns.definition", "ns.requirement",
-                "security.policy", "registry.entry", "contract.binding"}) do
+            local wide = assert(bounds.object(data.libraries))
+            local wide_kinds = assert(bounds.array(wide.kinds, 64)) :: {string}
+            for _, kind in ipairs({"process.lua", "function.lua", "library.lua", "ns.definition", "ns.requirement", "security.policy",
+                "registry.entry", "contract.binding", "process.service", "http.endpoint", "db.sql.sqlite", "env.variable"}) do
                 test.is_true(contains(wide_kinds, kind), kind)
             end
-            test.is_false(contains(wide_kinds, "env.variable"))
-            local wide_mods = assert(bounds.array(wide.modules, 32)) :: {string}
-            for _, mod in ipairs({"tty", "process", "channel", "json", "time", "uuid", "registry", "system"}) do
+            for _, kind in ipairs({"exec.native", "fs.directory", "process.host"}) do test.is_false(contains(wide_kinds, kind), kind) end
+            local wide_mods = assert(bounds.array(wide.modules, 64)) :: {string}
+            for _, mod in ipairs({"tty", "process", "channel", "json", "time", "uuid", "http"}) do
                 test.is_true(contains(wide_mods, mod), mod)
             end
-            test.eq(#assert(bounds.array(wide.policies, 32)), 0)
-            test.eq(wide.thread_access, "none")
+            for _, mod in ipairs({"registry", "security", "system", "exec", "eval", "hub"}) do test.is_false(contains(wide_mods, mod), mod) end
         end)
     end)
 end

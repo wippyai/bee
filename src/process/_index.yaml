@@ -97,9 +97,7 @@ entries:
     path: .imports.seam
   - entry: bee.hub.binding:artifact_source
     path: .imports.seam
-  - entry: bee.hub.binding:updates
-    path: .imports.seam
-  - entry: bee.hub.binding:publication
+  - entry: bee.hub.package:inventory_reader
     path: .imports.seam
   - entry: bee.node:application_tests
     path: .imports.seam

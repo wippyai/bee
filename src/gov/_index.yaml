@@ -33,7 +33,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.gov.activation_profiles
-    comment: Host-selected capability ceilings and explicit profiles; remote artifacts cannot edit this entry
+    comment: Host-selected capability ceilings and explicit profiles; libraries is the ceiling of Hub packages that carry no application, and its broad authority is what a person approves item by item; remote artifacts cannot edit this entry
   data:
     profiles: []
     workspace_applications:
@@ -52,13 +52,23 @@ entries:
       policies: []
       thread_access: none
       hive: false
-    packages:
+      launch_fields:
+        bee.launch_definition: [schema_revision, launch_id, title, binding_ref, profile_id, policy_ref, default_mode, allowed_overrides, workdir_policy, credentials, private_credentials, docker_credentials, presentation, unconfined]
+        bee.launch_policy: [schema_revision, executables, required_cleanup, required_exit_observation, stop_grace_ms, drain_ms, runner_drain_ms, retain_ms, allowed_overrides, prepare_options, profile_restrictions, option_constraints, profile_instructions, instructions, gateway_hooks, placement_profiles]
+    libraries:
       approval_policy: workspace-application-delivery
-      kinds: [process.lua, function.lua, library.lua, ns.definition, ns.requirement, security.policy, registry.entry, contract.binding]
-      types: [bee.application, bee.menu, bee.session.hook, agent.trait, tool, test, migration]
-      modules: [tty, process, channel, json, time, uuid, base64, hash, funcs, registry, system]
-      policies: []
-      thread_access: none
+      kinds: [process.lua, function.lua, library.lua, workflow.lua, ns.definition, ns.requirement, ns.dependency, security.policy, security.policy.expr, registry.entry, contract.definition, contract.binding, process.service, http.service, http.router, http.endpoint, http.static, db.sql.sqlite, db.sql.postgres, db.sql.mysql, store.memory, store.sql, env.variable, env.storage.memory, template.set, template.jet]
+      types: [bee.menu, agent.trait, tool, test, migration]
+      modules: [tty, process, channel, pg, json, time, uuid, base64, hash, crypto, text, toml, templates, ctx, logger, events, funcs, contract, env, fs, http, http_client, websocket, sql, store]
+      reserved_namespaces: [app, bee]
+      broad:
+        modules:
+          registry: can read and change Bee's registry
+          security: can grant itself any permission
+          system: can read and control this Bee
+        kinds:
+          env.storage.os: can read this machine's environment variables
+          fs.directory: can use a folder on this machine
 - name: publication_profiles
   kind: registry.entry
   meta:
@@ -221,6 +231,16 @@ entries:
     timestamp: '2026-12-16T00:00:00Z'
   imports:
     migration: wippy.migration:migration
+- name: applied_migrations
+  kind: function.lua
+  source: file://applied_migrations.lua
+  method: run
+  meta:
+    type: migration
+    target_db: bee:db
+    timestamp: '2026-12-25T00:00:00Z'
+  imports:
+    migration: wippy.migration:migration
 - name: store
   kind: library.lua
   source: file://store.lua
@@ -257,21 +277,34 @@ entries:
 - name: hub_expand
   kind: library.lua
   source: file://hub_expand.lua
-  modules: [registry, hash, json]
+  modules: [registry]
   imports:
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
     graph: bee.hub.package:graph
     inventory: bee.hub.package:inventory
     inspection: bee.hub.package:inspection
     requirements_pkg: bee.hub.package:requirements
     artifact_source: bee.hub.binding:artifact_source
+- name: entry_facts
+  kind: library.lua
+  source: file://entry_facts.lua
+  modules: [funcs]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
 - name: admission
   kind: library.lua
   source: file://admission.lua
-  modules: [registry, hash, json, funcs, time]
+  modules: [registry, hash, json, time]
   imports:
+    entry_facts: bee.gov:entry_facts
+    hive_operations: bee.hive:operations
+    requirements: bee.hub.package:requirements
+    store: bee.gov:store
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
@@ -299,12 +332,13 @@ entries:
 - name: migrate
   kind: library.lua
   source: file://migrate.lua
-  modules: [sql, registry, security]
+  modules: [registry, security]
   imports:
     bounds: bee.drivers.values:bounds
     artifact: bee.gov:artifact
     admission: bee.gov:admission
     materialize: bee.gov:materialize
+    store: bee.gov:store
     hub_migrations: bee.hub.activation:migrations
     migration_runner: bee.hub.binding:migration_runner
 - name: approval
@@ -370,7 +404,6 @@ entries:
     demand: bee.process:demand
     artifact: bee.gov:artifact
     admission: bee.gov:admission
-    materialize: bee.gov:materialize
     migrate: bee.gov:migrate
     store: bee.gov:store
     approval: bee.gov:approval

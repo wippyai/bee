@@ -49,6 +49,26 @@ function M.decode(raw: unknown): (Request?, string?)
     return {component = component, version = version, parameters = parameters,
         entry_offset = entry_offset, entry_limit = entry_limit, include_data = include_data}, nil
 end
+-- entries decodes a package's entries once for every reader of an artifact.
+function M.entries(raw: unknown): ({Entry}?, string?)
+    local rows, rows_error = bounds.dense_list(raw, requirements.MAX_PACKAGE_ENTRIES, "package entries")
+    if not rows then return nil, rows_error end
+    local decoded: {Entry} = {}
+    local seen: {[string]: boolean} = {}
+    for index, raw_entry in ipairs(rows) do
+        local item = bounds.object(raw_entry)
+        local id = item and bounds.id(item.id) or nil
+        local kind = item and bounds.id(item.kind) or nil
+        local meta = item and bounds.object(item.meta == nil and {} or item.meta) or nil
+        if not item or bounds.fields(item, {"id", "kind", "meta", "data"}) or not id or not kind or not meta or seen[id] then
+            return nil, "package entry " .. tostring(index) .. " is malformed or repeated"
+        end
+        seen[id] = true
+        decoded[index] = {id = id, kind = kind, meta = meta, data = item.data}
+    end
+    return decoded, nil
+end
+
 -- Summaries first: one page of entry identities without data, with the cursor
 -- for the next page. A summary keeps the entry shape with no payload, so
 -- planners that need source request it explicitly or read selected entries

@@ -3,6 +3,7 @@ local artifact = require("artifact")
 local requirements = require("requirements")
 local graph = require("graph")
 local inspection = require("inspection")
+local cases = require("cases")
 local M = {}
 type Object = {[string]: unknown}
 local NS = "app.progress"
@@ -95,7 +96,39 @@ function M.entries(): {inspection.Entry}
     end
     return entries
 end
-function M.source(): graph.Source
+local function package(component: string, version: string, content: {{[string]: unknown}}, metadata: Object?): (inspection.Inspection?, string?)
+    local entries = content :: {inspection.Entry}
+    local measured, problem = artifact.create(entries, {node = "hub", component = component, version = version, maker = "hub"})
+    if not measured then return nil, problem and problem.message end
+    local holes, invalid = requirements.read(entries, {})
+    if not holes then return nil, invalid end
+    return {component = component, version = version, digest = measured.digest, entries = entries, requirements = holes,
+        next_offset = nil, eof = true, metadata = metadata}, nil
+end
+-- attacks serves each hostile application as one version of bee/attack and
+-- each hostile library as one of acme/attack, whose 1.1.0 is
+-- legitimate and whose 1.2.0 asks for broad authority.
+local function attacks(): graph.Source
+    return {versions = function(component: string, _page: integer): ({string}?, boolean?, string?)
+        if component == "acme/dependency" then return {"1.0.0"}, false, nil end
+        return nil, nil, "fixture catalog resolves exact versions of " .. component
+    end, artifact = function(component: string, version: string): (inspection.Inspection?, string?)
+        if component == "acme/dependency" then
+            return package(component, version, {{id = "acme.dependency:main", kind = "registry.entry", meta = {}, data = {value = "x"}},
+                {id = "acme.dependency:contract", kind = "contract.definition", meta = {}, data = {methods = {{name = "call"}}}}})
+        end
+        if component == "acme/attack" and version == "1.1.0" then return package(component, version, (cases.library())) end
+        if component == "acme/attack" and version == "1.2.0" then return package(component, version, (cases.broad())) end
+        local application = component == "bee/attack"
+        local list = application and cases.applications("app.attack") or cases.libraries()
+        local case = list[tonumber(version:match("^1%.0%.(%d+)$")) or 0]
+        if not case then return nil, "fixture catalog has no " .. component .. "@" .. version end
+        return package(component, version, case.entries, application and {type = "application"} or nil)
+    end}
+end
+function M.source(target: string): graph.Source?
+    if target == "bee/attack" or target == "acme/attack" then return attacks() end
+    if target ~= "bee/progress" then return nil end
     return {versions = function(component: string, _page: integer): ({string}?, boolean?, string?)
         if component ~= "bee/progress" then return nil, nil, "fixture catalog has no module " .. component end
         return {"1.0.0"}, false, nil

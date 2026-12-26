@@ -21,9 +21,9 @@ local HOST = "bee:workers"
 -- publish runs apply in the publication worker and returns the result its
 -- exit carries. A caller cancelled first leaves the worker to finish; its
 -- receipt records the outcome.
-local function publish(request: unknown, expected: string): Result
+local function publish(request: unknown, expected: string, approved: boolean): Result
     local events = process.events()
-    local pid, spawn_error = process.spawn_monitored(WORKER, HOST, request, expected)
+    local pid, spawn_error = process.spawn_monitored(WORKER, HOST, request, expected, approved)
     if not pid then return hub_result.failure("UNAVAILABLE", tostring(spawn_error)) end
     while true do
         local event, ok = events:receive()
@@ -96,11 +96,11 @@ local function handle(raw: unknown): Result
             if not expanded then return hub_result.failure("BLOCKED", problem or "package unavailable") end
             if expanded.governed then
                 return hub_result.success({route = "governed", component = request.component, version = request.version,
-                    artifact_digest = expanded.artifact.digest}, false)
+                    artifact_digest = expanded.artifact and expanded.artifact.digest}, false)
             end
         end
-        local result, problem = publication.prepare(value.request)
-        if not result then return hub_result.failure("INVALID", problem or "package plan unavailable") end
+        local result, problem, refusal = publication.prepare(value.request)
+        if not result then return hub_result.failure(refusal and refusal.code or "INVALID", problem or "package plan unavailable", refusal) end
         local configuration = admission.hub_configuration({component = request.component, version = request.version,
             parameters = request.parameters}, result.resolved)
         if configuration then return hub_result.success(configuration, false) end
@@ -121,7 +121,7 @@ local function handle(raw: unknown): Result
         end
         local expected = bounds.line(value.expected_digest, 64)
         if not expected then return hub_result.failure("INVALID", "confirmation digest is required") end
-        return publish(value.request, expected)
+        return publish(value.request, expected, value.approved == true)
     elseif value.operation == "status" then return publication.status(value.expected_digest, value.request) end
     return hub_result.failure("INVALID", "unknown Hub operation")
 end

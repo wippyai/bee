@@ -4,10 +4,10 @@
 -- decides on. The approved digest authorizes application. Pure:
 -- nothing here calls the Hub, the approval owner or the registry.
 local bounds = require("bounds")
-local canonical = require("canonical")
-local hash = require("hash")
 local semver = require("semver")
 local requirements = require("requirements")
+local approved = require("approved")
+local broad_authority = require("broad")
 local M = {}
 M.REF = "bee.hub:apply"
 M.SOURCE = "hub"
@@ -15,18 +15,12 @@ type Object = {[string]: unknown}
 type Kind = "install" | "uninstall"
 type Parameter = requirements.Parameter
 type Decoded = {kind: Kind, component: string, version: string?, parameters: {Parameter}}
-type Context = {binding_id: string, thread_id: string, action_id: string, attempt_id: string}
+type Context = approved.Context
 type Request = {action: string, component: string, version: string, migration_policy: string, parameters: {Parameter}}
 type Verified = {request: Request, digest: string}
-type Status = {status: string, code: string?, message: string?, state: string?, replayed: boolean?}
+type Status = approved.Status
 
-local hex = bounds.digest_hex
-
-local function component_name(value: unknown): string?
-    local name = bounds.line(value, 160)
-    if not name or not name:match("^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$") then return nil end
-    return name
-end
+local component_name = approved.component
 
 -- decode: the agent's wire shape. Install names a component and optionally
 -- an exact version; uninstall names only the component.
@@ -135,18 +129,7 @@ local function policy_line(item: Object): string?
     return shown
 end
 
-local function measured(value: unknown): string?
-    local encoded = canonical.encode(value)
-    if not encoded then return nil end
-    return hash.sha256(encoded)
-end
-
--- The idempotency key binds the asking gateway attempt to the exact plan, so a
--- retried request replays one approval instead of asking twice.
-function M.idempotency_key(context: Context, digest: string): string?
-    local sum = measured({binding_id = context.binding_id, attempt_id = context.attempt_id, plan_digest = digest})
-    return sum and "hub-install:" .. sum or nil
-end
+function M.idempotency_key(context: Context, digest: string): string? return approved.idempotency_key("hub-install", context, digest) end
 
 function M.effect_key(approval_id: string): string
     return "hub-install:" .. approval_id
@@ -158,7 +141,7 @@ end
 -- start themselves. The plan digest binds every one of them.
 function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, string?)
     local plan = bounds.object(plan_raw)
-    local digest = plan and hex(plan.digest) or nil
+    local digest = plan and bounds.digest_hex(plan.digest) or nil
     local request = plan and bounds.object(plan.request) or nil
     if not plan or not digest or not request then return nil, nil, "Hub plan is malformed" end
     if plan.ready ~= true then return nil, nil, "package needs requirement values the person selects in the Library" end
@@ -210,14 +193,18 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
         if not id then return nil, nil, "Hub plan auto start is malformed" end
         starts[#starts + 1] = id
     end
+    -- Broad authority leads what the person reads, one plain statement each.
+    local broad = broad_authority.items(plan.broad)
+    if not broad then return nil, nil, "Hub plan broad authority is malformed" end
     local proposal: Object = {kind = "operation", ref = M.REF, revision = digest, input_digest = digest,
         payload = {action = action, component = component, version = version, source = M.SOURCE,
             plan_digest = digest, base_revision = revision, migration_policy = migration_policy, parameters = parameters,
-            dependency_changes = dependencies, permission_changes = policies, migrations = migrations,
+            dependency_changes = dependencies, permission_changes = policies, broad = broad, migrations = migrations,
             auto_start = starts, binding_id = context.binding_id, thread_id = context.thread_id, action_id = context.action_id,
             attempt_id = context.attempt_id}}
     local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
     local prompt = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
+    if #broad > 0 then prompt = prompt .. " It asks for broad authority: " .. table.concat(broad, "; ") .. "." end
     return proposal, prompt, nil
 end
 
@@ -226,25 +213,12 @@ end
 -- from the recorded proposal, never from the agent.
 function M.verify(view_raw: unknown, subject: string, workspace_id: string, policy: string,
     context: Context): (Verified?, string?)
-    local view = bounds.object(view_raw)
-    local proposal = view and bounds.object(view.proposal) or nil
-    local payload = proposal and bounds.object(proposal.payload) or nil
-    if not view or not proposal or not payload or proposal.ref ~= M.REF then
-        return nil, "request is not a Hub installation request"
-    end
-    if view.requester_id ~= subject or view.thread_id ~= context.thread_id or view.workspace_id ~= workspace_id
-        or view.policy ~= policy then
-        return nil, "request does not belong to this agent, thread and workspace"
-    end
-    if payload.binding_id ~= context.binding_id or payload.attempt_id ~= context.attempt_id
-        or payload.action_id ~= context.action_id then
-        return nil, "request does not belong to this attempt"
-    end
-    local digest = hex(payload.plan_digest)
+    local payload, digest, refused = approved.payload(view_raw, M.REF, "installation", subject, workspace_id, policy, context)
+    if not payload or not digest then return nil, refused end
     local action = bounds.member(payload.action, {"install", "update", "uninstall"})
     local component = component_name(payload.component)
     local migration_policy = bounds.member(payload.migration_policy, {"up", "block"})
-    if not digest or proposal.input_digest ~= digest or not action or not component or not migration_policy then
+    if not action or not component or not migration_policy then
         return nil, "recorded proposal is malformed"
     end
     local version = ""
@@ -271,56 +245,9 @@ function M.apply_request(verified: Verified): Object
     return result
 end
 
--- The decision the approval owner records, before any effect.
-function M.decision(view_raw: unknown): Status
-    local view = bounds.object(view_raw) or {}
-    if view.state == "pending" then return {status = "pending"} end
-    if view.state == "decided" and view.decision == "approved" then
-        local effect = bounds.object(view.effect)
-        if effect and effect.state == "canceled" then return {status = "refused", code = "CANCELED", message = "installation authority ended before execution"} end
-        return {status = "approved"}
-    end
-    if view.state == "decided" then
-        return {status = "refused", code = "DENIED", message = "the person refused the installation"}
-    end
-    local reason = tostring(view.state)
-    return {status = "refused", code = reason:upper(), message = "the request " .. reason .. " before a decision"}
-end
-
--- status: the Hub apply reply as the agent's outcome. An uncertain or
--- unavailable apply stays approved so the owner worker can repeat the same
--- digest-bound effect; agent polling only reads status and recorded receipts.
-function M.status(reply_raw: unknown): Status
-    local reply = bounds.object(reply_raw) or {}
-    local receipt = bounds.object(reply.value)
-    local code = bounds.line(reply.code, 160)
-    local message = bounds.text(reply.message, 4096)
-    local state = receipt and bounds.line(receipt.state, 80) or nil
-    if receipt and not message then message = bounds.text(receipt.message, 4096) end
-    if reply.ok == true and state == "complete" then
-        return {status = "applied", state = state, message = message, replayed = reply.replayed == true}
-    end
-    if reply.ok ~= true and (code == "UNCERTAIN" or code == "UNAVAILABLE" or code == "NOT_FOUND") then
-        return {status = "approved", code = code, message = message, replayed = reply.replayed == true}
-    end
-    return {status = "failed", code = code or "FAILED", state = state,
-        message = message or "the Hub operation did not complete", replayed = reply.replayed == true}
-end
-
--- effect_result: keep the status receipt the agent needs without copying
--- potentially large package migration definitions from Hub's durable record.
-function M.effect_result(reply_raw: unknown): Object
-    local reply = bounds.object(reply_raw) or {}
-    local receipt = bounds.object(reply.value)
-    local state = receipt and bounds.line(receipt.state, 80) or nil
-    local message = bounds.text(reply.message, 4096)
-    if receipt and not message then message = bounds.text(receipt.message, 4096) end
-    local applied = reply.ok == true and state == "complete"
-    local result: Object = {ok = applied, replayed = reply.replayed == true}
-    if not applied then result.code = bounds.line(reply.code, 160) or "FAILED" end
-    if message then result.message = message end
-    if state then result.value = {state = state, message = message} end
-    return result
-end
+local DONE: {[string]: boolean} = {complete = true}
+function M.decision(view_raw: unknown): Status return approved.decision(view_raw, "installation") end
+function M.status(reply_raw: unknown): Status return approved.status(reply_raw, DONE, "the Hub operation did not complete") end
+function M.effect_result(reply_raw: unknown): Object return approved.effect_result(reply_raw, DONE) end
 
 return M

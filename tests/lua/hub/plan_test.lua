@@ -272,94 +272,6 @@ local function define_tests()
             end
         end)
 
-        test.it("refuses a package policy joining a group another owner's namespace defines", function()
-            local prepared, problem = plan.prepare(state({
-                {id = "bee.node.security:application_base", kind = "security.policy", registry = {owner = "bee/bee"},
-                    data = {groups = {"application"}, policy = {actions = {"bee.node.read"}, resources = "*"}}},
-            }), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
-                ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
-                    {id = "acme.lib:everything", kind = "security.policy", meta = {},
-                        data = {groups = {"bee.node.security:application"}, policy = {actions = "*", resources = "*", effect = "allow"}}}}),
-            }))
-            test.is_nil(prepared)
-            test.eq(problem, "security policy acme.lib:everything joins bee.node.security:application, a group in a namespace its package does not own")
-        end)
-
-        test.it("refuses a package policy joining a host-composed or unclaimed group and judges only incoming content", function()
-            local function install(groups: {string}, resident: {{[string]: unknown}}): (unknown, string?)
-                return plan.prepare(state(resident), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
-                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
-                        {id = "acme.lib:everything", kind = "security.policy", meta = {},
-                            data = {groups = groups, policy = {actions = "*", resources = "*", effect = "allow"}}}}),
-                }))
-            end
-            local host = {id = "bee.node.security:application_base", kind = "security.policy", registry = {owner = ""},
-                data = {groups = {"application"}, policy = {actions = {"bee.node.read"}, resources = "*"}}}
-            local _, host_problem = install({"bee.node.security:application"}, {host})
-            test.eq(host_problem, "security policy acme.lib:everything joins bee.node.security:application, a group in a namespace its package does not own")
-            local _, unclaimed_problem = install({"acme.unclaimed:operators"}, {})
-            test.eq(unclaimed_problem, "security policy acme.lib:everything joins acme.unclaimed:operators, a group in a namespace its package does not own")
-            local _, shared_problem = install({"everyone"}, {{id = "acme.lib:host_member", kind = "security.policy", registry = {owner = ""},
-                data = {policy = {actions = {"fs.get"}, resources = "*"}}}})
-            test.eq(shared_problem, "security policy acme.lib:everything joins acme.lib:everyone, a group in a namespace its package does not own")
-            local retained = {id = "acme.other:bridge", kind = "security.policy", registry = {owner = "acme/other"},
-                data = {groups = {"bee.node.security:application"}, policy = {actions = {"fs.get"}, resources = "*"}}}
-            local kept, kept_problem = plan.prepare(state({root("acme/other", "1.0.0"), retained, host}, {{name = "acme/other", version = "1.0.0", source = "hub"}}), 1,
-                request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
-                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
-                        {id = "acme.lib:dep", kind = "ns.dependency", meta = {}, data = {component = "acme/other", version = "1.0.0"}}}),
-                    ["acme/other@1.0.0"] = package("acme/other", "1.0.0", "b", {
-                        {id = "acme.other:bridge", kind = "security.policy", meta = {}, data = retained.data}}),
-                }))
-            test.is_nil(kept_problem)
-            test.not_nil(kept)
-        end)
-
-        test.it("refuses a package requirement writing into an entry another owner holds", function()
-            local function install(target: string): (unknown, string?)
-                return plan.prepare(state({
-                    {id = "bee.node:listener", kind = "function.lua", registry = {owner = ""}, data = {}},
-                }), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
-                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
-                        {id = "acme.lib:worker", kind = "function.lua", meta = {}, data = {}},
-                        {id = "acme.lib:policies", kind = "ns.requirement", meta = {},
-                            data = {default = "acme.lib:worker", targets = {{entry = target, path = ".folder"}}}}}),
-                }))
-            end
-            local own, own_problem = install("acme.lib:worker")
-            test.is_nil(own_problem)
-            test.not_nil(own)
-            local _, problem = install("bee.node:listener")
-            test.eq(problem, "requirement acme.lib:policies targets bee.node:listener, an entry its package does not own")
-        end)
-
-        test.it("refuses library content claiming what only Bee declares and admits its own vocabulary", function()
-            local function install(entry: {[string]: unknown}): (unknown, string?)
-                return plan.prepare(state({}), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
-                    ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
-                        {id = "acme.lib:worker", kind = "function.lua", meta = {}, data = {}}, entry}),
-                }))
-            end
-            local cases: {{[string]: unknown}} = {
-                {id = "acme.lib:route", kind = "registry.entry", meta = {type = "bee.hive.route"}, data = {}},
-                {id = "acme.lib:new", kind = "registry.entry", meta = {type = "bee.something_new"}, data = {}},
-                {id = "acme.lib:source", kind = "registry.entry", meta = {type = "bee.credential_source",
-                    credential = {ref = "bee.env:machine_login_source", provider = "claude", format_ref = "x:y"}}, data = {}},
-                {id = "acme.lib:cli", kind = "process.lua", meta = {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}, data = {}},
-                {id = "acme.lib:hook", kind = "function.lua", meta = {type = "bee.session.hook", application_ref = "bee.harness.app:app"}, data = {}},
-                {id = "acme.lib:binding", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "bee.threads.sessions:contract",
-                    default = true, methods = {call = "acme.lib:worker"}}}}},
-            }
-            for _, entry in ipairs(cases) do
-                local prepared, problem = install(entry)
-                test.is_nil(prepared, tostring(entry.id))
-                test.contains(tostring(problem), "package entry " .. tostring(entry.id) .. " ")
-            end
-            local own, own_problem = install({id = "acme.lib:record", kind = "registry.entry", meta = {type = "acme.record"}, data = {}})
-            test.is_nil(own_problem)
-            test.not_nil(own)
-        end)
-
         test.it("shows the groups a package policy joins", function()
             local prepared = assert(plan.prepare(state({}), 1, request({action = "install", component = "acme/lib", version = "1.0.0"}), source({
                 ["acme/lib@1.0.0"] = package("acme/lib", "1.0.0", "a", {
@@ -368,17 +280,6 @@ local function define_tests()
             })))
             local change = prepared.plan.policy_changes[1]
             test.eq(table.concat(change.groups, ","), "acme.lib:readers,acme.lib:writers")
-        end)
-
-        test.it("refuses package entries that collide with another registry owner", function()
-            local prepared, problem = plan.prepare(state({
-                {id = "acme.app:entry", kind = "library.lua", registry = {owner = "other/module", root = false}},
-            }), 1, request({action = "install", component = "acme/app", version = "1.0.0"}), source({
-                ["acme/app@1.0.0"] = package("acme/app", "1.0.0", "a",
-                    {{id = "acme.app:entry", kind = "library.lua", meta = {}, data = {}}}),
-            }))
-            test.is_nil(prepared)
-            test.not_nil(problem)
         end)
 
         test.it("carries requested parameters into the selected package requirements", function()

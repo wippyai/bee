@@ -459,14 +459,29 @@ reach. `store.memory` and `store` are outside this ceiling. These are ceilings,
 not a grant to launch any agent definition: launch remains subject to the
 host's separate definition and application policies. 
 
-The shipped `packages` ceiling beside it is the wider rule for installed
-package delivery: it additionally admits `security.policy`,
-`contract.binding` and `env.variable` entries with the `registry` and `system`
-native modules, still under the ordinary application boundary, no thread
-access, and the same explicit person approval. Governed admission bindings
-carry the runtime flags `appearance_write`, `application_stop`,
-`scope_management` and `close_grace_ms` alongside policies and thread access,
-so a package record states the same binding the broker enforces.
+The shipped `libraries` ceiling beside it is the rule for Hub packages that
+carry no application. A library may ship services it starts itself, HTTP
+routes, databases, environment variables, contracts and policies, and runs as
+itself: its actors, groups and policies are its own, its bindings, routes and
+services name its own functions, and its entries stay out of `app`, `bee` and
+every namespace another package holds. Content that claims an identity, group,
+namespace or contract of Bee or another owner is refused with its entry, the
+reason and the remedy, and no approval admits it.
+
+Broad authority is not refused: reading and changing the registry, granting
+itself permissions, a policy that uses a wildcard or names anything outside the
+library's namespaces, starting by itself, another database, the group of a
+package it depends on, answering another owner's contract, and whatever places
+it on the host: its process host, HTTP server, router and middleware, network
+address, database file or server, folder and environment storage. The plan lists
+each item in plain words as `broad`, and only the person approves it: in the
+Library, or in Needs you when an agent asks. The request is decided on its own,
+on its opened card. No window, batch or `hub.manage` grant covers it.
+
+What the runtime would read differently is refused as `CONFIG_SHAPE`: field
+names with capital letters, `security`, `lifecycle` or `policy` that is no
+object or takes values from the environment, and identifiers given as objects.
+A requirement's `path` is field names joined by dots, with `+=` to append.
 
 ### Can a workspace application get its own database?
 

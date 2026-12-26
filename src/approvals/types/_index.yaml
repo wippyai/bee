@@ -9,6 +9,11 @@ entries:
 - name: states
   kind: library.lua
   source: file://states.lua
+- name: broad
+  kind: library.lua
+  source: file://broad.lua
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: windows
   kind: library.lua
   source: file://windows.lua

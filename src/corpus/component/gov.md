@@ -383,20 +383,9 @@ one retained activation baseline without the desktop (the destination's `revert`
 it refuses when a later version applied a migration the retained version does
 not define.
 
-The configuration may also carry one `packages` rule with the wider ceiling
-for installed package delivery (`function.lua`, `ns.definition`, `security.policy`, `registry.entry`,
-`contract.binding` and `env.variable` beside the workspace-application kinds).
-It names one application entry per host-composed package: the component,
-application definition, capability IDs, base admission policies, runtime
-binding flags and thread access. `activation_profiles.select` instantiates the
-entry whose component matches a package source this node composes, under the
-private owner `bee.packages:<workspace_id>.<component>`; a live host grant
-record adds its capability-derived policy IDs beside the entry's base
-admission. `activation_profiles.package_admissions` measures the same record
-shape from the composed registry. `application_admissions` selects those
-package records and the currently projected governed records for the core
-catalog; package projection is memoized by registry revision, workspace and
-node.
+The `libraries` rule is the ceiling of Hub packages without an application.
+`admission.libraries` judges each package a Hub plan adds or updates, as its
+own owner, through the same admission function as applications and drivers.
 
 Host profiles select `resolver: hub` or `resolver: overlay`; an omitted value is `hub`. The private-overlay resolver consumes exact immutable
 Sync artifact definitions and preserves their registry IDs. It assigns package

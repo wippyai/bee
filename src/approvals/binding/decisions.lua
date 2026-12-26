@@ -8,6 +8,7 @@ local resources = require("resources")
 local store = require("store")
 local windows = require("windows")
 local grants = require("grants")
+local broad_authority = require("broad")
 local part_authority = require("part_authority")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
@@ -29,6 +30,10 @@ local authenticated_definition = part_authority.authenticated_definition
 local eligible = part_authority.eligible
 local settle = part_projections.settle
 local expire_if_due = part_projections.expire_if_due
+-- broad_of reads the broad authority a stored request lists for the person.
+local function broad_of(row: part_model.Row): ({string}?, string?)
+    return broad_authority.items((bounds.object(row.proposal.payload) or {}).broad)
+end
 -- decide: an eligible approver settles the pending revision for the exact
 -- proposal digest; an identical retry replays, anything else conflicts.
 local function op_decide(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
@@ -54,6 +59,11 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
     if not row then return failure("NOT_FOUND", "approval request does not exist") end
     if declared_decision == "answer" and row.request_kind ~= "question" then return failure("INVALID_ARGUMENT", "answer needs a question") end
     if declared_decision == "allow_once" and row.request_kind ~= "permission" then return failure("INVALID_ARGUMENT", "allow_once needs a permission") end
+    local broad, broad_error = broad_of(row)
+    if decision == "approved" and not broad then return failure("INVALID_ARGUMENT", "the request cannot be approved: " .. tostring(broad_error)) end
+    if (not broad or #broad > 0) and (object.window_ttl_ms ~= nil or object.window_permanent == true or declared_decision == "allow_grant") then
+        return failure("INVALID_ARGUMENT", "broad authority is approved for this request alone")
+    end
     local confirmation = row.proposal.ref == "bee.approvals:confirmation"
     if row.policy == "local-confirmation" and row.requester_id ~= actor then return failure("DENIED", "only the requesting instance confirms its local gesture") end
     local assurance = bounds.object(object.assurance)
@@ -201,6 +211,10 @@ local function op_decide_batch(tx: sql.Transaction, actor: string, object: Objec
         local row, load_error = load(tx, approval_id)
         if load_error then return storage(load_error) end
         if not row then return failure("NOT_FOUND", "approval request does not exist") end
+        local broad = broad_of(row)
+        if (not broad or #broad > 0) and item.decision ~= "deny" and item.decision ~= "denied" then
+            return failure("INVALID_ARGUMENT", "a request for broad authority is decided on its own")
+        end
         if requester == nil then requester, workspace = row.requester_id, row.workspace_id end
         if row.requester_id ~= requester or row.workspace_id ~= workspace then
             return failure("INVALID_ARGUMENT", "a batch decides requests of one requester in one workspace")

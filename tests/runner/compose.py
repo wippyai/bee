@@ -25,16 +25,17 @@ def host_environment():
     target.write_text(yaml.safe_dump(document, sort_keys=False))
 
 
-def compose_root_pack():
-    """Expand the immutable published package snapshot for the Lua inspection suites."""
-    encoded = gzip.decompress((TESTS / "fixtures/hub/root_pack.json.gz").read_bytes()).decode()
-    assert "]====]" not in encoded
-    (TESTS / "lua/hub/root_pack_data.lua").write_text(
-        "return {encoded = [====[" + encoded + "]====]}\n")
+def compose_packages():
+    """Expand the immutable published package snapshots for the Lua inspection suites."""
+    for name in ("root_pack", "libraries"):
+        encoded = gzip.decompress((TESTS / f"fixtures/hub/{name}.json.gz").read_bytes()).decode()
+        assert "]====]" not in encoded
+        (TESTS / f"lua/hub/{name}_data.lua").write_text(
+            "return {encoded = [====[" + encoded + "]====]}\n")
 
 
 def compose():
-    compose_root_pack()
+    compose_packages()
     shutil.rmtree(COMPOSITION, ignore_errors=True)
     shutil.rmtree(DRIVERS_COMPOSITION, ignore_errors=True)
     src = COMPOSITION / "src"

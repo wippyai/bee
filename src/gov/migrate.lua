@@ -2,13 +2,13 @@
 -- App migration runner: runs wippy/migration strictly scoped to the app's own
 -- dedicated SQLite database and staged migration entries, never reaching bee:db
 -- or host functions/processes. Also checks ledger compatibility for going back.
-local sql = require("sql")
 local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
 local artifact = require("artifact")
 local admission = require("admission")
 local materialize = require("materialize")
+local store = require("store")
 local hub_migrations = require("hub_migrations")
 local migration_runner = require("migration_runner")
 
@@ -25,24 +25,7 @@ local function scope_policy_id(owner: string): string
     return "bee.gov.grants:mig_scope." .. owner:gsub("[^A-Za-z0-9_.-]", "_")
 end
 
--- Read all applied migration IDs from a dedicated SQLite database's _migrations ledger.
-function M.applied_ids(database_id: string): ({string}?, Refusal?)
-    local db, open_err = sql.get(database_id)
-    if not db then
-        return nil, admission.refusal("UNAVAILABLE", database_id, "cannot open app database: " .. tostring(open_err))
-    end
-    local tables, terr = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
-    if terr then db:release(); return nil, admission.refusal("UNAVAILABLE", database_id, tostring(terr)) end
-    if not tables or #tables == 0 then db:release(); return {}, nil end
-    local rows, qerr = db:query("SELECT id FROM _migrations WHERE id != 'bee.persist:state_writer' ORDER BY id ASC")
-    db:release()
-    if qerr then return nil, admission.refusal("UNAVAILABLE", database_id, tostring(qerr)) end
-    local out: {string} = {}
-    for _, r in ipairs(rows or {}) do
-        if type(r.id) == "string" then out[#out + 1] = r.id :: string end
-    end
-    return out, nil
-end
+M.applied_ids = store.applied_ids
 
 -- G4 check: list applied migrations in the app's dedicated databases that are
 -- absent from `old_review.migrations`. Non-empty refuses going back plainly.
@@ -67,7 +50,7 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
         return false, admission.refusal("CONFLICT", review.slot.name, "migration review artifact does not match artifact digest")
     end
     if #review.migrations == 0 then return true, nil end
-    local entries, eerr = artifact.entries(art)
+    local entries, eerr = admission.content(art)
     if not entries then return false, eerr end
 
     -- Verify every migration targets only an admitted dedicated SQLite database of this review.
@@ -136,25 +119,40 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local ok_stage, stage_err = materialize.reconcile_entries(stage, staged_entries)
     if not ok_stage then return false, stage_err end
 
-    local ok_call, exec_res, exec_err = pcall(function()
-        local src = migration_runner.source(runner_entries, bindings, {pid})
-        return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
-    end)
-
-    -- Always clear the migration staging overlay and fail closed if cleanup fails.
-    local clear_fn = (opts and opts.clear_stage) or materialize.clear
-    local ok_clear, clear_err = clear_fn(stage)
-
-    if not ok_call or not exec_res or exec_err then
-        local msg = not ok_call and tostring(exec_res) or tostring(exec_err or "migration failed")
-        if not ok_clear then msg = msg .. "; staging clear failed: " .. (clear_err and clear_err.message or "unknown") end
-        return false, admission.refusal("MIGRATION_FAILED", review.slot.name, msg,
-            "fix the migration and submit a new version")
+    -- The body is recorded before the ledger can name it. The ledger decides
+    -- what ran, so a crash in between leaves a record that counts for nothing.
+    local bodies, record_err = store.applied_migrations(review.slot)
+    if bodies then
+        local pending = false
+        for _, mig in ipairs(review.migrations) do
+            if not bodies[mig.id] then bodies[mig.id], pending = mig.checksum, true end
+        end
+        if pending then _, record_err = store.record_migrations(review.slot, bodies) end
     end
+
+    -- Every failure is named: each one leaves something to repair.
+    local failures: {Refusal} = {}
+    if not record_err then
+        local ok_call, exec_res, exec_err = pcall(function()
+            local src = migration_runner.source(runner_entries, bindings, {pid})
+            return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
+        end)
+        if not ok_call or not exec_res or exec_err then
+            failures[1] = admission.refusal("MIGRATION_FAILED", review.slot.name, not ok_call and tostring(exec_res) or tostring(exec_err or "migration failed"),
+                "fix the migration and submit a new version")
+        end
+        _, record_err = store.settle_migrations(review.slot)
+    end
+    if record_err then failures[#failures + 1] = record_err end
+    local ok_clear, clear_err = ((opts and opts.clear_stage) or materialize.clear)(stage)
     if not ok_clear then
-        return false, clear_err or admission.refusal("APPLY_FAILED", stage, "failed to clear migration staging overlay")
+        failures[#failures + 1] = clear_err or admission.refusal("APPLY_FAILED", stage, "failed to clear migration staging overlay")
     end
-    return true, nil
+    local first = failures[1]
+    if not first then return true, nil end
+    local messages: {string} = {}
+    for _, failure in ipairs(failures) do messages[#messages + 1] = failure.message end
+    return false, admission.refusal(first.code, first.target, table.concat(messages, "; "), first.remedy)
 end
 
 return M

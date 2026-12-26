@@ -31,7 +31,7 @@ local function main()
     local waiting: {Waiting} = {}
     local callers: {[string]: boolean} = {}
     local demanded = assert(process.listen(demand.WAKE, {message = true}))
-    local function drain(kind: string): boolean
+    local function drain(kind: "installation" | "publication"): boolean
         if seam.call("bee.gateway.service.external.drain_disabled", {kind = kind}) == true then return true end
         return effects.drain(kind)
     end

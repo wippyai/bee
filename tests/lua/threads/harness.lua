@@ -66,7 +66,6 @@ function M.principal(id: string, grants: {string}, workspace_id: string?): Clien
         if DELIVERY[operation] then target = "bee.threads.binding:" .. (operation == "claim" and "delivery_claim" or operation) end
         if operation:sub(1, 6) == "recap_" or operation:sub(1, 7) == "status_" then target = "bee.threads.binding:" .. operation end
         if operation:sub(1, 8) == "carrier_" then target = "bee.threads.binding:" .. operation:sub(9) end
-        if operation == "approval_append" then target = "bee.threads.binding:append" end
         local result, err = funcs.new():with_actor(actor):with_scope(scope):call(target, request)
         if err then error("call " .. operation .. ": " .. tostring(err)) end
         if type(result) ~= "table" then error("call " .. operation .. " returned " .. type(result)) end

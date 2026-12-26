@@ -12,6 +12,8 @@ local agent_trait = require("agent_trait")
 local session_traits = require("session_traits")
 local trait_access = require("trait_access")
 local surface = require("surface")
+local access = require("access")
+local hash = require("hash")
 local M = {}
 type State = {surface_json: string, active_json: string, context_json: string, revision: integer}
 type Fault = {code: string, message: string}
@@ -174,7 +176,7 @@ function M.bind_authority(tx: sql.Transaction, owner: string, workspace: string?
     for key, value in pairs(configuration) do scope[key] = value end
     local issuer, definition = authority.principal(owner)
     local record: authority.Grant = {grant_id = authority.identity("gateway_access",owner,workspace or "legacy:unscoped",binding_id .. ":surface"),domain = "gateway_access",owner_node = owner,workspace_id = workspace or "legacy:unscoped",requester_id = subject,granted_by = issuer,granted_definition = definition,
-        subject = {principal_id = subject,audience = binding_id},scope = {type = "exact",parameters = {configuration = scope}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "host_policy",policy_ref = policy_ref,configuration_digest = authority.identity("surface",owner,binding_id,assert(canonical.encode(scope)))},metadata = {binding_id = binding_id,surface_projection = true},state = "active",revision = 1,used = 0,reserved = 0,created_at = clock.now()}
+        subject = {principal_id = subject,audience = binding_id},scope = {type = "exact",parameters = {configuration = scope}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "host_policy",policy_ref = policy_ref,configuration_digest = authority.identity("surface",owner,binding_id,assert(canonical.encode(scope)))},metadata = {binding_id = binding_id,surface_projection = true},state = "active",revision = 1,used = 0,created_at = clock.now()}
     local err = authority.create(tx,record)
     if err then return nil,fault("STORAGE",err) end
     configuration.authority_grant_id = record.grant_id
@@ -370,5 +372,31 @@ function M.grant(tx: sql.Transaction, binding_id: string, approval_id: string, d
     local updated, update_error = tx:execute("UPDATE bee_gateway_surfaces SET active_json = ?, revision = revision + 1 WHERE binding_id = ? AND revision < 9007199254740991", {active_json, binding_id})
     if not updated or update_error or updated.rows_affected ~= 1 then return nil, fault("STORAGE", "advance MCP grant revision") end
     return M.read(tx, binding_id)
+end
+-- closed reports whether a binding was revoked or sealed; an identity no
+-- binding holds is not closed.
+function M.closed(tx: sql.Transaction, binding_id: string): (boolean, string?)
+    local rows, err = tx:query("SELECT 1 FROM bee_gateway_bindings WHERE binding_id = ? AND (revoked_at IS NOT NULL OR sealed_at IS NOT NULL)", {binding_id})
+    if not rows or err then return false, "read agent binding: " .. tostring(err) end
+    return #rows > 0, nil
+end
+-- access_rows are the rows an access decision writes, inside its transaction.
+function M.access_rows(tx: sql.Transaction): access.AccessRows
+    return {
+        current = function(binding_id: string, subject: string): (string?, string?)
+            local rows, err = tx:query("SELECT s.surface_json FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id WHERE b.binding_id = ? AND b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL",
+                {binding_id, subject})
+            if not rows or err then return nil, "STORAGE: read agent binding" end
+            if #rows ~= 1 then return nil, "DENIED: agent binding is no longer current" end
+            local digest, hash_error = hash.sha256(tostring(rows[1].surface_json))
+            return digest, hash_error and "STORAGE: " .. tostring(hash_error) or nil
+        end,
+        grant = function(binding_id: string, approval_id: string, proposal_digest: string, traits: {string}): string?
+            local trait_error = session_traits.approve(tx, approval_id .. ":grant")
+            if trait_error then return "DENIED: " .. trait_error end
+            local granted, refused = M.grant(tx, binding_id, approval_id, proposal_digest, assert(json.encode(traits)))
+            return not granted and (refused and refused.code .. ": " .. refused.message or "STORAGE: record access") or nil
+        end,
+    }
 end
 return M

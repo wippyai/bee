@@ -41,7 +41,7 @@ function M.define()
                     canonical_workdir = assert(resources.directory(native_fixture.ROOT)) .. "/" .. workdir,
                     configuration = {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}}},
                 terms = grant.terms, provenance = grant.provenance, metadata = {profile_id = profile, folder_profile_grant = grant.grant_id},
-                state = "active", revision = 1, used = 0, reserved = 0, created_at = grant.created_at}
+                state = "active", revision = 1, used = 0, created_at = grant.created_at}
             assert(not grants.create(db, scoped)); db:release()
             local grants_list = principals.objects(request.resources)
             request.resources = grants_list
@@ -120,7 +120,7 @@ function M.define()
             scope = {type = "exact", parameters = {profile_id = profile, parent_grant_id = base.grant_id,
                 canonical_workdir = root .. "/" .. folder, configuration = {driver_binding_ref = "bee.drivers.codex.binding:binding", provider = {options = {folder_trust = "approved-workdir"}}}}},
             terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent", source = "saved_profile"},
-            metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, reserved = 0, created_at = base.created_at}
+            metadata = {profile_id = profile, folder_profile_grant = base.grant_id}, state = "active", revision = 1, used = 0, created_at = base.created_at}
         assert(not grants.create(db, consent)); db:release()
         for index, path in ipairs({folder, folder, folder .. "-other", folder}) do
             if index == 4 then

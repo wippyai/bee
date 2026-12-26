@@ -86,7 +86,7 @@ local function run()
                                 exchange = {adapter = selected, approver_policy = "policy", ttl_ms = 1000}}
                             local requests, writes, consumed = 0, 0, 0
                             local proposal_digest = ""
-                            local ctx: exchange.Context = {state = state, approvals = "approvals", max_consume_attempts = 3,
+                            local ctx: exchange.Context = {state = state, approvals = "approvals",
                                 now_ms = function(): integer return 0 end, digest_of = digest, step = function(_: string) end,
                                 waiting = function(): boolean return true end, settled = function(): boolean return false end,
                                 revalidate = function(): string? return nil end, commit = function(_: {Object}): (boolean, string?) return true, nil end,
@@ -101,10 +101,10 @@ local function run()
                                         test.not_nil(proposal.input_digest)
                                         test.not_nil(assert(bounds.object(proposal.payload)).tool_name)
                                         proposal_digest = assert(digest(proposal))
-                                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, owner_incarnation = 1, state = "pending"}}, nil
+                                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = "pending"}}, nil
                                     elseif target == "approvals:consume" then consumed = consumed + 1; return {ok = true, value = {}}, nil end
                                     test.eq(target, "approvals:read")
-                                    return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, owner_incarnation = 1, state = "decided", decision = decision}}, nil
+                                    return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = "decided", decision = decision}}, nil
                                 end}
                             local records: {Object} = {{body = observation(provider, selected)}}
                             test.eq(exchange.detect(ctx, records), 1)

@@ -14,9 +14,6 @@ type Draft = {workspace_id: string, profile_id: string, expected_revision: integ
     profile: protocol.Profile, draft_digest: string, storage_digest: string}
 type Expected = {profile_id: string, expected_revision: integer, idempotency_key: string, profile: protocol.Profile, storage_digest: string?}
 
-function M.effect_key(approval_id: string): string
-    return "profile-save:" .. approval_id
-end
 
 function M.request_key(binding_id: string, idempotency_key: string): (string?, string?)
     local sum, err = hash.sha256(binding_id .. ":" .. idempotency_key)

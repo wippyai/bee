@@ -99,7 +99,7 @@ function M.propose(proposal: Proposal, opts: InstallOptions?): (Outcome?, Refusa
         if existing and existing.applied_review and not existing.applied_review_malformed then
             prev_review = admission.decode_review(existing.applied_review)
         end
-        return approval.exchange({slot = slot, expected_generation = exp_gen, artifact = art_dig, review = prop_rev}, nil, {
+        return approval.propose({slot = slot, expected_generation = exp_gen, artifact = art_dig, review = prop_rev}, {
             policy = profile.approval_policy, prev_review = prev_review,
             requesting_session = cfg.requesting_session, executor = cfg.executor,
             lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
@@ -152,8 +152,8 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
                 problem = nil, set_problem = true,
             }, fence_opts)
             if not intent then return nil, cas_err end
-            if prev_approval then
-                approval.cancel(prev_approval, "removed", cfg.executor)
+            if prev_approval and not current.approved then
+                approval.supersede(prev_approval, "removed", cfg.executor)
             end
             if cfg.before_effect then cfg.before_effect("clear", lease) end
             local ok_clear, clear_err = store.run_slot_effect(lease, {

@@ -44,8 +44,7 @@ local function run()
                 action_id = assert(bounds.id(opened.session)), attempt_id = assert(bounds.id(reserved.turn))},
                 turn_id = assert(bounds.id(reserved.turn)), plan_digest = string.rep("a", 64), epoch = 1, permissions = {}, proposal_kind = "operation",
                 exchange = {adapter = decoded, approver_policy = "workspace-application-delivery", ttl_ms = 1000}}
-            local ctx: exchange.Context = {state = state, now_ms = function(): integer return 0 end, approvals = "bee.approvals.binding",
-                max_consume_attempts = 3, digest_of = digest, step = function(_: string) end,
+            local ctx: exchange.Context = {state = state, now_ms = function(): integer return 0 end, approvals = "bee.approvals.binding",  digest_of = digest, step = function(_: string) end,
                 commit = function(_: {Object}): (boolean, string?) return true, nil end,
                 call = function(target: string, fields: unknown): (unknown, string?)
                     local value, err = caller:call(target, fields)
@@ -126,7 +125,7 @@ local function run()
                 preferences = {options = {}, instructions = "", mcp_tools = {}, bee = {approval_leases = {"lease"}}}},
                 plan_digest = string.rep("a", 64), epoch = 1, permissions = {}, exchange = {adapter = decoded, approver_policy = "policy", ttl_ms = 1000, answer_mode = "ask"}}
             local writes, uses, revoked = 0, 0, false
-            local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end, approvals = "approvals", max_consume_attempts = 3,
+            local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end, approvals = "approvals",
                 digest_of = digest, step = function(_: string) end, waiting = function(): boolean return true end, settled = function(): boolean return false end,
                 revalidate = function(): string? return nil end, commit = function(_: {Object}): (boolean, string?) return true, nil end,
                 write = function(_: string, line: string): (boolean, string?) writes = writes + 1; test.eq(assert(bounds.object(json.decode(line))).decision, "allow"); return true, nil end,
@@ -160,7 +159,7 @@ local function run()
                     exchange = {adapter = decoded, approver_policy = "policy", ttl_ms = 1000, answer_mode = decision == "automatic_deny" and "deny" or "ask"}, permissions = {}}
                 local proposal_digest = ""
                 local consumes, writes, commits = 0, 0, 0
-                local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end, max_consume_attempts = 3, approvals = "approvals",
+                local ctx: exchange.Context = {state = point, now_ms = function(): integer return 0 end,  approvals = "approvals",
                     digest_of = digest, step = function(_: string) end,
                     waiting = function(): boolean return true end, settled = function(): boolean return false end,
                     revalidate = function(): string? return nil end,
@@ -187,11 +186,9 @@ local function run()
                             for _, label in ipairs({"session", "workspace", "Bash", "touch proof.txt", "leave a marker"}) do
                                 test.ok(text:find(label, 1, true) ~= nil, text)
                             end
-                            return {ok = true, value = {requesting_session = "session", approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest,
-                                owner_incarnation = 1, state = "pending"}}, nil
+                            return {ok = true, value = {requesting_session = "session", approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = "pending"}}, nil
                         end
-                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest,
-                            owner_incarnation = 1, state = (decision == "approved" or decision == "denied") and "decided" or decision,
+                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = (decision == "approved" or decision == "denied") and "decided" or decision,
                             decision = (decision == "approved" or decision == "denied") and decision or nil}}, nil
                     end}
                 local records: {Object} = {{body = {type = "extension", event_key = "request:1",

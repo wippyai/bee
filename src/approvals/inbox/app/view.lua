@@ -7,7 +7,6 @@ local frame = require("frame")
 local model = require("model")
 local review_lines = require("review_lines")
 local wire = require("wire")
-local leases = require("leases")
 local names = require("names")
 local tty = require("tty")
 local glyphs = require("glyphs")
@@ -50,36 +49,6 @@ local function state_label(row: model.Row, displays: {[string]: model.Display}?)
     return row.state
 end
 local HINTS = frame.hints({{key = "↑↓", verb = "select"}, {key = "Esc", verb = "close"}})
-local REVIEW_HINTS = frame.hints({{key = "↑↓ PgUp PgDn", verb = "scroll"}, {key = "A", verb = "approve at the end"}, {key = "D", verb = "deny"}, {key = "Esc", verb = "back"}})
-local function draw_review(width: integer, height: integer, preferences: appearance.Preferences, state: model.State,
-    detail: model.ApprovalView, slice: leases.Slice, status: string): Frame
-    local painter = frame.new(width, height, preferences)
-    local footer_buttons: {frame.Button} = {}
-    local theme = painter.theme
-    local lines = leases.review_lines(detail, width, state.requester_names, state.displays)
-    local visible = math.floor(math.max(1, height - 5))
-    local top, complete = leases.review_frame(slice, detail, #lines, visible)
-    frame.header(painter, "APP UPDATES", "lines " .. tostring(math.min(#lines, top + visible)) .. " of " .. tostring(#lines))
-    for slot = 1, visible do
-        local value = lines[top + slot]
-        if not value then break end
-        frame.line(painter, 2 + slot, value, theme.text)
-    end
-    if height >= 4 then
-        local idle = state.pending == nil
-        local buttons: {frame.Button} = {{kind = "approve", key = "A", label = "Allow once", enabled = complete and idle, primary = true}}
-        if model.window_cap(state) >= 1800000 then buttons[#buttons + 1] = {kind = "allow_30", key = "F", label = detail.reallow and "Re-allow 30 min" or "Allow 30 min", enabled = complete and idle} end
-        if model.window_cap(state) > 1800000 then buttons[#buttons + 1] = {kind = "allow_longer", key = "L", label = "Allow longer", enabled = complete and idle} end
-        buttons[#buttons + 1] = {kind = "deny", key = "D", label = "Deny", enabled = complete and idle}
-        buttons[#buttons + 1] = {kind = "technical", key = "T", label = "Details", enabled = true, more = true}
-        footer_buttons = buttons
-    end
-    local message = status
-    if message == "" then message = state.notice end
-    if message == "" and not complete then message = "Scroll to the end of the terms to approve" end
-    frame.footer(painter, message, REVIEW_HINTS, nil, footer_buttons)
-    return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = visible, offset = 0}
-end
 local function draw_windows(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, offset: integer, status: string): Frame
     local painter = frame.new(width, height, preferences)
     local footer_buttons: {frame.Button} = {}
@@ -105,13 +74,14 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local index = window.offset + slot
         local grant = state.grants[index]
         if not grant then break end
-        local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", governance_lease = "App updates", runtime_lease = "App access", follow = "Shared app updates", docker = "Container access"}
+        local names: {[string]: string} = {gateway_access = "Agent access", approval_window = "Temporary permission", session_access = "Temporary permission", runtime_lease = "App access", follow = "Shared app updates", docker = "Container access"}
         local request = state.rows[grant.approval_id or ""]
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
         local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
         local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
-        if request then label = label .. " · " .. (review_lines.allowance_text(request.view, state.machines) or request.prompt) end
+        local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
+        if access or request then label = label .. " · " .. (access or request.prompt) end
         frame.row(painter, 2 + slot, label, index == state.grant_selected, "window_row", index, grant.grant_id)
     end
     if height >= 4 then footer_buttons = {
@@ -144,7 +114,7 @@ end
 local function draw_prompt(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, detail: model.ApprovalView, offset: integer, status: string): Frame
     local painter = frame.new(width, height, preferences)
     local group: {model.ApprovalView} = {detail}
-    local activation = detail.proposal.ref == leases.ACTIVATION
+    local activation = detail.proposal.ref == model.ACTIVATION
     local one_time = activation or detail.proposal.ref == "bee.harness.profiles:propose"
     local cap = one_time and 0 or model.window_cap(state)
     frame.header(painter, "NEEDS YOU", detail.state == "pending" and "Reviewing request" or model.decision_line(detail, state.displays, state.owners, state.machines))
@@ -205,7 +175,6 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
     buttons[#buttons + 1] = {kind = "deny", key = "D", label = "Deny", enabled = idle}
     buttons[#buttons + 1] = {kind = "back", key = "Esc", label = "Requests", enabled = true}
     buttons[#buttons + 1] = {kind = "technical", key = "T", label = "Details", enabled = true, more = true}
-    if activation then buttons[#buttons + 1] = {kind = "lease", key = "E", label = "Allow future updates", enabled = idle, more = true} end
     buttons[#buttons + 1] = {kind = "windows", key = "U", label = "Your access", enabled = true, more = true}
     if detail.requesting_session then buttons[#buttons + 1] = {kind = "source", key = "S", label = "Conversation", enabled = true, more = true} end
     if state.longer then
@@ -223,17 +192,13 @@ end
 function M.quick_decidable(row: model.Row?, displays: {[string]: model.Display}?): boolean
     if not row or row.state ~= "pending" then return false end
     if model.answered_where_asked(row.view, displays) then return false end
-    if row.view.proposal.ref == leases.ACTIVATION then return false end
-    return not leases.is_review(row.view)
+    return row.view.proposal.ref ~= model.ACTIVATION
 end
 
-function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, rows: {model.Row}, offset: integer, status: string, slice: leases.Slice, workspace_names: {[string]: wire.Workspace}?, quick_decide: boolean | string | nil): Frame
+function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: model.State, rows: {model.Row}, offset: integer, status: string, workspace_names: {[string]: wire.Workspace}?, quick_decide: boolean | string | nil): Frame
     if state.grants_view then return draw_windows(width, height, preferences, state, offset, status) end
     local open = state.detail
     local chosen = model.selected_row(state)
-    if open and chosen and open.approval_id == chosen.approval_id and leases.is_review(open) and not state.technical and not (state.longer and slice.review_complete) then
-        return draw_review(width, height, preferences, state, open, slice, status)
-    end
     if open and chosen and open.approval_id == chosen.approval_id and not state.technical then
         return draw_prompt(width, height, preferences, state, open, offset, status)
     end
@@ -248,7 +213,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         lines[#lines + 1] = "Target: " .. selected.target
         lines[#lines + 1] = "Policy: " .. selected.policy
         lines[#lines + 1] = "Proposal: " .. open.proposal.ref .. " · " .. open.request_kind
-        lines[#lines + 1] = "Owner incarnation: " .. tostring(open.owner_incarnation)
         local assurance = model.assurance(open)
         if assurance then lines[#lines + 1] = "Confirmed gesture: " .. assurance end
         if open.requesting_session then lines[#lines + 1] = "Source session: " .. open.requesting_session end
@@ -311,7 +275,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if review.access then summary = glyphs.capability .. " Can use " .. review.access end
         local workspace = locations[row.workspace_id]
         if workspace then summary = summary .. " · " .. (workspace.machine and workspace.machine .. " · " .. workspace.label or workspace.label .. " / " .. workspace.folder) end
-        local one_time = row.view.proposal.ref == leases.ACTIVATION or row.view.proposal.ref == "bee.harness.profiles:propose"
+        local one_time = row.view.proposal.ref == model.ACTIVATION or row.view.proposal.ref == "bee.harness.profiles:propose"
         local scope = not one_time and (row.view.window_max_ttl_ms or 0) >= 1800000 and "for this action or 30 min" or "for this action"
         if row.view.window_grant then
             local grant = row.view.window_grant
@@ -352,7 +316,6 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     end
     local message = status
     if message == "" then message = state.notice end
-    if message == "" then message = slice.notice end
     if message == "" and state.pending then message = "Saving your decision…" end
     if message == "" and #rows > 0 and not state.detail then
         if quick_keys then message = "Press A to " .. approve_label:lower() .. ", D to deny, or Enter to read details"

@@ -9,11 +9,6 @@ local bounds = require("bounds")
 type Object = {[string]: unknown}
 local function define_tests()
     test.describe("Hub Library access", function()
-        test.it("closes an approved installation when its unused effect is canceled", function()
-            local outcome = installation.decision({state = "decided", decision = "approved", effect = {state = "canceled"}})
-            test.eq(outcome.status, "refused")
-            test.eq(outcome.code, "CANCELED")
-        end)
         test.it("grants all admitted Hub tools through one trait and preserves the ceiling", function()
             local names = {"components", "hub_install"}
             local raw = {tools = {}, traits = {}, base_tools = {}, active_traits = {}, fixed_context = {}, dynamic_keys = {},
@@ -69,8 +64,7 @@ local function define_tests()
             local current = {slot = "hub:bee/progress", workspace = "workspace", version = "1.0.0",
                 generation = 7, applied_digest = string.rep("a", 64), phase = "installed"}
             local view: Object = {}
-            local effect_id = ""
-            local removals, consumes = 0, 0
+            local removals = 0
             local port: installer.Port = {hub = function(_request: Object, _manage: boolean): Object
                 error("application removal never calls legacy Hub apply")
             end, governed = function(request: Object): installer.Reply
@@ -83,32 +77,23 @@ local function define_tests()
                 return {ok = true, value = {removed = true}}
             end, approvals = function(operation: string, request: Object): installer.Reply
                 if operation == "request" then
-                    effect_id = assert(bounds.id(assert(bounds.object(request.continuation)).effect_id))
                     view = {requester_id = "agent", thread_id = "thread", workspace_id = "workspace", policy = "approval-policy",
-                        proposal = request.proposal, proposal_digest = string.rep("b", 64), owner_incarnation = 1,
-                        state = "decided", decision = "approved", effect = {effect_id = effect_id, state = "authorized"}}
+                        proposal = request.proposal, proposal_digest = string.rep("b", 64),
+                        state = "decided", decision = "approved"}
                     test.eq(assert(bounds.object(assert(bounds.object(request.proposal)).payload)).route, "governed")
                     return {ok = true, value = {approval_id = "approval"}}
                 end
-                if operation == "read" then return {ok = true, value = view} end
-                if operation == "effect" and request.operation == "claim" then
-                    consumes = consumes + 1
-                    view.consumed_effect, view.consumer_id = request.effect_key, "agent"
-                    return {ok = true, value = {}}
-                end
-                test.eq(operation, "effect")
-                test.eq(request.operation, "complete")
-                view.effect_completed_at, view.effect_result = "recorded", request.result
-                return {ok = true, value = {}}
+                test.eq(operation, "read")
+                return {ok = true, value = view}
             end}
             test.is_true(installer.request(port, binding, "approval-policy", "uninstall", {component = "bee/progress"}).ok)
             test.eq(assert(bounds.object(installer.status(port, binding, "approval-policy", {request_id = "approval"}).value)).status, "approved")
             test.eq(removals, 0)
             test.eq(assert(bounds.object(installer.apply_approved(port, binding, "approval-policy", {request_id = "approval"}).value)).status, "applied")
+            view.effect_result = {ok = true, value = {state = "complete"}}
             test.eq(assert(bounds.object(installer.status(port, binding, "approval-policy", {request_id = "approval"}).value)).status, "applied")
             test.eq(assert(bounds.object(installer.apply_approved(port, binding, "approval-policy", {request_id = "approval"}).value)).status, "applied")
             test.eq(removals, 1)
-            test.eq(consumes, 1)
         end)
         test.it("retains typed parameters in the approved legacy request and rejects malformed values", function()
             local decoded = assert(installation.decode("install", {component = "vendor/library", version = "1.0.0",

@@ -95,7 +95,7 @@ local function define_tests()
                 scope = {type = "exact", parameters = {profile_id = "profile", profile_revision = 1, configuration = {bee = BEE, active_traits = {PACKAGE}},
                     trait_consents = {[PACKAGE] = {application_ref = "bee.tests.memory:app", application_revision = "1", digest = "recorded", tools = {"app_tools"}}}}},
                 terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent"},
-                metadata = {profile_id = "profile", profile_revision = 1}, state = "active", revision = 1, used = 0, reserved = 0, created_at = clock.now()}
+                metadata = {profile_id = "profile", profile_revision = 1}, state = "active", revision = 1, used = 0, created_at = clock.now()}
             assert(not grants.create(tx, record))
             local declaration = {authority_grant_id = id, profile = BEE, base_tools = {}, active_traits = {PACKAGE},
                 selectable_traits = {PACKAGE}, access = {policy = "agent-access", traits = {PACKAGE}}}

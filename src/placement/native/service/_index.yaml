@@ -361,6 +361,10 @@ entries:
   method: pending
   imports:
     service: bee.placement.native.service:service
+- name: trust_rows
+  kind: library.lua
+  source: file://trust_rows.lua
+  modules: [sql]
 - name: trust_lifetime
   kind: library.lua
   source: file://trust_lifetime.lua
@@ -379,10 +383,6 @@ entries:
   kind: function.lua
   source: file://trust_lifetime.lua
   method: revoke
-  meta:
-    type: bee.approvals.grant-revocation-effect
-    domain: profile_choices
-    destination: placement.folder_trust
   modules:
   - sql
   - json

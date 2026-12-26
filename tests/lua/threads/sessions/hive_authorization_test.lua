@@ -19,6 +19,7 @@ local function asking(operation: string, peer: string, arguments: {[string]: unk
     asked.origin = {session = "bs:" .. peer .. ":" .. WORKSPACE .. ":agent", thread_id = "thread-" .. peer, workspace_id = WORKSPACE}
     return asked
 end
+type Object = {[string]: unknown}
 local function consent(scope: string, duration: integer?): {[string]: unknown}
     local raw, err = funcs.call("bee.threads.sessions.binding:allowance", {operation = "grant", peer = "peer-a",
         workspace_id = WORKSPACE, scope = scope, duration_ms = duration})
@@ -42,6 +43,18 @@ local function authority(method: string, request: {[string]: unknown}): {[string
     local reply = assert(bounds.object(raw))
     assert(reply.ok == true, assert(json.encode(reply)))
     return assert(bounds.object(reply.value))
+end
+-- held lists the live access of one peer in the common grants.
+local function held(peer: string): {Object}
+    local rows: {Object} = {}
+    local listed = authority("grant", {operation = "list", workspace_id = WORKSPACE})
+    for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
+        local grant = assert(bounds.object(raw))
+        local proposal = grant.domain == "session_access" and grant.state == "active" and bounds.object(assert(bounds.object(grant.scope)).parameters) or nil
+        local payload = proposal and bounds.object(proposal.payload)
+        if payload and payload.peer == peer then rows[#rows + 1] = {grant = grant, scope = payload.scope} end
+    end
+    return rows
 end
 local function needs(peer: string): {[string]: unknown}
     local listed = authority("list", {workspace_id = WORKSPACE})
@@ -125,23 +138,12 @@ local function define_tests()
         test.it("uses common grants and observes central revocation immediately", function()
             test.eq(consent("message", 3600000).ok, true)
             test.eq(#assert(registry.find({["meta.type"] = "bee.sessions.allowance"})), 0)
-            local listed = authority("grant", {operation = "list", workspace_id = WORKSPACE})
-            local found = false
-            for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
-                local grant = assert(bounds.object(raw))
-                if grant.domain == "approval_window" then
-                local view = authority("read", {approval_id = grant.approval_id})
-                local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
-                if payload.peer == "peer-a" then
-                    found = true
-                    test.eq(payload.scope, "message")
-                    local decisions = assert(bounds.array(assert(bounds.object(view.lifecycle_records)).decisions, 8))
-                    test.contains(tostring(assert(bounds.object(decisions[#decisions])).decider_json), '"actor_kind":"bee_owner"')
-                    authority("grant", {operation = "revoke", grant_id = grant.grant_id,expected_revision = grant.revision})
-                end
-                end
-            end
-            test.is_true(found)
+            local rows = held("peer-a")
+            test.eq(#rows, 1)
+            test.eq(rows[1].scope, "message")
+            local grant = assert(bounds.object(rows[1].grant))
+            test.eq(assert(bounds.object(grant.provenance)).kind, "consent")
+            authority("grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
             test.is_nil(authorized(request("list"), "{peer-a@workers|1}", "receiver"))
         end)
         test.it("raises no question for a peer call that no agent session made", function()
@@ -177,52 +179,35 @@ local function define_tests()
             test.eq(decide(view, view.revision).ok, true)
             test.not_nil(authorized(asking("send", "peer-answer", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "answer-k"}), "{peer-answer@workers|2}", "receiver"))
             test.is_nil(authorized(asking("open", "peer-answer", {spec = {definition = "d"}, operation_key = "answer-open"}), "{peer-answer@workers|2}", "receiver"))
-            local active = authority("grant_window", {operation = "list", workspace_id = WORKSPACE})
-            local found = false
-            for _, raw in ipairs(assert(bounds.array(active.grants, 64))) do
-                local grant = assert(bounds.object(raw))
-                local view = authority("read", {approval_id = grant.grant_id})
-                local payload = assert(bounds.object(assert(bounds.object(view.proposal)).payload))
-                if payload.peer == "peer-answer" then
-                    found = true
-                    test.eq(payload.scope, "message")
-                    test.eq(grant.until_ms, assert(bounds.integer(grant.granted_ms)) + 3600000)
-                end
-            end
-            test.is_true(found)
+            local rows = held("peer-answer")
+            test.eq(#rows, 1)
+            test.eq(rows[1].scope, "message")
+            local grant = assert(bounds.object(rows[1].grant))
+            test.eq(grant.approval_id, view.approval_id)
+            test.eq(grant.until_ms, assert(bounds.integer(assert(bounds.object(grant.metadata)).granted_ms)) + 3600000)
             test.eq(#assert(registry.find({["meta.type"] = "bee.sessions.allowance"})), 0)
         end)
-        test.it("resumes a centrally consumed consent without recreating a revoked window", function()
+        test.it("grants with the answer itself and restores nothing once the access is revoked", function()
             test.is_nil(authorized(asking("list", "peer-resume"), "{peer-resume@workers|1}", "receiver"))
             local view = needs("peer-resume")
             test.eq(decide(view, view.revision).ok, true)
-            view = needs("peer-resume")
-            local permission = authority("request", {workspace_id = WORKSPACE, idempotency_key = tostring(view.approval_id) .. ".window",
-                request_kind = "permission", policy = "hive-session-agents",
-                proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1",
-                    payload = {peer = "peer-resume", workspace_id = WORKSPACE, scope = "message"}},
-                prompt = {text = "Allow agents from bee peer-resume with message scope; person consent: " .. tostring(view.approval_id)}})
-            authority("consume", {approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-                effect_key = permission.approval_id, owner_incarnation = view.owner_incarnation})
+            local rows = held("peer-resume")
+            test.eq(#rows, 1)
             test.not_nil(authorized(asking("list", "peer-resume"), "{peer-resume@workers|1}", "receiver"))
-            authority("grant_window", {operation = "revoke", grant_id = permission.approval_id})
+            local grant = assert(bounds.object(rows[1].grant))
+            authority("grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision})
             test.is_nil(authorized(asking("list", "peer-resume"), "{peer-resume@workers|1}", "receiver"))
             test.is_nil(authorized(asking("list", "peer-resume"), "{peer-resume@workers|1}", "receiver"))
+            test.eq(#held("peer-resume"), 0)
         end)
         test.it("downgrades a peer scope and revokes every central window for that peer", function()
             test.eq(consent("open", 3600000).ok, true)
             test.eq(consent("list", 3600000).ok, true)
             test.not_nil(authorized(request("list"), "{peer-a@workers|1}", "receiver"))
             test.is_nil(authorized(request("send", {session = "bs:receiver:" .. WORKSPACE .. ":s", input = "hi", operation_key = "downgrade"}), "{peer-a@workers|1}", "receiver"))
-            local listed = authority("grant_window", {operation = "list", workspace_id = WORKSPACE})
-            local found = 0
-            for _, raw in ipairs(assert(bounds.array(listed.grants, 64))) do
-                local window = assert(bounds.object(raw))
-                local permission = authority("read", {approval_id = window.grant_id})
-                local data = assert(bounds.object(assert(bounds.object(permission.proposal)).payload))
-                if data.peer == "peer-a" then found = found + 1; test.eq(data.scope, "list") end
-            end
-            test.eq(found, 1)
+            local rows = held("peer-a")
+            test.eq(#rows, 1)
+            test.eq(rows[1].scope, "list")
             revoke()
             test.is_nil(authorized(request("list"), "{peer-a@workers|1}", "receiver"))
         end)
@@ -469,23 +454,20 @@ local function define_tests()
             local raw = funcs.call("bee.threads.sessions.binding:allowance", {operation = "revoke", peer = "peer-bad", workspace_id = WORKSPACE})
             test.eq(assert(bounds.object(raw)).ok, true)
         end)
-        test.it("records a stored malformed answer as a refused effect with its reason", function()
+        test.it("records no decision for an answer that grants nothing it could mean", function()
             local forged = authority("request", {workspace_id = WORKSPACE, request_kind = "question", policy = "hive-session-agents",
                 idempotency_key = "bee.threads.sessions.allowances:" .. assert(hash.sha256("peer-stored\n" .. WORKSPACE)),
                 proposal = {kind = "operation", ref = "bee.threads.sessions:allowance", revision = "1",
                     payload = {peer = "peer-stored", workspace_id = WORKSPACE}},
                 prompt = {text = "Allow agents from bee peer-stored"},
                 response_schema = {type = "object", required = {"text"}, properties = {text = {type = "string"}}}})
-            test.eq(answer(forged, forged.revision, {text = "scope message"}).ok, true)
-            local listed = directory()
-            test.eq(listed.ok, true)
-            local read = authority("read", {approval_id = forged.approval_id})
-            local effect = assert(bounds.object(read.effect))
-            test.eq(effect.state, "failed")
-            test.contains(assert(json.encode(read)), "invalid allowance answer")
+            local refused = answer(forged, forged.revision, {text = "scope message"})
+            test.eq(refused.ok, false)
+            test.contains(assert(json.encode(refused)), "invalid allowance answer")
+            test.eq(authority("read", {approval_id = forged.approval_id}).state, "pending")
+            test.eq(#held("peer-stored"), 0)
             test.eq(directory().ok, true)
-            test.eq(consent("list").ok, true)
-            revoke()
+            test.eq(deny(forged).ok, true)
         end)
         test.it("limits list-only allowance and rejects forged peer fields", function()
             test.eq(consent("list").ok, true)

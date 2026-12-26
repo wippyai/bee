@@ -71,7 +71,6 @@ entries:
     contents: bee.apps.library.app:contents
     inbox: bee.approvals.inbox.app:view
     inbox_model: bee.approvals.inbox.app:model
-    leases: bee.approvals.inbox.app:leases
     gateway: bee.gateway.app:view
     processes: bee.apps.processes.app:view
     process_history: bee.apps.processes.app:history

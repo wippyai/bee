@@ -37,7 +37,9 @@ entries:
   modules:
   - sql
   - json
+  - hash
   imports:
+    access: bee.gateway.security:access
     bounds: bee.drivers.values:bounds
     capability_model: bee.capability:model
     authority: bee.approvals.grants:store
@@ -53,3 +55,13 @@ entries:
   kind: library.lua
   source: file://external_store.lua
   modules: [sql]
+- name: hub_changes
+  kind: library.lua
+  source: file://hub_changes.lua
+  modules: [sql]
+  imports:
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
+    database: bee.persist:database
+    transaction: bee.persist:transaction
+    outcome: bee.approvals.binding:outcome

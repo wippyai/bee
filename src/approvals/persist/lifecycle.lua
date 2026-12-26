@@ -1,34 +1,17 @@
 local sql = require("sql")
-local json = require("json")
 local hash = require("hash")
 local security = require("security")
-local registry = require("registry")
-local funcs = require("funcs")
 local grants = require("grants")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local resources = require("resources")
-local clock = require("clock")
 local M = {}
 M.VERSION = 2
-M.EFFECT_STATES = {"waiting", "authorized", "reserved", "admitted", "started", "succeeded", "failed", "canceled", "uncertain"}
-M.GRANT_STATES = {"active", "revoked", "expired", "exhausted"}
 -- RELAY is the permission to ask on behalf of the session a request names
 -- as its origin; that session then hears the request's outcome.
 M.RELAY = "bee.approvals.relay_session"
 type Object = {[string]: unknown}
-type Contract = {value: Object, encoded: string, reviewed_digest: string, effect_admission_ms: integer, requesting_session: string?}
-local function execute(tx: sql.Transaction, statement: string, args: {unknown}): string?
-    local _, err = tx:execute(statement, args)
-    if err then return tostring(err) end
-    return nil
-end
-local function requester_destinations(row: Object): {string}
-    local destinations: {string} = {"requester:" .. tostring(row.requester_id)}
-    local session = bounds.id(row.requesting_session)
-    if session and session ~= row.requester_id then destinations[#destinations + 1] = "requester:" .. session end
-    return destinations
-end
+type Contract = {value: Object, encoded: string, reviewed_digest: string, requesting_session: string?}
 -- requesting_session: the agent session a request speaks for, the requester
 -- itself when it is a session, or the origin session a permitted relay names.
 local function requesting_session(actor: string, origin: Object): string?
@@ -48,7 +31,7 @@ function M.principal(actor: string): Object
     end
     return {actor_id = actor, definition_id = definition, actor_kind = kind, provenance = "authenticated_local_actor"}
 end
-function M.prepare(actor: string, request: Object, proposal: Object, proposal_digest: string, deadline: integer, policy: resources.Policy): (Contract?, string?)
+function M.prepare(actor: string, request: Object, proposal: Object, proposal_digest: string, policy: resources.Policy): (Contract?, string?)
     if request.contract_version ~= nil and request.contract_version ~= M.VERSION then return nil, "unsupported approval contract version" end
     local subject = bounds.object(request.subject == nil and {principal_id = actor} or request.subject)
     if not subject or bounds.fields(subject, {"principal_id", "audience"}) or not bounds.id(subject.principal_id) then return nil, "subject needs a principal_id and optional audience" end
@@ -75,250 +58,67 @@ function M.prepare(actor: string, request: Object, proposal: Object, proposal_di
     end
     local presentation = request.presentation == nil and "inbox" or bounds.member(request.presentation, {"inline", "dialog", "inbox"})
     if not presentation then return nil, "presentation must be inline, dialog or inbox" end
-    local admission = request.effect_admission_ms == nil and deadline or bounds.integer(request.effect_admission_ms)
-    if not admission or admission < 1 or admission > deadline then return nil, "effect_admission_ms must be an absolute deadline within the policy ceiling" end
-    local continuation: Object? = nil
-    if request.continuation ~= nil then
-        continuation = bounds.object(request.continuation)
-        local destination = continuation and bounds.id(continuation.destination) or nil
-        local effect_id = continuation and bounds.id(continuation.effect_id) or nil
-        local context = continuation and bounds.object(continuation.context == nil and {} or continuation.context) or nil
-        if not continuation or bounds.fields(continuation, {"destination", "effect_id", "context"}) or not destination or not effect_id or not context then return nil, "continuation needs registered destination, stable effect_id and context" end
-        local consumer, consumer_error = resources.consumer(destination)
-        if not consumer then return nil, consumer_error end
-        if consumer.operation_ref ~= proposal.ref then return nil, "effect destination does not accept this operation" end
-        continuation = {destination = destination, effect_id = effect_id, context = context}
-    end
     local value: Object = {requester = M.principal(actor), subject = subject, origin = origin,
         provenance = {kind = "authenticated_local", requester = actor}, action = proposal, action_digest = proposal_digest,
-        proposal_revision = proposal.revision, scope = scope, evidence = evidence, presentation = presentation, continuation = continuation,
+        proposal_revision = proposal.revision, scope = scope, evidence = evidence, presentation = presentation,
         prompt = request.prompt, response_schema = request.response_schema or {}, policy_snapshot = policy,
         policy_digest = hash.sha256(canonical.encode(policy) or ""),
-        effect_admission_ms = admission, reviewed_required = request.subject ~= nil or request.scope ~= nil or request.evidence ~= nil or request.continuation ~= nil}
+        reviewed_required = request.subject ~= nil or request.scope ~= nil or request.evidence ~= nil}
     local encoded, encode_error = canonical.encode(value, 32768)
     if not encoded then return nil, tostring(encode_error) end
     local reviewed, hash_error = hash.sha256(encoded)
     if not reviewed or hash_error then return nil, "reviewed digest failed" end
-    return {value = value, encoded = encoded, reviewed_digest = reviewed, effect_admission_ms = admission,
+    return {value = value, encoded = encoded, reviewed_digest = reviewed,
         requesting_session = requesting_session(actor, origin)}, nil
 end
-function M.attach(tx: sql.Transaction, approval_id: string, contract: Contract, at: string): string?
-    local continuation = bounds.object(contract.value.continuation)
-    local effect_id = continuation and bounds.id(continuation.effect_id) or approval_id
-    if not continuation then
-        local consumers, consumer_error = resources.consumers()
-        if not consumers then return consumer_error end
-        local action = bounds.object(contract.value.action)
-        for _, consumer in ipairs(consumers) do
-            if action and action.ref == consumer.operation_ref then
-                if continuation then return "operation has multiple effect consumers; name a destination" end
-                continuation = {destination = consumer.destination, context = {}}
-                effect_id = (consumer.effect_prefix or "") .. approval_id
-            end
-        end
-    end
-    local context = canonical.encode(continuation and continuation.context or {})
-    return execute(tx, "INSERT INTO bee_approval_effects (approval_id, effect_id, destination, context_json, state, updated_at) VALUES (?, ?, ?, ?, 'waiting', ?)",
-        {approval_id, effect_id, continuation and continuation.destination, context, at})
-end
-local function effect_of(row: Object): (Object?, string?)
-    if not bounds.id(row.effect_id) or not bounds.member(row.state, M.EFFECT_STATES) or not bounds.integer(row.revision)
-        or (row.destination ~= nil and not bounds.id(row.destination)) then return nil, "approval effect identity or state is corrupt" end
-    local context = type(row.context_json) == "string" and json.decode(row.context_json) or nil
-    if not bounds.object(context) then return nil, "approval effect context is corrupt" end
-    local receipt = type(row.receipt_json) == "string" and json.decode(row.receipt_json) or nil
-    return {effect_id = row.effect_id, destination = row.destination, context = context, state = row.state,
-        revision = row.revision, consumer_id = row.consumer_id, owner_incarnation = row.owner_incarnation,
-        receipt = receipt, updated_at = row.updated_at}, nil
-end
--- Fetched holds what several requests are decoded with: their effect and grant
--- rows, read in one query each, and the host's policies and grant adapters once
--- a request needs them, so a listing neither queries nor scans the registry per
--- request.
-type Fetched = {effects: {[string]: Object}, grants: {[string]: {unknown}}, policies: {[string]: resources.Policy}?, adapters: resources.Adapters?}
+-- Fetched holds what several requests are decoded with: their grants, read in
+-- one query, and the host's policies once a request needs them, so a listing
+-- neither queries nor scans the registry per request.
+type Fetched = {grants: {[string]: {unknown}}, policies: {[string]: resources.Policy}?}
 function M.fetch(tx: sql.Transaction, ids: {string}): (Fetched?, string?)
-    local fetched: Fetched = {effects = {}, grants = {}}
+    local fetched: Fetched = {grants = {}}
     if #ids == 0 then return fetched, nil end
-    local marks = string.rep("?,", #ids):sub(1, -2)
-    local effects, effect_error = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id IN (" .. marks .. ")", ids)
-    local grants, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id IN (" .. marks .. ")", ids)
-    if not effects or effect_error or not grants or grant_error then return nil, "read lifecycle records" end
-    for _, raw in ipairs(effects) do
-        local row = bounds.object(raw)
-        local id = row and bounds.id(row.approval_id)
-        if row and id then fetched.effects[id] = row end
-    end
-    for _, raw in ipairs(grants) do
+    local rows, err = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id IN (" .. string.rep("?,", #ids):sub(1, -2) .. ")", ids)
+    if not rows or err then return nil, "read lifecycle records" end
+    for _, raw in ipairs(rows) do
         local row = bounds.object(raw)
         local id = row and bounds.id(row.approval_id)
         if id then fetched.grants[id] = fetched.grants[id] or {}; table.insert(fetched.grants[id], raw) end
     end
     return fetched, nil
 end
-function M.read(tx: sql.Transaction, approval_id: string, fetched: Fetched?): (Object?, string?)
-    if fetched then
-        local row = fetched.effects[approval_id]
-        if not row then return nil, "read approval effect" end
-        return effect_of(row)
-    end
-    local rows, err = tx:query("SELECT * FROM bee_approval_effects WHERE approval_id = ?", {approval_id})
-    if err or not rows or #rows ~= 1 then return nil, "read approval effect" end
-    local row = bounds.object(rows[1])
-    if not row then return nil, "invalid approval effect" end
-    return effect_of(row)
-end
-function M.change(tx: sql.Transaction, row: Object, revision: integer, state: string, decision: string?, actor: string, reason: string, at: string, response: unknown?, window_id: string?, assurance: Object?): (string?, string?)
-    local approval_id = bounds.id(row.approval_id)
-    local contract = bounds.object(row.contract)
-    if not approval_id or not contract then return nil, "approval contract is missing" end
-    local effect, read_error = M.read(tx, approval_id)
-    if not effect then return nil, read_error end
-    local outcome = state == "decided" and (decision == "approved" and "decided" or "denied") or state
-    local event: Object = {contract_version = row.contract_version, approval_id = approval_id, owner_node = row.owner_node,
-        workspace_id = row.workspace_id, revision = revision, state = state, decision = decision,
-        reviewed_digest = row.reviewed_digest, effect_id = effect.effect_id, destination = effect.destination,
-        requester = contract.requester, subject = contract.subject, presentation = contract.presentation, response = response}
-    local body, body_error = canonical.encode(event, 16384)
-    if not body then return nil, body_error end
-    local destinations = requester_destinations(row)
-    if state ~= "pending" and type(effect.destination) == "string" then destinations[#destinations + 1] = effect.destination end
-    for _, destination in ipairs(destinations) do
-        local event_id = approval_id .. ":" .. tostring(revision) .. ":" .. destination
-        local err = execute(tx, "INSERT INTO bee_approval_events(event_id, approval_id, revision, kind, destination, body_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            {event_id, approval_id, revision, state == "pending" and "approval.requested" or "approval." .. outcome, destination, body, at})
-        if err then return nil, err end
-    end
-    if state == "pending" then return nil, nil end
-    local effect_state = decision == "approved" and "authorized" or "canceled"
-    local update_error = execute(tx, "UPDATE bee_approval_effects SET state = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ? AND state = 'waiting'", {effect_state, at, approval_id})
-    if update_error then return nil, update_error end
-    if state ~= "decided" then return nil, nil end
-    local kind = decision == "denied" and "deny" or (row.request_kind == "question" and "answer" or (window_id ~= nil and "allow_grant" or "allow_once"))
-    local decision_id = approval_id .. ":decision:" .. tostring(revision)
-    local principal = M.principal(actor)
-    local definition_id = bounds.id(principal.definition_id)
-    if decision == "approved" and row.request_kind ~= "question" then
-        if window_id then
-            local window_error = execute(tx, "UPDATE bee_approval_grants SET decision_id = COALESCE(decision_id, ?) WHERE grant_id = ?", {decision_id, window_id})
-            if window_error then return nil, window_error end
-        else
-            local proposal = assert(bounds.object(row.proposal))
-            if proposal.ref ~= "bee.approvals:confirmation" then
-                local selector: Object = {["meta.type"] = "bee.approvals.grant-adapter"}
-                if proposal.grant_adapter ~= nil then selector["meta.adapter_id"] = proposal.grant_adapter
-                else selector["meta.operation_ref"] = proposal.ref end
-                local adapters, adapter_error = registry.find(selector)
-                if not adapters or adapter_error or #adapters > 1 then return nil, "grant adapter discovery failed" end
-                if #adapters == 1 then
-                    local seed, build_error = funcs.call(adapters[1].id, {approval_id = approval_id, decision_id = decision_id, owner_node = row.owner_node, workspace_id = row.workspace_id, requester_id = row.requester_id, actor_id = actor, definition_id = definition_id, policy_snapshot = contract.policy_snapshot, proposal = row.proposal, proposal_digest = row.proposal_digest, reviewed_digest = row.reviewed_digest, owner_incarnation = row.owner_incarnation, at = at, now = math.floor(assert(clock.parse(at)):unix_nano() / 1000000)})
-                    if build_error then return nil, "grant adapter failed: " .. tostring(build_error) end
-                    local record = bounds.object(seed)
-                    if not record then return nil, "grant adapter returned no record" end
-                    local encoded = {grant_id = record.grant_id, approval_id = record.approval_id, decision_id = record.decision_id, subject_json = canonical.encode(record.subject), scope_json = canonical.encode(record.scope), terms_json = canonical.encode(record.terms), state = record.state, revision = record.revision, used = record.used, reserved = record.reserved, until_ms = record.until_ms, max_uses = record.max_uses, created_at = record.created_at, domain = record.domain, owner_node = record.owner_node, workspace_id = record.workspace_id, requester_id = record.requester_id, granted_by = record.granted_by, granted_definition = record.granted_definition, provenance_json = canonical.encode(record.provenance), metadata_json = canonical.encode(record.metadata)}
-                    local grant, decode_error = grants.decode(encoded)
-                    local adapter_meta = assert(bounds.object(adapters[1].meta))
-                    if not grant or grant.domain ~= adapter_meta.domain or grant.decision_id ~= decision_id or grant.requester_id ~= row.requester_id or grant.provenance.kind ~= "decision" or grant.provenance.reviewed_digest ~= row.reviewed_digest or grant.granted_definition ~= definition_id or grant.approval_id ~= approval_id or grant.owner_node ~= row.owner_node or grant.workspace_id ~= row.workspace_id or grant.granted_by ~= actor then return nil, decode_error or "grant adapter authority differs" end
-                    kind = "allow_grant"
-                    local create_error = grants.create(tx, grant)
-                    if create_error then return nil, create_error end
-                else
-                    local owner_node, workspace_id, requester_id = bounds.id(row.owner_node), bounds.id(row.workspace_id), bounds.id(row.requester_id)
-                    local subject, scope = bounds.object(contract.subject), bounds.object(contract.scope)
-                    if not owner_node or not workspace_id or not requester_id or not subject or not scope then return nil, "decision grant authority is corrupt" end
-                    local create_error = grants.create(tx, {
-                        grant_id = approval_id .. ":grant", approval_id = approval_id, decision_id = decision_id,
-                        domain = "decision", owner_node = owner_node, workspace_id = workspace_id, requester_id = requester_id,
-                        granted_by = actor, granted_definition = definition_id,
-                        subject = subject, scope = scope, terms = {kind = "once", time_basis = "absolute"},
-                        provenance = {kind = "decision", approval_id = approval_id, reviewed_digest = row.reviewed_digest},
-                        metadata = {}, state = "active", revision = 1, used = 0, reserved = 0,
-                        until_ms = bounds.integer(row.effect_admission_ms), max_uses = 1, created_at = at,
-                    })
-                    if create_error then return nil, create_error end
-                end
-            end
-        end
-    end
-    local decision_json, decision_error = canonical.encode({
-        decision_id = decision_id, revision = revision, kind = kind, decider = principal,
-        reviewed_revision = revision - 1, reason = reason, assurance = assurance or {kind = "policy_decision"},
-    }, 8192)
-    if not decision_json then return nil, decision_error end
-    return decision_json, nil
-end
-function M.grant_revoked(tx: sql.Transaction, approval_id: string, requester: string, revision: integer, at: string): string?
-    local effect, read_error = M.read(tx, approval_id)
-    if not effect then return read_error end
-    local body, encode_error = canonical.encode({contract_version = M.VERSION, approval_id = approval_id,
-        grant_id = approval_id .. ":grant", revision = revision, state = "revoked", effect_id = effect.effect_id,
-        already_admitted = effect.consumer_id ~= nil})
-    if not body then return encode_error end
-    local destinations: {string} = {"requester:" .. requester}
-    if type(effect.destination) == "string" then destinations[#destinations + 1] = effect.destination end
-    for _, destination in ipairs(destinations) do
-        local err = execute(tx, "INSERT INTO bee_approval_events(event_id, approval_id, revision, kind, destination, body_json, created_at) VALUES (?, ?, ?, 'grant.revoked', ?, ?, ?)",
-            {approval_id .. ":grant-revoked:" .. tostring(revision) .. ":" .. destination, approval_id, revision, destination, body, at})
-        if err then return err end
-    end
-    return nil
-end
-function M.expire_effects(tx: sql.Transaction, now: integer, at: string): (integer?, string?)
-    local rows, err = tx:query([[SELECT r.approval_id, r.requester_id, r.revision, e.effect_id, e.destination
-        FROM bee_approval_requests r JOIN bee_approval_effects e ON e.approval_id = r.approval_id
-        WHERE r.effect_admission_ms <= ? AND e.state IN ('authorized','reserved') LIMIT 64]], {now})
-    if not rows or err then return nil, "read expired effect admissions" end
-    for _, row in ipairs(rows) do
-        local canceled = execute(tx, "UPDATE bee_approval_effects SET state = 'canceled', revision = revision + 1, updated_at = ? WHERE approval_id = ?", {at, row.approval_id})
-        if canceled then return nil, canceled end
-        local grant, read_error = grants.read(tx,tostring(row.approval_id) .. ":grant")
-        if read_error then return nil,read_error end
-        if grant and grant.domain == "decision" then
-            local expired = grants.expire(tx,grant,now)
-            if expired then return nil,expired end
-        end
-        local body = canonical.encode({approval_id = row.approval_id, revision = row.revision, effect_id = row.effect_id,
-            state = "canceled", reason = "effect admission deadline passed"})
-        local destinations: {string} = {"requester:" .. tostring(row.requester_id)}
-        if type(row.destination) == "string" then destinations[#destinations + 1] = row.destination end
-        for _, destination in ipairs(destinations) do
-            local queued = execute(tx, "INSERT INTO bee_approval_events(event_id, approval_id, revision, kind, destination, body_json, created_at) VALUES (?, ?, ?, 'effect.canceled', ?, ?, ?)",
-                {tostring(row.approval_id) .. ":admission-expired:" .. destination, row.approval_id, row.revision, destination, body, at})
-            if queued then return nil, queued end
-        end
-    end
-    return #rows, nil
-end
-function M.consume(tx: sql.Transaction, approval_id: string, actor: string, effect_id: string, incarnation: integer, at: string, bound: boolean): string?
-    local effect, err = M.read(tx, approval_id)
-    if not effect then return err end
-    if bound and effect.effect_id ~= effect_id then return "registered continuation effect identity differs" end
-    local update_error = execute(tx, "UPDATE bee_approval_effects SET effect_id = ?, state = 'admitted', consumer_id = ?, owner_incarnation = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ? AND state IN ('authorized','reserved')", {effect_id, actor, incarnation, at, approval_id})
-    if update_error then return update_error end
-    return execute(tx, "UPDATE bee_approval_grants SET state = 'exhausted' WHERE approval_id = ? AND domain = 'decision' AND state = 'active'", {approval_id})
-end
-function M.complete(tx: sql.Transaction, approval_id: string, state: string, result_json: string, at: string): string?
-    return execute(tx, "UPDATE bee_approval_effects SET state = ?, receipt_json = ?, revision = revision + 1, updated_at = ? WHERE approval_id = ?", {state, result_json, at, approval_id})
-end
-function M.completed(tx: sql.Transaction, row: Object, state: string, result: Object, at: string): string?
-    local approval_id = assert(bounds.id(row.approval_id))
-    local destinations = requester_destinations(row)
-    local body, problem = canonical.encode({approval_id = approval_id, state = state, result = result,
-        workspace_id = row.workspace_id, revision = row.revision}, 16384)
-    if not body then return problem end
-    for _, destination in ipairs(destinations) do
-        local err = execute(tx, "INSERT INTO bee_approval_events(event_id, approval_id, revision, kind, destination, body_json, created_at) VALUES (?, ?, ?, 'effect.completed', ?, ?, ?)",
-            {approval_id .. ":completed:" .. destination, approval_id, row.revision, destination, body, at})
-        if err then return err end
-    end
-    return nil
-end
-function M.ack_effect(tx: sql.Transaction, approval_id: string, at: string): string?
-    return execute(tx, "UPDATE bee_approval_events SET acknowledged_at = COALESCE(acknowledged_at, ?) WHERE approval_id = ? AND destination IN (SELECT destination FROM bee_approval_effects WHERE approval_id = ?)", {at, approval_id, approval_id})
-end
 function M.grants(tx: sql.Transaction, approval_id: string, fetched: Fetched?): ({unknown}?, string?)
     if fetched then return fetched.grants[approval_id] or {}, nil end
     local rows, grant_error = tx:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {approval_id})
     if not rows or grant_error then return nil, "read lifecycle records" end
     return rows, nil
+end
+-- decide writes the immutable decision of a request being decided and, for an
+-- approved permission no owner's rows carry, the grant its requester may use
+-- once, unless a window grant already covers it.
+type Decided = {approval_id: string, revision: integer, decision: string, actor: string, reason: string, at: string,
+    owned: boolean, window_id: string?, assurance: Object?, once_until_ms: integer}
+function M.decide(tx: sql.Transaction, row: Object, decided: Decided): (string?, string?)
+    local decision_id = decided.approval_id .. ":decision:" .. tostring(decided.revision)
+    local principal = M.principal(decided.actor)
+    local grant_id = decided.approval_id .. ":grant"
+    local kind = decided.decision == "denied" and "deny" or (row.request_kind == "question" and "answer" or (decided.window_id and "allow_grant" or "allow_once"))
+    if kind == "allow_once" and decided.owned then
+        local granted, read_error = grants.read(tx, grant_id)
+        if read_error then return nil, read_error end
+        if granted then kind = "allow_grant" end
+    elseif kind == "allow_once" then
+        local contract = bounds.object(row.contract)
+        local subject, scope = contract and bounds.object(contract.subject), contract and bounds.object(contract.scope)
+        if not subject or not scope then return nil, "decision grant authority is corrupt" end
+        local create_error = grants.create(tx, {grant_id = grant_id, approval_id = decided.approval_id, decision_id = decision_id,
+            domain = "decision", owner_node = tostring(row.owner_node), workspace_id = tostring(row.workspace_id), requester_id = tostring(row.requester_id),
+            granted_by = decided.actor, granted_definition = bounds.id(principal.definition_id), subject = subject, scope = scope,
+            terms = {kind = "once", time_basis = "absolute"}, provenance = {kind = "decision", approval_id = decided.approval_id, reviewed_digest = row.reviewed_digest},
+            metadata = {}, state = "active", revision = 1, used = 0, until_ms = decided.once_until_ms, max_uses = 1, created_at = decided.at})
+        if create_error then return nil, create_error end
+    end
+    return canonical.encode({decision_id = decision_id, revision = decided.revision, kind = kind, decider = principal,
+        reviewed_revision = decided.revision - 1, reason = decided.reason, assurance = decided.assurance or {kind = "policy_decision"}}, 8192)
 end
 return M

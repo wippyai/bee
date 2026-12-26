@@ -22,7 +22,7 @@ local app_caller = require("caller")
 local thread_harness = require("thread_harness")
 local REQUESTER, ALICE = "bee.test.inbox_requester", "bee.test.inbox_alice"
 local POLICY = "inbox-test"
-local AUTHORITY, WORKER = "bee.approvals.authority", "bee.approvals.outbox"
+local WORKER = "bee.approvals.outbox"
 type Object = {[string]: unknown}
 type Reply = app_caller.Envelope
 local function key(): string
@@ -87,15 +87,6 @@ local function thread_records(thread_id: string): {Object}
     local page = value(call(requester, "bee.threads.binding:read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"approval.request", "approval.transition"}}}))
     return principals.objects(page.records)
 end
-local function delivery_status(approval_id: string): string
-    local deliveries = principals.objects(value(call(requester, "bee.approvals.binding:deliveries", {approval_id = approval_id})).deliveries)
-    local summaries: {string} = {}
-    for _, delivery in ipairs(deliveries) do
-        summaries[#summaries + 1] = tostring(delivery.kind) .. " thread=" .. tostring(delivery.thread_id) .. " attempts=" .. tostring(delivery.attempts) ..
-            " acknowledged=" .. tostring(delivery.acknowledged_at ~= nil) .. " last_error=" .. tostring(delivery.last_error)
-    end
-    return table.concat(summaries, "; ")
-end
 local function until_records(thread_id: string, count: integer, approval_id: string): {Object}
     local cursor = 0
     local collected: {Object} = {}
@@ -117,7 +108,7 @@ local function until_records(thread_id: string, count: integer, approval_id: str
                 filter = {kinds = {"approval.request", "approval.transition"}}}))
             local matching = principals.objects(filtered.records)
             error("thread records did not arrive; matching=" .. tostring(#matching) .. " scanned=" .. tostring(filtered.scanned_through) ..
-                " observed=" .. table.concat(observed, ",") .. " outbox: " .. delivery_status(approval_id))
+                " observed=" .. table.concat(observed, ","))
         end
         cursor = math.floor(tonumber(page.scanned_through) or cursor)
         if page.has_more ~= true then
@@ -154,12 +145,11 @@ local function restart(name: string)
         if not selected.ok or selected.channel == deadline then error(name .. " did not come back") end
     end
 end
--- While the test holds PAUSED, the delivery worker, which its supervisor
--- restarts after every interruption, delivers nothing.
+-- While the test holds PAUSED, the owner worker announces and delivers
+-- nothing, whether it keeps running or its supervisor restarts it.
 local PAUSED = "bee.test.approvals.delivery_paused"
 local function interrupt_delivery()
     assert(process.registry.register(PAUSED))
-    restart(WORKER)
 end
 local function resume_delivery()
     process.registry.unregister(PAUSED)
@@ -216,7 +206,7 @@ end
 local function define_tests()
     test.describe("Approvals inbox recovery", function()
         install_policy()
-        test.it("keeps one decision through an interrupted delivery and a restarted owner and inbox, replaying the delivery once", function()
+        test.it("keeps one decision and its thread record through an interrupted delivery and a restarted owner and inbox", function()
             local workspace = "ws-" .. key():sub(1, 8)
             local approval_id, _, thread_id = file_on_thread(workspace)
             test.eq(#until_records(thread_id, 1), 1)
@@ -229,9 +219,9 @@ local function define_tests()
             interrupted(function()
                 decide(state, owner, "approved")
                 test.eq((assert(bounds.object(state.detail))).decision, "approved")
-                wait_for_no_more_records(thread_id, 1)
-                -- The owner authority and the inbox both restart.
-                restart(AUTHORITY)
+                wait_for_no_more_records(thread_id, 2)
+                -- The owner worker and the inbox both restart.
+                restart(WORKER)
                 refresh(reopened, owner)
                 open(reopened, owner, approval_id)
                 local detail = assert(bounds.object(reopened.detail))
@@ -289,8 +279,7 @@ local function define_tests()
             refresh(state, owner)
             open(state, owner, approval_id)
             decide(state, owner, "approved")
-            local incarnation = math.floor(tonumber((assert(bounds.object(state.detail))).owner_incarnation) or 0)
-            local revoked = call(unconsuming, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1", owner_incarnation = incarnation})
+            local revoked = call(unconsuming, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1"})
             test.is_false(revoked.ok)
             test.eq(revoked.error and revoked.error.code, "DENIED")
             refresh(state, owner)
@@ -298,19 +287,16 @@ local function define_tests()
             local detail = assert(bounds.object(state.detail))
             test.eq(detail.decision, "approved")
             test.eq(detail.decider_id, ALICE)
-            test.is_nil(detail.consumer_id)
-            local consumed = value(call(requester, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1", owner_incarnation = incarnation}))
-            test.eq(consumed.consumed_effect, "e1")
+            local consumed = value(call(requester, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1"}))
+            test.eq(consumed.effect_key, "e1")
             open(state, owner, approval_id)
-            test.eq((assert(bounds.object(state.detail))).consumer_id, REQUESTER)
         end)
-        test.it("recovers requests, decisions and pending delivery after a headless owner restart with no inbox open", function()
+        test.it("recovers requests and decisions after a headless owner restart with no inbox open", function()
             local workspace = "ws-" .. key():sub(1, 8)
             local approval_id, digest, thread_id = "", "", ""
             interrupted(function()
                 approval_id, digest, thread_id = file_on_thread(workspace)
-                wait_for_no_more_records(thread_id, 0)
-                restart(AUTHORITY)
+                restart(WORKER)
             end)
             local records = until_records(thread_id, 1, approval_id)
             test.eq(#records, 1)
@@ -323,11 +309,7 @@ local function define_tests()
             test.eq(detail.state, "pending")
             test.eq(detail.revision, 1)
             decide(state, owner, "approved")
-            local stale = call(requester, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1", owner_incarnation = math.floor(tonumber(detail.owner_incarnation) or 0)})
-            test.eq(stale.error and stale.error.code, "REVALIDATE")
-            local current = math.floor(tonumber((assert(bounds.object(stale.value))).current_incarnation) or 0)
-            value(call(requester, "bee.approvals.binding:revalidate", {approval_id = approval_id, proposal_digest = digest, owner_incarnation = current}))
-            test.eq(value(call(requester, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1", owner_incarnation = current})).consumed_effect, "e1")
+            test.eq(value(call(requester, "bee.approvals.binding:consume", {approval_id = approval_id, proposal_digest = digest, effect_key = "e1"})).effect_key, "e1")
             test.eq(#until_records(thread_id, 2, approval_id), 2)
         end)
     end)

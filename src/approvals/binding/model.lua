@@ -21,11 +21,9 @@ end
 M.FORGET_SESSION = "bee.approvals.forget_session"
 M.CONSUME = "bee.approvals.consume"
 M.WORKER_NAME = "bee.approvals.outbox"
-M.AUTHORITY_NAME = "bee.approvals.authority"
 M.THREAD_GET = "bee.threads.binding:get"
 M.THREAD_READ = "bee.threads.binding:read_after"
 M.BINDING_PAGES = 4
-M.TOPIC_WAKE = "bee.approvals.wake"
 M.ATTENTION = "bee.attention"
 M.DEFAULT_TTL_MS = 600000
 M.MAX_PENDING = 32
@@ -48,25 +46,23 @@ type RequestKind = states.RequestKind
 type ApprovalState = states.ApprovalState
 type Decision = "approved" | "denied"
 type DecisionRecord = {decision_id: string, revision: integer, kind: string, decider: Object, reviewed_revision: integer, reason: string, assurance: Object}
-type Row = {contract_version: integer, contract: Object, reviewed_digest: string, effect_admission_ms: integer?, effect: Object, lifecycle_grants: {unknown}, decision_record: DecisionRecord?, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean,
-    approval_id: string, owner_node: string, owner_incarnation: integer, workspace_id: string,
+type Row = {contract_version: integer, contract: Object, reviewed_digest: string, effect: Object?, lifecycle_grants: {unknown}, decision_record: DecisionRecord?, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean,
+    approval_id: string, owner_node: string, workspace_id: string,
     requester_id: string, requester_key: string, request_digest: string, request_kind: RequestKind,
-    policy: string, proposal_json: string, proposal: Object, proposal_digest: string,
-    prompt_json: string, prompt: Object, response_schema_json: string, response_schema: Object,
-    thread_id: string?, binding_json: string?, binding: Object?, revision: integer,
+    policy: string, proposal: Object, proposal_digest: string,
+    prompt: Object, response_schema: Object,
+    thread_id: string?, binding: Object?, revision: integer,
     state: ApprovalState, decision: Decision?, decider_id: string?, decided_at: string?,
-    response_json: string?, response: unknown, validated_incarnation: integer?, validated_by: string?,
-    validated_at: string?, consumer_id: string?, consumed_effect: string?, consumed_at: string?,
+    response_json: string?, response: unknown,
     expires_ms: integer, expires_at: string, created_at: string, updated_at: string?,
-    effect_completed_at: string?, effect_result_json: string?, effect_result: unknown, requesting_session: string?,
+    effect_completed_at: string?, effect_result: unknown, requesting_session: string?,
 }
-type ApprovalView = {request_digest: string, contract_version: integer, contract: Object, reviewed_digest: string, effect_admission_ms: integer?, effect: Object, lifecycle_records: Object, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean, requesting_session: string?,
-    approval_id: string, owner_node: string, owner_incarnation: integer, workspace_id: string,
+type ApprovalView = {request_digest: string, contract_version: integer, contract: Object, reviewed_digest: string, effect: Object?, lifecycle_records: Object, window_grant: windows.Grant?, allowed_by_grant: string?, window_max_ttl_ms: integer, reallow: boolean, requesting_session: string?,
+    approval_id: string, owner_node: string, workspace_id: string,
     requester_id: string, request_kind: RequestKind, policy: string, proposal: Object,
     proposal_digest: string, prompt: Object, response_schema: Object, thread_id: string?,
     binding: Object?, revision: integer, state: ApprovalState, decision: Decision?, decider_id: string?,
-    decided_at: string?, response: unknown, validated_incarnation: integer?, validated_by: string?,
-    validated_at: string?, consumer_id: string?, consumed_effect: string?, consumed_at: string?,
+    decided_at: string?, response: unknown,
     effect_completed_at: string?, effect_result: unknown, expires_at: string, created_at: string,
     updated_at: string?,
 }

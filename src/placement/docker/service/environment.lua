@@ -39,19 +39,17 @@ local function configuration(): (Object?, string?)
 end
 local function receipt(value: unknown): environment.Receipt?
     local data = bounds.object(value)
-    if not data or bounds.fields(data, {"state", "selection_digest", "approval_id", "proposal_digest", "owner_incarnation", "address", "grant_id"}) then return nil end
+    if not data or bounds.fields(data, {"state", "selection_digest", "approval_id", "proposal_digest", "address", "grant_id"}) then return nil end
     local state = bounds.member(data.state, {"pending", "approved", "denied", "revoked"})
     local digest, id, proposal = bounds.line(data.selection_digest,64), bounds.id(data.approval_id), bounds.line(data.proposal_digest,64)
-    local incarnation = bounds.count(data.owner_incarnation)
     local address = data.address == nil and nil or bounds.line(data.address,128)
     if not state then return nil end
     if not digest or #digest ~= 64 then return nil end
     if not id then return nil end
     if not proposal or #proposal ~= 64 then return nil end
-    if not incarnation or incarnation < 1 then return nil end
     if data.address ~= nil and not address then return nil end
     if state == "approved" and not address then return nil end
-    local result: environment.Receipt = {state = state, selection_digest = digest, approval_id = id, proposal_digest = proposal, owner_incarnation = incarnation, address = address,grant_id = bounds.id(data.grant_id)}
+    local result: environment.Receipt = {state = state, selection_digest = digest, approval_id = id, proposal_digest = proposal, address = address,grant_id = bounds.id(data.grant_id)}
     return result
 end
 -- The person's standing consent for this exact environment selection on this node.
@@ -65,25 +63,6 @@ function M.authority(recorded: environment.Receipt, selected: environment.Select
     if not node then return nil,"node identity is unavailable: " .. tostring(node_error) end
     if grant.domain ~= "docker_environment" or grant.owner_node ~= node or grant.metadata.selection_digest ~= selected.digest or grant.metadata.network ~= selected.network then return nil,"Docker consent grant scope differs" end
     return grant,nil
-end
--- Binds the person's approval of this exact environment selection to its one effect.
--- A decision made under an earlier approvals incarnation is revalidated under the
--- current one first; the caller has already matched it to this exact selection.
-function M.consume(approval: environment.Approval, digest: string): string?
-    local request: Object = {approval_id = approval.approval_id, proposal_digest = approval.proposal_digest,
-        owner_incarnation = approval.owner_incarnation, effect_key = "docker-environment:" .. digest}
-    local consumed, error, code, state = approval_call("consume", request)
-    if not consumed and code == "REVALIDATE" then
-        local current = state and bounds.integer(state.current_incarnation)
-        if not current then return "Docker environment approval names no current authority" end
-        local validated, validation_error = approval_call("revalidate", {approval_id = approval.approval_id,
-            proposal_digest = approval.proposal_digest, owner_incarnation = current})
-        if not validated then return validation_error or "Docker environment approval could not be revalidated" end
-        request.owner_incarnation = current
-        consumed, error = approval_call("consume", request)
-    end
-    if not consumed then return error or "Docker environment approval is not consumable" end
-    return nil
 end
 function M.run(profile_ref: string, digest: string, network: string, workspace: string, recipient: string?, cancel: Channel<boolean>?, revoke: boolean?, wait_ms: integer?, requester_session: string?): (string?, string?)
     local config, config_error = configuration()
@@ -181,9 +160,9 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
             if requester_session then req.origin = {session_id = requester_session} end
             local filed, error = approval_call("request", req)
             local decoded = filed and receipt({state = "pending", selection_digest = selected.digest, approval_id = filed.approval_id,
-                proposal_digest = filed.proposal_digest, owner_incarnation = filed.owner_incarnation})
+                proposal_digest = filed.proposal_digest})
             if not decoded then return nil, error or "approval owner returned an invalid Docker environment approval" end
-            local chosen: environment.Approval = {approval_id = decoded.approval_id, proposal_digest = decoded.proposal_digest, owner_incarnation = decoded.owner_incarnation}
+            local chosen: environment.Approval = {approval_id = decoded.approval_id, proposal_digest = decoded.proposal_digest}
             return chosen, nil
         end,
         await = function(approval: environment.Approval): (string?, string?)
@@ -222,14 +201,11 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
         check = function(recorded: environment.Receipt,selected: environment.Selection): string?
             local grant, err = M.authority(recorded,selected)
             if not grant then return err or "Docker consent grant is unavailable" end
-            local effect = assert(uuid.v7())
-            local reserved, reserve_error = approval_call("grant",{operation = "reserve",grant_id = grant.grant_id,subject = grant.subject,scope = grant.scope,effect_key = effect,expected_revision = grant.revision})
-            if not reserved then return reserve_error or "Docker consent could not reserve admission" end
-            local admitted, admission_error = approval_call("grant",{operation = "admit",grant_id = grant.grant_id,subject = grant.subject,scope = grant.scope,effect_key = effect,expected_revision = reserved.revision})
+            local admitted, admission_error = approval_call("grant",{operation = "consume",grant_id = grant.grant_id,subject = grant.subject,
+                scope = grant.scope,effect_key = assert(uuid.v7()),expected_revision = grant.revision})
             if not admitted then return admission_error or "Docker consent no longer admits provisioning" end
             return nil
         end,
-        consume = function(approval: environment.Approval): string? return M.consume(approval, digest) end,
         provision = function(selected: environment.Selection): (string?, string?)
             local net, network_error = daemon.inspect("network", selected.network, cancel)
             if network_error then return nil, network_error end

@@ -226,6 +226,8 @@ entries:
   source: file://store.lua
   modules: [sql, json, time, registry, hash]
   imports:
+    outcome: bee.approvals.binding:outcome
+    clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     transaction: bee.persist:transaction
@@ -312,6 +314,7 @@ entries:
   source: file://approval.lua
   modules: [funcs, hash]
   imports:
+    ended: bee.approvals.types:ended
     bounds: bee.drivers.values:bounds
     admission: bee.gov:admission
     store: bee.gov:store
@@ -403,7 +406,6 @@ entries:
     policies:
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
 - name: delivery_call
   kind: function.lua
   source: file://install.lua
@@ -414,7 +416,6 @@ entries:
     policies:
     - bee.gov:service_policy
     - bee.security.approvals:approval_request_policy
-    - bee.security.approvals:approval_activation_effects_policy
     - bee.security.approvals:session_relay_policy
 - name: publish_call
   kind: function.lua

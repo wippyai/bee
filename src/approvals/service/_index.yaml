@@ -12,16 +12,7 @@ entries:
     worker: bee.process:worker
     bounds: bee.drivers.values:bounds
     service: bee.approvals.binding:service
-    outbox: bee.approvals.persist:outbox
     dispatch: bee.approvals.persist:dispatch
-- name: authority
-  kind: process.lua
-  source: file://authority.lua
-  method: main
-  modules:
-  - process
-  imports:
-    service: bee.approvals.binding:service
 - name: peer
   kind: library.lua
   source: file://peer.lua
@@ -54,24 +45,6 @@ entries:
   data:
     prefix: approvals
     name: bee.approvals
-- name: authority_service
-  meta:
-    title: "Approvals \xB7 authority"
-  kind: process.service
-  process: bee.approvals.service:authority
-  lifecycle:
-    auto_start: true
-    restart:
-      max_attempts: 10
-    requires:
-    - wippy.bootloader:bootloader.service
-    security:
-      actor:
-        id: bee.approvals.authority
-      policies:
-      - bee.security.approvals:approval_store_policy
-      - bee.security.approvals:approval_owner_policy
-  host: bee:workers
 - name: hive_service
   meta:
     title: "Approvals \xB7 hive"
@@ -103,6 +76,7 @@ entries:
       max_attempts: 10
     requires:
     - wippy.bootloader:bootloader.service
+    - bee:changes
     security:
       actor:
         id: bee.approvals.outbox
@@ -111,7 +85,5 @@ entries:
       - bee.security.approvals:approval_owner_policy
       - bee.security.approvals:approval_announce_policy
       - bee.security.approvals:approval_display_policy
-      - bee.threads.security:approval
-      - bee.threads.security:approval_client
       - bee.security.approvals:delivery_workspace_identity_policy
   host: bee:workers

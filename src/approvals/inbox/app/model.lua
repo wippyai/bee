@@ -15,6 +15,7 @@ local typed_form = require("typed_form")
 local states = require("states")
 local wire = require("wire")
 local M = {}
+M.ACTIVATION = "bee.gov:establish-overlay"
 M.DISPLAY = "bee.approvals.display"
 M.OWNER_ACTOR = "bee.approvals.owner-actor"
 M.MAX_ROWS = 256
@@ -35,7 +36,6 @@ type Row = {
     request_kind: RequestKind,
     requester_id: string,
     owner_node: string,
-    owner_incarnation: integer,
     policy: string,
     expires_at: string,
     created_at: string,
@@ -49,7 +49,7 @@ type Pending =
     {kind: "decide", request_id: string, approval_id: string, revision: integer, decision: Decision} |
     {kind: "withdraw", request_id: string, approval_id: string, revision: integer, decision: nil}
 type Intent = {target: string, request: Object}
-type Confirmation = {approval_id: string, revision: integer, proposal_digest: string, reviewed_digest: string?, owner_node: string, owner_incarnation: integer}
+type Confirmation = {approval_id: string, revision: integer, proposal_digest: string, reviewed_digest: string?, owner_node: string}
 type Display = {requester: string?, duration: string?, consequence: string?, lasting: boolean, subject: string?, approved: string?, form: string?,
     answered_where_asked: boolean, effect_field: string?, target_field: string?}
 type State = {
@@ -203,8 +203,7 @@ function M.summary(view: ApprovalView, seq: integer, displays: {[string]: Displa
     local decider = view.decider_id
     local row: Row = {approval_id = wire.text(view.approval_id, 200), workspace_id = wire.text(view.workspace_id, 200), seq = seq, revision = view.revision,
         state = view.state, decision = decision, decider_id = decider,
-        request_kind = view.request_kind, requester_id = wire.text(view.requester_id, 200), owner_node = wire.text(view.owner_node, 200),
-        owner_incarnation = view.owner_incarnation, policy = wire.text(view.policy, 200), expires_at = wire.text(view.expires_at, 40), created_at = wire.text(view.created_at, 40),
+        request_kind = view.request_kind, requester_id = wire.text(view.requester_id, 200), owner_node = wire.text(view.owner_node, 200), policy = wire.text(view.policy, 200), expires_at = wire.text(view.expires_at, 40), created_at = wire.text(view.created_at, 40),
         effect = effect, target = target, prompt = wire.text(M.prompt(view), wire.TEXT_LIMIT), view = view}
     return row
 end
@@ -374,13 +373,12 @@ function M.confirmation(state: State): Confirmation?
     local detail = state.detail
     if not detail or detail.approval_id ~= state.selected or detail.state ~= "pending" or M.answered_where_asked(detail, state.displays) then return nil end
     return {approval_id = detail.approval_id, revision = detail.revision, proposal_digest = detail.proposal_digest, reviewed_digest = detail.reviewed_digest,
-        owner_node = detail.owner_node, owner_incarnation = detail.owner_incarnation}
+        owner_node = detail.owner_node,}
 end
 function M.confirmation_matches(state: State, asked: Confirmation): boolean
     local current = M.confirmation(state)
     return current ~= nil and current.approval_id == asked.approval_id and current.revision == asked.revision
         and current.proposal_digest == asked.proposal_digest and current.reviewed_digest == asked.reviewed_digest and current.owner_node == asked.owner_node
-        and current.owner_incarnation == asked.owner_incarnation
 end
 function M.apply_read(state: State, approval_id: string, reply: Reply)
     if reply.kind == "success" then

@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
--- Single approval.exchange bridge: builds human prompt (including migrations
--- and driver executables/logins), exchanges with Approvals, and enforces the
--- generation fence before applying wanted intent.
+-- The install request: its prompt names the title, version and migrations,
+-- and it is filed only for the generation it was reviewed at.
 local test = require("test")
 local fixtures = require("fixtures")
 local bounds = require("bounds")
@@ -29,9 +28,9 @@ local function sample_review(migrations: {admission.Migration}?): (artifact.Arti
 end
 
 local function define_tests()
-    test.describe("Governance approval.exchange bridge", function()
+    test.describe("Governance approval request", function()
         test.after_all(fixtures.gov_cleanup())
-        test.it("raises an approval naming the title, version, and migrations, and fences generation on exchange", function()
+        test.it("raises an approval naming the title, version, and migrations, and fences generation ", function()
             local migs: {admission.Migration} = {{id = "app.apprdemo:create_notes", database = "notes", ordinal = 1, checksum = string.rep("a", 64), source = "return true", dependencies = {}}}
             local art, review = sample_review(migs)
             local seen_prompt = ""
@@ -51,8 +50,8 @@ local function define_tests()
             local slot: admission.Slot = {workspace = WS, name = SLOT}
             local existing = store.get_install(slot)
             local base_gen = existing and existing.generation or 0
-            local out, err = approval.exchange({slot = slot, expected_generation = base_gen, artifact = art.digest, review = review},
-                nil, {executor = fake})
+            local out, err = approval.propose({slot = slot, expected_generation = base_gen, artifact = art.digest, review = review},
+                {executor = fake})
             test.not_nil(out, tostring(err and err.message))
             test.eq(assert(out).phase, "waiting for you")
             test.eq(assert(out).install.approval_id, "appr-unit-1")
@@ -63,8 +62,8 @@ local function define_tests()
             test.contains(seen_prompt, "notes")
 
             -- Stale generation is refused (G1 fence).
-            local stale, serr = approval.exchange({slot = slot, expected_generation = base_gen, artifact = art.digest, review = review},
-                nil, {executor = fake})
+            local stale, serr = approval.propose({slot = slot, expected_generation = base_gen, artifact = art.digest, review = review},
+                {executor = fake})
             test.is_nil(stale)
             test.eq(assert(serr).code, "CONFLICT")
         end)

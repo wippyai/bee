@@ -28,8 +28,6 @@ local clock = require("clock")
 local view = require("view")
 local inbox = require("inbox")
 local feeds = require("feeds")
-local leases = require("leases")
-local lease_form = require("lease_form")
 local question_form = require("question_form")
 local access_form = require("access_form")
 local allowance_form = require("allowance_form")
@@ -97,10 +95,8 @@ local function main(value: unknown)
     local declared_owners, owner_error = registry.find({["meta.type"] = model.OWNER_ACTOR})
     if owner_error then error("approval owner actors are unavailable: " .. tostring(owner_error)) end
     state.owners = model.owners(declared_owners or {})
-    local slice: leases.Slice = leases.new()
     local answer_form: question_form.State? = nil
     local access_request: access_form.State? = nil
-    local request_form: lease_form.State? = nil
     local allowance_request: allowance_form.State? = nil
     local form_frame: {rows: {string}, hits: {frame.Hit}} = {rows = {}, hits = {}}
     if launch.resume_state ~= "" and not model.restore(state, launch.resume_state) then error("Invalid inbox checkpoint") end
@@ -119,12 +115,12 @@ local function main(value: unknown)
         if not row or row.approval_id ~= state.selected or not view.quick_decidable(row, state.displays) then return nil end
         local item = row.view
         return {approval_id = item.approval_id, revision = item.revision, proposal_digest = item.proposal_digest,
-            reviewed_digest = item.reviewed_digest, owner_node = item.owner_node, owner_incarnation = item.owner_incarnation}
+            reviewed_digest = item.reviewed_digest, owner_node = item.owner_node}
     end
     local function same_confirmation(a: model.Confirmation?, b: model.Confirmation?): boolean
         return a ~= nil and b ~= nil and a.approval_id == b.approval_id and a.revision == b.revision
             and a.proposal_digest == b.proposal_digest and a.reviewed_digest == b.reviewed_digest
-            and a.owner_node == b.owner_node and a.owner_incarnation == b.owner_incarnation
+            and a.owner_node == b.owner_node
     end
     local function row_visible(drawn_hits: {frame.Hit}, approval_id: string): boolean
         for _, hit in ipairs(drawn_hits) do
@@ -157,7 +153,7 @@ local function main(value: unknown)
         end)
     end
     -- One dialog at a time: what it asks and what accepting it does.
-    local dialog: {request_id: string, kind: string, confirmation: model.Confirmation?, view: model.ApprovalView?, batch: leases.Intent?}? = nil
+    local dialog: {request_id: string, kind: string, confirmation: model.Confirmation?, view: model.ApprovalView?}? = nil
     local committed_stream = assert(cdc.stream("bee:changes", {tables = {"bee_approval_requests", "bee_approval_grants"}}))
     local committed = assert(committed_stream:channel())
     -- Every other node of the hive is a remote owner: the inbox reads each
@@ -370,22 +366,6 @@ local function main(value: unknown)
         rows = model.rows(state)
         dirty = true
     end
-    local function lease_answer(kind: string, intent: leases.Intent?, refused: string?)
-        if not intent then status = refused or ""; dirty = true; return end
-        local raw = owner:lease(intent.source, intent.request)
-        leases.say(slice, raw == nil and "Governance did not answer; refresh to see what committed" or leases.notice(kind, raw))
-        refresh()
-    end
-    local function ask_lease(kind: string)
-        if busy then status = "Sync in progress"; dirty = true; return end
-        if dialog or state.pending then return end
-        local detail = state.detail
-        local selected = model.selected_row(state)
-        if not detail or not selected or detail.approval_id ~= selected.approval_id then status = "Open a request first"; dirty = true; return end
-        if detail.state ~= "pending" or detail.proposal.ref ~= leases.ACTIVATION then status = "Open a pending activation request to lease its application"; dirty = true; return end
-        request_form = lease_form.new(detail)
-        dirty = true
-    end
     local function reviewed(): boolean
         if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state.owners, state.machines); dirty = true; return false end
         if not shown_review or not model.confirmation_matches(state, shown_review) or state.technical or state.grants_view then
@@ -397,7 +377,6 @@ local function main(value: unknown)
     local function allow_window(ttl_ms: integer)
         if dialog or state.pending or action_busy then return end
         if not reviewed() then return end
-        if leases.is_review(state.detail) and not slice.review_complete then status = "Scroll to the end of the lease terms before approving"; dirty = true; return end
         if ttl_ms > model.window_cap(state) then status = "Duration exceeds the approval policy"; dirty = true; return end
         perform(function() act("approve", ttl_ms); state.longer = false end, true)
     end
@@ -405,7 +384,6 @@ local function main(value: unknown)
         if dialog or state.pending or action_busy then return end
         if not reviewed() then return end
         if not model.confirmation(state) then status = "Open a pending request before choosing a duration"; dirty = true; return end
-        if leases.is_review(state.detail) and not slice.review_complete then status = "Scroll to the end of the lease terms before choosing a duration"; dirty = true; return end
         state.longer_choices = {}
         for _, choice in ipairs(windows.choices(model.window_cap(state), clock.milliseconds())) do
             if choice.ttl_ms ~= 1800000 then state.longer_choices[#state.longer_choices + 1] = choice end
@@ -420,34 +398,21 @@ local function main(value: unknown)
             local lines = {"Access for " .. who, "State: " .. grant.state}
             if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.stamp(grant.until_ms) end
             if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses" end
-            if grant.approval_id then
+            local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
+            if access then lines[#lines + 1] = access
+            elseif grant.approval_id then
                 local source = owner:invoke("bee.approvals.binding:read", {approval_id = grant.approval_id})
                 local request = source and source.kind == "success" and wire.decode_view(source.value) or nil
                 if request then
-                    lines[#lines + 1] = review_lines.allowance_text(request, state.machines) or model.prompt(request)
+                    lines[#lines + 1] = model.prompt(request)
                     lines[#lines + 1] = "Lasts: " .. model.duration(request, state.displays)
                     for _, line in ipairs(review_lines.permission_lines(request)) do lines[#lines + 1] = line end
                 end
             end
             lines[#lines + 1] = "History"
-            local after = 0
-            while true do
-                local reply = owner:invoke("bee.approvals.binding:grant",{operation = "history",grant_id = grant.grant_id,after_revision = after})
-                if not reply or reply.kind ~= "success" then status = reply and reply.message or "Grant history unavailable"; return end
-                local body = bounds.object(reply.value)
-                local history = body and bounds.array(body.history,64)
-                if not body or not history then error("INVALID_REPLY: grant history is malformed") end
-                for _, raw in ipairs(history) do
-                    local row = assert(bounds.object(raw))
-                    local events: {[string]: string} = {["grant.created"] = "Granted", ["grant.revoked"] = "Access removed", ["grant.migrated"] = "Saved", ["grant.superseded"] = "Replaced"}
-                    local recorded = type(row.body_json) == "string" and bounds.object(json.decode(row.body_json)) or nil
-                    local actor = recorded and bounds.id(recorded.actor_definition) and "you" or "Bee"
-                    lines[#lines + 1] = wire.text(row.at,64) .. " · " .. (events[tostring(row.kind)] or "Updated") .. " by " .. actor
-                end
-                if body.more ~= true then break end
-                local next_revision = bounds.integer(body.next_revision)
-                if not next_revision or next_revision <= after then error("INVALID_REPLY: grant history cursor did not advance") end
-                after = next_revision
+            lines[#lines + 1] = wire.text(grant.created_at, 64) .. " · Granted by " .. (grant.granted_definition and "you" or "Bee")
+            if grant.revoked_at then
+                lines[#lines + 1] = wire.text(grant.revoked_at, 64) .. " · Access removed by " .. (grant.revoked_definition and "you" or "Bee")
             end
             state.grant_detail = lines
             offset = 0
@@ -514,9 +479,6 @@ local function main(value: unknown)
         local selected = model.selected_row(state)
         local confirmation = model.confirmation(state)
         if not selected or not confirmation then status = "Open a pending request before deciding"; dirty = true; return end
-        if kind == "approve" and leases.is_review(state.detail) and not slice.review_complete then
-            status = "Scroll to the end of the lease terms before approving"; dirty = true; return
-        end
         local detail_display = state.detail and model.display(state.detail, state.displays)
         if kind == "approve" and state.detail and detail_display and detail_display.form == "allowance" then
             allowance_request = allowance_form.new(state.detail.source_workspace_id or state.detail.workspace_id, state.detail, nil, state.machines)
@@ -564,7 +526,6 @@ local function main(value: unknown)
     end)
     while running do
         if dirty then
-            local open_form = request_form
             if answer_form then
                 form_frame = question_form.draw(width, height, preferences, answer_form)
                 frame.render(form_frame, menu, preferences)
@@ -578,16 +539,12 @@ local function main(value: unknown)
                 form_frame = allowance_form.draw(width, height, preferences, allowance_request)
                 frame.render(form_frame, menu, preferences)
                 assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-            elseif open_form then
-                form_frame = lease_form.draw(width, height, preferences, open_form)
-                frame.render(form_frame, menu, preferences)
-                assert(output:present(form_frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
             else
                 seam.hold("bee.approvals.inbox.app.draw", {detail = state.detail ~= nil})
                 local list_decidable = not state.detail and not state.technical and not state.grants_view
                     and view.quick_decidable(model.selected_row(state), state.displays)
                 local quick_mode: boolean | string = list_decidable and (not list_needs_focus and true or "click") or false
-                local drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, quick_mode)
+                local drawn = view.draw(width, height, preferences, state, rows, offset, status, workspace_names, quick_mode)
                 frame.render(drawn, menu, preferences)
                 hits = drawn.hits
                 offset = drawn.offset
@@ -600,7 +557,7 @@ local function main(value: unknown)
                         if data.type == "resize" then width, height = data.width, data.height; dirty = true
                         elseif data.type == "close" then running = false end
                     end
-                    drawn = view.draw(width, height, preferences, state, rows, offset, status, slice, workspace_names, false)
+                    drawn = view.draw(width, height, preferences, state, rows, offset, status, workspace_names, false)
                     frame.render(drawn, menu, preferences); hits = drawn.hits; offset = drawn.offset; capacity = drawn.capacity
                 end
                 assert(output:present(drawn.rows, {cursor = {x = 1, y = 1, visible = false}}))
@@ -614,7 +571,7 @@ local function main(value: unknown)
                     if drawn.review_first and drawn.review_last and drawn.review_total then
                         if drawn.review_first <= review_end + 1 then review_end = math.floor(math.max(review_end, drawn.review_last)) end
                         if review_end >= drawn.review_total and drawn.review_last >= drawn.review_total then shown_review = current end
-                    elseif leases.is_review(state.detail) and slice.review_complete then shown_review = current end
+                    end
                 else
                     review_progress = nil; review_end = 0
                     if list_decidable then
@@ -712,7 +669,7 @@ local function main(value: unknown)
                 end) end
             end
         else
-            local data, handled = frame.route(menu, event.value, request_form ~= nil or answer_form ~= nil or access_request ~= nil)
+            local data, handled = frame.route(menu, event.value, answer_form ~= nil or access_request ~= nil)
             if handled then dirty = true end
             if data then
                 if data.type == "close" then running = false
@@ -786,24 +743,10 @@ local function main(value: unknown)
                         else opened_form.status = err or "Invalid allowance" end
                     end
                     dirty = true
-                elseif request_form and (data.type == "key" or data.type == "mouse") then
-                    local open_form = request_form
-                    local outcome = lease_form.input(open_form, data, form_frame)
-                    if outcome == "cancel" then request_form = nil; status = "Cancelled"
-                    elseif outcome == "submit" then
-                        local spec = lease_form.submit(open_form)
-                        if spec then
-                            local view = open_form.view
-                            request_form = nil
-                            perform(function() lease_answer("lease_propose", leases.propose_intent(view, spec, uuid.v7())) end)
-                        end
-                    end
-                    dirty = true
                 elseif data.type == "key" and data.action == "press" then
                     local key = data.key_type
                     local text = (data.ctrl or data.alt) and "" or tostring(data.key or ""):lower()
                     status = ""
-                    leases.say(slice, "")
                     if state.grants_view then
                         if state.grant_detail then
                             if key == "up" or text == "k" then offset = math.floor(math.max(0,offset - 1)); dirty = true
@@ -826,9 +769,6 @@ local function main(value: unknown)
                     elseif text == "v" then
                         state.grants_view = true; perform(refresh); offset = 0
                         perform(refresh); dirty = true
-                    elseif leases.is_review(state.detail) and not state.technical and state.selected ~= nil and (key == "up" or key == "down" or key == "pgup" or key == "pgdown" or text == "j" or text == "k") then
-                        leases.review_scroll(slice, (key == "up" or text == "k") and -1 or (key == "pgup" and -8 or (key == "pgdown" and 8 or 1)))
-                        dirty = true
                     elseif state.detail and (key == "up" or key == "down" or key == "pgup" or key == "pgdown" or text == "j" or text == "k") then
                         offset = math.floor(math.max(0, offset + ((key == "up" or text == "k") and -1 or (key == "pgup" and -math.max(1, capacity) or (key == "pgdown" and math.max(1, capacity) or 1)))))
                         dirty = true
@@ -836,7 +776,6 @@ local function main(value: unknown)
                     elseif key == "down" or text == "j" then model.move(state, 1); list_needs_focus = false; list_armed = nil; dirty = true
                     elseif key == "pgup" then model.move(state, -math.floor(math.max(1, capacity))); list_needs_focus = false; list_armed = nil; dirty = true
                     elseif key == "pgdown" then model.move(state, math.floor(math.max(1, capacity))); list_needs_focus = false; list_armed = nil; dirty = true
-                    elseif text == "l" or text == "e" then ask_lease("lease_propose")
                     elseif text == "s" or text == "b" then
                         local detail = state.detail
                         if detail and detail.requesting_session then
@@ -871,8 +810,6 @@ local function main(value: unknown)
                             if choice then allow_window(choice.ttl_ms) end
                         elseif hit.kind == "revoke" then revoke_window("click")
                         elseif hit.kind == "requests" then state.grants_view = false; offset = 0; perform(refresh); dirty = true
-                        elseif hit.kind == "leases" then state.grants_view = true; offset = 0; perform(refresh); dirty = true
-                        elseif hit.kind == "lease" then ask_lease("lease_propose")
                         elseif hit.kind == "technical" then model.toggle_technical(state); offset = 0; shown_review = nil; dirty = true
                         elseif hit.kind == "row" then
                             local row = rows[hit.index]
@@ -899,8 +836,7 @@ local function main(value: unknown)
                     end
                 elseif data.type == "mouse" and data.action == "wheel" then
                     local step = (data.button == "wheel_up" or data.button == "up") and -1 or 1
-                    if leases.is_review(state.detail) then leases.review_scroll(slice, step)
-                    elseif state.detail then offset = math.floor(math.max(0, offset + step)) else model.move(state, step); list_needs_focus = false; list_armed = nil end
+                    if state.detail then offset = math.floor(math.max(0, offset + step)) else model.move(state, step); list_needs_focus = false; list_armed = nil end
                     dirty = true
                 end
             end

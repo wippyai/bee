@@ -2,7 +2,6 @@
   "bee.tests.approvals.inbox:admission_test": 1.101,
   "bee.tests.approvals.inbox:changed_proposal_test": 1.1019999999999999,
   "bee.tests.approvals.inbox:feeds_test": 1.091,
-  "bee.tests.approvals.inbox:leases_test": 1.729,
   "bee.tests.approvals.inbox:model_test": 0.931,
   "bee.tests.approvals.inbox:recovery_test": 16.323999999999998,
   "bee.tests.approvals.inbox:surface_test": 2.4779999999999998,

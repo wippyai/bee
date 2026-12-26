@@ -35,9 +35,8 @@ local function owner(recorded: Recorded): Ask
             local assurance = request.assurance :: Object
             recorded.gestures[#recorded.gestures + 1] = assurance.gesture
             return {ok = true, error = nil, value = {state = "decided", decision = "approved", approval_id = "approval-1",
-                proposal_digest = DIGEST, reviewed_digest = DIGEST, owner_incarnation = "owner-1"}}
+                proposal_digest = DIGEST, reviewed_digest = DIGEST}}
         end
-        if method == "bee.approvals.binding:effect" then return {ok = true, error = nil, value = {state = "claimed"}} end
         return {ok = true, error = nil, value = {}}
     end
 end

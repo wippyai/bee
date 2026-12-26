@@ -6,58 +6,46 @@ local bounds = require("bounds")
 local hash = require("hash")
 type Object = {[string]: unknown}
 local BASE = ".config/opencode/.bee-global-opencode.json"
+local function rows(admitted: (string) -> ()): admission.ConsentRows
+    return {admit = function(_workspace: string, _provider: string, _base_path: string, _path: string, digest: string, _approval: string): string?
+        admitted(digest); return nil
+    end}
+end
 local function fixture(decision: string)
-    local requests, reads, admissions, waits = 0, 0, 0, 0
-    local admitted = ""
+    local requests, admissions = 0, 0
+    local admitted, state = "", "pending"
     local current = "first"
     local keys: {string} = {}
-    local receipt: Object? = nil
-    local io: admission.IO
-    local completed = false
-    local reviewed: Object = {effect = {effect_id = "effect", owner_incarnation = 1, revision = 1}}
-    io = {
+    local proposal: Object = {}
+    local io: admission.IO = {
         measure = function(): (admission.Base?, string?) return {path = "/synthetic/opencode.json", content = current, digest = assert(hash.sha256(current))}, nil end,
         admitted = function(base: admission.Base): (boolean?, string?) return admitted == base.digest, nil end,
         check = function(_base: admission.Base): string? return nil end,
-        finish = function(base: admission.Base?, _approval: string, result: Object): string?
-            if base then admitted = base.digest; admissions = admissions + 1 end
-            receipt = result
-            return nil
-        end,
-        receipt = function(_approval: string): (Object?, string?) return receipt, nil end,
         call = function(target: string, request: Object): (unknown, string?)
             if target == "bee.approvals.binding:request" then
                 requests = requests + 1
-                receipt = nil; completed = false
-                reviewed = {approval_id = "approval", state = "decided", decision = decision, proposal = request.proposal,
-                    effect = {effect_id = "effect", owner_incarnation = 1, revision = 1}, proposal_digest = "digest", reviewed_digest = "review", owner_incarnation = 1}
+                state, proposal = "pending", assert(bounds.object(request.proposal))
                 keys[#keys + 1] = tostring(request.idempotency_key)
                 test.eq(request.policy, "configuration-setup")
                 test.eq(request.contract_version, 2)
-                test.eq(assert(bounds.object(request.continuation)).destination, "credentials.configuration")
-                local prompt = assert(type(request.prompt) == "table" and request.prompt or nil)
+                local prompt = assert(bounds.object(request.prompt))
                 test.is_true(tostring(prompt.text):find("Copy /synthetic/opencode.json into the opencode agent's session as .config/opencode/.bee-global-opencode.json?", 1, true) ~= nil, tostring(prompt.text))
                 test.is_true(tostring(prompt.text):find("your file stays unchanged", 1, true) ~= nil, tostring(prompt.text))
-                return {ok = true, value = {approval_id = "approval", state = "pending"}}, nil
-            end
-            if target == "bee.approvals.binding:effect" then
-                if request.operation == "complete" then completed = true end
-                return {ok = true, value = reviewed}, nil
-            end
-            reads = reads + 1
-            return {ok = true, value = {approval_id = "approval", state = reads % 2 == 1 and "pending" or "decided", decision = reads % 2 == 0 and decision or nil, effect_completed_at = completed and "now" or nil, effect_result = receipt}}, nil
+            else test.eq(target, "bee.approvals.binding:read") end
+            return {ok = true, value = {approval_id = "approval", state = state, decision = state == "decided" and decision or nil}}, nil
         end,
         changes = function(): (admission.Changes?, string?)
             return {next = function(approval_id: string): string?
                 test.eq(approval_id, "approval")
-                waits = waits + 1
-                if waits % 2 == 0 then test.is_nil(admission.consume(io, reviewed)) end
+                state = "decided"
+                test.is_nil(admission.decided(rows(function(digest: string) admitted = digest; admissions = admissions + 1 end), {
+                    approval_id = approval_id, workspace_id = "workspace", requester_id = "requester", outcome = decision,
+                    operation = "bee.credentials.binding:configuration_setup", payload = assert(bounds.object(proposal.payload)), at = "now"}))
                 return nil
             end, close = function() end}, nil
         end,
     }
-    return io, function(): (integer, integer, integer, integer) return requests, reads, admissions, waits end,
-        function(value: string) current = value end, keys
+    return io, function(): (integer, integer) return requests, admissions end, function(value: string) current = value end, keys
 end
 function run()
     test.describe("configuration base admission", function()
@@ -82,7 +70,7 @@ function run()
         end)
         test.it("uses the public approval decision to persist admission and resume", function()
             local workspace = "configuration-" .. principals.key()
-            local requester = principals.caller("configuration-requester-" .. principals.key(), {"bee.security.approvals:approval_request_policy", "bee.security.approvals:approval_consume_policy", "bee.tests.credentials:configuration_effect_client"})
+            local requester = principals.caller("configuration-requester-" .. principals.key(), {"bee.security.approvals:approval_request_policy"})
             local approver = principals.caller("configuration-approver-" .. principals.key(), {"bee.security.approvals:approval_decide_policy"}, {definition_id = "bee.approvals.inbox.app:app"})
             local db = assert(store.open())
             local content = "synthetic configuration"
@@ -92,10 +80,8 @@ function run()
             local io: admission.IO
             io = {
                 measure = function(): (admission.Base?, string?) return {path = "/synthetic/config.json", content = content, digest = digest}, nil end,
-                admitted = function(base: admission.Base): (boolean?, string?) return store.configuration_admitted(db, workspace, "fixture-source", "config.json", base.digest) end,
+                admitted = function(base: admission.Base): (boolean?, string?) return store.configuration_admitted(db, workspace, "synthetic", "config.json", base.path, base.digest) end,
                 check = function(_base: admission.Base): string? return nil end,
-                finish = function(base: admission.Base?, approval: string, result: Object): string? return store.finish_configuration(db, workspace, "fixture-source", "config.json", base and base.digest, approval, result) end,
-                receipt = function(approval: string): (Object?, string?) return store.configuration_receipt(db, approval) end,
                 call = function(target: string, input: Object): (unknown, string?)
                     local raw, err = requester:call(target, input)
                     if target == "bee.approvals.binding:request" then
@@ -113,7 +99,6 @@ function run()
                         test.is_nil(err)
                         local reply = assert(bounds.object(raw))
                         test.eq(reply.ok, true)
-                        test.is_nil(admission.consume(io, assert(bounds.object(reply.value))))
                         return nil
                     end, close = function() end}, nil
                 end,
@@ -128,8 +113,8 @@ function run()
             local io, counts = fixture("approved")
             local base, err = admission.ensure(io, "workspace", "opencode", nil, BASE)
             test.is_nil(err); test.eq(assert(base).content, "first")
-            local requests, reads, admitted = counts()
-            test.eq(requests, 1); test.eq(reads, 2); test.eq(admitted, 1)
+            local requests, admitted = counts()
+            test.eq(requests, 1); test.eq(admitted, 1)
             test.is_true(admission.ensure(io, "workspace", "opencode", nil, BASE) ~= nil)
             test.eq(counts(), 1)
         end)
@@ -147,40 +132,22 @@ function run()
             local io, counts = fixture("denied")
             local base, err = admission.ensure(io, "workspace", "opencode", nil, BASE)
             test.is_nil(base); test.is_true(assert(err):find("denied", 1, true) ~= nil)
-            local requests, _, admitted = counts()
+            local requests, admitted = counts()
             test.eq(requests, 1); test.eq(admitted, 0)
         end)
-        test.it("replays the durable admission receipt after completion delivery fails", function()
-            local io, counts = fixture("approved")
-            local measured = assert(io.measure())
-            local view: Object = {approval_id = "replay", state = "decided", decision = "approved", owner_incarnation = 1,
-                proposal_digest = "proposal", reviewed_digest = "review", effect = {effect_id = "effect"},
-                proposal = {payload = {path = measured.path, digest = measured.digest}}}
-            local original = io.call
-            local fail_completion = true
-            io.call = function(target: string, input: Object): (unknown, string?)
-                if input.operation == "complete" and fail_completion then fail_completion = false; return nil, "delivery failed" end
-                return original(target, input)
-            end
-            test.eq(admission.consume(io, view), "delivery failed")
-            test.is_false(assert(admission.status(io)).needs_setup)
-            test.is_nil(admission.consume(io, view))
-            local _, _, admissions = counts()
-            test.eq(admissions, 1)
-        end)
         test.it("refuses to admit a file changed while the person reviews it", function()
-            local io, counts, change = fixture("approved")
-            local measured = assert(io.measure())
-            local view: Object = {approval_id = "changed", state = "decided", decision = "approved", owner_incarnation = 1,
-                proposal_digest = "proposal", reviewed_digest = "review", effect = {effect_id = "effect"},
-                proposal = {payload = {path = measured.path, digest = measured.digest}}}
-            change("changed during review")
-            test.is_nil(admission.consume(io, view))
-            local receipt = assert(io.receipt("changed"))
-            test.eq(receipt.ok, false)
-            test.is_true(tostring(receipt.message):find("changed while awaiting approval", 1, true) ~= nil)
-            local _, _, admissions = counts()
-            test.eq(admissions, 0)
+            local io, _, change = fixture("approved")
+            local changes = assert((io.changes()))
+            io.changes = function(): (admission.Changes?, string?)
+                return {next = function(approval_id: string): string?
+                    change("changed during review")
+                    return changes.next(approval_id)
+                end, close = changes.close}, nil
+            end
+            local base, err = admission.ensure(io, "workspace", "opencode", nil, BASE)
+            test.is_nil(base)
+            test.contains(assert(err), "changed while awaiting approval")
+            test.is_true(assert(admission.status(io)).needs_setup)
         end)
         test.it("a new launch can request the same file after denial", function()
             local io, _, _, keys = fixture("denied")

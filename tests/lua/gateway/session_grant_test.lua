@@ -5,9 +5,11 @@ local test = require("test")
 local schema = require("schema")
 local store = require("store")
 local grants = require("grants")
+local ended = require("ended")
+local access = require("access")
+local hash = require("hash")
 local clock = require("clock")
 local json = require("json")
-local funcs = require("funcs")
 local retire = require("retire")
 local TRAIT = "bee.hub:library"
 local OWNER_NODE, WORKSPACE = "node", "workspace"
@@ -31,21 +33,21 @@ local function bind(tx: sql.Transaction, binding: string, subject: string)
     if not state then error(tostring(initialize_error and initialize_error.message)) end
 end
 local function approve(tx: sql.Transaction, binding: string, subject: string, approval: string)
-    local built, build_error = funcs.call("bee.gateway.security:grant", {approval_id = approval, owner_node = OWNER_NODE, workspace_id = WORKSPACE, actor_id = "person",
-        requester_id = subject, reviewed_digest = string.rep("a", 64), at = clock.now(),
-        proposal = {payload = {binding_id = binding, subject = subject, session_ref = subject, configuration_digest = string.rep("b", 64),
-            capability = {scope = {traits = {TRAIT}}}, declarations = {}}}})
-    assert(not build_error, tostring(build_error))
-    assert(not grants.create(tx, built :: grants.Grant))
-    local applied, apply_error = store.grant(tx, binding, approval, string.rep("c", 64), '["' .. TRAIT .. '"]')
-    if not applied then error(tostring(apply_error and apply_error.message)) end
+    local surface = assert(tx:query("SELECT surface_json FROM bee_gateway_surfaces WHERE binding_id = ?", {binding}))[1]
+    local request: ended.Ended = {approval_id = approval, owner_node = OWNER_NODE, workspace_id = WORKSPACE, requester_id = subject, outcome = "approved",
+        decider_id = "person", decision_id = approval .. ":decision:2", operation = "bee.gateway:access", proposal = {}, proposal_digest = string.rep("c", 64),
+        reviewed_digest = string.rep("a", 64), at = clock.now(),
+        payload = {binding_id = binding, subject = subject, session_ref = subject, configuration_digest = assert(hash.sha256(tostring(surface.surface_json))),
+            capability = {scope = {traits = {TRAIT}}}, declarations = {}}}
+    local problem = access.decided(store.access_rows(tx), grants.issue(tx, request), request)
+    assert(not problem, problem)
 end
 local function profile_consent(tx: sql.Transaction, profile: string, revision: integer, active: {string}): grants.Grant
     local record: grants.Grant = {grant_id = profile .. ":" .. tostring(revision), domain = "profile_choices", owner_node = OWNER_NODE, workspace_id = WORKSPACE,
         requester_id = "person", granted_by = "person", subject = {principal_id = OWNER_NODE, audience = profile},
         scope = {type = "exact", parameters = {profile_id = profile, profile_revision = revision, configuration = {bee = BEE, active_traits = active}}},
         terms = {kind = "until_revoked", time_basis = "absolute"}, provenance = {kind = "consent"},
-        metadata = {profile_id = profile, profile_revision = revision}, state = "active", revision = 1, used = 0, reserved = 0, created_at = clock.now()}
+        metadata = {profile_id = profile, profile_revision = revision}, state = "active", revision = 1, used = 0, created_at = clock.now()}
     assert(not grants.create(tx, record))
     return record
 end

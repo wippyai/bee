@@ -232,5 +232,5 @@ entries:
     expression: (action == "security.actor.create" && resource == "bee.sessions.resume.owner")
       || action in ["funcs.security", "bee.approvals.request", "bee.approvals.read", "bee.approvals.consume", "bee.approvals.revalidate"]
       || (action == "bee.approvals.relay_session" && resource startsWith "bs:")
-      || (action == "funcs.call" && resource in ["bee.approvals.binding:request", "bee.approvals.binding:read", "bee.approvals.binding:consume", "bee.approvals.binding:revalidate"])
+      || (action == "funcs.call" && resource in ["bee.approvals.binding:request", "bee.approvals.binding:read", "bee.approvals.binding:consume"])
     effect: allow

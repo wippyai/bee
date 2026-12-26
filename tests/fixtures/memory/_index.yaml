@@ -37,7 +37,6 @@ entries:
   source: file://host.lua
   modules: [funcs, security, json, http_client, events, process, sql]
   imports:
-    owner_observer: bee.tests.support:owner_observer
     approval_effect: bee.tests.support:approval_effect
     bounds: bee.drivers.values:bounds
     gateway: bee.gateway.binding:gateway

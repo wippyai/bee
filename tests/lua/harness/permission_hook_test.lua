@@ -27,7 +27,7 @@ local function run()
                 local requested, consumed, prepared = 0, 0, 0
                 local proposal_digest = ""
                 local revoked = false
-                local ctx: exchange.Context = {state = state, approvals = "approvals", max_consume_attempts = 3,
+                local ctx: exchange.Context = {state = state, approvals = "approvals",
                     now_ms = function(): integer return 0 end, digest_of = digest, step = function(_: string) end,
                     waiting = function(): boolean return true end, settled = function(): boolean return false end,
                     revalidate = function(): string? return revoked and "attachment changed" or nil end,
@@ -41,12 +41,10 @@ local function run()
                         local fields = assert(bounds.object(input))
                         if target == "approvals:request" then
                             requested = requested + 1; proposal_digest = assert(digest(fields.proposal))
-                            return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest,
-                                owner_incarnation = 1, state = "pending"}}, nil
+                            return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = "pending"}}, nil
                         elseif target == "approvals:consume" then consumed = consumed + 1; return {ok = true, value = {}}, nil end
                         test.eq(target, "approvals:read")
-                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest,
-                            owner_incarnation = 1, state = "decided", decision = decision}}, nil
+                        return {ok = true, value = {approval_id = "approval", workspace_id = "workspace", proposal_digest = proposal_digest, state = "decided", decision = decision}}, nil
                     end}
                 local payload: Object = {session_id = "native-session", tool_name = "bash", tool_input = {command = "printf fixture-tool"}}
                 local normalized = assert(hooks.normalize("PermissionRequest", payload))

@@ -3,7 +3,6 @@ local sql = require("sql")
 local security = require("security")
 local bounds = require("bounds")
 local store = require("store")
-local lifecycle = require("lifecycle")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
 local part_records = require("part_records")
@@ -14,13 +13,11 @@ type Object = part_model.Object
 local failure = part_values.failure
 local storage = part_values.storage
 local success = part_values.success
-local stamp = part_values.stamp
 local decode_row = part_records.decode_row
 local expire_if_due = part_projections.expire_if_due
 -- reconcile: the owner expires every pending request past its deadline and
 -- forgets requests whose lifetime ended a retention window ago and whose
--- deliveries are all acknowledged, together with their history, inbox
--- changes and deliveries. An idempotency key older than that horizon can
+-- asking session has heard the outcome. An idempotency key older than that horizon can
 -- create a fresh request; that is the advertised dedupe horizon.
 local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     if not security.can(part_model.OWN, "*") then return failure("DENIED", "caller is not the approval owner") end
@@ -34,8 +31,6 @@ local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, 
         if not settled then return storage(settle_error or "expire request") end
         if expired_now then expired = expired + 1 end
     end
-    local expired_effects, effect_error = lifecycle.expire_effects(tx, now, stamp(now))
-    if expired_effects == nil then return storage(effect_error or "expire effect admission") end
     local horizon = now - part_model.RETENTION_MS
     local stale, stale_error = store.retained(tx, horizon, now, part_model.EXPIRE_BOUND)
     if stale_error or not stale then return storage("read retained requests") end
@@ -50,7 +45,7 @@ local function op_reconcile(tx: sql.Transaction, actor: string, object: Object, 
     end
     local grant_error = store.forget_grants(tx,horizon)
     if grant_error then return storage(grant_error) end
-    return success({expired = expired, expired_effects = expired_effects, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or expired_effects == part_model.EXPIRE_BOUND or #stale == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0 and expired_effects == 0)
+    return success({expired = expired, forgotten = forgotten, more = #due == part_model.EXPIRE_BOUND or #stale == part_model.EXPIRE_BOUND}, expired == 0 and forgotten == 0)
 end
 M.op_reconcile = op_reconcile
 return M

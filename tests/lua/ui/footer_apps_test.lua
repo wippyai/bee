@@ -11,7 +11,6 @@ local library_model = require("library_model")
 local contents = require("contents")
 local inbox = require("inbox")
 local inbox_model = require("inbox_model")
-local leases = require("leases")
 local gateway = require("gateway")
 local processes = require("processes")
 local process_history = require("process_history")
@@ -34,7 +33,7 @@ local function define_tests()
                 check(help.draw(width, 24, prefs, "desktop", 0), 24, "? help")
                 check(library.draw(width, 24, prefs, library_model.new("workspace"),
                     {offset = 0, status = "", reading = false, editor = nil, content = contents.new()}), 24, "? help")
-                check(inbox.draw(width, 24, prefs, inbox_model.new({"workspace"}), {}, 0, "", leases.new()), 24, "F10 More")
+                check(inbox.draw(width, 24, prefs, inbox_model.new({"workspace"}), {}, 0, ""), 24, "F10 More")
                 check(gateway.draw(width, 24, prefs, {}, 0, "", nil), 24, "R Refresh")
                 local snapshot: process_probe.Snapshot = {processes = {}, services = {}, host_executed = {}, error = ""}
                 check(processes.draw(width, 24, snapshot, process_history.new_history(), prefs, "", 0,

@@ -10,6 +10,8 @@ entries:
   source: file://store.lua
   modules: [sql, json, hash, registry, security, time, funcs]
   imports:
+    trust_rows: bee.placement.native.service:trust_rows
+    ended: bee.approvals.types:ended
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     clock: bee.drivers.values:clock

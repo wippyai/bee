@@ -31,30 +31,29 @@ local function define_tests()
             test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bee_approval_decisions'")), 0)
             local indexed = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('bee_approval_grants_request','bee_approval_grants_requester')"))
             test.eq(#indexed, 2)
-            test.eq(assert(db:query("SELECT announced_seq FROM bee_approval_attention WHERE id = 1"))[1].announced_seq, 0)
             test.eq(assert(db:query("PRAGMA foreign_key_check"))[1], nil)
             local _, bad_version = db:execute([[INSERT INTO bee_approval_requests
-                (approval_id,owner_node,owner_incarnation,workspace_id,requester_id,requester_key,request_digest,
+                (approval_id,owner_node,workspace_id,requester_id,requester_key,request_digest,
                 request_kind,policy,proposal_json,proposal_digest,prompt_json,response_schema_json,revision,state,
-                expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms)
-                VALUES ('v1','n',1,'w','r','k1',?,'permission','p','{}',?,'{}','{}',1,'pending',1,'2026-10-01T00:00:00Z',
-                '2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',1,'{}',?,1)]],
+                expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms,seq)
+                VALUES ('v1','n','w','r','k1',?,'permission','p','{}',?,'{}','{}',1,'pending',1,'2026-10-01T00:00:00Z',
+                '2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',1,'{}',?,1,1)]],
                 {string.rep("a", 64), string.rep("b", 64), string.rep("c", 64)})
             test.not_nil(bad_version)
             local _, pending_with_decision = db:execute([[INSERT INTO bee_approval_requests
-                (approval_id,owner_node,owner_incarnation,workspace_id,requester_id,requester_key,request_digest,
+                (approval_id,owner_node,workspace_id,requester_id,requester_key,request_digest,
                 request_kind,policy,proposal_json,proposal_digest,prompt_json,response_schema_json,revision,state,
-                decision_json,expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms)
-                VALUES ('pd','n',1,'w','r','k2',?,'permission','p','{}',?,'{}','{}',1,'pending','{}',1,'2026-10-01T00:00:00Z',
-                '2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',2,'{}',?,1)]],
+                decision_json,expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms,seq)
+                VALUES ('pd','n','w','r','k2',?,'permission','p','{}',?,'{}','{}',1,'pending','{}',1,'2026-10-01T00:00:00Z',
+                '2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',2,'{}',?,1,1)]],
                 {string.rep("a", 64), string.rep("b", 64), string.rep("c", 64)})
             test.not_nil(pending_with_decision)
             local _, decided_without_decision = db:execute([[INSERT INTO bee_approval_requests
-                (approval_id,owner_node,owner_incarnation,workspace_id,requester_id,requester_key,request_digest,
+                (approval_id,owner_node,workspace_id,requester_id,requester_key,request_digest,
                 request_kind,policy,proposal_json,proposal_digest,prompt_json,response_schema_json,revision,state,
-                decision,decider_id,decided_at,expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms)
-                VALUES ('dd','n',1,'w','r','k3',?,'permission','p','{}',?,'{}','{}',2,'decided','approved','a',
-                '2026-10-01T00:00:00Z',1,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',2,'{}',?,1)]],
+                decision,decider_id,decided_at,expires_ms,expires_at,created_at,updated_at,contract_version,contract_json,reviewed_digest,effect_admission_ms,seq)
+                VALUES ('dd','n','w','r','k3',?,'permission','p','{}',?,'{}','{}',2,'decided','approved','a',
+                '2026-10-01T00:00:00Z',1,'2026-10-01T00:00:00Z','2026-10-01T00:00:00Z','2026-10-01T00:00:00Z',2,'{}',?,1,1)]],
                 {string.rep("a", 64), string.rep("b", 64), string.rep("c", 64)})
             test.not_nil(decided_without_decision)
             db:release()

@@ -1014,7 +1014,6 @@ local function elev_key(pfx: string, req: ElevationRequest): string
 end
 function M.request_key(req: ElevationRequest): string return elev_key("capability-request", req) end
 function M.effect_key(req: ElevationRequest): string return elev_key("capability-effect", req) end
-function M.held_effect(approval_id: string): string return "capability:" .. approval_id end
 function M.grant_write(req: ElevationRequest, ws_raw: unknown, actor_raw: unknown): (Object?, string?)
     if not req.grant_source or not req.grant_access then return nil, "capability names no workspace resource grant" end
     local ws, actor = bounds.id(ws_raw), bounds.id(actor_raw)
@@ -1038,13 +1037,13 @@ function M.held(req: ElevationRequest, view_raw: unknown, subject: string, tool:
     local aid = view and bounds.id(view.approval_id) or nil
     if not view or not aid then return nil, "the approval is malformed" end
     if view.state ~= "decided" or view.decision ~= "approved" then return nil, "the capability is not approved" end
-    if view.consumed_effect ~= M.held_effect(aid) or view.consumer_id ~= subject then return nil, "the approval is not consumed for this grant" end
+    if view.requester_id ~= subject then return nil, "the approval belongs to another agent" end
     local ok_tool = false
     for _, t in ipairs(req.tools) do if t == tool then ok_tool = true end end
     if not ok_tool then return nil, "the approved capability is not exercised through " .. tool end
-    local consumed = clock.parse(view.consumed_at)
-    if not consumed then return nil, "the approval is not consumed for this grant" end
-    local expires = math.floor(clock.epoch_seconds(consumed) * 1000) + req.ttl_ms
+    local decided = clock.parse(view.decided_at)
+    if not decided then return nil, "the approval is malformed" end
+    local expires = math.floor(clock.epoch_seconds(decided) * 1000) + req.ttl_ms
     if now_ms >= expires then return nil, "the approved capability has expired" end
     return expires, nil
 end

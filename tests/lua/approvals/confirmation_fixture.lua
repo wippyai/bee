@@ -10,13 +10,13 @@ function M.ask(state: State, target: string, request: Object): caller.Reply?
         state.sequence = state.sequence + 1
         state.requests[#state.requests + 1] = request
         result = {approval_id = "confirmation-" .. tostring(state.sequence), revision = 1, state = "pending",
-            proposal_digest = string.rep("a", 64), reviewed_digest = string.rep("b", 64), owner_incarnation = 1}
+            proposal_digest = string.rep("a", 64), reviewed_digest = string.rep("b", 64)}
     elseif target == "bee.approvals.binding:decide" then
         state.decisions[#state.decisions + 1] = request
         result = {approval_id = request.approval_id, revision = 2, state = "decided", decision = request.decision == "deny" and "denied" or "approved",
-            proposal_digest = request.proposal_digest, reviewed_digest = request.reviewed_digest, owner_incarnation = 1}
+            proposal_digest = request.proposal_digest, reviewed_digest = request.reviewed_digest}
     elseif target == "bee.approvals.binding:withdraw" then state.withdrawals = state.withdrawals + 1
-    elseif target ~= "bee.approvals.binding:effect" or request.operation ~= "claim" then return nil end
+    else return nil end
     return {ok = true, error = nil, value = result}
 end
 function M.gesture(state: State, index: integer): string?

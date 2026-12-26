@@ -8,7 +8,12 @@ local system = require("system")
 local uuid = require("uuid")
 local workspaces = require("workspaces")
 local bounds = require("bounds")
-local windows = require("windows")
+local sql = require("sql")
+local clock = require("clock")
+local database = require("database")
+local transaction = require("transaction")
+local grants = require("grants")
+local ended = require("ended")
 local replies = require("replies")
 local machines = require("machines")
 local journal = require("journal")
@@ -17,6 +22,8 @@ local M = {}
 M.APP = "bee.harness.app:app"
 M.INBOUND = "bee.threads.sessions:allowance"
 M.OUTBOUND = "bee.threads.sessions:peer_access"
+M.DOMAIN = "session_access"
+M.OWNER = "bee.sessions.allowance.owner"
 M.SCOPES = {list = {"list", "get", "history", "catalog"}, message = {"list", "get", "history", "catalog", "send", "await", "join"},
     open = {"list", "get", "history", "catalog", "send", "await", "join", "open", "run", "cancel", "close", "remove"}}
 type Object = {[string]: unknown}
@@ -31,7 +38,7 @@ local function permitted(scope: string, operation: string): boolean
 end
 local function failure(message: string): Object return {ok = false, error = message} end
 local function approval(method: string, request: Object, workspace: string): (Object?, string?, Object?)
-    local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace, actor_kind = "bee_owner"}))
+    local actor = assert(security.new_actor(M.OWNER, {workspace_id = workspace, actor_kind = "bee_owner"}))
     local raw, err = funcs.new():with_actor(actor):call("bee.approvals.binding:" .. method, request)
     local reply = bounds.object(raw)
     if err or not reply or reply.ok ~= true then
@@ -65,110 +72,86 @@ local function payload(view: Object): (Object?, string?)
     if ref == M.OUTBOUND and (not bounds.id(data.destination) or not bounds.id(data.subject)) then return nil, nil end
     return data, tostring(ref)
 end
-local function window_request(data: Object, workspace: string, scope: string, key: string, evidence: string, ref: string): (Object?, string?)
-    local terms: Object = {}
-    for name, value in pairs(data) do terms[name] = value end
-    terms.scope = scope
-    local peer = tostring(data.peer)
-    local text = ref == M.OUTBOUND and ("Allow this agent to use sessions on bee " .. peer .. " with " .. scope .. " scope; person consent: " .. evidence)
-        or ("Allow agents from bee " .. peer .. " with " .. scope .. " scope; person consent: " .. evidence)
-    return approval("request", {workspace_id = workspace, idempotency_key = key, request_kind = "permission",
-        policy = "hive-session-agents", proposal = {kind = "operation", ref = ref, revision = "1", payload = terms},
-        prompt = {text = text}}, workspace)
+-- access is the exact authority one bee's agents hold: over sessions here, or
+-- for one agent here over sessions of another bee.
+local function access(ref: string, data: Object, scope: string, duration: integer?, now: integer): grants.Terms
+    return {domain = M.DOMAIN, terms = {kind = duration and "window" or "until_revoked", time_basis = "absolute"},
+        scope = {type = "exact", parameters = {kind = "operation", ref = ref, revision = "1", payload = {peer = data.peer, workspace_id = data.workspace_id,
+            destination = data.destination, subject = data.subject, requester_name = data.agent, scope = scope}}},
+        metadata = {ref = ref, granted_ms = now}, until_ms = duration and now + duration or nil, permanent = true}
 end
-local function window_decide(view: Object, workspace: string, duration: integer?): (Object?, string?)
-    return approval("decide", {approval_id = view.approval_id, expected_revision = view.revision,
-        proposal_digest = view.proposal_digest, decision = "approved", window_ttl_ms = duration, window_permanent = duration == nil}, workspace)
-end
-local function grant(peer: string, workspace: string, scope: string, duration: integer?, key: string, evidence: string): (Object?, string?)
-    local view, err = window_request({peer = peer, workspace_id = workspace}, workspace, scope, key, evidence, M.INBOUND)
-    if not view then return nil, err end
-    return window_decide(view, workspace, duration)
-end
-local function claim(view: Object, workspace: string, key: string): string?
-    local effect: Object = {approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-        effect_key = key, owner_incarnation = view.owner_incarnation}
-    local consumed, consume_error, refusal = approval("consume", effect, workspace)
-    local fault = refusal and bounds.object(refusal.error)
-    if not consumed and fault and fault.code == "REVALIDATE" then
-        local evidence = refusal and bounds.object(refusal.value)
-        local current = evidence and bounds.integer(evidence.current_incarnation)
-        if not current then return "approval authority incarnation is unavailable" end
-        local checked, check_error = approval("revalidate", {approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-            owner_incarnation = current}, workspace)
-        if not checked then return check_error end
-        effect.owner_incarnation = current
-        consumed, consume_error = approval("consume", effect, workspace)
-    end
-    if not consumed then return consume_error end
-    return nil
-end
-local function refuse(view: Object, workspace: string, reason: string): string?
-    if view.consumed_effect ~= nil then return nil end
-    local key = tostring(view.approval_id) .. ".refused"
-    local claim_error = claim(view, workspace, key)
-    if claim_error then return claim_error end
-    local _, complete_error = approval("effect", {operation = "complete", approval_id = view.approval_id, proposal_digest = view.proposal_digest,
-        effect_key = key, state = "failed", result = {ok = false, error = reason}}, workspace)
-    return complete_error
-end
-local function resolved(view: Object, workspace: string): string?
-    local data, ref = payload(view)
-    if not data or not ref or view.request_kind ~= "question" or view.state ~= "decided" or view.decision ~= "approved" then return nil end
-    local answer = bounds.object(view.response)
+-- decided grants what the person answered to an allowance question.
+function M.decided(issue: grants.Issue, request: ended.Ended): string?
+    if request.outcome ~= "approved" then return nil end
+    local data, answer = request.payload, bounds.object(request.response)
     local scope = answer and bounds.member(answer.scope, {"list", "message", "open"}) or nil
     local duration = answer and answer.duration_ms ~= nil and bounds.integer(answer.duration_ms) or nil
     if not answer or not scope or bounds.fields(answer, {"scope", "duration_ms"})
         or (answer.duration_ms ~= nil and (not duration or duration < 1 or duration > 2592000000)) then
-        return refuse(view, workspace, "invalid allowance answer: expected a scope of list, message or open and an optional duration")
+        return "INVALID_ARGUMENT: invalid allowance answer: expected a scope of list, message or open and an optional duration"
     end
-    if view.consumed_effect ~= nil then
-        local existing, read_error, refusal = approval("read", {approval_id = view.consumed_effect}, workspace)
-        local fault = refusal and bounds.object(refusal.error)
-        if not existing and fault and fault.code == "NOT_FOUND" then return nil end
-        if not existing then return read_error end
-        if existing.state ~= "pending" then return nil end
-        local created, create_error = window_decide(existing, workspace, duration)
-        return created and nil or create_error
+    if not bounds.id(data.peer) or data.workspace_id ~= request.workspace_id
+        or (request.operation == M.OUTBOUND and (not bounds.id(data.destination) or not bounds.id(data.subject))) then
+        return "INVALID_STATE: the allowance request is malformed"
     end
-    local permission, permission_error = window_request(data, workspace, scope,
-        tostring(view.approval_id) .. ".window", tostring(view.approval_id), ref)
-    if not permission then return permission_error end
-    local claim_error = claim(view, workspace, tostring(permission.approval_id))
-    if claim_error then return claim_error end
-    local created, create_error = window_decide(permission, workspace, duration)
-    if not created then return create_error end
-    return nil
+    return issue(access(request.operation, data, scope, duration, clock.milliseconds()))
 end
-local function active_windows(workspace: string, ref: string): ({Object}?, string?)
+local function active_access(workspace: string, ref: string): ({Object}?, string?)
+    local node, node_error = system.node.id()
+    if not node then return nil, tostring(node_error) end
+    local db, open_error = database.open()
+    if not db then return nil, open_error end
+    local found, read_error = grants.find(db, {domain = M.DOMAIN, owner_node = node, workspace_id = workspace, metadata_key = "ref", metadata_value = ref, active = true})
+    db:release()
+    if not found then return nil, read_error end
     local rows: {Object} = {}
-    local after: string? = nil
-    for _ = 1, 16 do
-        local active, active_error = approval("grant", {operation = "list", workspace_id = workspace, after_id = after}, workspace)
-        if not active then return nil, active_error end
-        for _, raw in ipairs(bounds.dense_list(active.grants, 64, "approval windows") or {}) do
-            local window = bounds.object(raw)
-            local metadata = window and bounds.object(window.metadata)
-            if window and metadata and window.domain == "approval_window" and window.state == "active" and metadata.policy == "hive-session-agents" then
-                local view, read_error = approval("read", {approval_id = window.grant_id}, workspace)
-                if not view then return nil, read_error end
-                local data, found = payload(view)
-                local scope = data and bounds.member(data.scope, {"list", "message", "open"})
-                if data and scope and found == ref then
-                    rows[#rows + 1] = {peer = data.peer, destination = data.destination, subject = data.subject, workspace_id = workspace, scope = scope, allowed = true, approval_id = window.grant_id,
-                            grant_id = window.grant_id, revision = metadata.granted_ms,grant_revision = window.revision,
-                            expires_ms = window.until_ms ~= windows.PERMANENT_UNTIL_MS and window.until_ms or nil}
-                end
+    for _, grant in ipairs(found) do
+        local proposal = bounds.object(grant.scope.parameters)
+        local data = proposal and bounds.object(proposal.payload)
+        local scope = data and bounds.member(data.scope, {"list", "message", "open"})
+        if not data or not scope then return nil, "session access grant is corrupt" end
+        if grants.state(grant, clock.milliseconds()) == "active" then
+            rows[#rows + 1] = {peer = data.peer, destination = data.destination, subject = data.subject, workspace_id = workspace, scope = scope,
+                allowed = true, approval_id = grant.approval_id, grant_id = grant.grant_id, revision = grant.metadata.granted_ms,
+                grant_revision = grant.revision, expires_ms = grant.until_ms}
+        end
+    end
+    table.sort(rows, function(a: Object, b: Object): boolean return tostring(a.peer) < tostring(b.peer) end)
+    return rows, nil
+end
+-- replace_inbound ends every live allowance of a peer and, with a scope, grants
+-- the person's new one, together.
+local function replace_inbound(peer: string, workspace: string, person: string, scope: string?, duration: integer?): (string?, string?)
+    local node, node_error = system.node.id()
+    if not node then return nil, tostring(node_error) end
+    local db, open_error = database.open()
+    if not db then return nil, open_error end
+    local now = clock.milliseconds()
+    local granted: string? = nil
+    local result = transaction.release(db, "session access", transaction.write(db, "session access", function(tx: sql.Transaction): transaction.Result
+        local found, read_error = grants.find(tx, {domain = M.DOMAIN, owner_node = node, workspace_id = workspace, metadata_key = "ref", metadata_value = M.INBOUND, active = true})
+        if not found then return transaction.failure("STORAGE", read_error or "read session access") end
+        for _, grant in ipairs(found) do
+            local proposal = bounds.object(grant.scope.parameters)
+            local data = proposal and bounds.object(proposal.payload)
+            if data and data.peer == peer then
+                local revoke_error = grants.revoke(tx, grant, grant.revision, person, now)
+                if revoke_error then return transaction.failure("STORAGE", revoke_error) end
             end
         end
-        if active.more ~= true then
-            table.sort(rows, function(a: Object, b: Object): boolean return tostring(a.peer) < tostring(b.peer) end)
-            return rows, nil
+        if scope then
+            local terms = access(M.INBOUND, {peer = peer, workspace_id = workspace}, scope, duration, now)
+            local _, definition = grants.principal(person)
+            granted = grants.identity(M.DOMAIN, node, workspace, assert(uuid.v7()))
+            local create_error = grants.create(tx, {grant_id = granted, domain = M.DOMAIN, owner_node = node, workspace_id = workspace,
+                requester_id = M.OWNER, granted_by = person, granted_definition = definition, subject = {principal_id = peer}, scope = assert(terms.scope),
+                terms = terms.terms, provenance = {kind = "consent", source = "sessions", consenting_actor = person}, metadata = terms.metadata,
+                state = "active", revision = 1, used = 0, until_ms = terms.until_ms, created_at = clock.stamp(now)}, true)
+            if create_error then return transaction.failure("STORAGE", create_error) end
         end
-        after = bounds.id(active.next_id)
-        if not after then return nil, "approval windows pagination is invalid" end
-    end
-    return nil, "approval windows exceed the Sessions directory bound"
+        return transaction.success(true, false)
+    end))
+    return granted, not result.ok and (result.message or "replace session access") or nil
 end
 local LEVELS: {[string]: string} = {list = "list sessions", message = "message and await sessions", open = "open and control sessions"}
 local function outbound_key(subject: string, peer: string, destination: string, scope: string, action: string?): string
@@ -204,7 +187,7 @@ end
 local function agent_of(subject: string, workspace: string): string
     local session: Object? = nil
     if subject:match("^bs:") then
-        local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace}))
+        local actor = assert(security.new_actor(M.OWNER, {workspace_id = workspace}))
         session = replies.describe(subject, funcs.new():with_actor(actor))
     end
     return M.agent_label(session, machines.read()[system.node.id()])
@@ -226,7 +209,7 @@ local function outcome(view: Object): string
     return "ended"
 end
 -- peer_access: the gateway asks whether one agent may use sessions on another
--- bee. A decided answer becomes a window here; a missing one opens the
+-- bee. An answer grants the access; a missing one opens the
 -- question in Needs you once per agent action, bee and level. The question
 -- keeps its outcome for the rest of that action, so a denial answers every
 -- retry; the agent's next action asks again, and the question of an earlier
@@ -242,16 +225,7 @@ function M.peer_access(raw: unknown): Object
     if not workspace or not subject or not peer or not destination or not scope or peer:find("[^A-Za-z0-9_.-]") then return failure("invalid peer access request") end
     local listed, list_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)
     if not listed then return failure(tostring(list_error)) end
-    for _, item in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
-        local view = bounds.object(item)
-        local data, ref = nil, nil
-        if view then data, ref = payload(view) end
-        if view and data and ref == M.OUTBOUND and data.subject == subject and data.peer == peer and data.destination == destination then
-            local apply_error = resolved(view, workspace)
-            if apply_error then return failure(apply_error) end
-        end
-    end
-    local active, active_error = active_windows(workspace, M.OUTBOUND)
+    local active, active_error = active_access(workspace, M.OUTBOUND)
     if not active then return failure(tostring(active_error)) end
     for _, item in ipairs(active) do
         if item.subject == subject and item.peer == peer and item.destination == destination and permitted(tostring(item.scope), assert(operation)) then
@@ -285,7 +259,7 @@ local function ended_reason(data: Object, ref: string, workspace: string, unattr
     end
     local subject = bounds.id(data.subject)
     if not subject or not subject:match("^bs:") then return nil, nil end
-    local actor = assert(security.new_actor("bee.sessions.allowance.owner", {workspace_id = workspace}))
+    local actor = assert(security.new_actor(M.OWNER, {workspace_id = workspace}))
     local value, fault = journal.call("session_describe", {session = subject}, funcs.new():with_actor(actor))
     if fault then
         if fault.code == "NOT_FOUND" then return "the asking session was removed", nil end
@@ -349,8 +323,6 @@ local function entries(workspace: string): ({Object}?, string?)
         local data, ref = nil, nil
         if view then data, ref = payload(view) end
         if view and data and ref == M.INBOUND and view.request_kind == "question" then
-            local err = resolved(view, workspace)
-            if err then return nil, err end
             local peer = tostring(data.peer)
             local earlier = by_peer[peer]
             local asked = (earlier and bounds.integer(earlier.asked) or 0) + 1
@@ -362,7 +334,7 @@ local function entries(workspace: string): ({Object}?, string?)
             end
         end
     end
-    local active, active_error = active_windows(workspace, M.INBOUND)
+    local active, active_error = active_access(workspace, M.INBOUND)
     if not active then return nil, active_error end
     for _, item in ipairs(active) do
         local peer = tostring(item.peer)
@@ -384,18 +356,7 @@ function M.manage(raw: unknown): Object
     if asked.subject ~= nil then
         local subject = bounds.id(asked.subject)
         if asked.operation ~= "list" or not subject then return failure("subject is accepted only by list") end
-        local answered, answered_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)
-        if not answered then return failure(tostring(answered_error)) end
-        for _, item in ipairs(bounds.dense_list(answered.requests, 64, "approval requests") or {}) do
-            local view = bounds.object(item)
-            local data, ref = nil, nil
-            if view then data, ref = payload(view) end
-            if view and data and ref == M.OUTBOUND and data.subject == subject then
-                local apply_error = resolved(view, workspace)
-                if apply_error then return failure(apply_error) end
-            end
-        end
-        local granted, granted_error = active_windows(workspace, M.OUTBOUND)
+        local granted, granted_error = active_access(workspace, M.OUTBOUND)
         if not granted then return failure(tostring(granted_error)) end
         local mine: {Object} = {}
         for _, item in ipairs(granted) do if item.subject == subject then mine[#mine + 1] = item end end
@@ -412,14 +373,6 @@ function M.manage(raw: unknown): Object
     if asked.operation == "grant" and (not scope or (asked.duration_ms ~= nil and (not duration or duration < 1 or duration > 2592000000))) then
         return failure("allowance scope or duration is invalid")
     end
-    local active, active_error = active_windows(workspace, M.INBOUND)
-    if not active then return failure(tostring(active_error)) end
-    for _, item in ipairs(active) do
-        if item.peer == peer then
-            local ended, end_error = approval("grant", {operation = "revoke", grant_id = item.grant_id,expected_revision = item.grant_revision}, workspace)
-            if not ended then return failure(tostring(end_error)) end
-        end
-    end
     local listed, list_error = approval("list", {workspace_id = workspace, limit = 64}, workspace)
     if not listed then return failure(tostring(list_error)) end
     for _, raw in ipairs(bounds.dense_list(listed.requests, 64, "approval requests") or {}) do
@@ -432,11 +385,10 @@ function M.manage(raw: unknown): Object
             if not withdrawn then return failure(tostring(withdraw_error)) end
         end
     end
+    local granted, replace_error = replace_inbound(peer, workspace, actor and actor:id() or M.OWNER, asked.operation == "grant" and scope or nil, duration)
+    if replace_error then return failure(replace_error) end
     if asked.operation == "revoke" then return {ok = true, value = {peer = peer, workspace_id = workspace, revoked = true}} end
-    local created, create_error = grant(peer, workspace, assert(scope), duration, assert(uuid.v7()), actor and actor:id() or "")
-    if not created then return failure(tostring(create_error)) end
-    local window = bounds.object(created.window_grant)
-    return {ok = true, value = {peer = peer, workspace_id = workspace, scope = scope, grant_id = window and window.grant_id}}
+    return {ok = true, value = {peer = peer, workspace_id = workspace, scope = scope, grant_id = granted}}
 end
 local function destination(request: Object): (string?, string?)
     local workspace = bounds.id(request.workspace_id)

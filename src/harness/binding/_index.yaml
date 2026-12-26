@@ -21,7 +21,6 @@ entries:
   security:
     policies:
     - bee.harness.security:profile_store_policy
-    - bee.harness.security:consumed_decision_policy
     - bee.placement.docker.security:home_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_store_policy

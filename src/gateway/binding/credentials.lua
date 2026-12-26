@@ -68,6 +68,8 @@ local function release_consent(db: sql.DB | sql.Transaction, binding_ids: {strin
     if not ids then return read_error end
     return profile_consent.release(db, ids, "bee.gateway.binding")
 end
+-- A revoked or sealed binding makes no further approval request; the requests
+-- it left are withdrawn after its end is recorded, so none slips between.
 local function close_origin(binding: Binding): Reply
     return subject_call.call(binding, {"bee.gateway.security:origin_withdraw_policy"},
         "bee.approvals.binding:withdraw_origin", {instance_id = binding.binding_id})
@@ -105,8 +107,6 @@ local function controlled_binding(value: unknown, denied_message: string): (sql.
         db:release()
         return nil, nil, fail("DENIED", denied_message .. binding.action_id)
     end
-    local closed = close_origin(binding)
-    if not closed.ok then db:release(); return nil, nil, closed end
     return db, binding, nil
 end
 -- materialize: placement's runner receives the token bytes once for the
@@ -297,6 +297,8 @@ function M.revoke(value: unknown): Reply
     local _, reject_error = hook_store.reject_revoked_for_binding(db, binding.binding_id, at)
     db:release()
     if reject_error then return fail("STORAGE", "reject queued hooks") end
+    local closed = close_origin(binding)
+    if not closed.ok then return closed end
     local result = view(binding)
     result.revoked = true
     result.sealed = true
@@ -316,6 +318,8 @@ function M.seal(value: unknown): Reply
     local release_error = release_consent(db, {binding.binding_id})
     db:release()
     if release_error then return fail("STORAGE", "release profile consent: " .. release_error) end
+    local closed = close_origin(binding)
+    if not closed.ok then return closed end
     binding.sealed = true
     return succeed(view(binding))
 end
@@ -335,10 +339,10 @@ function M.revoke_attempt(value: unknown): Reply
     local at = stamp(now_ms())
     local origins, origins_error = binding_store.origins(db, attempt_id, carrier_epoch)
     if origins_error or not origins then db:release(); return fail("STORAGE", "read attempt origins") end
-    local ended, close_error = close_origins(db, origins, "attempt origin", false)
-    if not ended then db:release(); return assert(close_error) end
     local result, write_error = binding_store.revoke_attempt(db, attempt_id, carrier_epoch, at)
     if write_error then db:release(); return fail("STORAGE", "revoke attempt bindings") end
+    local ended, close_error = close_origins(db, origins, "attempt origin", false)
+    if not ended then db:release(); return assert(close_error) end
     local revoked = result and bounds.count(result.rows_affected)
     if revoked == nil then db:release(); return fail("STORAGE", "revocation result is corrupt") end
     local release_error = release_consent(db, ended)

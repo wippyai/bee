@@ -4,7 +4,6 @@ local registry = require("registry")
 local bounds = require("bounds")
 local M = {}
 M.POLICIES_REF = "bee.approvals.env:policies_ref"
-M.THREAD_APPEND = "bee.threads.binding:append"
 -- An approver is an actor id, an application definition, or the hive's
 -- peers: every node of this hive deciding through the approvals route.
 type DefinitionSelector = {definition_id: string}
@@ -15,29 +14,6 @@ type Policy = {name: string, approvers: {Approver}, max_ttl_ms: integer, request
 M.MAX_POLICIES = 64
 M.MAX_APPROVERS = 64
 M.MAX_TTL_MS = 31536000000
--- Adapters counts the registered grant adapters by their identity and by the
--- operation each serves; one discovery answers every request of a listing.
-type Adapters = {ids: {[string]: integer}, operations: {[string]: integer}}
-function M.grant_adapters(): (Adapters?, string?)
-    local found, err = registry.find({["meta.type"] = "bee.approvals.grant-adapter"})
-    if not found or err then return nil, "grant adapter discovery failed" end
-    local adapters: Adapters = {ids = {}, operations = {}}
-    for _, entry in ipairs(found) do
-        local meta = bounds.object(entry.meta)
-        local id = meta and bounds.id(meta.adapter_id)
-        local operation = meta and bounds.id(meta.operation_ref)
-        if id then adapters.ids[id] = (adapters.ids[id] or 0) + 1 end
-        if operation then adapters.operations[operation] = (adapters.operations[operation] or 0) + 1 end
-    end
-    return adapters, nil
-end
-function M.has_grant_adapter(proposal: {[string]: unknown}, adapters: Adapters): (boolean?, string?)
-    local count: integer
-    if proposal.grant_adapter ~= nil then count = adapters.ids[tostring(proposal.grant_adapter)] or 0
-    else count = adapters.operations[tostring(proposal.ref)] or 0 end
-    if count > 1 then return nil, "grant adapter discovery failed" end
-    return count == 1, nil
-end
 local function reference(id: string, label: string): (string?, string?)
     local entry = registry.get(id)
     if not entry then return nil, label .. " reference is missing" end
@@ -133,31 +109,7 @@ function M.policies(): ({[string]: Policy}?, string?)
     end
     return policies, nil
 end
-type Consumer = {destination: string, operation_ref: string, worker_name: string, effect_prefix: string?}
 type Scope = {version: string, digest: string}
-function M.consumers(): ({Consumer}?, string?)
-    local found, err = registry.find({["meta.type"] = "bee.approvals.effect-consumer"})
-    if not found or err then return nil, "discover approval effect consumers: " .. tostring(err) end
-    local result: {Consumer} = {}
-    local seen: {[string]: boolean} = {}
-    for _, entry in ipairs(found) do
-        local meta = bounds.object(entry.meta)
-        local destination = meta and bounds.id(meta.destination) or nil
-        local operation = meta and bounds.id(meta.operation_ref) or nil
-        local worker = meta and bounds.id(meta.worker_name) or nil
-        local prefix = meta and bounds.text(meta.effect_prefix, 128) or nil
-        if not destination or not operation or not worker or seen[destination] then return nil, "invalid or duplicate approval effect consumer" end
-        seen[destination] = true
-        result[#result + 1] = {destination = destination, operation_ref = operation, worker_name = worker, effect_prefix = prefix}
-    end
-    return result, nil
-end
-function M.consumer(destination: string): (Consumer?, string?)
-    local found, err = M.consumers()
-    if not found then return nil, err end
-    for _, entry in ipairs(found) do if entry.destination == destination then return entry, nil end end
-    return nil, "approval effect destination is not registered"
-end
 function M.scope(scope_type: string): (Scope?, string?)
     local found, err = registry.find({["meta.type"] = "bee.approvals.scope", ["meta.scope_type"] = scope_type})
     if not found or err or #found ~= 1 then return nil, "approval scope type is not uniquely registered" end

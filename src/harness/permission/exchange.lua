@@ -10,15 +10,14 @@ local checkpoint = require("checkpoint")
 local service_reply = require("service_reply")
 local preferences = require("preferences")
 local M = {}
-M.MAX_CONSUME_ATTEMPTS = 3
 type Object = {[string]: unknown}
 type Request = {owner_id: string, attempt_id: string, action_id: string, thread_id: string,
     workspace_id: string?, session_ref: string?, preferences: preferences.Value?}
 type Exchange = {answer_mode: string?, adapter: permission_types.Adapter, approver_policy: string, ttl_ms: integer}
 type State = {binding_id: string?, request: Request, plan_digest: string, exchange: Exchange?, permissions: {checkpoint_types.Permission},
     epoch: integer, turn_id: string?, proposal_kind: "operation" | "attempt"?}
-type PermissionEventPhase = "refused" | "intended" | "acknowledged" | "requested" | "decided" | "revalidated" | "consumed" | "declined" | "closed"
-type Context = {state: State, recovered: boolean?, now_ms: () -> integer, approvals: string, max_consume_attempts: integer,
+type PermissionEventPhase = "refused" | "intended" | "acknowledged" | "requested" | "decided" | "consumed" | "declined" | "closed"
+type Context = {state: State, recovered: boolean?, now_ms: () -> integer, approvals: string,
     commit: ({Object}) -> (boolean, string?), call: (string, unknown) -> (unknown, string?),
     step: (string) -> (), digest_of: (unknown) -> (string?, string?),
     write: (string, string) -> (boolean, string?), revalidate: () -> string?,
@@ -45,7 +44,6 @@ local function permission_record(session: State, state: checkpoint_types.Permiss
     local key = "permission:" .. state.permission_request_id .. ":" .. phase
     for name, value in pairs(extra) do
         payload[name] = value
-        if name == "incarnation" then key = key .. ":" .. tostring(value) end
     end
     local record: {[string]: unknown} = {source = "bee", body = {type = "extension", event_key = key, data = {type = "extension", event_name = "bee.carrier.permission", event_revision = "1", payload_json = json.encode(payload)}}}
     if session.turn_id then record.turn_id = session.turn_id end
@@ -106,7 +104,7 @@ function M.detect(ctx: Context, records: {{[string]: unknown}}): (integer, strin
                 local state: checkpoint_types.Permission = {permission_request_id = found.permission_request_id, correlation_id = found.correlation_id, acknowledgment_id = found.acknowledgment_id, tool_name = found.tool_name, input_digest = found.input_digest,
                     prompt = "Session " .. (session.request.session_ref or session.request.action_id) .. " in workspace " .. (session.request.workspace_id or "unknown")
                         .. " asks " .. found.tool_name .. " " .. ((ctx_input(found.input)) or "{}") .. " (" .. found.prompt .. ")", proposal_digest = proposal_digest, idempotency_key = permission.idempotency_key(identity), effect_key = permission.effect_key(identity),
-                    write_id = permission.write_id(identity), deadline_ms = ctx.now_ms() + exchange.ttl_ms, phase = "intended", approval_id = nil, decision = nil, incarnation = nil, response = nil}
+                    write_id = permission.write_id(identity), deadline_ms = ctx.now_ms() + exchange.ttl_ms, phase = "intended", approval_id = nil, decision = nil, response = nil}
                 if not admitted or #session.permissions >= checkpoint.MAX_PERMISSIONS then
                     state.phase = "closed"
                     records[#records + 1] = permission_record(session, state, "refused", {reason = ambiguity or ("more than " .. tostring(checkpoint.MAX_PERMISSIONS) .. " permission requests in one attempt")})
@@ -151,21 +149,21 @@ end
 -- committed, and no partial frame beyond the checkpoint's carry needs it.
 type ApprovalDecision = "approved" | "denied"
 type ApprovalView =
-    {approval_id: string, workspace_id: string, proposal_digest: string, owner_incarnation: integer, state: "decided", decision: ApprovalDecision}
-    | {approval_id: string, workspace_id: string, proposal_digest: string, owner_incarnation: integer,
+    {approval_id: string, workspace_id: string, proposal_digest: string, state: "decided", decision: ApprovalDecision}
+    | {approval_id: string, workspace_id: string, proposal_digest: string,
         state: "pending" | "expired" | "withdrawn", decision: nil}
 local function approval_view(value: unknown): (ApprovalView?, string?)
     local view = bounds.object(value)
     if not view then return nil, "approval must be an object" end
-    local unknown_field = bounds.fields(view, {"approval_id", "owner_node", "owner_incarnation", "workspace_id", "requester_id", "requesting_session", "request_kind", "policy",
+    local unknown_field = bounds.fields(view, {"approval_id", "owner_node", "workspace_id", "requester_id", "requesting_session", "request_kind", "policy",
         "proposal", "proposal_digest", "prompt", "response_schema", "thread_id", "binding", "revision", "state", "decision", "decider_id",
-        "decided_at", "response", "validated_incarnation", "validated_by", "validated_at", "consumer_id", "consumed_effect", "consumed_at",
-        "window_grant", "allowed_by_grant", "window_max_ttl_ms", "reallow", "effect_completed_at", "effect_result", "expires_at", "created_at", "updated_at", "request_digest", "contract_version", "contract", "reviewed_digest", "effect_admission_ms", "effect", "lifecycle_records"})
+        "decided_at", "response",
+        "window_grant", "allowed_by_grant", "window_max_ttl_ms", "reallow", "effect_completed_at", "effect_result", "expires_at", "created_at", "updated_at", "request_digest", "contract_version", "contract", "reviewed_digest", "effect", "lifecycle_records"})
     if unknown_field then return nil, "approval: " .. unknown_field end
     if view.requesting_session ~= nil and not bounds.id(view.requesting_session) then return nil, "approval requesting session is malformed" end
     local approval_id, workspace_id = bounds.id(view.approval_id), bounds.id(view.workspace_id)
     local proposal_digest = bounds.text(view.proposal_digest, 64)
-    local incarnation, state = bounds.count(view.owner_incarnation), bounds.member(view.state, {"pending", "decided", "expired", "withdrawn", "superseded", "invalidated"})
+    local state = bounds.member(view.state, {"pending", "decided", "expired", "withdrawn", "superseded", "invalidated"})
     local decision: ApprovalDecision? = nil
     if view.decision ~= nil then
         local selected = bounds.member(view.decision, {"approved", "denied"})
@@ -177,29 +175,28 @@ local function approval_view(value: unknown): (ApprovalView?, string?)
     if not workspace_id then return nil, "approval workspace is malformed" end
     if proposal_digest == nil then return nil, "approval proposal digest is malformed" end
     if #proposal_digest ~= 64 or not proposal_digest:match("^[0-9a-f]+$") then return nil, "approval proposal digest is malformed" end
-    if incarnation == nil or incarnation < 1 then return nil, "approval owner incarnation is malformed" end
     if not state then return nil, "approval state is malformed" end
     if (state == "decided") ~= (decision ~= nil) then return nil, "approval decision disagrees with its state" end
     if state == "decided" then
         if decision == "approved" then
             return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-                owner_incarnation = incarnation, state = "decided", decision = "approved"}, nil
+                state = "decided", decision = "approved"}, nil
         elseif decision == "denied" then
             return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-                owner_incarnation = incarnation, state = "decided", decision = "denied"}, nil
+                state = "decided", decision = "denied"}, nil
         end
         return nil, "decided approval has no decision"
     end
     if decision ~= nil then return nil, "undecided approval carries a decision" end
     if state == "pending" then
         return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-            owner_incarnation = incarnation, state = "pending", decision = nil}, nil
+            state = "pending", decision = nil}, nil
     elseif state == "expired" then
         return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-            owner_incarnation = incarnation, state = "expired", decision = nil}, nil
+            state = "expired", decision = nil}, nil
     end
     return {approval_id = approval_id, workspace_id = workspace_id, proposal_digest = proposal_digest,
-        owner_incarnation = incarnation, state = "withdrawn", decision = nil}, nil
+        state = "withdrawn", decision = nil}, nil
 end
 -- request_approval: the durable intent is asked under its idempotency key,
 -- so a crash between the owner creating the approval and the checkpoint
@@ -232,7 +229,6 @@ local function request_approval(ctx: Context, session: State, exchange: Exchange
         return false, "approval owner recorded a different workspace or proposal digest"
     end
     state.approval_id = view.approval_id
-    state.incarnation = view.owner_incarnation
     state.phase = "requested"
     local committed, commit_error = ctx.commit( {permission_record(session, state, "requested", {approval_id = state.approval_id})})
     if not committed then return false, commit_error end
@@ -296,53 +292,18 @@ local function close_permission(ctx: Context, session: State, state: checkpoint_
     state.phase = "closed"
     return ctx.commit( {permission_record(session, state, "closed", {reason = reason})})
 end
--- revalidate_context: before consuming under a new authority incarnation
--- and before any dispatch after recovery, the carrier re-checks everything
--- the approval was bound to: the attempt still waits with a bound runner,
--- the launch policy, binding, profile, adapter and acceptance still measure
--- as planned, the proposal still digests the same, and the placement,
--- reconciled, still runs under its grants and projections.
--- consume_effect: the effect is reserved under the authority incarnation the
--- carrier observed; a restarted authority answers REVALIDATE with its current
--- incarnation, the carrier re-checks its own domain, records the validation
--- and asks again. Replays are safe, so a resumed carrier repeats this
--- before creating its write intent.
+-- consume_effect admits the decision for this one answer. Replays are safe, so
+-- a resumed carrier repeats this before creating its write intent.
 local function consume_effect(ctx: Context, session: State, state: checkpoint_types.Permission): (boolean, string?)
     if state.lease_ref then
         local _, err = must(ctx, ctx.approvals .. ":runtime_lease", {operation = "use", lease_ref = state.lease_ref,
             workspace_id = session.request.workspace_id, tool = state.tool_name, input_digest = state.input_digest, effect_key = state.effect_key})
         return err == nil, err
     end
-    if not state.approval_id or not state.incarnation then return false, "approval identity or incarnation is missing" end
-    for _ = 1, ctx.max_consume_attempts do
-        local raw, call_error = ctx.call(ctx.approvals .. ":consume", {approval_id = state.approval_id, proposal_digest = state.proposal_digest, effect_key = state.effect_key, owner_incarnation = state.incarnation})
-        local reply, reply_error = reply_of(raw, call_error)
-        if not reply then return false, "consume: " .. tostring(reply_error) end
-        if reply.ok then return true, nil end
-        local fault = reply.error or {code = "INTERNAL", message = "consume failed"}
-        if fault.code ~= "REVALIDATE" then return false, "consume: " .. fault.code .. ": " .. fault.message end
-        local validation = bounds.object(reply.value)
-        if not validation then return false, "consume: revalidation details must be an object" end
-        local validation_field = bounds.fields(validation, {"request", "current_incarnation"})
-        local current = bounds.count(validation.current_incarnation)
-        if validation_field or not current or current < 1 then return false, "consume: revalidation names no valid incarnation" end
-        local observed, observed_error = approval_view(validation.request)
-        if not observed then return false, "consume: revalidation approval is malformed: " .. tostring(observed_error) end
-        if observed.approval_id ~= state.approval_id or observed.proposal_digest ~= state.proposal_digest then
-            return false, "consume: revalidation names another approval or proposal"
-        end
-        local exchange = session.exchange
-        if not exchange then return false, "consume: no permission exchange" end
-        local refused = ctx.revalidate()
-        if refused then return close_permission(ctx, session, state, "revalidation refused: " .. refused) end
-        local _, revalidate_error = must(ctx, ctx.approvals .. ":revalidate", {approval_id = state.approval_id, proposal_digest = state.proposal_digest, owner_incarnation = current})
-        if revalidate_error then return false, revalidate_error end
-        state.incarnation = current
-        local committed, commit_error = ctx.commit( {permission_record(session, state, "revalidated", {incarnation = current})})
-        if not committed then return false, commit_error end
-        ctx.step( "permission_revalidated")
-    end
-    return false, "consume: the authority restarted " .. tostring(ctx.max_consume_attempts) .. " times during consumption"
+    if not state.approval_id then return false, "approval identity is missing" end
+    local _, err = must(ctx, ctx.approvals .. ":consume", {approval_id = state.approval_id, proposal_digest = state.proposal_digest, effect_key = state.effect_key})
+    if err then return false, "consume: " .. err end
+    return true, nil
 end
 local function write_response(ctx: Context, session: State, exchange: Exchange, state: checkpoint_types.Permission): (boolean, string?)
     if not ctx.waiting() then return close_permission(ctx, session, state, "attempt no longer waiting") end

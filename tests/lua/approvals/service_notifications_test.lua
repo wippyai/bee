@@ -30,59 +30,24 @@ local install_policy = fixture.install_policy
 local proposal = fixture.proposal
 local request_of = fixture.request_of
 local thread = fixture.thread
-local retire_owned_effects = fixture.retire_owned_effects
+local approved_publication, report = fixture.approved_publication, fixture.report
 
 -- A requesting session with one finished request, whose completion notice is
 -- waiting for the session.
 local function waiting_notice(db: any, workspace: string): (string, string)
     local journal = thread_harness.session_owner(workspace)
     local session = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}})).session
-    local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
-        {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-            origin = {session_id = session}, continuation = {destination = "gov.activation", effect_id = "settled-" .. key(), context = {}},
-            prompt = {text = "Install Fixture Status 1.0.2?"}}), 1000, nil))
-    executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
-        proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
-    local effect = assert(bounds.object(created.effect)).effect_id
-    executed(service.execute(db, "bee.gov.activation", "effect", {operation = "claim", approval_id = created.approval_id,
-        proposal_digest = created.proposal_digest, effect_key = effect, owner_incarnation = created.owner_incarnation}, 1002, nil))
-    executed(service.execute(db, "bee.gov.activation", "effect", {operation = "complete", approval_id = created.approval_id,
-        proposal_digest = created.proposal_digest, effect_key = effect, state = "succeeded", result = {ok = true}}, 1003, nil))
-    return tostring(session), tostring(created.approval_id)
+    local approved = approved_publication(db, workspace, tostring(session), "Install Fixture Status 1.0.2?")
+    report(db, approved.approval_id, "succeeded", {ok = true})
+    return tostring(session), tostring(approved.approval_id)
 end
-local function notice_row(db: any, approval_id: string): Object
-    return assert(bounds.object(assert(db:query("SELECT acknowledged_at, settled_reason FROM bee_approval_events WHERE approval_id = ? AND kind = 'effect.completed' AND destination LIKE 'requester:bs:%'", {approval_id}))[1]))
+local function notice_owed(db: any, approval_id: string): boolean
+    return assert(db:query("SELECT notice_revision FROM bee_approval_requests WHERE approval_id = ?", {approval_id}))[1].notice_revision ~= nil
 end
 
 local function define_tests()
     test.describe("Approval owner notifications", function()
-        fixture.setup("bee.tests.approvals:service_notifications_db", true)
-        test.after_all(retire_owned_effects)
-        test.it("acknowledges compound revocation event ids for session requesters", function()
-            install_policy()
-            local workspace = string.rep("d", 32)
-            local journal = thread_harness.session_owner(workspace)
-            local opened = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}}))
-            local agent = caller(tostring(opened.session), {"bee.security.approvals:approval_request_policy"}, {workspace_id = workspace})
-            local created = value(call(agent, "request", {workspace_id = workspace, idempotency_key = key(), policy = POLICY,
-                request_kind = "permission", proposal = proposal(), prompt = {text = "Review this session?"}}))
-            value(call(alice, "decide", {approval_id = created.approval_id, expected_revision = 1, decision = "approved",
-                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest}))
-            local grant = assert(bounds.object(value(call(alice, "grant", {operation = "read", grant_id = tostring(created.approval_id) .. ":grant"})).grant))
-            value(call(alice, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision}))
-            local page = value(call(agent, "events", {}))
-            local ids: {string} = {}
-            local longest = 0
-            for _, raw in ipairs(assert(bounds.array(page.events, 64))) do
-                local id = assert(bounds.line(assert(bounds.object(raw)).event_id, 512))
-                longest = math.max(longest, #id)
-                ids[#ids + 1] = id
-            end
-            test.is_true(longest > bounds.MAX_ID_BYTES)
-            value(call(agent, "events", {acknowledge = ids}))
-            local acknowledged = value(call(agent, "events", {}))
-            for _, raw in ipairs(assert(bounds.array(acknowledged.events, 64))) do test.not_nil(assert(bounds.object(raw)).acknowledged_at) end
-        end)
+        fixture.setup("bee.tests.approvals:service_notifications_db")
         test.it("queues each terminal outcome in the requesting agent session without polling", function()
             install_policy()
             local workspace = string.rep("c", 32)
@@ -95,7 +60,7 @@ local function define_tests()
             local db = assert(service.open())
             local commits = thread_harness.committed(thread)
             local changes = commits.changes
-            local replay_worker = caller(service.WORKER_NAME, {"bee.security.approvals:approval_owner_policy", "bee.security.approvals:delivery_workspace_identity_policy", "bee.security.approvals:approval_store_policy", "bee.threads.security:approval", "bee.threads.security:approval_client"})
+            local replay_worker = caller(service.WORKER_NAME, {"bee.security.approvals:approval_owner_policy", "bee.security.approvals:delivery_workspace_identity_policy", "bee.security.approvals:approval_store_policy"})
             local ok, problem = pcall(function()
                 local queued = 0
                 for _, outcome in ipairs({"approved", "denied", "expired"}) do
@@ -124,14 +89,14 @@ local function define_tests()
                     end
                     queued = queued + 1
                     test.eq(#assert(bounds.array(history.items, 64)), queued)
-                    local _, reset_error = db:execute("UPDATE bee_approval_events SET acknowledged_at = NULL WHERE approval_id = ? AND destination = ? AND kind <> 'approval.requested'", {id, "requester:" .. session})
+                    local _, reset_error = db:execute("UPDATE bee_approval_requests SET notice_revision = 2 WHERE approval_id = ?", {id})
                     test.is_nil(reset_error)
                     local replay, replay_error = replay_worker:call("bee.tests.approvals:notice_probe", {})
                     test.is_nil(replay_error)
                     local answer = assert(bounds.object(replay))
                     test.is_true(answer.ok == true, tostring(answer.error))
                     local again = thread_harness.value(journal:call("work_history", {session = session}))
-                    test.eq(#assert(bounds.array(again.items, 64)), queued, "outbox replay queued duplicate work")
+                    test.eq(#assert(bounds.array(again.items, 64)), queued, "a repeated notice queued duplicate work")
                 end
             end)
             commits:close(); db:release()
@@ -180,10 +145,11 @@ local function define_tests()
             local db = open_test_store()
             local subscription = assert(events.subscribe(service.ATTENTION, "approval.requested"))
             local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
-                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-                    origin = {session_id = session}, continuation = {destination = "gov.activation", effect_id = "origin-" .. key(), context = {}},
+                {proposal = {kind = "operation", ref = "bee.hub:publish", revision = "1", payload = {}},
+                    origin = {session_id = session},
                     prompt = {text = "Install Fixture Origin 1.0.0?"}}), 1000, nil))
-            test.is_nil(service.announce_changes(db))
+            local _, announce_error = service.announce_changes(db, 0)
+            test.is_nil(announce_error)
             local announced: {[string]: unknown}? = nil
             while not announced do
                 local selected = channel.select({subscription:channel():case_receive(), time.after("1s"):case_receive()})
@@ -198,34 +164,20 @@ local function define_tests()
             test.eq(request.requester_id, "bee.gov.activation")
             test.eq(request.requesting_session, session)
         end)
-        test.it("delivers and acknowledges a compound completion event beyond the principal ID bound", function()
+        test.it("tells the asking session an application is installed, once", function()
             local workspace = string.rep("d", 32)
             local journal = thread_harness.session_owner(workspace)
             local session = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}})).session
             local db = open_test_store()
-            local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
-                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-                    origin = {session_id = session}, continuation = {destination = "gov.activation", effect_id = "long-result-" .. key(), context = {}},
-                    prompt = {text = "Install Fixture Status 1.0.1?"}}), 1000, nil))
-            executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
-                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
-            local effect = assert(bounds.object(created.effect)).effect_id
-            executed(service.execute(db, "bee.gov.activation", "effect", {operation = "claim", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect, owner_incarnation = created.owner_incarnation}, 1002, nil))
-            executed(service.execute(db, "bee.gov.activation", "effect", {operation = "complete", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect, state = "succeeded", result = {ok = true, outcome = "applied"}}, 1003, nil))
-            local event_id = tostring(created.approval_id) .. ":completed:" .. string.rep("event", 40)
-            assert(#event_id > bounds.MAX_ID_BYTES)
-            assert(db:execute("UPDATE bee_approval_events SET acknowledged_at = 'already-delivered' WHERE kind <> 'effect.completed'"))
-            assert(db:execute("UPDATE bee_approval_events SET event_id = ? WHERE kind = 'effect.completed' AND destination = ?", {event_id, "requester:" .. tostring(session)}))
+            local created = approved_publication(db, workspace, tostring(session), "Install Fixture Status 1.0.1?")
+            report(db, created.approval_id, "succeeded", {ok = true, outcome = "applied"})
             test.is_nil(dispatch.notify_sessions(db))
             local page = thread_harness.value(journal:call("work_history", {session = session}))
             test.contains(tostring(assert(bounds.object(assert(bounds.array(page.items, 64))[1])).input), "Installed Fixture Status 1.0.1")
             test.is_nil(dispatch.notify_sessions(db))
             local replay = thread_harness.value(journal:call("work_history", {session = session}))
             test.eq(#assert(bounds.array(replay.items, 64)), 1)
-            local events = assert(db:query("SELECT acknowledged_at FROM bee_approval_events WHERE event_id = ?", {event_id}))
-            test.not_nil(events[1].acknowledged_at)
+            test.is_false(notice_owed(db, tostring(created.approval_id)))
             db:release()
         end)
         test.it("tells the requesting session one notice for an approved request whose effect completes", function()
@@ -233,30 +185,19 @@ local function define_tests()
             local journal = thread_harness.session_owner(workspace)
             local session = thread_harness.value(journal:call("session_create", {operation_key = key(), route = {delivery = "hook", provider = "claude", definition = "bee.harness.app:app"}})).session
             local db = open_test_store()
-            local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
-                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-                    origin = {session_id = session}, continuation = {destination = "gov.activation", effect_id = "single-notice-" .. key(), context = {}},
-                    prompt = {text = "Publish Fixture Status 1.0.1?"}}), 1000, nil))
-            executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
-                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
+            local created = approved_publication(db, workspace, tostring(session), "Publish Fixture Status 1.0.1?")
             test.is_nil(dispatch.notify_sessions(db))
-            local effect = assert(bounds.object(created.effect)).effect_id
-            executed(service.execute(db, "bee.gov.activation", "effect", {operation = "claim", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect, owner_incarnation = created.owner_incarnation}, 1002, nil))
-            executed(service.execute(db, "bee.gov.activation", "effect", {operation = "complete", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect, state = "succeeded", result = {ok = true}}, 1003, nil))
+            report(db, created.approval_id, "succeeded", {ok = true})
             test.is_nil(dispatch.notify_sessions(db))
             local items = assert(bounds.array(thread_harness.value(journal:call("work_history", {session = session})).items, 64))
             test.eq(#items, 1)
             local input = tostring(assert(bounds.object(items[1])).input)
             test.contains(input, "was approved and completed: Publish Fixture Status 1.0.1?")
             test.is_nil((input:find("was succeeded", 1, true)))
-            local pending = assert(db:query("SELECT event_id FROM bee_approval_events WHERE approval_id = ? AND destination = ? AND acknowledged_at IS NULL",
-                {created.approval_id, "requester:" .. tostring(session)}))
-            test.eq(#pending, 0)
+            test.is_false(notice_owed(db, tostring(created.approval_id)))
             db:release()
         end)
-        test.it("records in grant history the application principal a person acts through", function()
+        test.it("records on a grant the application principal a person acts through", function()
             install_policy()
             local workspace = string.rep("f", 32)
             local person = caller("bee.application:" .. workspace .. ":inbox-" .. key(), {"bee.security.approvals:approval_decide_policy"},
@@ -268,13 +209,9 @@ local function define_tests()
                 proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest}))
             local grant = assert(bounds.object(value(call(person, "grant", {operation = "read", grant_id = tostring(created.approval_id) .. ":grant"})).grant))
             value(call(person, "grant", {operation = "revoke", grant_id = grant.grant_id, expected_revision = grant.revision}))
-            local history = assert(bounds.array(value(call(person, "grant", {operation = "history", grant_id = grant.grant_id})).history, 64))
-            test.is_true(#history >= 2)
-            for _, raw in ipairs(history) do
-                local row = assert(bounds.object(raw))
-                local body = assert(bounds.object(json.decode(tostring(row.body_json))))
-                test.eq(body.actor_definition, "bee.approvals.inbox.app:app", tostring(row.kind))
-            end
+            local ended = assert(bounds.object(value(call(person, "grant", {operation = "read", grant_id = grant.grant_id})).grant))
+            test.eq(ended.granted_definition, "bee.approvals.inbox.app:app")
+            test.eq(ended.revoked_definition, "bee.approvals.inbox.app:app")
         end)
         test.it("relays the outcome to the origin session only for a requester permitted to act for it", function()
             install_policy()
@@ -300,30 +237,22 @@ local function define_tests()
             test.contains(dispatch.message({approval_id = "install", state = "failed", result = {outcome = "failed", error = "app.fixtures:status:5:19: syntax error"}},
                 {text = "Install Fixture Status 1.0.0?"}), "Installation failed: app.fixtures:status:5:19: syntax error")
         end)
-        test.it("records the failed effect and its error for the originating agent session once", function()
+        test.it("tells the asking session why approved work failed, once", function()
             local db = open_test_store()
-            local created = executed(service.execute(db, "bee.gov.activation", "request", request_of("ws-result-" .. key(),
-                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-                    origin = {session_id = "bs:requesting-agent"},
-                    continuation = {destination = "gov.activation", effect_id = "result-" .. key(), context = {}}}), 1000, nil))
-            executed(service.execute(db, ALICE, "decide", {approval_id = created.approval_id, expected_revision = 1,
-                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}, 1001, nil))
-            local effect_id = assert(bounds.object(created.effect)).effect_id
-            executed(service.execute(db, "bee.gov.activation", "effect", {operation = "claim", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect_id, owner_incarnation = created.owner_incarnation}, 1002, nil))
-            local receipt = {operation = "complete", approval_id = created.approval_id, proposal_digest = created.proposal_digest,
-                effect_key = effect_id, state = "failed", result = {ok = false, error = "app.fixtures:status:5:19: syntax error"}}
-            local completed = executed(service.execute(db, "bee.gov.activation", "effect", receipt, 1003, nil))
-            test.eq(completed.revision, 3)
-            local changes = assert(db:query("SELECT revision FROM bee_approval_inbox WHERE approval_id = ? ORDER BY seq DESC LIMIT 1", {created.approval_id}))
-            test.eq(changes[1].revision, completed.revision)
-            test.eq(service.execute(db, "bee.gov.activation", "effect", receipt, 1004, nil).replayed, true)
-            local notifications = assert(db:query("SELECT body_json FROM bee_approval_events WHERE approval_id = ? AND destination = 'requester:bs:requesting-agent' AND kind = 'effect.completed'", {created.approval_id}))
-            test.eq(#notifications, 1)
-            test.contains(tostring(notifications[1].body_json), "app.fixtures:status:5:19")
+            local created = approved_publication(db, "ws-result-" .. key(), "bs:requesting-agent", "Publish?")
+            report(db, created.approval_id, "failed", {ok = false, error = "app.fixtures:status:5:19: syntax error"})
+            local heard: {string} = {}
+            local function hear(session: string, _: string, _notice_key: string, message: string): (unknown, unknown)
+                if session == "bs:requesting-agent" then heard[#heard + 1] = message end
+                return {ok = true}, nil
+            end
+            test.is_nil(dispatch.notify_sessions(db, hear))
+            test.is_nil(dispatch.notify_sessions(db, hear))
+            test.eq(#heard, 1)
+            test.contains(heard[1], "app.fixtures:status:5:19")
             db:release()
         end)
-        test.it("settles a notice a session refuses with the refusal as its reason and never sends it again", function()
+        test.it("settles a notice a session refuses and never sends it again", function()
             local db = open_test_store()
             for _, code in ipairs({"CONFLICT", "NOT_FOUND", "STALE", "DENIED", "INVALID", "INVALID_ARGUMENT"}) do
                 local _, approval_id = waiting_notice(db, string.rep("f", 32))
@@ -333,9 +262,7 @@ local function define_tests()
                     return {ok = false, error = {code = code, message = "the session does not take it"}}, nil
                 end
                 test.is_nil(dispatch.notify_sessions(db, refuse))
-                local row = notice_row(db, approval_id)
-                test.not_nil(row.acknowledged_at)
-                test.eq(row.settled_reason, code .. ": the session does not take it")
+                test.is_false(notice_owed(db, approval_id))
                 local after = sent
                 test.is_nil(dispatch.notify_sessions(db, refuse))
                 test.eq(sent, after)
@@ -349,9 +276,8 @@ local function define_tests()
                 return {ok = false, error = {code = "UNAVAILABLE", message = "the threads service is not answering"}}, nil
             end
             test.eq(dispatch.notify_sessions(db, unreachable), "the threads service is not answering")
-            local row = notice_row(db, approval_id)
-            test.is_nil(row.acknowledged_at)
-            test.is_nil(row.settled_reason)
+            test.is_true(notice_owed(db, approval_id))
+            assert(dispatch.notify_sessions(db, function(): (unknown, unknown) return {ok = true}, nil end) == nil)
             db:release()
         end)
         test.it("delivers a well-formed notice to an existing session without refusal", function()
@@ -367,9 +293,7 @@ local function define_tests()
             end
             test.is_nil(dispatch.notify_sessions(db, through))
             test.eq(#codes, 0)
-            local row = notice_row(db, approval_id)
-            test.not_nil(row.acknowledged_at)
-            test.is_nil(row.settled_reason)
+            test.is_false(notice_owed(db, approval_id))
             local items = assert(bounds.array(thread_harness.value(thread_harness.session_owner(workspace):call("work_history", {session = session})).items, 64))
             test.eq(#items, 1)
             db:release()
@@ -406,19 +330,15 @@ local function define_tests()
         end)
         test.it("announces a failed installation receipt through the shell attention path", function()
             local workspace = "ws-failed-attention-" .. key()
-            local created = value(call(requester, "request", request_of(workspace,
-                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}},
-                    continuation = {destination = "gov.activation", effect_id = "failed-attention-" .. key(), context = {}}})))
-            value(call(alice, "decide", {approval_id = created.approval_id, expected_revision = 1,
-                proposal_digest = created.proposal_digest, reviewed_digest = created.reviewed_digest, decision = "allow_once"}))
-            local effect_id = assert(bounds.object(created.effect)).effect_id
-            value(call(requester, "effect", {operation = "claim", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect_id, owner_incarnation = created.owner_incarnation}))
+            local db = assert(service.open())
             local subscription = assert(events.subscribe(service.ATTENTION, "approval.failed"))
-            value(call(requester, "effect", {operation = "complete", approval_id = created.approval_id,
-                proposal_digest = created.proposal_digest, effect_key = effect_id, state = "failed",
-                result = {ok = false, error = "app.fixtures:status:5:19: syntax error"}}))
-            local selected = channel.select({subscription:channel():case_receive(), time.after("1s"):case_receive()})
+            local created = value(call(requester, "request", request_of(workspace,
+                {proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = "1", payload = {}}})))
+            value(call(alice, "decide", {approval_id = created.approval_id, expected_revision = 1, proposal_digest = created.proposal_digest,
+                reviewed_digest = created.reviewed_digest, decision = "denied"}))
+            report(db, created.approval_id, "failed", {ok = false, error = "app.fixtures:status:5:19: syntax error"})
+            db:release()
+            local selected = channel.select({subscription:channel():case_receive(), time.after("10s"):case_receive()})
             subscription:close()
             test.eq(selected.channel, subscription:channel())
             local body = assert(bounds.object(selected.value.data))

@@ -1,17 +1,6 @@
 version: '1.0'
 namespace: bee.threads.binding
 entries:
-- name: append
-  kind: function.lua
-  source: file://append_method.lua
-  method: handle
-  imports:
-    boundary: bee.threads.service:boundary
-    ingress: bee.threads.approvals:ingress
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
 - name: claim
   kind: function.lua
   source: file://claim_method.lua
@@ -560,13 +549,6 @@ entries:
       status_read: bee.threads.binding:status_read
       status_update: bee.threads.binding:status_update
       status_rebuild: bee.threads.binding:status_rebuild
-- name: approvals_local
-  kind: contract.binding
-  contracts:
-  - contract: bee.threads:approvals
-    default: true
-    methods:
-      append: bee.threads.binding:append
 - name: carrier_local
   kind: contract.binding
   contracts:

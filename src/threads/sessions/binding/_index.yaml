@@ -2204,6 +2204,7 @@ entries:
   kind: library.lua
   source: file://allowances.lua
   modules:
+  - sql
   - registry
   - security
   - hash
@@ -2212,9 +2213,13 @@ entries:
   - system
   - uuid
   imports:
+    ended: bee.approvals.types:ended
+    grants: bee.approvals.grants:store
+    transaction: bee.persist:transaction
+    database: bee.persist:database
+    clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
-    windows: bee.approvals.types:windows
     replies: bee.threads.sessions.binding:replies
     machines: bee.node:machines
     journal: bee.threads.sessions.binding:threads_journal
@@ -2291,7 +2296,7 @@ entries:
     - wippy.bootloader:bootloader.service
     - bee:changes
     - bee.threads.service:service
-    - bee.approvals.service:authority_service
+    - bee.approvals.service:worker_service
     security:
       actor:
         id: bee.sessions.requests

@@ -40,7 +40,7 @@ M["bee.process.demand_owner.delivering"] = function(payload: any): unknown
 end
 
 M["bee.process.demand_owner.commanding"] = function(payload: any): unknown
-    if payload.owner ~= "bee.gateway.access" or payload.action ~= "start" then return nil end
+    if payload.owner ~= "bee.gov.activation_worker" or payload.action ~= "start" then return nil end
     return controllers.registered("bee.test.hive.commanding", "bee.test.hive.command")
 end
 
@@ -87,7 +87,7 @@ M["bee.process.demand_owner.received"] = function(payload: any): unknown
 end
 
 M["bee.process.worker.ready"] = function(payload: any): unknown
-    if payload.name ~= "bee.gateway.access" then return nil end
+    if payload.name ~= "bee.gov.activation_worker" then return nil end
     return controllers.registered("bee.test.access.start", "bee.test.access.release")
 end
 
@@ -105,7 +105,7 @@ M["bee.process.worker.pass"] = function(payload: any): unknown
     if payload.name == "bee.approvals.outbox" then
         return process.registry.lookup("bee.test.approvals.delivery_paused", process.registry.LOCAL) ~= nil
     end
-    return payload.name == "bee.approvals.configuration_effect_worker" or payload.name == "bee.gov.activation_worker"
+    return payload.name == "bee.gov.activation_worker"
 end
 
 return M

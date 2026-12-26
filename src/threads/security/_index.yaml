@@ -100,15 +100,6 @@ entries:
     - bee.threads.carrier
     resources: '*'
     effect: allow
-- name: approval
-  kind: security.policy
-  meta:
-    comment: Held by the approval authority only
-  policy:
-    actions:
-    - bee.threads.approval
-    resources: '*'
-    effect: allow
 - name: workspace_list
   kind: security.policy
   meta:
@@ -265,20 +256,6 @@ entries:
     - bee.threads.binding:checkpoint
     - bee.threads.binding:cancel_intent
     - bee.threads.binding:cancel_status
-    effect: allow
-- name: approval_client
-  kind: security.policy
-  meta:
-    comment: Call the approval projection operation
-  policy:
-    actions:
-    - contract.open
-    - contract.call
-    - funcs.call
-    resources:
-    - bee.threads.binding:approvals_local
-    - append
-    - bee.threads.binding:append
     effect: allow
 - name: app_alias
   kind: security.policy

@@ -234,7 +234,7 @@ function M.decode(value: unknown): (vocabulary.Checkpoint?, string?)
             if index > M.MAX_PERMISSIONS then return nil, "permissions exceeds " .. tostring(M.MAX_PERMISSIONS) end
             local permission = bounds.object(item)
             if not permission then return nil, "permissions[" .. tostring(index) .. "] must be an object" end
-            local permission_field = bounds.fields(permission, {"permission_request_id", "correlation_id", "acknowledgment_id", "tool_name", "input_digest", "prompt", "proposal_digest", "idempotency_key", "effect_key", "write_id", "phase", "lease_ref", "approval_id", "decision", "incarnation", "response", "deadline_ms"})
+            local permission_field = bounds.fields(permission, {"permission_request_id", "correlation_id", "acknowledgment_id", "tool_name", "input_digest", "prompt", "proposal_digest", "idempotency_key", "effect_key", "write_id", "phase", "lease_ref", "approval_id", "decision", "response", "deadline_ms"})
             if permission_field then return nil, "permissions[" .. tostring(index) .. "]: " .. permission_field end
             local request_id, correlation = bounds.id(permission.permission_request_id), bounds.id(permission.correlation_id)
             local tool, input_digest = bounds.id(permission.tool_name), bounds.id(permission.input_digest)
@@ -262,11 +262,6 @@ function M.decode(value: unknown): (vocabulary.Checkpoint?, string?)
                 decision = permission_decision(permission.decision)
                 if not decision then return nil, "permissions[" .. tostring(index) .. "] decision is not an identifier" end
             end
-            local incarnation: integer? = nil
-            if permission.incarnation ~= nil then
-                incarnation = bounds.integer(permission.incarnation)
-                if not incarnation or incarnation < 1 then return nil, "permissions[" .. tostring(index) .. "] incarnation must be a positive integer" end
-            end
             local response: string? = nil
             if permission.response ~= nil then
                 response = bounds.text(permission.response, M.MAX_PENDING_WRITE_BYTES)
@@ -278,7 +273,7 @@ function M.decode(value: unknown): (vocabulary.Checkpoint?, string?)
                 if not deadline_ms then return nil, "permission deadline is malformed" end
             end
             permissions[index] = {deadline_ms = deadline_ms, permission_request_id = request_id, correlation_id = correlation, acknowledgment_id = acknowledgment_id, tool_name = tool, input_digest = input_digest, prompt = prompt, proposal_digest = proposal_digest,
-                idempotency_key = idempotency_key, effect_key = effect_key, write_id = write_id, phase = phase, lease_ref = lease_ref, approval_id = approval_id, decision = decision, incarnation = incarnation, response = response}
+                idempotency_key = idempotency_key, effect_key = effect_key, write_id = write_id, phase = phase, lease_ref = lease_ref, approval_id = approval_id, decision = decision, response = response}
         end
     end
     local retained_session: string? = nil

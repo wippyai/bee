@@ -8,6 +8,7 @@ local resources = require("resources")
 local store = require("store")
 local windows = require("windows")
 local grants = require("grants")
+local handlers = require("handlers")
 local part_authority = require("part_authority")
 local part_model = require("part_model")
 local part_projections = require("part_projections")
@@ -18,6 +19,7 @@ type Result = part_model.Result
 type Object = part_model.Object
 local failure = part_values.failure
 local refusal = part_values.refusal
+local grant_failure = part_values.grant_failure
 local storage = part_values.storage
 local success = part_values.success
 local stamp = part_values.stamp
@@ -69,10 +71,9 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
     if confirmation and (object.window_ttl_ms ~= nil or object.window_permanent == true) then
         return failure("INVALID_ARGUMENT", "confirmations cannot create reusable grants")
     end
-    local adapter, adapter_error = part_records.has_grant_adapter(row.proposal)
-    if adapter_error then return storage(adapter_error) end
-    if adapter and (object.window_ttl_ms ~= nil or object.window_permanent == true) then return failure("INVALID_ARGUMENT","this proposal already reviews its domain grant terms") end
-    if declared_decision == "allow_grant" and not adapter and object.window_ttl_ms == nil and object.window_permanent ~= true then return failure("INVALID_ARGUMENT", "allow_grant requires reviewed window terms") end
+    local owned = handlers.find(row.proposal.ref) ~= nil
+    if owned and (object.window_ttl_ms ~= nil or object.window_permanent == true) then return failure("INVALID_ARGUMENT","this proposal already reviews its domain grant terms") end
+    if declared_decision == "allow_grant" and not owned and object.window_ttl_ms == nil and object.window_permanent ~= true then return failure("INVALID_ARGUMENT", "allow_grant requires reviewed window terms") end
     local may_decide, policy_error = eligible(actor, row)
     if policy_error then return storage(policy_error) end
     if not may_decide then return failure("DENIED", "caller is not an eligible approver for this request") end
@@ -150,7 +151,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
         if not reused then
             for _, prior in ipairs(matches) do
                 if prior.state ~= "revoked" and prior.revoked_at == nil then
-                    local supersede_error = grants.revoke(tx, prior, prior.revision, actor, now, "grant.superseded", {replacement = grant_id})
+                    local supersede_error = grants.revoke(tx, prior, prior.revision, actor, now)
                     if supersede_error then return storage(supersede_error) end
                 end
             end
@@ -165,7 +166,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
                 terms = {kind = now + window_ttl == windows.PERMANENT_UNTIL_MS and "until_revoked" or "window", time_basis = "absolute"},
                 provenance = {kind = "decision", approval_id = current.approval_id, reviewed_digest = current.reviewed_digest},
                 metadata = {policy = current.policy, scope_digest = scope_digest, granted_ms = now, until_at = stamp(now + window_ttl)},
-                state = "active", revision = 1, used = 0, reserved = 0, until_ms = now + window_ttl, max_uses = nil,
+                state = "active", revision = 1, used = 0, until_ms = now + window_ttl, max_uses = nil,
                 created_at = stamp(now),
             }
             local grant_error = grants.create(tx, window_grant, object.window_permanent == true)
@@ -176,7 +177,7 @@ local function op_decide(tx: sql.Transaction, actor: string, object: Object, now
         window_id = grant_id
     end
     local settled, settle_error = settle(tx, current, "decided", decision, actor, response, actor, "decided " .. decision, now, window_id, assurance)
-    if not settled then return storage(settle_error or "settle decision") end
+    if not settled then return grant_failure(settle_error, "settle decision") end
     return success(part_records.view(settled), false)
 end
 -- decide_batch: several pending requests of one requester in one workspace are
@@ -229,8 +230,6 @@ end
 local function op_withdraw_origin(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local instance = bounds.id(object.instance_id)
     if bounds.fields(object, {"instance_id"}) or not instance then return failure("INVALID_ARGUMENT", "instance_id is required") end
-    local _, closed_error = tx:execute("INSERT OR IGNORE INTO bee_approval_closed_origins(requester_id, instance_id, closed_at) VALUES (?, ?, ?)", {actor, instance, stamp(now)})
-    if closed_error then return storage("close approval origin") end
     local rows, err = tx:query("SELECT * FROM bee_approval_requests WHERE requester_id = ? AND state = 'pending' AND json_extract(contract_json, '$.origin.instance_id') = ?", {actor, instance})
     if err or not rows then return storage("read pending origin approvals") end
     local requests: {Object} = {}
@@ -272,10 +271,30 @@ local function op_withdraw(tx: sql.Transaction, actor: string, object: Object, n
     if not settled then return storage(settle_error or "withdraw request") end
     return success({withdrawn = true, request = part_records.view(settled)}, false)
 end
+-- end_request: the requester or a manager supersedes or invalidates a pending
+-- request.
+local function op_end(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
+    local extra = bounds.fields(object, {"approval_id", "expected_revision", "proposal_digest", "reviewed_digest", "outcome", "reason"})
+    if extra then return failure("INVALID_ARGUMENT", extra) end
+    local approval_id, outcome = bounds.id(object.approval_id), bounds.member(object.outcome, {"superseded", "invalidated"})
+    if not approval_id or not outcome then return failure("INVALID_ARGUMENT", "approval_id and terminal outcome are required") end
+    local row, err = load(tx, approval_id)
+    if err then return storage(err) end
+    if not row then return failure("NOT_FOUND", "approval request does not exist") end
+    if row.requester_id ~= actor and not security.can(part_model.MANAGE, row.workspace_id) then return failure("DENIED", "caller cannot end this request") end
+    local expected = bounds.integer(object.expected_revision)
+    if not expected or object.proposal_digest ~= row.proposal_digest or ((row.contract.reviewed_required == true or object.reviewed_digest ~= nil) and object.reviewed_digest ~= row.reviewed_digest) then return failure("CONFLICT", "terminal review differs", part_records.view(row)) end
+    if row.state ~= "pending" then return success(part_records.view(row), true) end
+    if row.revision ~= expected then return failure("CONFLICT", "terminal revision differs", part_records.view(row)) end
+    local reason = object.reason == nil and outcome or bounds.text(object.reason, 4096)
+    if not reason then return failure("INVALID_ARGUMENT", "reason must be bounded text") end
+    local settled, settle_error = settle(tx, row, outcome, nil, nil, nil, actor, reason, now)
+    if not settled then return storage(settle_error or "end request") end
+    return success(part_records.view(settled), false)
+end
 -- forget_session: a removed session's Needs-you requests end. Its pending
 -- requests are withdrawn; when its thread is removed with it, no request
--- names that thread or carries its thread binding, and no undelivered thread
--- post waits for it. A pending request another requester raised for the
+-- names that thread or carries its thread binding. A pending request another requester raised for the
 -- session, naming it as the subject of its proposal, ends with it.
 local function op_forget_session(tx: sql.Transaction, actor: string, object: Object, now: integer, prepared: Object?): Result
     local unknown_field = bounds.fields(object, {"session", "thread_id", "owner_id", "history"})
@@ -300,13 +319,12 @@ local function op_forget_session(tx: sql.Transaction, actor: string, object: Obj
         end
     end
     if object.history == true then
-        local _, outbox_error = tx:execute("DELETE FROM bee_approval_outbox WHERE thread_id = ?", {thread})
-        if outbox_error then return storage("remove approval posts to the removed thread") end
         local _, request_error = tx:execute("UPDATE bee_approval_requests SET thread_id = NULL, binding_json = NULL WHERE thread_id = ?", {thread})
         if request_error then return storage("detach approvals from the removed thread") end
     end
     return success({withdrawn = withdrawn}, false)
 end
+M.op_end = op_end
 M.op_forget_session = op_forget_session
 M.op_decide = op_decide
 M.op_decide_batch = op_decide_batch

@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: MIT
 local test = require("test")
 local environment = require("environment")
-local legacy = require("legacy")
 local grants = require("grants")
 local bounds = require("bounds")
 local schema = require("schema")
@@ -20,7 +19,6 @@ function M.run()
             data.policies = rows; policies.data = data
             local changes = registry.snapshot():changes(); assert(changes:update(policies)); assert(changes:apply())
             local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
-            assert(service.establish(db))
             local workspace = assert(uuid.v4())
             local created = service.execute(db,"docker-requester","request",{workspace_id = workspace,idempotency_key = "environment",request_kind = "permission",policy = "phase3-docker",proposal = {kind = "operation",ref = "bee.placement.docker.binding:prepare_environment",revision = "1",input_digest = string.rep("a",64),payload = {network = "network",endpoint = "endpoint",listener = "listener",profile = "profile"}},prompt = {text = "Persistent network admission"}},nil,nil)
             assert(created.ok,tostring(created.message))
@@ -36,44 +34,15 @@ function M.run()
             test.eq(service.execute(db,"docker-requester","grant",{operation = "check",grant_id = record.grant_id,subject = record.subject,scope = record.scope},nil,nil).ok,false)
             db:release()
         end)
-        test.it("imports approved and revoked legacy receipts without changing their exact selection or inventing a consenting actor",function()
-            local node = "node"
-            local receipt = {state = "approved",approval_id = "old",selection_digest = string.rep("a",64),proposal_digest = string.rep("b",64),owner_incarnation = 1,address = "bridge"}
-            local record = assert(legacy.build(node,receipt,nil,"network"))
-            test.eq(record.provenance.kind,"legacy"); test.eq(record.provenance.consenting_actor,"unrecorded")
-            test.eq(record.subject.principal_id,node)
-            test.eq(assert(bounds.object(record.scope.parameters)).selection_digest,receipt.selection_digest)
-            receipt.state = "revoked"
-            test.eq(assert(legacy.build(node,receipt,nil,"network")).state,"revoked")
-            local original = {owner_node = "original-node",workspace_id = "workspace",requester_id = "requester",decider_id = "person",decided_at = clock.now(),proposal = {payload = {network = "original-network"}}}
-            local attributed = assert(legacy.build(node,receipt,original,"different-network"))
-            test.eq(attributed.subject.principal_id,"original-node")
-            test.eq(attributed.metadata.network,"original-network")
-            test.eq(attributed.granted_by,"person")
-            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
-            local tx = assert(db:begin())
-            local original_grant: grants.Grant = {grant_id = "old:grant",domain = "decision",owner_node = "original-node",workspace_id = "workspace",requester_id = "requester",granted_by = "person",subject = {},scope = {},terms = {kind = "once"},provenance = {kind = "legacy"},metadata = {},state = "exhausted",revision = 1,used = 1,reserved = 0,created_at = clock.now()}
-            assert(not grants.create(tx,original_grant))
-            local imported = assert(legacy.import(tx,node,receipt,original,"different-network"))
-            test.eq(imported.grant_id,original_grant.grant_id)
-            test.eq(imported.state,"revoked")
-            test.eq(imported.revision,2)
-            local history = assert(tx:query("SELECT kind FROM bee_approval_grant_history WHERE grant_id = ? ORDER BY revision",{imported.grant_id}))
-            test.eq(#history,2); test.eq(history[2].kind,"grant.migrated")
-            test.eq(#assert(tx:query("SELECT * FROM bee_approval_grants WHERE grant_id = ?",{imported.grant_id})),1)
-            test.eq(assert(legacy.import(tx,node,receipt,original,"different-network")).revision,2)
-            assert(tx:commit()); db:release()
-        end)
         local function port(decision: string)
             local effects: {string} = {}
             local receipt: environment.Receipt? = nil
             local io: environment.IO = {
                 load = function() return receipt, nil end,
                 save = function(value) receipt = value; effects[#effects + 1] = "record"; return nil end,
-                request = function(_selected: environment.Selection): (environment.Approval?, string?) effects[#effects + 1] = "request"; return {approval_id = "approval", proposal_digest = string.rep("a", 64), owner_incarnation = 1}, nil end,
+                request = function(_selected: environment.Selection): (environment.Approval?, string?) effects[#effects + 1] = "request"; return {approval_id = "approval", proposal_digest = string.rep("a", 64)}, nil end,
                 await = function(_approval: environment.Approval): (string?, string?) return decision, nil end,
                 check = function(_receipt: environment.Receipt,_selected: environment.Selection): string? effects[#effects + 1] = "check"; return nil end,
-                consume = function(_approval: environment.Approval): string? effects[#effects + 1] = "consume"; return nil end,
                 provision = function(_selected: environment.Selection): (string?, string?) effects[#effects + 1] = "provision"; return "172.29.0.1:0", nil end,
                 activate = function(_receipt: environment.Receipt): string? effects[#effects + 1] = "activate"; return nil end,
                 progress = function(_text: string) end,
@@ -81,14 +50,14 @@ function M.run()
             return io, effects
         end
         local selection: environment.Selection = {workspace = "workspace", profile = "profile", digest = string.rep("b", 64), network = "bee-coding", policy = "docker-environment"}
-        test.it("asks once, consumes before provisioning, records and reuses the approved environment", function()
+        test.it("asks once, records and reuses the approved environment", function()
             local io, effects = port("approved")
             local receipt, reason = environment.prepare(io, selection)
             test.is_nil(reason); test.eq(receipt and receipt.state, "approved")
-            test.eq(table.concat(effects, ","), "request,record,consume,check,provision,record,activate")
+            test.eq(table.concat(effects, ","), "request,record,check,provision,record,activate")
             local again = environment.prepare(io, selection)
             test.eq(again and again.approval_id, "approval")
-            test.eq(table.concat(effects, ","), "request,record,consume,check,provision,record,activate,check,provision,record,activate")
+            test.eq(table.concat(effects, ","), "request,record,check,provision,record,activate,check,provision,record,activate")
         end)
         test.it("refuses future provisioning after common grant revocation without undoing the completed receipt", function()
             local io, effects = port("approved")
@@ -113,7 +82,7 @@ function M.run()
             local io, effects = port("approved")
             environment.prepare(io, selection)
             io.check = function(_receipt: environment.Receipt,_selected: environment.Selection): string? return "grant was revoked" end
-            io.save({state = "revoked", approval_id = "approval", proposal_digest = string.rep("a",64), owner_incarnation = 1, selection_digest = selection.digest})
+            io.save({state = "revoked", approval_id = "approval", proposal_digest = string.rep("a",64), selection_digest = selection.digest})
             local receipt, reason = environment.prepare(io, selection)
             test.is_nil(receipt); test.is_true(reason and reason:find("revoked",1,true) ~= nil)
             local changed: environment.Selection = {workspace = selection.workspace, profile = selection.profile, digest = string.rep("c",64), network = selection.network, policy = selection.policy}
@@ -125,13 +94,6 @@ function M.run()
             local receipt, reason = environment.prepare(io, selection)
             test.is_nil(receipt); test.is_true(reason and reason:find("expired",1,true) ~= nil)
             test.is_true(reason and reason:find("declined",1,true) == nil)
-            test.eq(table.concat(effects, ","), "request,record")
-        end)
-        test.it("does not provision when approval consumption fails", function()
-            local io, effects = port("approved")
-            io.consume = function(_approval: environment.Approval): string? return "approval is no longer valid" end
-            local receipt, reason = environment.prepare(io, selection)
-            test.is_nil(receipt); test.eq(reason, "approval is no longer valid")
             test.eq(table.concat(effects, ","), "request,record")
         end)
     end)

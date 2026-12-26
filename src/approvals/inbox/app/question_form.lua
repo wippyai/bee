@@ -5,8 +5,8 @@ local forms = require("forms")
 local typed_form = require("typed_form")
 local model = require("model")
 local wire = require("wire")
-local lease_form = require("lease_form")
 local M = {}
+type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?}
 type State = {form: forms.Form, fields: {typed_form.Field}, view: model.ApprovalView, status: string}
 
 function M.new(view: model.ApprovalView): State
@@ -53,7 +53,7 @@ function M.answer(state: State): (unknown, string?)
     return answer, problem
 end
 
-function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): lease_form.Frame
+function M.draw(width: integer, height: integer, preferences: appearance.Preferences, state: State): Frame
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "QUESTION", wire.text(state.view.requester_id))
     local prompt: {string} = {}
@@ -83,9 +83,26 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter)}
 end
 
-function M.input(state: State, event: tty.TTYEvent, drawn: lease_form.Frame): string?
+-- input: one key, paste or mouse event; "submit" and "cancel" come back for the app
+-- to act on.
+function M.input(state: {form: forms.Form}, event: tty.TTYEvent, drawn: Frame): string?
     if event.type == "paste" then forms.key(state.form, event); return nil end
-    return lease_form.input(state, event, drawn)
+    if event.type == "mouse" and event.action == "wheel" then
+        forms.scroll(state.form, (event.button == "wheel_up" or event.button == "up") and -1 or 1)
+        return nil
+    end
+    if event.type == "mouse" and event.action == "press" and event.button == "left" then
+        local hit = frame.hit(drawn.hits, math.floor(tonumber(event.x) or 0), math.floor(tonumber(event.y) or 0))
+        if not hit then return nil end
+        if hit.kind == "submit" or hit.kind == "cancel" then return hit.kind end
+        forms.click(state.form, hit)
+        return nil
+    end
+    if event.type ~= "key" or event.action == "release" then return nil end
+    if event.key_type == "escape" or event.key_type == "esc" then return "cancel" end
+    if event.ctrl == true and event.key == "s" then return "submit" end
+    forms.key(state.form, event)
+    return nil
 end
 
 return M

@@ -98,7 +98,7 @@ local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, nam
         end
         local effect = assert(uuid.v7())
         local digest = assert(hash.sha256(assert(canonical.encode({binding_id = binding.binding_id, tool = name}))))
-        local consumed, consume_error = grant_store.use(tx, grant, "consume", effect, digest, grant.revision, binding.subject, now)
+        local consumed, consume_error = grant_store.use(tx, grant, effect, digest, grant.revision, binding.subject, now)
         if consumed == nil then return abort("DENIED", consume_error or "call admission denied") end
     end
     local runtime: RuntimeGrant?, runtime_error: Reply? = nil, nil

@@ -10,9 +10,9 @@ local uuid = require("uuid")
 local bounds = require("bounds")
 local artifact = require("artifact")
 local admission = require("admission")
+local approval = require("approval")
 local install = require("install")
 local reconcile = require("reconcile")
-local approval = require("approval")
 local store = require("store")
 local materialize = require("materialize")
 local migrate = require("migrate")
@@ -62,36 +62,6 @@ local function read_approval(approval_id: string): Object
     return assert(bounds.object(rep.value))
 end
 
-local function assert_no_activation_leak(approval_ids: {[string]: boolean})
-    local q_raw = funcs.call("bee.approvals.binding:effect_queue", {destination = "gov.activation", limit = 64})
-    local q_rep = assert(bounds.object(q_raw))
-    test.is_true(q_rep.ok == true, tostring(q_rep.error))
-    local q_val = assert(bounds.object(q_rep.value))
-    for _, item in ipairs(assert(bounds.array(q_val.effects, 64))) do
-        local view = assert(bounds.object(item))
-        local aid = tostring(view.approval_id)
-        test.is_false(approval_ids[aid] == true, "leaked uncompleted effect for " .. aid)
-    end
-    local cursor = 0
-    while true do
-        local ev_raw = funcs.call("bee.approvals.binding:events", {destination = "gov.activation", cursor = cursor, limit = 64})
-        local ev_rep = assert(bounds.object(ev_raw))
-        test.is_true(ev_rep.ok == true, tostring(ev_rep.error))
-        local ev_val = assert(bounds.object(ev_rep.value))
-        local evs = assert(bounds.array(ev_val.events, 64))
-        for _, item in ipairs(evs) do
-            local ev = assert(bounds.object(item))
-            local body = assert(bounds.object(ev.body))
-            local aid = tostring(body.approval_id)
-            if approval_ids[aid] then
-                test.not_nil(ev.acknowledged_at, "leaked unacknowledged activation event for " .. aid .. " (" .. tostring(ev.kind) .. ")")
-            end
-        end
-        if #evs < 64 then break end
-        cursor = assert(bounds.count(ev_val.cursor))
-    end
-end
-
 local function approve_outcome(workspace: string, outcome: install.Outcome, opts: Object?): install.Outcome
     test.eq(outcome.phase, "waiting for you")
     local approval_id = assert(outcome.install.approval_id, "missing approval_id")
@@ -106,17 +76,8 @@ local function make_clock(start_ms: integer): (() -> integer, (integer) -> ())
     return function(): integer return current end, function(delta: integer) current = current + delta end
 end
 
-local function mock_executor(read_reply: unknown): funcs.Executor
-    return ({
-        call = function(_self: unknown, target: string, _req: unknown): (unknown, unknown)
-            if target == "bee.approvals.binding:read" then return read_reply, nil end
-            return {ok = false, error = {code = "UNEXPECTED", message = "unexpected call " .. target}}, nil
-        end,
-    } :: any) :: funcs.Executor
-end
-
 local function define_tests()
-    test.describe("Gov slot fencing, crash recovery, authority, and approval exchange", function()
+    test.describe("Gov slot fencing, crash recovery, authority, and approval", function()
         local cleanup = fixtures.registry_cleanup(true)
         test.after_each(cleanup)
         test.after_all(cleanup)
@@ -158,7 +119,7 @@ local function define_tests()
             local fl_out, fl_err = install.set_follow(slot, true, 0, {now_ms = clock})
             test.is_nil(fl_out); test.eq(assert(fl_err).code, "BUSY")
 
-            local ex_out, ex_err = approval.exchange({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}, nil, {now_ms = clock})
+            local ex_out, ex_err = approval.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev}, {now_ms = clock})
             test.is_nil(ex_out); test.eq(assert(ex_err).code, "BUSY")
 
             -- Advance past TTL to simulate crash recovery; fence increments strictly.
@@ -250,7 +211,6 @@ end)
             test.eq(assert(bounds.object(v1_view.effect)).state, "canceled")
             test.not_nil(v1_view.effect_completed_at)
             test.is_true(reconcile.drain())
-            assert_no_activation_leak({[aid1] = true})
         end)
 
         test.it("never clears a newer overlay on CAS conflict or stale fail_slot", function()
@@ -329,7 +289,6 @@ end)
             test.eq(assert(bounds.object(read_approval(aid3).effect)).state, "canceled")
             test.not_nil(read_approval(aid3).effect_completed_at)
             test.is_true(reconcile.drain())
-            assert_no_activation_leak({[aid1] = true, [aid3] = true})
         end)
 
         test.it("fails closed on clear errors in remove, fail_slot, and migration staging", function()
@@ -449,7 +408,7 @@ end)
             test.is_nil((registry.get(ns .. ":app")))
         end)
 
-        test.it("fails closed on malformed host activation authority and malformed approval authority", function()
+        test.it("fails closed on malformed host activation authority", function()
             local id = suffix()
             local workspace = harness.isolated("auth-" .. id)
             local node = assert(system.node.id())
@@ -464,38 +423,6 @@ end)
             local proposed = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             local aid = assert(proposed.install.approval_id)
             local gen = proposed.install.generation
-
-            -- Malformed approval authority replies must fail closed.
-            local _, rev_digest = admission.encode_review(rev)
-            local valid_prop: Object = {
-                ref = "bee.gov:establish-overlay", revision = assert(rev_digest), input_digest = assert(rev_digest),
-                payload = {workspace_id = workspace, overlay_owner = profile.owner, source_workspace = name, artifact_digest = art.digest, install_generation = gen},
-            }
-            local bad_replies: {unknown} = {
-                {ok = true, value = {approval_id = aid, workspace_id = workspace, proposal_digest = string.rep("a", 64), state = "bogus"}},
-                {ok = true, value = {approval_id = aid, workspace_id = "other-ws", proposal_digest = string.rep("a", 64), state = "decided", decision = "approved", owner_incarnation = 1}},
-                {ok = true, value = {
-                    approval_id = aid, workspace_id = workspace, proposal_digest = string.rep("a", 64),
-                    state = "decided", decision = "approved", owner_incarnation = 1,
-                    proposal = {ref = "bee.gov:establish-overlay", revision = string.rep("b", 64), input_digest = string.rep("b", 64), payload = {workspace_id = workspace, overlay_owner = profile.owner, source_workspace = name, artifact_digest = art.digest}},
-                }},
-                {ok = true, value = {
-                    approval_id = aid, workspace_id = workspace, proposal_digest = string.rep("a", 64),
-                    state = "decided", decision = "approved", owner_incarnation = 0, proposal = valid_prop,
-                }},
-                {ok = true, value = {
-                    approval_id = aid, workspace_id = workspace, proposal_digest = string.rep("a", 64),
-                    state = "decided", decision = "approved", owner_incarnation = 1,
-                    consumed_effect = "gov:other-effect", proposal = valid_prop,
-                }},
-            }
-            for _, reply in ipairs(bad_replies) do
-                local out, err = reconcile.reconcile(slot, {executor = mock_executor(reply)})
-                test.is_nil(out)
-                test.not_nil(err)
-                test.is_true(assert(err).code == "INVALID" or assert(err).code == "CONFLICT", assert(err).code)
-                test.is_nil((registry.get(ns .. ":app")))
-            end
 
             -- Malformed host activation_profiles authority must fail closed.
             local entry = assert(registry.get("bee.gov:activation_profiles"))
@@ -524,7 +451,7 @@ end)
             assert((reconcile.reconcile(slot)))
         end)
 
-        test.it("matches approval effect_key generation and handles pending rejection without breaking applied version", function()
+        test.it("records a completed install and handles a refusal without breaking applied version", function()
             local id = suffix()
             local workspace = harness.isolated("rej-" .. id)
             local node = assert(system.node.id())
@@ -533,23 +460,18 @@ end)
             local slot: admission.Slot = {workspace = workspace, name = name}
             local profile = assert((admission.profile_for(workspace, name, node)))
 
-            -- Install v1 and verify approval effect_key matches target generation (1) and completed cleanly.
             local art1 = make_artifact(ns, "1.0.0", "Live v1", node)
             assert((artifact.save(art1)))
             local rev1 = assert((admission.admission(art1, profile)))
-            local _, rev1_digest = admission.encode_review(rev1)
             local out1 = assert((install.propose({slot = slot, expected_generation = 0, artifact = art1.digest, review = rev1})))
             local aid1 = assert(out1.install.approval_id)
             local installed1 = approve_outcome(workspace, out1)
             test.eq(installed1.phase, "installed")
             test.eq(installed1.install.generation, 1)
 
-            local view_raw = funcs.call("bee.approvals.binding:read", {approval_id = aid1})
-            local view_rep = assert(bounds.object(view_raw))
-            test.is_true(view_rep.ok == true)
-            local view = assert(bounds.object(view_rep.value))
-            test.eq(view.consumed_effect, approval.effect_key(slot, 1, assert(rev1_digest)))
-            test.not_nil(view.effect_completed_at)
+            local view = read_approval(aid1)
+            test.eq(assert(bounds.object(view.effect)).state, "succeeded")
+            test.eq(assert(bounds.object(view.effect_result)).digest, art1.digest)
 
             -- Propose v2 on top of live v1, then deny v2.
             local art2 = make_artifact(ns, "2.0.0", "Denied v2", node, {code = "return {main = function() return 2 end}"})
@@ -560,7 +482,10 @@ end)
             local gen2 = out2.install.generation
             harness.answer(workspace, aid2, "denied")
 
-            -- Reconcile settles denial: restores wanted_digest and review to v1, bumps generation, keeps v1 live.
+            -- The refusal itself restores the choice and review of v1 and bumps the generation.
+            local restored = assert((install.get(slot)))
+            test.eq(restored.wanted_digest, art1.digest)
+            test.is_nil(restored.approval_id)
             local rejected = assert((reconcile.reconcile(slot)))
             test.eq(rejected.phase, "left out")
             test.eq(rejected.install.generation, gen2 + 1)
@@ -658,7 +583,6 @@ end)
             test.eq(assert(installed1).phase, "installed")
             test.eq(assert(installed1).install.applied_digest, art1.digest)
             test.eq(assert(registry.get(ns .. ":app")).meta.application.title, "Slow v1")
-            assert_no_activation_leak({[aid1] = true})
 
             -- Crash mid-effect: expired lease with effect_active=1 resists time-based takeover
             -- until exclusive startup recovery (recover_all) clears it and bumps the fence.
@@ -679,45 +603,57 @@ end)
             assert((store.release_slot(recovered, {now_ms = clock})))
         end)
 
-        test.it("settles approved-then-canceled effect and replays drain safely with zero leaks", function()
+        test.it("commits a decision and what it allows together, and converges after a crash before the install", function()
             local id = suffix()
-            local workspace = harness.isolated("canc-eff-" .. id)
+            local workspace = harness.isolated("one-tx-" .. id)
             local node = assert(system.node.id())
-            local name = "canceff" .. id
+            local name = "onetx" .. id
             local ns = "app." .. name
             local slot: admission.Slot = {workspace = workspace, name = name}
             local profile = assert((admission.profile_for(workspace, name, node)))
-
-            local art = make_artifact(ns, "1.0.0", "Canceled Effect", node)
+            local art = make_artifact(ns, "1.0.0", "One Transaction", node)
             assert((artifact.save(art)))
             local rev = assert((admission.admission(art, profile)))
             local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
             local aid = assert(out.install.approval_id)
+            test.is_nil(assert((install.get(slot))).approved)
             harness.approve(workspace, aid)
-
-            -- Revoke the decision grant so effect transitions to canceled while approval stays decided/approved.
-            local g_raw = funcs.call("bee.approvals.binding:grant", {operation = "read", grant_id = aid .. ":grant"})
-            local g_val = assert(bounds.object(assert(bounds.object(g_raw)).value))
-            local g_row = assert(bounds.object(g_val.grant))
-            local r_raw = funcs.call("bee.approvals.binding:grant", {
-                operation = "revoke", grant_id = aid .. ":grant",
-                expected_revision = g_row.revision, workspace_id = workspace,
-            })
-            test.is_true(assert(bounds.object(r_raw)).ok == true)
-
-            local settled = assert((reconcile.reconcile(slot)))
-            test.eq(settled.phase, "left out")
-            test.is_nil(settled.install.approval_id)
-            test.eq(assert(settled.install.problem).code, "DENIED")
+            local decided = assert((install.get(slot)))
+            test.is_true(decided.approved)
+            test.eq(decided.approval_id, aid)
             test.is_nil((registry.get(ns .. ":app")))
+            test.is_true(reconcile.backlog(), "an approved install is startup work")
 
+            local ok_boot, boot_err = reconcile.recover_all()
+            test.is_true(ok_boot, tostring(boot_err))
+            test.not_nil((registry.get(ns .. ":app")))
+            local installed = assert((install.get(slot)))
+            test.eq(installed.applied_digest, art.digest)
+            test.is_nil(installed.approval_id)
+            test.eq(assert(bounds.object(read_approval(aid).effect)).state, "succeeded")
+        end)
+
+        test.it("records no decision when the slot refuses it", function()
+            local id = suffix()
+            local workspace = harness.isolated("refuse-" .. id)
+            local node = assert(system.node.id())
+            local name = "refuse" .. id
+            local slot: admission.Slot = {workspace = workspace, name = name}
+            local profile = assert((admission.profile_for(workspace, name, node)))
+            local art = make_artifact("app." .. name, "1.0.0", "Moved On", node)
+            assert((artifact.save(art)))
+            local rev = assert((admission.admission(art, profile)))
+            local out = assert((install.propose({slot = slot, expected_generation = 0, artifact = art.digest, review = rev})))
+            local aid = assert(out.install.approval_id)
+            assert((store.cas_install(slot, out.install.generation, {follow = true, set_follow = true})))
+            local decided, refusal = pcall(harness.approve, workspace, aid)
+            test.is_false(decided)
+            test.contains(tostring(refusal), "a newer choice")
             local view = read_approval(aid)
-            test.eq(assert(bounds.object(view.effect)).state, "canceled")
-            test.not_nil(view.effect_completed_at)
-
-            test.is_true(reconcile.drain())
-            test.is_true(reconcile.drain())
-            assert_no_activation_leak({[aid] = true})
+            test.eq(view.state, "pending")
+            test.is_nil(view.decision)
+            test.is_nil(assert((install.get(slot))).approved)
+            harness.answer(workspace, aid, "denied")
         end)
     end)
 end

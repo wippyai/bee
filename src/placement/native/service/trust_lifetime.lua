@@ -17,20 +17,13 @@ function M.bind(db: sql.DB, attempt: string, grant: string, home: string, mappin
     if not rows or read_error or #rows ~= 1 then tx:rollback(); return "Folder trust requires an active runner authority" end
     local runner, token = bounds.id(rows[1].runner_pid), bounds.id(rows[1].control_token)
     if not runner or not token then tx:rollback(); return "Folder trust runner authority is invalid" end
-    local mapping_json = assert(json.encode(mapping))
-    local _, err = tx:execute("INSERT INTO bee_placement_trust(attempt_id,grant_id,home_path,mapping_json) VALUES (?,?,?,?)", {attempt, grant, home, mapping_json})
-    if err then tx:rollback(); return tostring(err) end
-    local context = {home_path = home, mapping_json = mapping_json, runner_pid = runner, control_token = token}
-    local effect_error = grants.register_effect(tx,grant,"placement.folder_trust",attempt,context)
-    if effect_error then tx:rollback(); return tostring(effect_error) end
     local consent, consent_error = grants.read(tx, grant)
+    if consent_error then tx:rollback(); return consent_error end
     local parameters = consent and bounds.object(consent.scope.parameters)
     local parent = parameters and bounds.id(parameters.parent_grant_id)
-    if consent_error then tx:rollback(); return consent_error end
-    if parent then
-        local parent_error = grants.register_effect(tx, parent, "placement.folder_trust", attempt, context)
-        if parent_error then tx:rollback(); return parent_error end
-    end
+    local _, err = tx:execute("INSERT INTO bee_placement_trust(attempt_id,grant_id,parent_grant_id,home_path,mapping_json) VALUES (?,?,?,?,?)",
+        {attempt, grant, parent or sql.NULL, home, assert(json.encode(mapping))})
+    if err then tx:rollback(); return tostring(err) end
     local committed, commit_error = tx:commit()
     if not committed or commit_error then tx:rollback(); return tostring(commit_error) end
     return nil
@@ -85,15 +78,13 @@ function M.finish(db: sql.Transaction | sql.DB, attempt: string): string?
     if not rows or err then return "Read folder trust lifetime: " .. tostring(err) end
     local invalid = clear_rows(rows)
     if invalid then return invalid end
-    local effect_error = grants.retire_effect(db,"placement.folder_trust",attempt)
-    if effect_error then return tostring(effect_error) end
     local _, removed = db:execute("DELETE FROM bee_placement_trust WHERE attempt_id = ?", {attempt})
     return removed and tostring(removed) or nil
 end
+-- revoke removes the trust one attempt rests on a revoked consent and stops it.
 function M.revoke(raw: unknown): string?
-    local value = bounds.object(raw)
-    local context = value and bounds.object(value.context)
-    if not value or not bounds.id(value.grant_id) or not bounds.id(value.effect_id) or not context then return "Invalid folder trust revocation effect" end
+    local context = bounds.object(raw)
+    if not context then return "Invalid folder trust revocation" end
     local invalid = clear_rows({context})
     if invalid then return invalid end
     local runner, token = bounds.id(context.runner_pid), bounds.id(context.control_token)

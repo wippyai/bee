@@ -60,12 +60,8 @@ entries:
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-16T00:00:00Z'}
   source: file://grants.lua
   method: run
-  modules: [json]
   imports:
     migration: wippy.migration:migration
-    grants: bee.approvals.grants:store
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
 - name: session_start_occurrences
   kind: function.lua
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-31T00:03:00Z'}
@@ -82,3 +78,10 @@ entries:
   imports:
     migration: wippy.migration:migration
     folds: bee.gateway.api:tool_folds
+- name: hub_changes
+  kind: function.lua
+  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-12-25T00:00:00Z'}
+  source: file://hub_changes.lua
+  method: run
+  imports:
+    migration: wippy.migration:migration

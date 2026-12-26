@@ -13,7 +13,7 @@ entries:
   meta: {type: test_support}
   policy:
     actions: [funcs.call]
-    resources: [bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw, bee.approvals.binding:read, bee.approvals.binding:inbox, bee.approvals.binding:feed_snapshot, bee.approvals.binding:feed_read_after, bee.approvals.binding:list, bee.approvals.binding:consume, bee.approvals.binding:revalidate, bee.threads.binding:create, bee.threads.binding:get, bee.threads.binding:read_after]
+    resources: [bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:withdraw, bee.approvals.binding:read, bee.approvals.binding:inbox, bee.approvals.binding:feed_snapshot, bee.approvals.binding:feed_read_after, bee.approvals.binding:list, bee.approvals.binding:consume, bee.threads.binding:create, bee.threads.binding:get, bee.threads.binding:read_after]
     effect: allow
 - name: model_test
   kind: function.lua
@@ -55,7 +55,6 @@ entries:
     bounds: bee.drivers.values:bounds
     frames: bee.ui:frame
     test: wippy.test:test
-    leases: bee.approvals.inbox.app:leases
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
@@ -70,7 +69,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    leases: bee.approvals.inbox.app:leases
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
@@ -89,7 +87,6 @@ entries:
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    leases: bee.approvals.inbox.app:leases
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     feeds: bee.approvals.inbox.app:feeds
@@ -168,23 +165,6 @@ entries:
     review_lines: bee.approvals.inbox.app:review_lines
     caller: bee.app:caller
     shared_authority: bee.tests.support:authority
-- name: leases_test
-  kind: function.lua
-  source: file://leases_test.lua
-  method: run
-  meta: {type: test, suite: bee}
-  imports:
-    principals: bee.tests.support.principals:bound
-    bounds: bee.drivers.values:bounds
-    test: wippy.test:test
-    appearance: bee.ui:appearance
-    model: bee.approvals.inbox.app:model
-    wire: bee.approvals.inbox.app:wire
-    review_lines: bee.approvals.inbox.app:review_lines
-    leases: bee.approvals.inbox.app:leases
-    lease_form: bee.approvals.inbox.app:lease_form
-    forms: bee.ui.forms:forms
-    view: bee.approvals.inbox.app:view
 - name: captures
   kind: fs.directory
   meta: {type: test_support}
@@ -201,7 +181,6 @@ entries:
     model: bee.approvals.inbox.app:model
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
-    leases: bee.approvals.inbox.app:leases
     appearance: bee.ui:appearance
     shell: bee.shell:render
     desktop: bee.shell:model

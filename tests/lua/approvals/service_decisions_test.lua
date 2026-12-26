@@ -30,12 +30,10 @@ local executed = fixture.executed
 local fault_value = fixture.fault_value
 local proposal = fixture.proposal
 local request_of = fixture.request_of
-local retire_owned_effects = fixture.retire_owned_effects
 
 local function define_tests()
     test.describe("Approval owner decisions", function()
-        fixture.setup("bee.tests.approvals:service_decisions_db", true)
-        test.after_all(retire_owned_effects)
+        fixture.setup("bee.tests.approvals:service_decisions_db")
         test.it("decides several requests of one requester as one batch", function()
             local workspace = "ws-batch-" .. key()
             local first = value(call(requester, "request", request_of(workspace)))
@@ -76,9 +74,7 @@ local function define_tests()
             test.eq(rolled_back.code, "CONFLICT")
             test.eq(assert(db:query("SELECT state, decision_json FROM bee_approval_requests WHERE approval_id = ?", {first_req.approval_id}))[1].state, "pending")
             test.eq(assert(db:query("SELECT decision_json FROM bee_approval_requests WHERE approval_id = ?", {first_req.approval_id}))[1].decision_json, nil)
-            test.eq(#assert(db:query("SELECT * FROM bee_approval_history WHERE approval_id = ?", {first_req.approval_id})), 1)
-            test.eq(#assert(db:query("SELECT * FROM bee_approval_inbox WHERE approval_id = ?", {first_req.approval_id})), 1)
-            test.eq(#assert(db:query("SELECT * FROM bee_approval_events WHERE approval_id = ? AND revision > 1", {first_req.approval_id})), 0)
+            test.eq(assert(db:query("SELECT revision FROM bee_approval_requests WHERE approval_id = ?", {first_req.approval_id}))[1].revision, 1)
             test.eq(#assert(db:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {first_req.approval_id})), 0)
             executed(service.execute(db, REQUESTER, "withdraw", {approval_id = first_req.approval_id, expected_revision = 1, proposal_digest = first_req.proposal_digest}, 1002, nil))
             executed(service.execute(db, REQUESTER, "withdraw", {approval_id = second_req.approval_id, expected_revision = 1, proposal_digest = second_req.proposal_digest}, 1002, nil))
@@ -171,10 +167,6 @@ local function define_tests()
             test.eq(#assert(db:query("SELECT * FROM bee_approval_grants WHERE approval_id = ?", {created.approval_id})), 0)
             fence.assurance = {kind = "explicit_gesture", gesture = "click", presentation = "inline"}
             test.eq(service.execute(db, ALICE, "decide", fence, 1003, nil).code, "CONFLICT")
-            executed(service.execute(db, REQUESTER, "consume", {approval_id = created.approval_id, proposal_digest = created.proposal_digest,
-                owner_incarnation = created.owner_incarnation, effect_key = created.approval_id}, 1003, nil))
-            executed(service.execute(db, REQUESTER, "consume", {approval_id = created.approval_id, proposal_digest = created.proposal_digest,
-                owner_incarnation = created.owner_incarnation, effect_key = created.approval_id}, 1004, nil))
             local listed = executed(service.execute(db, REQUESTER, "list", {workspace_id = created.workspace_id}, 1003, nil))
             test.eq(#assert(bounds.array(listed.requests, 64)), 1)
             db:release()
@@ -196,6 +188,8 @@ local function define_tests()
             local pending = executed(service.execute(db, REQUESTER, "request", first, 1000, nil))
             local other = executed(service.execute(db, REQUESTER, "request", request_of(workspace, {origin = {instance_id = "transport-two"}}), 1000, nil))
             local closed = executed(service.execute(db, REQUESTER, "withdraw_origin", {instance_id = "transport-one"}, 1001, nil))
+            -- The gateway revokes the binding whose transport closed.
+            assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, revoked_at) VALUES ('transport-one', 'now')"))
             test.eq(#assert(bounds.array(closed.requests, 32)), 1)
             test.eq(executed(service.execute(db, REQUESTER, "read", {approval_id = pending.approval_id}, 1002, nil)).state, "withdrawn")
             test.eq(executed(service.execute(db, REQUESTER, "read", {approval_id = other.approval_id}, 1002, nil)).state, "pending")
@@ -247,20 +241,6 @@ local function define_tests()
                 end
                 local read = executed(service.execute(db, REQUESTER, "read", {approval_id = created.approval_id}, 1011, nil))
                 test.eq(read.state, outcome == "answer" and "decided" or outcome)
-                test.eq(assert(bounds.object(read.effect)).state, outcome == "answer" and "authorized" or "canceled")
-                local events = assert(db:query("SELECT kind, body_json FROM bee_approval_events WHERE approval_id = ?", {created.approval_id}))
-                test.ok(#events >= 2)
-                if outcome == "answer" then
-                    local delivered = false
-                    for _, event in ipairs(events) do
-                        local body = assert(bounds.object(json.decode(event.body_json)))
-                        if body.state == "decided" then
-                            test.eq(assert(bounds.object(body.response)).enabled, false)
-                            delivered = true
-                        end
-                    end
-                    test.is_true(delivered)
-                end
             end
             db:release()
         end)
@@ -312,22 +292,17 @@ local function define_tests()
                 test.eq(executed(service.execute(store, OUTBOX, "reconcile", {}, nil, nil)).expired, 0)
                 store:release()
                 local approved = value(call(requester, "request", request_of(workspace)))
-                local incarnation = approved.owner_incarnation
-                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1", owner_incarnation = incarnation})), "INVALID_STATE")
+                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1"})), "INVALID_STATE")
                 value(call(bob, "decide", {approval_id = approved.approval_id, expected_revision = 1, decision = "approved", proposal_digest = approved.proposal_digest, reviewed_digest = approved.reviewed_digest}))
-                test.eq(code(call(other_requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1", owner_incarnation = incarnation})), "DENIED")
-                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = string.rep("1", 64), effect_key = "launch-1", owner_incarnation = incarnation})), "CONFLICT")
-                local stale = call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1", owner_incarnation = assert(bounds.integer(incarnation)) + 1})
-                test.eq(code(stale), "REVALIDATE")
-                test.eq(fault_value(stale).consumed_effect, nil)
-                local consumed = value(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1", owner_incarnation = incarnation}))
-                test.eq(consumed.consumed_effect, "launch-1")
-                test.eq(consumed.consumer_id, REQUESTER)
-                test.eq(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1", owner_incarnation = incarnation}).replayed, true)
-                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-2", owner_incarnation = incarnation})), "CONFLICT")
+                test.eq(code(call(other_requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1"})), "DENIED")
+                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = string.rep("1", 64), effect_key = "launch-1"})), "CONFLICT")
+                local consumed = value(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1"}))
+                test.eq(consumed.effect_key, "launch-1")
+                test.eq(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-1"}).replayed, true)
+                test.eq(code(call(requester, "consume", {approval_id = approved.approval_id, proposal_digest = approved.proposal_digest, effect_key = "launch-2"})), "CONFLICT")
                 local denied = value(call(requester, "request", request_of(workspace)))
                 value(call(bob, "decide", {approval_id = denied.approval_id, expected_revision = 1, decision = "denied", proposal_digest = denied.proposal_digest, reviewed_digest = denied.reviewed_digest}))
-                test.eq(code(call(requester, "consume", {approval_id = denied.approval_id, proposal_digest = denied.proposal_digest, effect_key = "launch-3", owner_incarnation = incarnation})), "INVALID_STATE")
+                test.eq(code(call(requester, "consume", {approval_id = denied.approval_id, proposal_digest = denied.proposal_digest, effect_key = "launch-3"})), "INVALID_STATE")
             end)
         end)
     end)

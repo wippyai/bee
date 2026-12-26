@@ -103,12 +103,20 @@ entries:
   modules: [process]
   imports:
     worker: bee.process:worker
+- name: probe_changes_worker
+  kind: process.lua
+  source: file://probe_changes_worker.lua
+  method: main
+  meta: {type: test_support}
+  modules: [process]
+  imports:
+    worker: bee.process:worker
 - name: worker_test
   kind: function.lua
   source: file://worker_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [process, channel, time]
+  modules: [process, channel, time, sql]
   imports:
     test: wippy.test:test
     point_count: bee.tests.support:point_count

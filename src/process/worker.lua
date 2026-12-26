@@ -7,6 +7,7 @@
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
+local cdc = require("cdc")
 local demand = require("demand")
 local seam = require("seam")
 local M = {}
@@ -28,10 +29,15 @@ type Options = {
     pass: Pass,
     demand: boolean?,
     active: (() -> boolean)?,
+    -- changes names the tables whose committed rows are the worker's work.
+    changes: {string}?,
     -- exits runs a pass when a process the worker monitors exits.
     exits: boolean?,
 }
 
+local function follow(tables: {string})
+    return assert(cdc.stream("bee:changes", {tables = tables, ops = {"insert", "update"}}))
+end
 function M.run(options: Options)
     local lifecycle = assert(process.events())
     local wakes = options.wake and assert(process.listen(options.wake, {message = true})) or nil
@@ -57,6 +63,11 @@ function M.run(options: Options)
             due_wake = seam.after("bee.process.worker.due", tostring(delay) .. "ms", {name = options.name})
         end
     end
+    -- Subscribed before the pass that reads the tables, so no commit falls
+    -- between the two.
+    local tables = options.changes
+    local stream = tables and follow(tables) or nil
+    local committed = stream and stream:channel() or nil
     local generation = 0
     local retry_ms = M.RETRY_FIRST_MS
     local function pass(): boolean
@@ -73,10 +84,17 @@ function M.run(options: Options)
         local cases = {lifecycle:case_receive()}
         if wakes then cases[#cases + 1] = wakes:case_receive() end
         if demanded then cases[#cases + 1] = demanded:case_receive() end
+        if committed then cases[#cases + 1] = committed:case_receive() end
         if due_wake then cases[#cases + 1] = due_wake:case_receive() end
         if retrying then cases[#cases + 1] = time.after(tostring(retry_ms) .. "ms"):case_receive() end
         local selected = channel.select(cases)
-        if not selected.ok then break end
+        if selected.channel == committed and (not selected.ok or type(selected.value) ~= "table") then
+            -- A stream ends when a busy pass lets more commits pile up than it
+            -- holds. The pass below reads what they left in the tables.
+            if stream then stream:close() end
+            stream = tables and follow(tables) or nil
+            committed = stream and stream:channel() or nil
+        elseif not selected.ok then break end
         if selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then break end
             if options.exits and selected.value.kind == process.event.EXIT then
@@ -100,6 +118,7 @@ function M.run(options: Options)
         end
         ::continue::
     end
+    if stream then stream:close() end
     if wakes then process.unlisten(wakes) end
 end
 

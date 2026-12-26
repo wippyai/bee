@@ -5,7 +5,6 @@ local bounds = require("bounds")
 local tty = require("tty")
 local model = require("model")
 local wire = require("wire")
-local leases = require("leases")
 local view = require("view")
 local question_form = require("question_form")
 local appearance = require("appearance")
@@ -18,7 +17,7 @@ end
 local function request(id: string, state: string, prompt: string): Object
     return {approval_id = id, workspace_id = "ws-1", requester_id = "bee.test.requester", request_kind = "permission", policy = "inbox-test",
         proposal = {kind = "attempt", ref = "attempt-" .. id, revision = "r1", action_id = "action-" .. id, payload = {tool_name = "Bash", correlation_id = "c-1"}},
-        proposal_digest = string.rep("b", 64), prompt = {text = prompt}, revision = 1, state = state, owner_node = "node-1", owner_incarnation = 2,
+        proposal_digest = string.rep("b", 64), prompt = {text = prompt}, revision = 1, state = state, owner_node = "node-1",
         expires_at = "2026-09-09T10:00:00.000Z", created_at = "2026-09-09T09:00:00.000Z",
         contract = {requester = {actor_id = "bee.test.requester", definition_id = "bee.tests.approvals:requester_app"}}}
 end
@@ -39,11 +38,11 @@ local function define_tests()
             item.proposal = {kind = "operation", ref = "bee.approvals:question", revision = "1",
                 payload = {binding_id = "b-1", attempt_id = "a-1", requester_name = "pi · fin2 · rel on bee-fed-2"}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.is_nil((listed:find("From: Agent session", 1, true)))
             model.select(state, "agent-question")
             model.apply_read(state, "agent-question", reply({ok = true, value = item}))
-            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "From: pi · fin2 · rel on bee-fed-2")
             test.contains(opened, "Reason: \"You asked me to list sessions on bee-fed-1. Please approve the request.\"")
             test.is_nil((opened:find("│›You asked me", 1, true)))
@@ -58,7 +57,7 @@ local function define_tests()
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             model.select(state, "old-label")
             model.apply_read(state, "old-label", reply({ok = true, value = item}))
-            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "From: pi · fin2 on bee-fed-2")
             test.is_nil((opened:find("·    on", 1, true)))
             test.contains(opened, "pi · fin2 on bee-fed-2 asks to list sessions on another machine")
@@ -69,7 +68,7 @@ local function define_tests()
             item.proposal = {kind = "operation", ref = "bee.approvals:confirmation", revision = "1",
                 payload = {action = "profile.remove", target = {profile_id = "p-1"}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Remove this profile?")
             test.is_nil((listed:find("Can use profile.remove", 1, true)))
             test.is_nil((listed:find("Remove this profile? Remove this profile?", 1, true)))
@@ -78,7 +77,7 @@ local function define_tests()
             local state = new_state({"ws-1"})
             local item = request("single-action", "pending", "Run the API")
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "pending · for this action ·")
             test.is_nil((listed:find("once", 1, true)))
         end)
@@ -90,12 +89,12 @@ local function define_tests()
             item.decider_id = "bee.approvals.peer.node-a05c59e3"
             item.decided_at = "2026-09-09T09:30:00.000Z"
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Denied on bee-fed-1 by its person")
             test.is_nil((listed:find("bee.approvals.peer", 1, true)))
             model.select(state, "decided-by-peer")
             model.apply_read(state, "decided-by-peer", reply({ok = true, value = item}))
-            local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local opened = tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(opened, "Denied on bee-fed-1 by its person")
             test.is_nil((opened:find("bee.approvals.peer", 1, true)))
             state.machines = {}
@@ -110,7 +109,7 @@ local function define_tests()
             for index, item in ipairs({lapsed, open_request, settled}) do
                 model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = index, request = item}}, next_seq = index, more = false}}))
             end
-            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "1 pending · 3 shown")
         end)
         test.it("brings a request that starts waiting into view above an older selection", function()
@@ -131,7 +130,7 @@ local function define_tests()
             test.is_true(model.arrive(state, model.rows(state)))
             test.eq(state.selected, "waiting")
             test.is_false(model.arrive(state, model.rows(state)))
-            local listed = tty.text.plain(table.concat(view.draw(120, 12, appearance.defaults(), state, model.rows(state), 0, "", leases.new()).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(120, 12, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
             test.contains(listed, "Run the tests")
         end)
         test.it("shows agent question text and choices on the main list and expands single-choice forms", function()
@@ -141,7 +140,7 @@ local function define_tests()
             q.proposal = {kind = "operation", ref = model.QUESTION, revision = "1", payload = {}}
             q.response_schema = {type = "object", required = {"release"}, properties = {release = {type = "string", enum = {"yes", "no"}}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = q}}, next_seq = 1, more = false}}))
-            local listed = tty.text.plain(table.concat(view.draw(140, 24, appearance.defaults(), state, model.rows(state), 0, "", leases.new(), nil, true).rows, "\n"))
+            local listed = tty.text.plain(table.concat(view.draw(140, 24, appearance.defaults(), state, model.rows(state), 0, "", nil, true).rows, "\n"))
             test.contains(listed, "Question: Ship release v0.2.1?")
             test.contains(listed, "Answer: release (yes | no)")
             model.select(state, "q-first")

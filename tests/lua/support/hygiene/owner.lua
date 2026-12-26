@@ -84,20 +84,10 @@ local function snapshot(): Snapshot
         intervals = "SELECT session_ref || '/' || trait_id || '/' || generation AS id FROM bee_session_trait_intervals WHERE end_sequence IS NULL",
         hooks = "SELECT invocation_id AS id FROM bee_session_hook_invocations WHERE state='pending'",
         approvals = "SELECT approval_id AS id FROM bee_approval_requests WHERE state='pending' AND workspace_id IN (SELECT id FROM bee_node_workspaces)",
+        hub_changes = "SELECT approval_id AS id FROM bee_gateway_hub_changes",
     }
     for name, query in pairs(queries) do
         for _, row in ipairs(assert(db:query(query))) do value.pending[name .. ":" .. tostring(row.id)] = true end
-    end
-    for _, entry in ipairs(assert(registry.find({["meta.type"] = "bee.approvals.effect-consumer"}))) do
-        local destination = entry.meta.destination
-        if type(destination) == "string" then
-            for _, row in ipairs(assert(db:query("SELECT event_id AS id FROM bee_approval_events WHERE acknowledged_at IS NULL AND destination = ?", {destination}))) do
-                value.pending["events:" .. tostring(row.id)] = true
-            end
-            for _, row in ipairs(assert(db:query("SELECT approval_id AS id FROM bee_approval_effects WHERE destination = ? AND state IN ('authorized','reserved','admitted','started')", {destination}))) do
-                value.pending["effects:" .. tostring(row.id)] = true
-            end
-        end
     end
     for _, kind in ipairs({"native", "docker"}) do
         for _, row in ipairs(assert(supervision.rows(db, kind, math.maxinteger))) do

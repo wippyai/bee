@@ -1,16 +1,6 @@
 version: '1.0'
 namespace: bee.approvals.binding
 entries:
-- name: grant_window
-  kind: function.lua
-  source: file://methods.lua
-  method: grant_window
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: &id001
-    - bee.security.approvals:grant_adapters_policy
-    - bee.security.approvals:approval_store_policy
 - name: waiting
   kind: function.lua
   source: file://methods.lua
@@ -18,7 +8,9 @@ entries:
   imports:
     service: bee.approvals.binding:service
   security:
-    policies: *id001
+    policies: &id001
+    - bee.security.approvals:grant_revocation_policy
+    - bee.security.approvals:approval_store_policy
 - name: node_summary
   kind: function.lua
   source: file://methods.lua
@@ -247,14 +239,6 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: *id001
-- name: revalidate
-  kind: function.lua
-  source: file://methods.lua
-  method: revalidate
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
 - name: read
   kind: function.lua
   meta:
@@ -312,71 +296,10 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: *id001
-- name: capabilities
-  kind: function.lua
-  source: file://methods.lua
-  method: capabilities
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
-- name: deliveries
-  kind: function.lua
-  source: file://methods.lua
-  method: deliveries
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
 - name: runtime_lease
   kind: function.lua
   source: file://methods.lua
   method: runtime_lease
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
-- name: local
-  kind: contract.binding
-  contracts:
-  - contract: bee.approvals:contract
-    default: true
-    methods:
-      feed_snapshot: bee.approvals.binding:feed_snapshot
-      feed_read_after: bee.approvals.binding:feed_read_after
-      grant_window: bee.approvals.binding:grant_window
-      runtime_lease: bee.approvals.binding:runtime_lease
-      effect: bee.approvals.binding:effect
-      events: bee.approvals.binding:events
-      end_request: bee.approvals.binding:end_request
-      grant: bee.approvals.binding:grant
-      request: bee.approvals.binding:request
-      decide: bee.approvals.binding:decide
-      decide_batch: bee.approvals.binding:decide_batch
-      withdraw: bee.approvals.binding:withdraw
-      withdraw_origin: bee.approvals.binding:withdraw_origin
-      consumed_decision: bee.approvals.binding:consumed_decision
-      consume: bee.approvals.binding:consume
-      revalidate: bee.approvals.binding:revalidate
-      read: bee.approvals.binding:read
-      inbox: bee.approvals.binding:inbox
-      list: bee.approvals.binding:list
-      deliveries: bee.approvals.binding:deliveries
-      reconcile: bee.approvals.binding:reconcile
-      capabilities: bee.approvals.binding:capabilities
-      effect_queue: bee.approvals.binding:effect_queue
-- name: effect
-  kind: function.lua
-  source: file://methods.lua
-  method: effect
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: *id001
-- name: events
-  kind: function.lua
-  source: file://methods.lua
-  method: events
   imports:
     service: bee.approvals.binding:service
   security:
@@ -397,15 +320,6 @@ entries:
     service: bee.approvals.binding:service
   security:
     policies: *id001
-- name: effect_queue
-  kind: function.lua
-  source: file://methods.lua
-  method: effect_queue
-  imports:
-    service: bee.approvals.binding:service
-  security:
-    policies:
-    - bee.security.approvals:approval_store_policy
 - name: withdraw_origin
   kind: function.lua
   source: file://methods.lua
@@ -446,6 +360,7 @@ entries:
   - uuid
   - security
   imports:
+    handlers: bee.approvals.binding:handlers
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     values: bee.drivers.records:values
@@ -457,7 +372,6 @@ entries:
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_records: bee.approvals.binding:records
-    part_authority: bee.approvals.binding:authority
     part_projections: bee.approvals.binding:projections
 - name: service
   kind: library.lua
@@ -472,18 +386,17 @@ entries:
   - logger
   - registry
   imports:
+    handlers: bee.approvals.binding:handlers
+    demand: bee.process:demand
     bounds: bee.drivers.values:bounds
     node_database: bee.persist:database
     transaction: bee.persist:transaction
     store: bee.approvals.persist:store
-    outbox: bee.approvals.persist:outbox
-    lifecycle: bee.approvals.persist:lifecycle
-    dispatch: bee.approvals.persist:dispatch
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_requests: bee.approvals.binding:requests
     part_decisions: bee.approvals.binding:decisions
-    part_effects: bee.approvals.binding:effects
+    part_grant_ops: bee.approvals.binding:grant_ops
     part_queries: bee.approvals.binding:queries
     part_retention: bee.approvals.binding:retention
     part_leases: bee.approvals.binding:leases
@@ -498,6 +411,7 @@ entries:
   - hash
   - json
   imports:
+    handlers: bee.approvals.binding:handlers
     states: bee.approvals.types:states
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
@@ -516,20 +430,20 @@ entries:
   - security
   imports:
     bounds: bee.drivers.values:bounds
-    transaction: bee.persist:transaction
     resources: bee.approvals.env:resources
-    store: bee.approvals.persist:store
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
 - name: projections
   kind: library.lua
   source: file://projections.lua
-  modules:
-  - sql
+  modules: [sql, logger]
   imports:
+    part_authority: bee.approvals.binding:authority
+    ingress: bee.threads.approvals:ingress
+    bounds: bee.drivers.values:bounds
+    handlers: bee.approvals.binding:handlers
     canonical: bee.drivers.values:canonical
     store: bee.approvals.persist:store
-    outbox: bee.approvals.persist:outbox
     lifecycle: bee.approvals.persist:lifecycle
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
@@ -542,6 +456,7 @@ entries:
   - json
   - security
   imports:
+    handlers: bee.approvals.binding:handlers
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     resources: bee.approvals.env:resources
@@ -553,9 +468,9 @@ entries:
     part_records: bee.approvals.binding:records
     part_authority: bee.approvals.binding:authority
     part_projections: bee.approvals.binding:projections
-- name: effects
+- name: grant_ops
   kind: library.lua
-  source: file://effects.lua
+  source: file://grant_ops.lua
   modules:
   - sql
   - hash
@@ -563,15 +478,11 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    resources: bee.approvals.env:resources
-    store: bee.approvals.persist:store
     grants: bee.approvals.grants:store
-    lifecycle: bee.approvals.persist:lifecycle
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_records: bee.approvals.binding:records
     part_authority: bee.approvals.binding:authority
-    part_projections: bee.approvals.binding:projections
 - name: queries
   kind: library.lua
   source: file://queries.lua
@@ -601,7 +512,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     store: bee.approvals.persist:store
-    lifecycle: bee.approvals.persist:lifecycle
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_records: bee.approvals.binding:records
@@ -616,21 +526,36 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    store: bee.approvals.persist:store
     runtime_lease: bee.approvals.types:runtime_lease
-    windows: bee.approvals.types:windows
     grants: bee.approvals.grants:store
     part_model: bee.approvals.binding:model
     part_values: bee.approvals.binding:values
     part_records: bee.approvals.binding:records
-    part_authority: bee.approvals.binding:authority
-    part_effects: bee.approvals.binding:effects
 
-- name: consumed_decision
-  kind: function.lua
-  source: file://methods.lua
-  method: consumed_decision
+- name: handlers
+  kind: library.lua
+  source: file://handlers.lua
+  modules: [sql]
   imports:
-    service: bee.approvals.binding:service
-  security:
-    policies: [bee.security.approvals:approval_store_policy]
+    allowances: bee.threads.sessions.binding:allowances
+    hub_changes: bee.gateway.persist:hub_changes
+    hub_change: bee.gateway.security:hub_change
+    docker_environment: bee.placement.docker.env:environment
+    gateway_access: bee.gateway.security:access
+    gateway_store: bee.gateway.persist:surface_store
+    runtime_lease: bee.approvals.types:runtime_lease
+    grants: bee.approvals.grants:store
+    credentials_admission: bee.credentials:configuration_admission
+    credentials_store: bee.credentials.persist:store
+    ended: bee.approvals.types:ended
+    gov_store: bee.gov:store
+    gov_approval: bee.gov:approval
+- name: outcome
+  kind: library.lua
+  source: file://outcome.lua
+  modules: [sql, json, hash]
+  imports:
+    grants: bee.approvals.grants:store
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    store: bee.approvals.persist:store

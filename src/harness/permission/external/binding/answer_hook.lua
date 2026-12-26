@@ -151,7 +151,7 @@ local function handle(raw: unknown): Reply
         end
         return true, nil
     end
-    local ctx: exchange.Context = {state = state, approvals = "bee.approvals.binding", max_consume_attempts = exchange.MAX_CONSUME_ATTEMPTS,
+    local ctx: exchange.Context = {state = state, approvals = "bee.approvals.binding",
         now_ms = function(): integer return math.floor(time.now():unix_nano() / 1000000) end,
         recovered = true, digest_of = digest, step = function(_: string) end, call = call, commit = commit, revalidate = revalidate,
         waiting = function(): boolean

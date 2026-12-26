@@ -14,7 +14,7 @@ entries:
   meta: {type: test_support}
   policy:
     actions: [funcs.call]
-    resources: [bee.harness.binding:call, bee.tests.harness.profiles:context_probe, bee.approvals.binding:grant, bee.approvals.binding:request, bee.approvals.binding:decide, bee.approvals.binding:effect, bee.approvals.binding:consumed_decision, bee.tests.harness.profiles:folder_consent_write]
+    resources: [bee.harness.binding:call, bee.tests.harness.profiles:context_probe, bee.approvals.binding:grant, bee.approvals.binding:request, bee.approvals.binding:decide, bee.tests.harness.profiles:folder_consent_write]
     effect: allow
 - name: test_read
   kind: security.policy
@@ -211,20 +211,6 @@ entries:
 - name: grants_migration_policy
   kind: security.policy
   policy: {actions: [db.get], resources: ['bee.tests.harness.profiles:grants_migration_db'], effect: allow}
-- name: grants_migration_test
-  kind: function.lua
-  source: file://grants_migration_test.lua
-  method: run
-  modules: [hash, json, funcs]
-  meta: {type: test, suite: bee}
-  security: {policies: ['bee.tests.harness.profiles:grants_migration_policy', 'bee.tests.support:schema_policy']}
-  imports:
-    test: wippy.test:test
-    schema: bee.tests.support:schema
-    grants: bee.approvals.grants:store
-    authority: bee.harness.profiles.persist:grants
-    bounds: bee.drivers.values:bounds
-
 - name: test_delegated_write
   kind: security.policy
   meta: {type: test_support}
@@ -262,7 +248,7 @@ entries:
     authority: bee.harness.profiles.persist:grants
     bounds: bee.drivers.values:bounds
   security:
-    policies: [bee.security.approvals:approval_store_policy, bee.harness.security:consumed_decision_policy]
+    policies: [bee.security.approvals:approval_store_policy]
 - name: allowall_service_test
   kind: function.lua
   source: file://service_test.lua
@@ -282,16 +268,6 @@ entries:
   meta: {type: test_support}
   file: .wippy/harness-profile-names-migration-test.db
   lifecycle: {auto_start: true}
-- name: names_migration_test
-  kind: function.lua
-  source: file://names_migration_test.lua
-  method: run
-  meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [sql, funcs, json]
-  imports:
-    test: wippy.test:test
-  security:
-    policies: [bee.tests.harness.profiles:names_migration_policy, bee.tests.support:schema_policy]
 - name: names_migration_policy
   kind: security.policy
   meta: {type: test_support}

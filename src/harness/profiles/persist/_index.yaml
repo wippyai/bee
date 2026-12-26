@@ -18,6 +18,7 @@ entries:
   - sql
   - hash
   imports:
+    outcome: bee.approvals.binding:outcome
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     sync: bee.sync.persist:store
@@ -31,8 +32,9 @@ entries:
 - name: grants
   kind: library.lua
   source: file://grants.lua
-  modules: [sql, security, ctx, funcs]
+  modules: [sql, security, ctx]
   imports:
+    outcome: bee.approvals.binding:outcome
     protocol: bee.harness.profiles:protocol
     proposal: bee.harness.profiles:proposal
     profile_values: bee.drivers.descriptor:profile_values

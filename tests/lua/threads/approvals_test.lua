@@ -1,16 +1,29 @@
--- MIT. The approval ingress: only the approval authority appends, records
--- key on the owner's event id, a replay returns the same record, a
+-- MIT. The approval ingress: records key on the owner's event id, a replay returns the same record, a
 -- different body under a used key conflicts, and no decision is committed
 -- by the thread. Its notices owe their recipient a delivery and never an
 -- answer.
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")
-local AUTHORITY = {"bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle", "bee.threads.security:approval"}
+local sql = require("sql")
+local ingress = require("ingress")
+local transaction = require("transaction")
+local AUTHORITY = {"bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle"}
 local function request_body(approval_id: string): {[string]: unknown}
     return {approval_id = approval_id, request_kind = "permission", requester_id = "bee.test.requester", operation_ref = "bee.hive.telemetry.binding:stats",
         prompt = {text = "Allow stats?"}, response_schema = {type = "object", additionalProperties = false, properties = {option = {type = "string"}}},
         expires_at = "2026-09-10T00:00:00.000Z", state = "pending"}
+end
+-- project commits one approval record as the approval owner does, inside a
+-- transaction of its own.
+local function project(event: ingress.Event): harness.Reply
+    local db = harness.open()
+    local result = transaction.write(db, function(tx: sql.Transaction): transaction.Result
+        return ingress.project(tx, "approvals-owner", event)
+    end)
+    db:release()
+    return harness.decode_reply({ok = result.ok, value = result.value, replayed = result.replayed == true,
+        error = not result.ok and {code = result.code, message = result.message, retryable = false} or nil})
 end
 local function define_tests()
     test.describe("Thread approval ingress", function()
@@ -20,36 +33,24 @@ local function define_tests()
             local thread_id = harness.thread(authority, "Typed question")
             local asked = request_body("typed-question")
             asked.request_kind = "question"
-            harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "typed-request",
-                kind = "approval.request", body = asked}))
+            harness.value(project({thread_id = thread_id, event_id = "typed-request", kind = "approval.request", body = asked}))
             local body = {approval_id = "typed-question", expected_revision = 1, state = "approved", decider_id = "person",
                 response = {count = 3, enabled = false, choice = "one"}, reason = "answered"}
-            local delivered = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = "typed-answer", owner_event_id = "typed-answer",
-                kind = "approval.transition", body = body}))
-            local replay = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = "typed-answer", owner_event_id = "typed-answer",
-                kind = "approval.transition", body = body}))
+            local delivered = harness.value(project({thread_id = thread_id, event_id = "typed-answer", kind = "approval.transition", body = body}))
+            local replay = harness.value(project({thread_id = thread_id, event_id = "typed-answer", kind = "approval.transition", body = body}))
             test.eq(delivered.record_id, replay.record_id)
         end)
         test.it("appends typed approval projections under the owner's event id and replays them", function()
             local thread_id = harness.thread(authority, "Approvals")
             harness.value(authority:call("join", {thread_id = thread_id, idempotency_key = harness.key(), member_id = "member", role = "participant", expected_revision = 1}))
-            local first = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e1",
-                kind = "approval.request", body = request_body("ap-1")}))
+            local first = harness.value(project({thread_id = thread_id, event_id = "e1", kind = "approval.request", body = request_body("ap-1")}))
             test.eq(first.sequence, 1)
-            local replay = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e1",
-                kind = "approval.request", body = request_body("ap-1")}))
+            local replay = harness.value(project({thread_id = thread_id, event_id = "e1", kind = "approval.request", body = request_body("ap-1")}))
             test.eq(replay.record_id, first.record_id)
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e1",
-                kind = "approval.request", body = request_body("ap-2")})), "CONFLICT")
-            local decided = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e2",
-                kind = "approval.transition", body = {approval_id = "ap-1", expected_revision = 1, state = "approved", decider_id = "bee.test.approver", response = {text = "yes"}, reason = "approved by the owner"}}))
+            test.eq(harness.code(project({thread_id = thread_id, event_id = "e1", kind = "approval.request", body = request_body("ap-2")})), "CONFLICT")
+            local decided = harness.value(project({thread_id = thread_id, event_id = "e2", kind = "approval.transition", body = {approval_id = "ap-1", expected_revision = 1, state = "approved", decider_id = "bee.test.approver", response = {text = "yes"}, reason = "approved by the owner"}}))
             test.eq(decided.sequence, 2)
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e3",
-                kind = "approval.transition", body = {approval_id = "ap-1", expected_revision = 1, state = "settled", reason = "no"}})), "INVALID_ARGUMENT")
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e4",
-                kind = "receipt", body = {scope = "action", outcome = "succeeded", evidence_refs = {}}})), "INVALID_ARGUMENT")
-            test.eq(harness.code(member:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "e5",
-                kind = "approval.request", body = request_body("ap-3")})), "DENIED")
+            test.eq(harness.code(project({thread_id = thread_id, event_id = "e3", kind = "approval.transition", body = {approval_id = "ap-1", expected_revision = 1, state = "settled", reason = "no"}})), "INVALID_ARGUMENT")
             local page = harness.value(member:call("read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"approval.request", "approval.transition"}}}))
             test.eq(#page.records, 2)
             test.eq(page.records[1].source, "bee")
@@ -62,10 +63,8 @@ local function define_tests()
             harness.value(authority:call("join", {thread_id = thread_id, idempotency_key = harness.key(), member_id = "member", role = "participant", expected_revision = 1}))
             local notice: {[string]: unknown} = {message_id = "ap-9:2:notice", message_kind = "notification", recipient_ids = {"member"},
                 content = {text = "Approval ap-9 is approved."}}
-            local first = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n1",
-                kind = "message", body = notice}))
-            local replay = harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n1",
-                kind = "message", body = notice}))
+            local first = harness.value(project({thread_id = thread_id, event_id = "n1", kind = "message", body = notice}))
+            local replay = harness.value(project({thread_id = thread_id, event_id = "n1", kind = "message", body = notice}))
             test.eq(replay.record_id, first.record_id)
             local page = harness.value(member:call("read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"message"}}}))
             test.eq(#page.records, 1)
@@ -77,14 +76,9 @@ local function define_tests()
             test.eq(claimed.deliveries[1].message_id, "ap-9:2:notice")
             -- Nothing appended here may owe an answer: this ingress holds no
             -- membership, so nobody could ever be held to one.
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n2", kind = "message",
-                body = {message_id = "ap-9:3", message_kind = "request", recipient_ids = {"member"}, content = {text = "Answer me."}}})), "INVALID_ARGUMENT")
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n3", kind = "message",
-                body = {message_id = "ap-9:4:notice", message_kind = "notification", recipient_ids = {}, content = {text = "To nobody."}}})), "INVALID_ARGUMENT")
-            test.eq(harness.code(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n4", kind = "message",
-                body = {message_id = "ap-9:5:notice", message_kind = "notification", sender_id = "member", recipient_ids = {"member"}, content = {text = "Not mine."}}})), "INVALID_ARGUMENT")
-            test.eq(harness.code(member:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n5",
-                kind = "message", body = notice})), "DENIED")
+            test.eq(harness.code(project({thread_id = thread_id, event_id = "n2", kind = "message", body = {message_id = "ap-9:3", message_kind = "request", recipient_ids = {"member"}, content = {text = "Answer me."}}})), "INVALID_ARGUMENT")
+            test.eq(harness.code(project({thread_id = thread_id, event_id = "n3", kind = "message", body = {message_id = "ap-9:4:notice", message_kind = "notification", recipient_ids = {}, content = {text = "To nobody."}}})), "INVALID_ARGUMENT")
+            test.eq(harness.code(project({thread_id = thread_id, event_id = "n4", kind = "message", body = {message_id = "ap-9:5:notice", message_kind = "notification", sender_id = "member", recipient_ids = {"member"}, content = {text = "Not mine."}}})), "INVALID_ARGUMENT")
         end)
         test.it("records a notice to a departed recipient without owing an undeliverable obligation", function()
             local thread_id = harness.thread(authority, "Approvals")
@@ -95,7 +89,7 @@ local function define_tests()
             harness.value(authority:call("leave", {thread_id = thread_id, idempotency_key = harness.key(), member_id = "member", expected_revision = 2}))
             local notice: {[string]: unknown} = {message_id = "ap-7:2:notice", message_kind = "notification", recipient_ids = {"member"},
                 content = {text = "Approval ap-7 is denied."}}
-            harness.value(authority:call("approval_append", {thread_id = thread_id, idempotency_key = harness.key(), owner_event_id = "n6", kind = "message", body = notice}))
+            harness.value(project({thread_id = thread_id, event_id = "n6", kind = "message", body = notice}))
             -- The notice is still recorded: the outcome is not withheld from the thread.
             local page = harness.value(authority:call("read_after", {thread_id = thread_id, cursor = 0, filter = {kinds = {"message"}}}))
             test.eq(#page.records, 1)

@@ -4,18 +4,14 @@ local funcs = require("funcs")
 local json = require("json")
 local registry = require("registry")
 local security = require("security")
-local process = require("process")
 local events = require("events")
 local logger = require("logger")
 local bounds = require("bounds")
 local node_database = require("node_database")
 local transaction = require("transaction")
 local store = require("store")
-local outbox = require("outbox")
-local lifecycle = require("lifecycle")
-local dispatch = require("dispatch")
 local part_decisions = require("part_decisions")
-local part_effects = require("part_effects")
+local part_grant_ops = require("part_grant_ops")
 local part_leases = require("part_leases")
 local part_model = require("part_model")
 local part_queries = require("part_queries")
@@ -25,6 +21,8 @@ local part_values = require("part_values")
 local part_records = require("part_records")
 local part_authority = require("part_authority")
 local identity = require("identity")
+local handlers = require("handlers")
+local demand = require("demand")
 local M = {}
 type Reply = part_model.Reply
 type Result = part_model.Result
@@ -43,22 +41,13 @@ local op_decide_batch = part_decisions.op_decide_batch
 local op_withdraw_origin = part_decisions.op_withdraw_origin
 local op_withdraw = part_decisions.op_withdraw
 local op_forget_session = part_decisions.op_forget_session
-local op_revalidate = part_effects.op_revalidate
-local op_consume = part_effects.op_consume
-local op_end = part_effects.op_end
-local op_effect = part_effects.op_effect
-local op_grant = part_effects.op_grant
-local op_events = part_queries.op_events
-local op_effect_queue = part_queries.op_effect_queue
 local op_read = part_queries.op_read
-local op_inbox = part_queries.op_inbox
 local op_feed_snapshot = part_queries.op_feed_snapshot
 local op_feed_read_after = part_queries.op_feed_read_after
 local op_list = part_queries.op_list
 local op_node_summary = part_queries.op_node_summary
 local op_reconcile = part_retention.op_reconcile
 local op_runtime_lease = part_leases.op_runtime_lease
-local op_grant_window = part_leases.op_grant_window
 type ApprovalState = part_model.ApprovalState
 type ApprovalView = part_model.ApprovalView
 type Decision = part_model.Decision
@@ -70,40 +59,14 @@ function M.open(): (sql.DB?, string?)
 end
 local actor_id = identity.actor
 
-local function wake_worker(name: string)
-    local pid, err = process.registry.lookup(name)
-    if err or not pid then return end
-    process.send(tostring(pid), part_model.TOPIC_WAKE, {version = 1})
-end
-local function wake(db: sql.DB)
-    wake_worker(part_model.WORKER_NAME)
-    local _, err = dispatch.deliver(db, nil)
-    if err then logger:warn("Approval effect dispatch failed", {cause = err}) end
-end
 function M.reply(result: Result): Reply
     if result.ok then return {ok = true, error = nil, value = result.value, replayed = result.replayed} end
     return {ok = false, error = {code = result.code or "INTERNAL", message = result.message or "approval operation failed"}, value = result.value, replayed = false}
 end
--- reads_only: the operation of a mutating-class method that commits nothing.
-local READS: {[string]: {[string]: boolean}} = {
-    grant = {list = true, read = true, history = true, check = true},
-    effect = {read = true},
-    runtime_lease = {list = true, check = true},
-    grant_window = {list = true},
-}
-local function reads_only(name: string, request: unknown): boolean
-    local object = bounds.object(request)
-    if name == "events" then
-        local acknowledge = object and object.acknowledge
-        return acknowledge == nil or (type(acknowledge) == "table" and #acknowledge == 0)
-    end
-    local operations = READS[name]
-    return operations ~= nil and object ~= nil and type(object.operation) == "string" and operations[object.operation] == true
-end
-local operations: {[string]: Operation} = {consumed_decision = part_queries.op_consumed_decision}
+local operations: {[string]: Operation} = {}
 local preparations: {[string]: Preparation} = {}
-local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, withdraw_origin = true, forget_session = true, consume = true, revalidate = true,
-    grant_window = true, runtime_lease = true, reconcile = true, effect = true, events = true, end_request = true, grant = true}
+local mutating: {[string]: boolean} = {read = true, request = true, decide = true, decide_batch = true, withdraw = true, withdraw_origin = true, forget_session = true, consume = true,
+    runtime_lease = true, reconcile = true, end_request = true, grant = true}
 -- execute: one named operation for an actor over an explicit store. A
 -- preparation runs first, outside the transaction, for checks that call
 -- other authorities through the executor; the operation then runs inside
@@ -193,66 +156,72 @@ local function announce(value: unknown, db: sql.DB, requested: boolean)
         {approval_id = approval_id, title = title or "Review request", count = count, failed = failed == true, request = announced_request})
     if not sent then logger:warn("Approval not announced", {approval_id = approval_id, error = tostring(send_error)}) end
 end
--- announce_changes: the approval owner announces every committed change of
--- a request once, in the order the store recorded it, from its own process,
--- and advances its cursor past each change it announced.
-function M.announce_changes(db: sql.DB): string?
+-- wake_owner: a decision that wrote its owner's rows wakes that owner to act
+-- on them; rows left by a lost wake are the owner's startup backlog.
+local function wake_owner(value: unknown)
+    local view = bounds.object(value)
+    local proposal = view and bounds.object(view.proposal)
+    local owner = proposal and handlers.find(proposal.ref)
+    if owner and owner.worker and view and view.state ~= "pending" and view.effect_completed_at == nil then demand.wake(owner.worker) end
+end
+-- announce_changes: the approval owner announces the changes committed after a
+-- position, in the order the store recorded them, from its own process, and
+-- returns the position it reached.
+function M.announce_changes(db: sql.DB, after: integer): (integer, string?)
+    local cursor = after
     while true do
         local read = transaction.read(db, part_model.LABEL, function(tx: sql.Transaction): Result
-            local cursor, cursor_error = store.attention_cursor(tx)
-            if cursor == nil then return storage(cursor_error or "read attention cursor") end
-            local rows, rows_error = store.changes_after(tx, cursor, 64)
+            local rows, rows_error = store.changed_after(tx, cursor, 64)
             if not rows then return storage(rows_error or "read approval changes") end
             local changes: {Object} = {}
             for _, raw in ipairs(rows) do
-                local change = bounds.object(raw)
-                local approval_id = change and bounds.id(change.approval_id)
-                local seq, revision = change and bounds.count(change.seq), change and bounds.count(change.revision)
-                if not approval_id or not seq or not revision then return storage("approval change is corrupt") end
-                local row, load_error = part_records.load(tx, approval_id)
-                if load_error then return storage(load_error) end
-                changes[#changes + 1] = {seq = seq, revision = revision, view = row and part_records.view(row) or false}
+                local row, decode_error = part_records.decode_row(raw, tx)
+                local seq = bounds.count((bounds.object(raw) or {}).seq)
+                if not row or not seq then return storage(decode_error or "approval change is corrupt") end
+                changes[#changes + 1] = {seq = seq, view = part_records.view(row)}
             end
             return success(changes, false)
         end)
-        if not read.ok then return read.message or "read approval changes" end
+        if not read.ok then return cursor, read.message or "read approval changes" end
         local changes = bounds.array(read.value, 64) or {}
-        if #changes == 0 then return nil end
         for _, raw in ipairs(changes) do
             local change = assert(bounds.object(raw))
-            if change.view then announce(change.view, db, change.revision == 1) end
-            local seq = assert(bounds.count(change.seq))
-            local advanced = transaction.write(db, part_model.LABEL, function(tx: sql.Transaction): Result
-                local advance_error = store.set_attention_cursor(tx, seq)
-                if advance_error then return storage(advance_error) end
-                return success(true, false)
-            end)
-            if not advanced.ok then return advanced.message or "advance attention cursor" end
+            local view = assert(bounds.object(change.view))
+            announce(view, db, view.revision == 1)
+            wake_owner(view)
+            cursor = assert(bounds.count(change.seq))
         end
+        if #changes < 64 then return cursor, nil end
     end
 end
+-- head is the position of the last committed change.
+function M.head(db: sql.DB): (integer?, string?)
+    local read = transaction.read(db, part_model.LABEL, function(tx: sql.Transaction): Result
+        local seq, err = store.head(tx)
+        if not seq then return storage(err or "read approval changes") end
+        return success(seq, false)
+    end)
+    return read.ok and bounds.count(read.value) or nil, read.message
+end
 -- Every method authenticates the caller, opens the linked owner store and
--- executes; a committed mutation wakes the outbox worker.
+-- executes.
 local function run(request: unknown, name: string): Reply
     local actor = actor_id()
     if not actor then return M.reply(failure("UNAUTHENTICATED", "no actor")) end
     local db, open_error = M.open()
     if not db then return M.reply(storage(open_error or "open approval store")) end
     local result = M.execute(db, actor, name, request, nil, nil)
-    if mutating[name] and result.ok and not result.replayed and not reads_only(name, request) then wake(db) end
     db:release()
     return M.reply(result)
 end
-operations.effect, operations.events, operations.end_request, operations.grant = op_effect, op_events, op_end, op_grant
-operations.grant_window = op_grant_window
+operations.end_request, operations.grant = part_decisions.op_end, part_grant_ops.op_grant
 operations.runtime_lease = op_runtime_lease
 operations.node_summary = op_node_summary
 operations.decide_batch = op_decide_batch
 operations.withdraw_origin = op_withdraw_origin
 operations.forget_session = op_forget_session
-operations.request, operations.decide, operations.withdraw, operations.consume, operations.revalidate = op_request, op_decide, op_withdraw, op_consume, op_revalidate
-operations.effect_queue = op_effect_queue
-operations.read, operations.inbox, operations.list, operations.reconcile = op_read, op_inbox, op_list, op_reconcile
+operations.request, operations.decide, operations.withdraw, operations.consume = op_request, op_decide, op_withdraw, part_grant_ops.op_consume
+operations.read, operations.inbox, operations.list, operations.reconcile = op_read, part_queries.op_inbox, op_list, op_reconcile
 operations.feed_snapshot, operations.feed_read_after = op_feed_snapshot, op_feed_read_after
 preparations.request = prepare_request
 preparations.waiting = function(executor: funcs.Executor, actor: string, object: Object): (Object?, Result?)
@@ -280,10 +249,7 @@ operations.waiting = function(tx: sql.Transaction, actor: string, object: Object
 end
 function M.waiting(value: unknown): Reply return run(value, "waiting") end
 function M.grant(value: unknown): Reply return run(value, "grant") end
-function M.effect(value: unknown): Reply return run(value, "effect") end
-function M.events(value: unknown): Reply return run(value, "events") end
 function M.end_request(value: unknown): Reply return run(value, "end_request") end
-function M.grant_window(value: unknown): Reply return run(value, "grant_window") end
 function M.runtime_lease(value: unknown): Reply return run(value, "runtime_lease") end
 function M.request(value: unknown): Reply return run(value, "request") end
 function M.decide(value: unknown): Reply return run(value, "decide") end
@@ -292,9 +258,6 @@ function M.withdraw_origin(value: unknown): Reply return run(value, "withdraw_or
 function M.withdraw(value: unknown): Reply return run(value, "withdraw") end
 function M.forget_session(value: unknown): Reply return run(value, "forget_session") end
 function M.consume(value: unknown): Reply return run(value, "consume") end
-function M.effect_queue(value: unknown): Reply return run(value, "effect_queue") end
-function M.revalidate(value: unknown): Reply return run(value, "revalidate") end
-function M.consumed_decision(value: unknown): Reply return run(value, "consumed_decision") end
 function M.read(value: unknown): Reply return run(value, "read") end
 function M.node_summary(value: unknown): Reply return run(value, "node_summary") end
 function M.inbox(value: unknown): Reply return run(value, "inbox") end
@@ -302,43 +265,6 @@ function M.feed_snapshot(value: unknown): Reply return run(value, "feed_snapshot
 function M.feed_read_after(value: unknown): Reply return run(value, "feed_read_after") end
 function M.list(value: unknown): Reply return run(value, "list") end
 function M.reconcile(value: unknown): Reply return run(value, "reconcile") end
-function M.deliveries(request: unknown): Reply
-    local object = bounds.object(request) or {}
-    local unknown_field = bounds.fields(object, {"approval_id", "redeliver"})
-    if unknown_field then return M.reply(failure("INVALID_ARGUMENT", unknown_field)) end
-    local read = M.read({approval_id = object.approval_id})
-    if not read.ok then return read end
-    local view = bounds.object(read.value)
-    if not view then return M.reply(storage("approval view is malformed")) end
-    local approval_id = tostring(view.approval_id)
-    local db, open_error = M.open()
-    if not db then return M.reply(storage(open_error or "open approval store")) end
-    if object.redeliver ~= nil then
-        local event_id = bounds.id(object.redeliver)
-        if not event_id then
-            db:release()
-            return M.reply(failure("INVALID_ARGUMENT", "redeliver is not an event identifier"))
-        end
-        if not security.can(part_model.MANAGE, tostring(view.workspace_id)) then
-            db:release()
-            return M.reply(failure("DENIED", "only a workspace manager returns a delivery to the queue"))
-        end
-        if event_id:sub(1, #approval_id + 1) ~= approval_id .. ":" then
-            db:release()
-            return M.reply(failure("INVALID_ARGUMENT", "event does not belong to this request"))
-        end
-        local _, redeliver_error = outbox.redeliver(db, event_id)
-        if redeliver_error then
-            db:release()
-            local code, message = redeliver_error:match("^([A-Z_]+): (.*)$")
-            return M.reply(failure(code or "STORAGE", message or redeliver_error))
-        end
-    end
-    local deliveries, list_error = outbox.deliveries(db, approval_id)
-    db:release()
-    if not deliveries then return M.reply(storage(list_error or "read deliveries")) end
-    return M.reply(success({approval_id = approval_id, deliveries = deliveries}, false))
-end
 -- next_deadline: the delay, on the store's clock, after which the owner
 -- worker next has stored work due without a write, or nil when none waits.
 function M.next_deadline(db: sql.DB): (integer?, string?)
@@ -346,16 +272,6 @@ function M.next_deadline(db: sql.DB): (integer?, string?)
     local at, problem = store.next_deadline(db, now, part_model.RETENTION_MS)
     return at and at - now or nil, problem
 end
-function M.capabilities(): Reply
-    return M.reply(success({
-        contract_version = lifecycle.VERSION, effect_states = lifecycle.EFFECT_STATES, grant_states = lifecycle.GRANT_STATES, states = part_model.STATES, request_kinds = part_model.REQUEST_KINDS, decisions = part_model.DECISIONS, proposal_kinds = part_model.PROPOSAL_KINDS,
-        bounds = {max_pending_per_requester = part_model.MAX_PENDING, max_proposal_bytes = part_model.MAX_PROPOSAL_BYTES, max_schema_bytes = part_model.MAX_SCHEMA_BYTES,
-            max_inbox_page = part_model.MAX_INBOX, max_list = part_model.MAX_LIST, default_ttl_ms = part_model.DEFAULT_TTL_MS},
-        expiry = "owner_reconcile", retention_ms = part_model.RETENTION_MS, dedupe_horizon = "retention_after_expiry", projection = "thread_outbox_at_least_once",
-        events = "durable_cursor_at_least_once_until_acknowledged", notifications = "durable_without_thread", effect_routing = "registry_meta", consumption = "effect_owner_single_effect_key", authority = "incarnation_per_authority_start", revalidation = "effect_owner_under_current_incarnation",
-    }, false))
-end
-M.reads_only = reads_only
 M.LABEL = part_model.LABEL
 M.REQUEST = part_model.REQUEST
 M.DECIDE = part_model.DECIDE
@@ -363,11 +279,9 @@ M.MANAGE = part_model.MANAGE
 M.OWN = part_model.OWN
 M.CONSUME = part_model.CONSUME
 M.WORKER_NAME = part_model.WORKER_NAME
-M.AUTHORITY_NAME = part_model.AUTHORITY_NAME
 M.THREAD_GET = part_model.THREAD_GET
 M.THREAD_READ = part_model.THREAD_READ
 M.BINDING_PAGES = part_model.BINDING_PAGES
-M.TOPIC_WAKE = part_model.TOPIC_WAKE
 M.ATTENTION = part_model.ATTENTION
 M.DEFAULT_TTL_MS = part_model.DEFAULT_TTL_MS
 M.MAX_PENDING = part_model.MAX_PENDING
@@ -383,6 +297,5 @@ M.DECISIONS = part_model.DECISIONS
 M.PROPOSAL_KINDS = part_model.PROPOSAL_KINDS
 M.STATES = part_model.STATES
 M.view = part_records.view
-M.establish = part_authority.establish
 M.node = part_authority.node
 return M

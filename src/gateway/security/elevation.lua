@@ -2,10 +2,9 @@
 -- Runtime capability elevation through the existing approval owner. An
 -- agent attempt asks for one host catalog capability; the person decides
 -- on the catalog's own wording bound to that thread and attempt. On
--- approval the gateway consumes the decision and writes one resources
--- grant row for the authenticated thread actor, or, for a capability the
--- catalog exercises through gateway tools, the consumed decision is the
--- grant those tools check on every use until its TTL ends. Decisions
+-- approval the gateway writes one resources grant row for the authenticated
+-- thread actor, or, for a capability the catalog exercises through gateway
+-- tools, the decision is the grant those tools check on every use until its TTL ends. Decisions
 -- remain in the approval owner; the gateway records only the grant effect.
 local hash = require("hash")
 local registry = require("registry")
@@ -112,9 +111,8 @@ local function verified(binding: Binding, policy_name: string, entry: unknown, v
     if not consistent then return nil, nil, fail("DENIED", consumption_error or "approval does not belong to this thread and attempt") end
     return request, expected, nil
 end
--- status: report the decision, and on approval consume it exactly once and
--- write the thread-actor grant row the attempt's placement resolves. A
--- replayed status replays the same grant instead of writing a second row:
+-- status: report the decision, and on approval write the thread-actor grant
+-- row the attempt's placement resolves. A replayed status replays the same grant instead of writing a second row:
 -- the grant carries the deterministic effect key as its idempotency key.
 function M.status(binding: Binding, policy_name: string, approval_id_raw: unknown): Reply
     local approval_id = bounds.id(approval_id_raw)
@@ -133,11 +131,8 @@ function M.status(binding: Binding, policy_name: string, approval_id_raw: unknow
     end
     local resource = check_resource(binding, request)
     if not resource.ok then return resource end
-    local consumed = subject_call.claim_effect(owner, approval_id, expected, capability.held_effect(approval_id),
-        view.owner_incarnation)
-    if not consumed.ok then return consumed end
     if not request.grant_source then
-        local expires, held_error = capability.held(request, consumed.value, binding.subject, request.tools[1],
+        local expires, held_error = capability.held(request, view, binding.subject, request.tools[1],
             clock.milliseconds())
         if not expires then return fail("DENIED", held_error or "approved capability is not held") end
         return {ok = true, value = {approval_id = approval_id, status = "granted", expires_at = clock.stamp(expires),
@@ -154,8 +149,7 @@ function M.status(binding: Binding, policy_name: string, approval_id_raw: unknow
         expires_at = row.expires_at, authorization_epoch = row.authorization_epoch}}
 end
 -- held: the approved capability a tool exercises, re-measured against the
--- current catalog and checked as approved, consumed by this subject and not
--- expired on every use.
+-- current catalog and checked as approved and not expired on every use.
 function M.held(binding: Binding, policy_name: string, approval_id_raw: unknown, tool: string): (capability.ElevationRequest?, Reply?)
     local approval_id = bounds.id(approval_id_raw)
     if not approval_id then return nil, fail("INVALID", "approval_id is required") end

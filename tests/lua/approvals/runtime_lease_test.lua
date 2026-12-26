@@ -64,7 +64,7 @@ local function define_tests()
             request.input_digest = string.rep("b", 64); test.eq(call(ACTOR, "runtime_lease", request).ok, false); request.input_digest = string.rep("a", 64)
             test.eq(value(call(ACTOR, "runtime_lease", request)).consumed, true)
             test.eq(call(ACTOR, "runtime_lease", {operation = "check", lease_ref = approval.approval_id, workspace_id = workspace}).ok, false)
-            local db = assert(service.open()); assert(service.establish(db)); db:release()
+            local db = assert(service.open()); db:release()
             test.eq(call(ACTOR, "runtime_lease", request).replayed, true)
             request.effect_key = "effect-2"; test.eq(call(ACTOR, "runtime_lease", request).ok, false)
             value(call(ACTOR, "runtime_lease", {operation = "revoke", lease_ref = approval.approval_id}))
@@ -79,10 +79,9 @@ local function define_tests()
             local granted = grant(approval)
             local grant_id = assert(bounds.id(granted.grant_id))
             local db = assert(service.open())
-            local before = assert(db:query("SELECT revision, used, reserved, state FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
+            local before = assert(db:query("SELECT revision, used, state FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
             test.eq(before.revision, 1)
             test.eq(before.used, 0)
-            test.eq(before.reserved, 0)
             db:release()
 
             local first: Object = {operation = "use", lease_ref = approval.approval_id, workspace_id = workspace,
@@ -94,13 +93,12 @@ local function define_tests()
             test.eq(first_view.used, 1)
 
             db = assert(service.open())
-            local after_first = assert(db:query("SELECT revision, used, reserved FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
+            local after_first = assert(db:query("SELECT revision, used FROM bee_approval_grants WHERE grant_id = ?", {grant_id}))[1]
             test.eq(after_first.revision, 2)
             test.eq(after_first.used, 1)
-            test.eq(after_first.reserved, 0)
-            local uses = assert(db:query("SELECT state FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = 'atomic-1'", {grant_id}))
+            local uses = assert(db:query("SELECT request_digest FROM bee_approval_grant_uses WHERE grant_id = ? AND effect_key = 'atomic-1'", {grant_id}))
             test.eq(#uses, 1)
-            test.eq(uses[1].state, "admitted")
+            test.not_nil(uses[1].request_digest)
             db:release()
 
             -- Idempotent retry does not spend a second use or advance revision.

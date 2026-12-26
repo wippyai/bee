@@ -134,26 +134,11 @@ function M.consume(target: Target, approval_id: string, operation_key: string): 
     end
     local op_digest, op_error = hash.sha256(operation_key)
     if not op_digest or op_error then return false, "UNAVAILABLE", "cannot derive resume effect key" end
-    local effect: Object = {
+    local consumed, consume_code, consume_err = call_approval("consume", {
         approval_id = approval_id,
         proposal_digest = view.proposal_digest,
         effect_key = "session-resume-open:" .. op_digest,
-        owner_incarnation = view.owner_incarnation,
-    }
-    local consumed, consume_code, consume_err, refusal = call_approval("consume", effect, target.workspace_id)
-    if not consumed and consume_code == "REVALIDATE" then
-        local evidence = refusal and bounds.object(refusal.value)
-        local current = evidence and bounds.integer(evidence.current_incarnation)
-        if not current then return false, "UNAVAILABLE", "approval authority incarnation is unavailable" end
-        local checked, reval_code, reval_err = call_approval("revalidate", {
-            approval_id = approval_id,
-            proposal_digest = view.proposal_digest,
-            owner_incarnation = current,
-        }, target.workspace_id)
-        if not checked then return false, reval_code or "DENIED", reval_err or "approval revalidation failed" end
-        effect.owner_incarnation = current
-        consumed, consume_code, consume_err = call_approval("consume", effect, target.workspace_id)
-    end
+    }, target.workspace_id)
     if not consumed then
         return false, consume_code or "CONFLICT", consume_err or "approval could not be consumed"
     end

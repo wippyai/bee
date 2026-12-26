@@ -8,15 +8,13 @@ local M = {}
 M.CHIP_LINES = 3
 M.CHIP_BYTES = 800
 type Paste = {number: integer, text: string, lines: integer}
--- A part is a run of typed or small pasted text, or one chip.
-type Part = {text: string, paste: Paste?}
--- before and after are the parts on each side of the cursor; limit is the
--- most bytes the whole message holds; chips is whether a large paste becomes
--- a chip; shown is the chip whose text is open, scrolled to offset lines.
-type Draft = {before: {Part}, after: {Part}, bytes: integer, limit: integer, chips: boolean, pastes: integer, shown: Paste?, offset: integer}
-
-local LAST = "[^\128-\191][\128-\191]*$"
-local FIRST = "^[^\128-\191][\128-\191]*"
+-- A unit is one character, or one chip; the cursor stands after its first
+-- cursor units.
+type Unit = {text: string, paste: Paste?}
+-- limit is the most bytes the whole message holds; chips is whether a large
+-- paste becomes a chip; shown is the chip whose text is open, scrolled to
+-- offset lines.
+type Draft = {units: {Unit}, cursor: integer, bytes: integer, limit: integer, chips: boolean, pastes: integer, shown: Paste?, offset: integer}
 
 local function line_count(value: string): integer
     local _, breaks = value:gsub("\n", "")
@@ -40,90 +38,47 @@ function M.label(paste: Paste): string
     return "[" .. M.describe(paste) .. "]"
 end
 
-local function shown(parts: {Part}): string
-    local out: {string} = {}
-    for index, part in ipairs(parts) do
-        local paste = part.paste
-        out[index] = paste and M.label(paste) or (part.text:gsub("\n", "↵"):gsub("%c", " "))
-    end
-    return table.concat(out)
+local function characters(value: string): {Unit}
+    local units: {Unit} = {}
+    for character in value:gmatch("[^\128-\191]?[\128-\191]*") do if character ~= "" then units[#units + 1] = {text = character} end end
+    return units
 end
 
 -- new is a draft of at most limit bytes holding value as typed text.
 function M.new(limit: integer, chips: boolean, value: string?): Draft
-    local before: {Part} = {}
-    if value and value ~= "" then before[1] = {text = value} end
-    return {before = before, after = {}, bytes = #(value or ""), limit = limit, chips = chips, pastes = 0, offset = 0}
+    local units = characters(value or "")
+    return {units = units, cursor = #units, bytes = #(value or ""), limit = limit, chips = chips, pastes = 0, offset = 0}
 end
 
 -- text is the message the draft sends: each chip's full text in its place.
 function M.text(draft: Draft): string
     local out: {string} = {}
-    for _, part in ipairs(draft.before) do out[#out + 1] = part.text end
-    for _, part in ipairs(draft.after) do out[#out + 1] = part.text end
+    for index, unit in ipairs(draft.units) do out[index] = unit.text end
     return table.concat(out)
 end
 
-function M.empty(draft: Draft): boolean
-    return #draft.before == 0 and #draft.after == 0
-end
+function M.empty(draft: Draft): boolean return #draft.units == 0 end
 
 -- clear empties the draft and numbers its next chip from one.
 function M.clear(draft: Draft)
-    draft.before, draft.after, draft.bytes, draft.pastes, draft.shown, draft.offset = {}, {}, 0, 0, nil, 0
+    draft.units, draft.cursor, draft.bytes, draft.pastes, draft.shown, draft.offset = {}, 0, 0, 0, nil, 0
 end
 
 -- selected is the chip right after the cursor.
 function M.selected(draft: Draft): Paste?
-    local part = draft.after[1]
-    return part and part.paste
+    local unit = draft.units[draft.cursor + 1]
+    return unit and unit.paste
 end
 
-local function refuse(draft: Draft, bytes: integer, verb: string): string
-    return verb .. " of " .. tostring(bytes) .. " bytes refused: the draft holds " .. tostring(draft.bytes)
-        .. " of at most " .. tostring(draft.limit) .. " bytes"
-end
-
--- push_back adds a part before the cursor, joining text to the text there.
-local function push_back(parts: {Part}, part: Part)
-    local last = parts[#parts]
-    if not part.paste and last and not last.paste then last.text = last.text .. part.text
-    else parts[#parts + 1] = part end
-end
-
--- push_front adds a part after the cursor, joining text to the text there.
-local function push_front(parts: {Part}, part: Part)
-    local first = parts[1]
-    if not part.paste and first and not first.paste then first.text = part.text .. first.text
-    else table.insert(parts, 1, part) end
-end
-
--- take_back removes the chip or last character before the cursor.
-local function take_back(parts: {Part}): Part?
-    local last = parts[#parts]
-    if not last then return nil end
-    if last.paste then return table.remove(parts) end
-    local character = last.text:match(LAST) or last.text
-    last.text = last.text:sub(1, #last.text - #character)
-    if last.text == "" then table.remove(parts) end
-    return {text = character}
-end
-
--- take_front removes the chip or first character after the cursor.
-local function take_front(parts: {Part}): Part?
-    local first = parts[1]
-    if not first then return nil end
-    if first.paste then return table.remove(parts, 1) end
-    local character = first.text:match(FIRST) or first.text
-    first.text = first.text:sub(#character + 1)
-    if first.text == "" then table.remove(parts, 1) end
-    return {text = character}
-end
-
-local function insert(draft: Draft, part: Part, verb: string): (boolean, string?)
-    if draft.bytes + #part.text > draft.limit then return false, refuse(draft, #part.text, verb) end
-    push_back(draft.before, part)
-    draft.bytes = draft.bytes + #part.text
+local function insert(draft: Draft, added: {Unit}, bytes: integer, verb: string): (boolean, string?)
+    if draft.bytes + bytes > draft.limit then
+        return false, verb .. " of " .. tostring(bytes) .. " bytes refused: the draft holds " .. tostring(draft.bytes) .. " of at most " .. tostring(draft.limit) .. " bytes"
+    end
+    local units: {Unit} = {}
+    for index = 1, draft.cursor do units[index] = draft.units[index] end
+    for _, unit in ipairs(added) do units[#units + 1] = unit end
+    for index = draft.cursor + 1, #draft.units do units[#units + 1] = draft.units[index] end
+    draft.units, draft.cursor, draft.bytes = units, draft.cursor + #added, draft.bytes + bytes
     return true, nil
 end
 
@@ -131,9 +86,9 @@ local function paste(draft: Draft, raw: string): (boolean, string?)
     local value = raw:gsub("\r\n?", "\n")
     if value == "" then return false, nil end
     local lines = line_count(value)
-    if not draft.chips or (lines <= M.CHIP_LINES and #value <= M.CHIP_BYTES) then return insert(draft, {text = value}, "Paste") end
+    if not draft.chips or (lines <= M.CHIP_LINES and #value <= M.CHIP_BYTES) then return insert(draft, characters(value), #value, "Paste") end
     local chip: Paste = {number = draft.pastes + 1, text = value, lines = lines}
-    local inserted, refused = insert(draft, {text = value, paste = chip}, "Paste")
+    local inserted, refused = insert(draft, {{text = value, paste = chip}}, #value, "Paste")
     if inserted then draft.pastes = chip.number end
     return inserted, refused
 end
@@ -152,47 +107,41 @@ function M.edit(draft: Draft, event: {[string]: unknown}): (boolean, string?)
         M.clear(draft)
         return true, nil
     end
+    local last = #draft.units
+    local moves: {[string]: integer} = {left = math.max(0, draft.cursor - 1), right = math.min(last, draft.cursor + 1), home = 0, ["end"] = last}
+    local target = moves[name]
+    if target then
+        local moved = target ~= draft.cursor
+        draft.cursor = target
+        return moved, nil
+    end
     if name == "backspace" or name == "backspace2" or name == "delete" then
-        local removed: Part?
-        if name == "delete" then removed = take_front(draft.after) else removed = take_back(draft.before) end
-        if not removed then return false, nil end
-        draft.bytes = draft.bytes - #removed.text
-        return true, nil
-    end
-    if name == "left" then
-        local moved = take_back(draft.before)
-        if not moved then return false, nil end
-        push_front(draft.after, moved)
-        return true, nil
-    end
-    if name == "right" then
-        local moved = take_front(draft.after)
-        if not moved then return false, nil end
-        push_back(draft.before, moved)
-        return true, nil
-    end
-    if name == "home" then
-        if #draft.before == 0 then return false, nil end
-        for index = #draft.before, 1, -1 do push_front(draft.after, draft.before[index]) end
-        draft.before = {}
-        return true, nil
-    end
-    if name == "end" then
-        if #draft.after == 0 then return false, nil end
-        for _, part in ipairs(draft.after) do push_back(draft.before, part) end
-        draft.after = {}
+        local at = name == "delete" and draft.cursor + 1 or draft.cursor
+        if at < 1 or at > last then return false, nil end
+        draft.bytes = draft.bytes - #table.remove(draft.units, at).text
+        draft.cursor = name == "delete" and draft.cursor or at - 1
         return true, nil
     end
     if event.alt == true then return false, nil end
-    if name == "space" then return insert(draft, {text = " "}, "Typing") end
-    if key ~= "" and not key:find("%c") then return insert(draft, {text = key}, "Typing") end
-    return false, nil
+    local typed = name == "space" and " " or key
+    if typed == "" or typed:find("%c") then return false, nil end
+    return insert(draft, characters(typed), #typed, "Typing")
+end
+
+-- shown is the units from first to last as a row shows them.
+local function shown(draft: Draft, first: integer, last: integer): string
+    local out: {string} = {}
+    for index = first, last do
+        local unit = draft.units[index]
+        out[#out + 1] = unit.paste and M.label(unit.paste) or unit.text == "\n" and "↵" or (unit.text:gsub("%c", " "))
+    end
+    return table.concat(out)
 end
 
 -- line is the draft as one row of at most room cells: chips by their labels
 -- and the cursor as a bar, scrolled to keep the cursor in view.
 function M.line(draft: Draft, room: integer): string
-    local before, after = shown(draft.before), shown(draft.after)
+    local before, after = shown(draft, 1, draft.cursor), shown(draft, draft.cursor + 1, #draft.units)
     local space = math.floor(math.max(1, room - 1))
     local before_width, after_width = tty.text.width(before), tty.text.width(after)
     if before_width + after_width > space then

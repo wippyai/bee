@@ -9,7 +9,6 @@ entries:
   contracts:
   - contract: bee.placement:placement
     methods:
-      prepare: bee.placement.docker.binding:prepare
       start: bee.placement.docker.binding:start
       status: bee.placement.docker.binding:status
       stop: bee.placement.docker.binding:stop
@@ -21,10 +20,10 @@ entries:
       measure_executable: bee.placement.docker.binding:measure_executable
       close_stdin: bee.placement.docker.binding:close_stdin
       activity: bee.placement.docker.binding:activity
-- name: prepare
+- name: prepare_environment
   kind: function.lua
   source: file://methods.lua
-  method: prepare
+  method: prepare_environment
   imports: &id001
     bounds: bee.drivers.values:bounds
     profiles: bee.placement.profiles:profiles
@@ -45,7 +44,7 @@ entries:
     supervision: bee.placement.native.persist:supervision
     seam: bee.process:seam
   security:
-    policies: &id004
+    policies:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
@@ -63,6 +62,7 @@ entries:
   - registry
   - funcs
   - json
+  - sql
   - cdc
   - logger
 - name: start
@@ -174,14 +174,6 @@ entries:
   imports: *id001
   security:
     policies: *id003
-  modules: *id002
-- name: prepare_environment
-  kind: function.lua
-  source: file://methods.lua
-  method: prepare_environment
-  imports: *id001
-  security:
-    policies: *id004
   modules: *id002
 - name: spec
   kind: library.lua

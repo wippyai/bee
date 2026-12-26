@@ -33,12 +33,12 @@ local function evidence(db, attempt_id: string, kind: string, detail: string, up
         execution = update.execution
         fields = update.fields
     end
-    local result = store.transition(db, attempt_id, {execution = execution, fields = fields,
+    local result = store.transition(db, attempt_id, {by = "runner", execution = execution, fields = fields,
         evidence = {kind = kind, detail = detail}})
     if not result.ok then return false, result.message end
     return true, nil
 end
-local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, control_token: string, materialization_epoch: integer, backend: process_backend.Backend?)
+local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, materialization_epoch: integer, backend: process_backend.Backend?)
     local function cleanup(attempt: types.Attempt): (boolean, string?)
         if backend then return backend.cleanup(attempt, true) end
         local reply = service.cleanup_attempt(attempt, true)
@@ -109,12 +109,13 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     end
     local row, row_error = store.row(db, attempt_id)
     if not row then return refuse(row_error or "attempt is not recorded") end
-    local request, request_error = store.request(row)
+    local request, request_error = store.spec(row)
     if not request then return refuse(request_error or "request unreadable") end
     local recipient: string? = type(row.recipient) == "string" and row.recipient or nil
     local generation = type(row.attachment_generation) == "number" and math.floor(row.attachment_generation) or 0
     local group = row.capability == "process_group"
     if row.runner_pid ~= nil and row.runner_pid ~= process.pid() then return refuse("attempt belongs to another runner") end
+    local control_token = row.control_token
     local launch = assert(process.listen(reply_topic .. ".launch", {message = true}))
     assert(process.send(starter, reply_topic, {ready = true}))
     while true do
@@ -199,7 +200,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     local stderr = not backend and proc:stderr_stream() or nil
     local replaced = launch_environment.folders_changed(request)
     if replaced then executor:release(); return refuse(replaced) end
-    local creating = store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "executor process start"}})
+    local creating = store.transition(db, attempt_id, {expected_execution = "starting", spawn = "intended", evidence = {kind = "child.creating", detail = "executor process start"}})
     if not creating.ok then executor:release(); return refuse(creating.message or "attempt stopped before start") end
     seam.hold("bee.placement.native.service.runner.starting", {attempt_id = attempt_id, environment = request.environment, recipient = recipient})
     local started, start_error = proc:start()
@@ -230,11 +231,11 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     if not backend and pid then fields = service.child_identity(pid, group) end
     assert(evidence(db, attempt_id, "child.identity_returned", "runtime process handle acquired"))
     local detail = "runtime process handle pid " .. tostring(pid)
-    local running = store.transition(db, attempt_id, {expected_execution = "starting", execution = "running", fields = fields, evidence = {kind = "child.started", detail = detail}})
+    local running = store.transition(db, attempt_id, {by = "runner", expected_execution = "starting", execution = "running", fields = fields, evidence = {kind = "child.started", detail = detail}})
     if not running.ok then
         local current = store.row(db, attempt_id)
         if current and current.execution_state == "stopping" and current.runner_pid == process.pid() then
-            local recorded_start = store.transition(db, attempt_id, {expected_execution = "stopping", fields = fields,
+            local recorded_start = store.transition(db, attempt_id, {expected_execution = "stopping", spawn = "seen", fields = fields,
                 evidence = {kind = "child.started", detail = detail .. "; stop requested during startup"}})
             if not recorded_start.ok then
                 proc:close(true)
@@ -516,7 +517,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             exited = true
             if type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
             local detail = exit_code and ("exit code " .. tostring(exit_code)) or ("wait returned no code: " .. tostring(outcome.error))
-            store.transition(db, attempt_id, {execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = detail}})
+            store.transition(db, attempt_id, {by = "runner", execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = detail}})
             service.wake_supervision(db, attempt_id, row.placement_kind)
             -- The child's end seals intake; the carrier drains what was
             -- accepted and revokes when it closes.
@@ -671,7 +672,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                     signal(9, "signal.kill", "runner cancelled")
                     local outcome = exits:receive()
                     if type(outcome) == "table" and type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
-                    store.transition(db, attempt_id, {execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = "after runner cancellation, exit code " .. tostring(exit_code)}})
+                    store.transition(db, attempt_id, {by = "runner", execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = "after runner cancellation, exit code " .. tostring(exit_code)}})
                     service.wake_supervision(db, attempt_id, row.placement_kind)
                     exited = true
                 end

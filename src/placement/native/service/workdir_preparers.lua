@@ -98,14 +98,10 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
     for _, preparer in ipairs(preparers) do
         local input: types.WorkdirPreparerSetupInput = {attempt_id = attempt_id, owner_id = request.owner_id,
             working_directory = current_work_dir, write_roots = write_roots, options = request.options, argv = request.launch.argv}
-        local plans, plans_error = store.preparer_plans(db, attempt_id)
+        local plans, plans_error = store.preparers(db, attempt_id)
         if not plans then return failed(plans_error or "read preparer intent") end
-        local saved: {[string]: unknown}? = nil
-        for _, plan in ipairs(plans) do
-            local value = bounds.object(json.decode(plan.record_json))
-            if not value then return failed("corrupt preparer intent") end
-            if value.binding_id == preparer.binding_id then saved = value end
-        end
+        local saved: store.Preparer? = nil
+        for _, plan in ipairs(plans) do if plan.binding_id == preparer.binding_id then saved = plan end end
         if saved then
             if saved.setup ~= preparer.setup or saved.cleanup ~= preparer.cleanup or saved.plan ~= preparer.plan then
                 return failed("preparer binding changed since planning")
@@ -115,11 +111,16 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
             local planned, plan_error = invoke(preparer.plan, input)
             if not planned then return failed("preparer " .. preparer.binding_id .. ": " .. tostring(plan_error)) end
             input.state = planned.state
-            local encoded, encode_error = json.encode({binding_id = preparer.binding_id, plan = preparer.plan,
-                setup = preparer.setup, cleanup = preparer.cleanup, state = planned.state})
+            local encoded, encode_error = json.encode(planned.state)
             if not encoded then return failed(tostring(encode_error)) end
-            local intent_error = store.record_preparer_plan(db, attempt_id, preparer.binding_id, encoded)
-            if intent_error then return failed(intent_error) end
+            if #encoded > store.MAX_PREPARER_STATE_BYTES then return failed("preparer state exceeds " .. tostring(store.MAX_PREPARER_STATE_BYTES) .. " bytes") end
+            local intended = store.transition(db, attempt_id, {evidence = {kind = "workdir_preparer.state", detail = preparer.binding_id},
+                preparers = function(list: {store.Preparer}, _at: integer): string?
+                    list[#list + 1] = {binding_id = preparer.binding_id, plan = preparer.plan, setup = preparer.setup, cleanup = preparer.cleanup,
+                        state = planned.state, outcome = "planned"}
+                    return nil
+                end})
+            if not intended.ok then return failed(intended.message or "record preparer plan") end
         end
         local current = store.row(db, attempt_id)
         if not current or current.execution_state ~= "starting" then return failed("attempt stopped before workdir setup") end
@@ -174,7 +175,7 @@ M.ENDED = "workdir_preparer.cleanup_ended"
 local held: {[string]: boolean} = {}
 -- locked runs the cleanup when the caller takes the attempt's lock and
 -- reports busy while another live caller holds it. Each run ends with an
--- M.ENDED evidence row recorded after the lock is free, which wakes every
+-- M.ENDED evidence line recorded after the lock is free, which wakes every
 -- caller waiting on it.
 local function locked(attempt: types.Attempt, lock: string, after: integer?): (boolean?, string?, boolean)
     seam.call("bee.placement.native.service.workdir_preparers.cleanup_attempted", {attempt_id = attempt.attempt_id})
@@ -220,7 +221,7 @@ function M.cleanup(attempt: types.Attempt): (boolean, string?)
     local after = bounds.count(row.evidence_count)
     local cleaned, cleanup_error, busy = locked(attempt, lock, after)
     if not busy then return cleaned == true, cleanup_error end
-    local changes, stream_error = cdc.stream("bee:changes", {tables = {"bee_placement_evidence"}, ops = {"insert"}})
+    local changes, stream_error = cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})
     if not changes then return false, "follow the attempt's cleanup: " .. tostring(stream_error) end
     local feed, feed_error = changes:channel()
     if not feed then
@@ -269,59 +270,48 @@ function M.execute_cleanup(attempt: types.Attempt, after: integer?): (boolean, s
     seam.call("bee.placement.native.service.workdir_preparers.cleanup_claimed", {attempt_id = attempt.attempt_id})
     local db, open_error = store.open()
     if not db then return false, open_error end
-    local plans, plans_error = store.preparer_plans(db, attempt.attempt_id)
-    if not plans then db:release(); return false, plans_error end
-    local rows, query_error = db:query("SELECT sequence, kind, detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind IN ('workdir_preparer.cleaned', 'workdir_preparer.retained', 'workdir_preparer.failed') ORDER BY sequence", {attempt.attempt_id})
-    if query_error or not rows then db:release(); return false, "read preparer cleanup evidence" end
-    local completed: {[string]: boolean} = {}
-    local failed: {[string]: string} = {}
-    local pending: {{[string]: unknown}} = {}
-    for _, plan in ipairs(plans) do
-        local value = bounds.object(json.decode(plan.record_json))
-        if not value then db:release(); return false, "corrupt preparer intent" end
-        pending[#pending + 1] = value
-    end
-    for _, row in ipairs(rows) do
-        local detail = bounds.text(row.detail, 65536)
-        if not detail then db:release(); return false, "corrupt preparer evidence" end
-        local binding = detail:match("^(.-): ") or detail
-        if row.kind ~= "workdir_preparer.failed" then completed[binding] = true
-        elseif after and (bounds.count(row.sequence) or 0) > after then failed[binding] = detail end
-    end
+    local plans, plans_error = store.preparers(db, attempt.attempt_id)
     -- A preparer's cleanup runs outside the store: the connection is held
     -- only to record each outcome.
     db:release()
-    local function note(kind: string, detail: string): string?
+    if not plans then return false, plans_error end
+    local function note(binding: string, outcome: "planned" | "cleaned" | "retained", kind: string, detail: string): string?
         local recorder, recorder_error = store.open()
         if not recorder then return recorder_error or "open placement store" end
-        local noted = record(recorder, attempt.attempt_id, kind, detail)
+        local noted = store.transition(recorder, attempt.attempt_id, {evidence = {kind = kind, detail = detail},
+            preparers = function(list: {store.Preparer}, at: integer): string?
+                for _, item in ipairs(list) do
+                    if item.binding_id == binding then
+                        item.outcome = outcome
+                        if outcome == "planned" then item.failure, item.failed_at = detail, at end
+                    end
+                end
+                return nil
+            end})
         recorder:release()
-        return noted
+        return not noted.ok and (noted.message or "record preparer outcome") or nil
     end
     local failures: {string} = {}
-    for index = #pending, 1, -1 do
-        local saved = pending[index]
-        local binding = bounds.id(saved.binding_id)
-        local target = bounds.id(saved.cleanup)
-        if not binding or not target then return false, "invalid cleanup binding" end
-        if failed[binding] then failures[#failures + 1] = failed[binding]
-        elseif not completed[binding] then
+    for index = #plans, 1, -1 do
+        local saved = plans[index]
+        local binding = saved.binding_id
+        if saved.failure and saved.failed_at and after and saved.failed_at > after then failures[#failures + 1] = saved.failure
+        elseif saved.outcome == "planned" then
             local input: types.WorkdirPreparerCleanupInput = {attempt_id = attempt.attempt_id, owner_id = attempt.owner_id,
                 state = saved.state, exit = attempt.exit, execution_state = attempt.execution_state}
-            local value, cleanup_error = invoke(target, input)
+            local value, cleanup_error = invoke(saved.cleanup, input)
             local err: string? = cleanup_error
             if value then
                 if type(value.retained) ~= "boolean" then err = "invalid cleanup result"
                 elseif value.retained then
                     local reason = bounds.text(value.reason, 8192)
                     if not reason then err = "missing retention reason"
-                    else err = note("workdir_preparer.retained", binding .. ": " .. reason) end
-                else err = note("workdir_preparer.cleaned", binding) end
+                    else err = note(binding, "retained", "workdir_preparer.retained", binding .. ": " .. reason) end
+                else err = note(binding, "cleaned", "workdir_preparer.cleaned", binding) end
             end
             if err then
                 local failure = binding .. ": " .. err
-                local evidence_error = note("workdir_preparer.failed", failure)
-                failures[#failures + 1] = evidence_error or failure
+                failures[#failures + 1] = note(binding, "planned", "workdir_preparer.failed", failure) or failure
             end
         end
     end

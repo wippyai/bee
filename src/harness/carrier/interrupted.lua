@@ -93,7 +93,13 @@ function M.recover(request: continuation.Request, call_override: RawCall?, resum
         if err then return nil, tostring(err) end
         return raw, nil
     end, request, false)
-    if invalid == continuation.NEVER_RECORDED then return true, nil end
+    -- A start that ended before its thread recorded the attempt left its row
+    -- holding the session; nothing was started under it.
+    if invalid == continuation.NEVER_RECORDED then
+        local stop_target = placement_target(request, "stop")
+        if stop_target then raw_call(stop_target, {attempt_id = request.previous_attempt_id}) end
+        return true, nil
+    end
     if not previous then return false, invalid end
     if previous.stored.attempt_state == "ended" then return true, nil end
     -- Reconciliation observes the recorded native identity; a dead presenter

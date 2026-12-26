@@ -217,7 +217,9 @@ local function request(thread_id: string, attempt_id: string, workspace: string)
 end
 local function spawn_carrier(request_value: Object): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope(carrier_scope))
-    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", carrier_fixtures.request(request_value), "open", process.pid())
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope(carrier_scope)), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", attempt_id, "open", process.pid())
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -225,7 +227,9 @@ end
 -- barrier, for the recovery matrix.
 local function spawn_faulted(request_value: Object, mode: string, crash_after: string?, pause_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope(carrier_scope))
-    local pid, err = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", request_value, mode, process.pid(), crash_after, nil, pause_after)
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope(carrier_scope)), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", attempt_id, mode, process.pid(), crash_after, nil, pause_after)
     if not pid then error("spawn faulted carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -273,7 +277,7 @@ local function await_exited(attempt_id: string, changes: any)
     end
 end
 local function attempt_changes(): any
-    return assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"insert", "update"}, buffer = 256}))
+    return assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"insert", "update"}, buffer = 256}))
 end
 local function decide(view: Object, decision: string)
     approve_call("bee.approvals.binding:decide", {approval_id = view.approval_id, expected_revision = view.revision, decision = decision, proposal_digest = view.proposal_digest, reviewed_digest = view.reviewed_digest})

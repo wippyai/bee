@@ -2,7 +2,6 @@ local classify = require("classify")
 local driver_types = require("driver_types")
 local placement_types = require("placement_types")
 local policy = require("policy")
-local permission = require("permission")
 local checkpoint = require("checkpoint")
 local stream_json = require("stream_json")
 local settle = require("settle")
@@ -21,21 +20,8 @@ type IO = {
     key: () -> string,
     after: ((string) -> ())?,
 }
-type Exchange = {
-    transport: string?,
-    answer_mode: string?,
-    adapter: permission.Adapter,
-    acceptance_ref: string,
-    acceptance_digest: string,
-    executable_revision: string,
-    executable_kind: string,
-    executable_digest: string,
-    approver_policy: string,
-    ttl_ms: integer,
-}
-type ProfileGrant = {workspace_id: string, name: string, subpath: string, access: "read" | "write", grant_ref: string}
--- The names a launch selects its host choices by.
-type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: placement_types.Preferences?}
+type Exchange = placement_types.Exchange
+type Selection = placement_types.Selection
 -- The host's choices for one selection, read once from one registry snapshot.
 -- Every later step of a start takes them from here.
 type Choice = {
@@ -53,9 +39,12 @@ type Choice = {
     hooks: {string},
     writable_roots: writable_roots.Declaration?,
 }
+-- What admission obtained for one start; planning freezes it into the spec.
 type Request = {
+    title: string,
+    request_key: string,
     choice: Choice,
-    profile_grants: {ProfileGrant}?,
+    profile_grants: {placement_types.ProfileGrant}?,
     thread_id: string,
     action_id: string,
     attempt_id: string,
@@ -76,26 +65,9 @@ type Request = {
     options: placement_types.WorkdirOptions?,
 }
 
-type Plan = {
-    request: Request,
-    binding: classify.Binding,
-    profile: classify.Profile,
-    launch: driver_types.Launch,
-    policy: policy.Policy,
-    placement_binding: placement_types.PlacementBinding,
-    plan_digest: string,
-    spec: placement_types.Spec,
-    exit_codes_trustworthy: boolean,
-    exchange_refusal: string?,
-    prepare_target: string,
-    resume_ref: string?,
-    normalize_target: string,
-    exchange: Exchange?,
-    gateway: placement_types.Gateway?,
-}
 type OutputState = "open" | "complete" | "truncated" | "unobserved" | "incomplete"
 type Session = {
-    plan: Plan,
+    spec: placement_types.Spec,
     turn_id: string,
     turn_open: boolean,
     epoch: integer,
@@ -141,12 +113,10 @@ type Offer = {
     offer_count: integer,
 }
 
-function M.admitted_action(request: Request, binding_ref: string, binding_digest: string, budget_ref: string,
-    grant_refs: {string}, input_text: string): record_types.Admitted
-    local admitted: record_types.Admitted = {request_id = "launch:" .. request.attempt_id,
-        principal_id = request.owner_id, binding_ref = binding_ref, binding_digest = binding_digest,
-        grant_refs = grant_refs, budget_ref = budget_ref, input = {text = input_text}}
-    if request.parent_action_id then admitted.parent_action_id = request.parent_action_id end
-    return admitted
+function M.admitted_action(spec: placement_types.Spec, input_text: string): record_types.Admitted
+    local grant_refs: {string} = {}
+    for index, grant in ipairs(spec.resources) do grant_refs[index] = grant.grant_ref end
+    return {request_id = "launch:" .. spec.attempt_id, principal_id = spec.owner_id, binding_ref = spec.binding_ref, binding_digest = spec.binding_digest,
+        grant_refs = grant_refs, budget_ref = spec.rules.policy_ref, input = {text = input_text}, parent_action_id = spec.parent_action_id}
 end
 return M

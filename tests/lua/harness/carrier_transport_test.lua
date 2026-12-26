@@ -2,13 +2,10 @@
 local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local spec_fixture = require("spec_fixture")
-local placement_profiles = require("placement_profiles")
 local machine = require("machine")
+local planning = require("planning")
 local part_launch = require("part_launch")
 local driver_types = require("driver_types")
-local policy = require("policy")
-local placement_types = require("placement_types")
-local classify = require("classify")
 local checkpoint = require("checkpoint")
 local stream_json = require("stream_json")
 local bounds = require("bounds")
@@ -22,14 +19,11 @@ local function commit_reply(request_value: unknown, revision: integer): {[string
     return {ok = true, value = {attempt_id = request.attempt_id, carrier_epoch = request.carrier_epoch,
         checkpoint_revision = revision, records = {}}}
 end
-local function placement_attempt(notice: unknown?): {[string]: unknown}
+local function placement_attempt(): {[string]: unknown}
     return {attempt_id = "attempt", action_id = "action", owner_id = "actor", owner_incarnation = 1, request_digest = string.rep("a", 64),
         execution_state = "intended", cleanup_state = "pending", capability = "direct_process", required_cleanup = "direct_process",
         exit_observation = "eof_gated", attachment_generation = 0, evidence_count = 0,
-        created_at = "2025-01-01T00:00:00.000Z", updated_at = "2025-01-01T00:00:00.000Z", notice = notice}
-end
-local function prepare_reply(notice: unknown?): {[string]: unknown}
-    return {ok = true, value = placement_attempt(notice)}
+        created_at = "2025-01-01T00:00:00.000Z", updated_at = "2025-01-01T00:00:00.000Z"}
 end
 local function thread_record(kind: string, sequence: integer, record_id: string, action_id: string,
     body: {[string]: unknown}, attempt_id: string?): {[string]: unknown}
@@ -39,50 +33,27 @@ local function thread_record(kind: string, sequence: integer, record_id: string,
     if attempt_id then record.attempt_id = attempt_id end
     return record
 end
-local function plan(mode: string, protocol: string): machine.Plan
+local function plan(mode: string, protocol: string): machine.Spec
+    local methods: {[string]: string} = {}
+    for _, name in ipairs({"start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}) do
+        methods[name] = "bee.placement.native.binding:" .. name
+    end
     local launch: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached"}
-    local policy_value: policy.Policy = {ref = "policy", digest = "policy-digest", permission_answers = "provider", placement_profiles = {"bee.placement.profiles:native"}, prepare_options = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated",
-            stop_grace_ms = 100, drain_ms = 100, runner_drain_ms = 100, retain_ms = 100,
-            executables = {}, environment = {}, host_environment = {}, allow_host_home = false, gateway_tools = {}, agent_model_map = {}, agent_delegates = {}, gateway_ttl_ms = 1000, gateway_hooks = {}, fixture = true, allowed_overrides = {}}
-    local profile_value: classify.Profile = {id = "window", mode = mode, protocol = protocol, protocol_revision = "1", supported = true, private_home = true,
-            permission = {mode = "none", eligible = false}}
-    local binding_value: classify.Binding = {binding_id = "binding", driver_id = "codex", title = "Codex", implementation_version = "1", profiles_ref = "profiles",
-        binding_digest = {entry = "binding-digest", scope = "entry"}, profile_digest = {entry = "profile-digest", scope = "entry"},
-        default_profile = "window", profiles = {}, methods = {}, state = "compatible", activated = true, diagnostics = {}}
-    local placement_value: placement_types.PlacementBinding = {binding_id = "bee.placement.native.binding:binding", binding_digest = string.rep("a", 64), placement_kind = "native", methods = {
-        prepare = "bee.placement.native.binding:prepare", start = "bee.placement.native.binding:start", status = "bee.placement.native.binding:status",
-        stop = "bee.placement.native.binding:stop", reconcile = "bee.placement.native.binding:reconcile", cleanup = "bee.placement.native.binding:cleanup",
-        evidence = "bee.placement.native.binding:evidence", attach = "bee.placement.native.binding:attach",
-        capabilities = "bee.placement.native.binding:capabilities", measure_executable = "bee.placement.native.binding:measure_executable",
-        close_stdin = "bee.placement.native.binding:close_stdin"}}
-    local request_value: machine.Request = {thread_id = "thread", action_id = "action", attempt_id = "attempt", owner_id = "actor", owner_incarnation = 1,
-        choice = {selection = {binding_ref = "binding", profile_id = "window", policy_ref = "policy"}, binding = binding_value, profile = profile_value, policy = policy_value,
-            policy_data = {}, placement = assert(placement_profiles.placement(nil)), placement_binding = placement_value, hooks = {}},
-        brief = "", resources = {}, environment = {}}
-    return {
-        request = request_value,
-        binding = binding_value,
-        profile = profile_value,
-        launch = launch,
-        policy = policy_value,
-        placement_binding = placement_value,
-        plan_digest = "plan-digest",
-        spec = spec_fixture.spec({idempotency_key = "key", owner_id = "actor", action_id = "action", attempt_id = "attempt",
-            binding_ref = "binding", profile_id = "window", launch = launch, required_exit_observation = "eof_gated"}),
-        exit_codes_trustworthy = false, prepare_target = "prepare", normalize_target = "normalize",
-    }
+    return spec_fixture.spec({idempotency_key = "key", owner_id = "actor", action_id = "action", attempt_id = "attempt", binding_ref = "binding", profile_id = "window",
+        launch = launch, required_exit_observation = "eof_gated", mode = mode, protocol = protocol, driver_id = "codex", driver_title = "Codex", normalize_target = "normalize",
+        placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = string.rep("a", 64), placement_kind = "native", methods = methods}})
 end
 local function define_tests()
     test.describe("Carrier transport ownership", function()
         test.it("keeps a session starting until the owner acknowledges running", function()
             local selected = plan("session", "stream-json")
             local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-            local session: machine.Session = {plan = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
+            local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
                 settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
                 last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false, placement_state = "starting"}
-            local attempt = placement_attempt(nil)
+            local attempt = placement_attempt()
             attempt.execution_state = "starting"
             attempt.attachment_generation = 1
             local starts = 0
@@ -116,7 +87,7 @@ local function define_tests()
             for _, truncated in ipairs({false, true}) do
                 local selected = plan("session", "stream-json")
                 local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-                local session: machine.Session = {plan = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
+                local session: machine.Session = {spec = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
                     checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                     stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
                     settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
@@ -152,7 +123,7 @@ local function define_tests()
             for _, eof in ipairs({false, true}) do
                 local selected = plan("session", "stream-json")
                 local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-                local session: machine.Session = {plan = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
+                local session: machine.Session = {spec = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
                     checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                     stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
                     settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
@@ -197,7 +168,7 @@ local function define_tests()
         test.it("does not settle an exited child while its runner still owns unconsumed output", function()
             local selected = plan("session", "stream-json")
             local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-            local session: machine.Session = {plan = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
+            local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = {code = 0, uncertain = false}, eof = {stdout = false, stderr = false},
                 runner = "runner", settled = nil, recovered = false, output = "open", pending_hint = nil,
@@ -220,28 +191,28 @@ local function define_tests()
             test.is_true(machine.ready_to_settle(session, true), "runner loss has a bounded fallback")
         end)
         test.it("validates stdin closure against the selected attempt and explicit refusal", function()
-            local value, err = placement_decode.stdin_closure({attempt = placement_attempt(nil), closed = true}, "attempt")
+            local value, err = placement_decode.stdin_closure({attempt = placement_attempt(), closed = true}, "attempt")
             test.is_nil(err)
             test.is_true(value and value.closed == true)
-            local wrong, wrong_error = placement_decode.stdin_closure({attempt = placement_attempt(nil), closed = true}, "other")
+            local wrong, wrong_error = placement_decode.stdin_closure({attempt = placement_attempt(), closed = true}, "other")
             test.is_nil(wrong)
             test.eq(wrong_error, "close_stdin returned another attempt")
-            local invalid = placement_decode.stdin_closure({attempt = placement_attempt(nil), closed = false}, "attempt")
+            local invalid = placement_decode.stdin_closure({attempt = placement_attempt(), closed = false}, "attempt")
             test.is_nil(invalid)
-            local refused = placement_decode.stdin_closure({attempt = placement_attempt(nil), closed = false, reason = "runner unavailable"}, "attempt")
+            local refused = placement_decode.stdin_closure({attempt = placement_attempt(), closed = false, reason = "runner unavailable"}, "attempt")
             test.eq(refused and refused.reason, "runner unavailable")
         end)
         test.it("keeps terminal settlement when stdin closure returns a proven exit", function()
             local selected = plan("session", "stream-json")
             selected.launch.session_end = "stdin_close"
             local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-            local session: machine.Session = {plan = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
+            local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil,
                 terminal = {outcome = "succeeded", answer = "done", resume_ref = "resume"},
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
                 settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0,
                 stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
-            local ended = placement_attempt(nil)
+            local ended = placement_attempt()
             ended.execution_state = "exited"
             ended.attachment_generation = 1
             ended.exit_source = "runtime.wait"
@@ -285,7 +256,7 @@ local function define_tests()
         test.it("refuses an unserializable normalizer state before commit or output acknowledgment", function()
             local selected = plan("session", "stream-json")
             local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
-            local session: machine.Session = {plan = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
+            local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner", settled = nil, recovered = false,
                 output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0},
@@ -348,7 +319,7 @@ local function define_tests()
                     now_ms = function(): integer return 0 end,
                     key = function(): string return "key" end,
                 }
-                local prepared, err = machine.plan(io, request)
+                local prepared, err = planning.plan(io, request)
                 test.is_nil(prepared)
                 test.eq(calls, 1)
                 test.is_true(err ~= nil and err:find("driver prepare:", 1, true) ~= nil)
@@ -368,9 +339,6 @@ local function define_tests()
                         test.eq(input.text, "Open Codex window")
                     end
                     if target == "bee.threads.binding:claim" then return claim_reply(7), nil end
-                    if target == "bee.placement.native.binding:prepare" then
-                        return prepare_reply({code = "LOGIN_REQUIRED", provider = "codex", command = "codex login"}), nil
-                    end
                     return {ok = true, value = {}}, nil
                 end,
                 send = function(target: string, topic: string, value: unknown) error("unexpected transport send") end,
@@ -382,44 +350,16 @@ local function define_tests()
             if not prepared then error(tostring(err)) end
             test.eq(prepared.epoch, 7)
             test.is_nil(prepared.gateway_binding)
-            test.eq(prepared.notice and prepared.notice.code, "LOGIN_REQUIRED")
-            test.eq(prepared.notice and prepared.notice.command, "codex login")
-            test.eq(table.concat(calls, ","), "bee.threads.binding:admit_action,bee.threads.binding:prepare_attempt,bee.threads.binding:claim,bee.placement.native.binding:prepare")
+            test.eq(table.concat(calls, ","), "bee.threads.binding:admit_action,bee.threads.binding:prepare_attempt,bee.threads.binding:claim")
         end)
-        test.it("rejects a malformed placement login notice", function()
+        test.it("ends the recorded attempt through its own placement when the thread refuses it", function()
+            local selected = plan("window", "pty")
+            selected.placement_binding.methods = {stop = "example.placement:stop"}
+            local stopped: unknown = nil
             local io: machine.IO = {
                 call = function(target: string, value: unknown): (unknown, string?)
-                    if target == "bee.threads.binding:claim" then return claim_reply(7), nil end
-                    if target == "bee.placement.native.binding:prepare" then
-                        return prepare_reply({code = "LOGIN_REQUIRED", provider = "codex", command = "codex login\nextra"}), nil
-                    end
-                    return {ok = true, value = {}}, nil
-                end,
-                send = function(target: string, topic: string, value: unknown) error("unexpected transport send") end,
-                self_pid = function(): string return "test" end,
-                now_ms = function(): integer return 0 end,
-                key = function(): string return "key" end,
-            }
-            local prepared, err = part_launch.prepare_attempt(io, plan("window", "pty"))
-            test.is_nil(prepared)
-            test.eq(err, "placement prepare returned an invalid attempt: attempt notice is malformed")
-        end)
-        test.it("dispatches preparation through the selected placement binding", function()
-            local selected: machine.Plan = plan("window", "pty")
-            selected.placement_binding = {binding_id = "example.placement:binding", binding_digest = string.rep("b", 64), placement_kind = "native", methods = {
-                prepare = "example.placement:prepare", start = "example.placement:start", status = "example.placement:status",
-                stop = "example.placement:stop", reconcile = "example.placement:reconcile", cleanup = "example.placement:cleanup",
-                evidence = "example.placement:evidence", attach = "example.placement:attach",
-                capabilities = "example.placement:capabilities", measure_executable = "example.placement:measure_executable",
-                close_stdin = "example.placement:close_stdin"}}
-            selected.spec.placement_binding_ref = "example.placement:binding"
-            local calls: {string} = {}
-            local io: machine.IO = {
-                call = function(target: string, value: unknown): (unknown, string?)
-                    calls[#calls + 1] = target
-                    if target == "example.placement:prepare" then test.eq(assert(bounds.object(value)).spec, selected.spec) end
-                    if target == "bee.threads.binding:claim" then return claim_reply(7), nil end
-                    if target == "example.placement:prepare" then return prepare_reply(nil), nil end
+                    if target == "bee.threads.binding:prepare_attempt" then return {ok = false, error = {code = "CONFLICT", message = "another attempt runs"}}, nil end
+                    if target == "example.placement:stop" then stopped = assert(bounds.object(value)).attempt_id end
                     return {ok = true, value = {}}, nil
                 end,
                 send = function(target: string, topic: string, value: unknown) error("unexpected send") end,
@@ -428,13 +368,12 @@ local function define_tests()
                 key = function(): string return "key" end,
             }
             local prepared, err = part_launch.prepare_attempt(io, selected)
-            if not prepared then error(tostring(err)) end
-            test.eq(calls[#calls], "example.placement:prepare")
-            test.is_nil((table.concat(calls, ","):find("bee.placement.native.binding:prepare", 1, true)))
+            test.is_nil(prepared)
+            test.eq(err, "bee.threads.binding:prepare_attempt: CONFLICT: another attempt runs")
+            test.eq(stopped, "attempt")
         end)
         test.it("attaches a fresh sequential attempt to its own admitted action and chains the settled attempt", function()
             local selected = plan("session", "stream-json")
-            selected.binding.driver_id = "codex"
             local prepared_body: {[string]: unknown}? = nil
             local io: machine.IO = {
                 call = function(target: string, value: unknown): (unknown, string?)
@@ -451,7 +390,6 @@ local function define_tests()
                         return {ok = true, value = {}}, nil
                     end
                     if target == "bee.threads.binding:claim" then return claim_reply(2), nil end
-                    if target == "bee.placement.native.binding:prepare" then return prepare_reply(nil), nil end
                     return {ok = true, value = {}}, nil
                 end,
                 send = function(target: string, topic: string, value: unknown) error("unexpected send") end,

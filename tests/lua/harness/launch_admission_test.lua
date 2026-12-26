@@ -167,7 +167,7 @@ local function define_tests()
             entry.data = {}
             apply(entry)
             local request_id = fresh("unlinked")
-            local reply = call("bee.tests.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
+            local reply = call("bee.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"})
             entry.data = original
             apply(entry)
             test.eq(code(reply), "UNAVAILABLE")

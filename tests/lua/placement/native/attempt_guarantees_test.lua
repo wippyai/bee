@@ -41,9 +41,9 @@ end
 local function lost(attempt_id: string): string
     local runner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
     local db = assert(store.open())
-    assert(store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting", fields = {runner_pid = runner},
+    assert(store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting", fields = {runner_pid = runner},
         evidence = {kind = "runner.started", detail = "claimed"}}).ok)
-    assert(store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "executor process start"}}).ok)
+    assert(store.transition(db, attempt_id, {expected_execution = "starting", spawn = "intended", evidence = {kind = "child.creating", detail = "executor process start"}}).ok)
     db:release()
     return runner
 end
@@ -54,7 +54,7 @@ local function define_tests()
             local mark = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("starts")
             local request = native_fixture.launch({"sh", "-c", "echo run >> '" .. mark .. "'"}, "direct_process")
             local client = native_fixture.caller(OWNER, nil)
-            local prepares = {assert(client:async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(request))})), assert(client:async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(request))}))}
+            local prepares = {assert(client:async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(request))})), assert(client:async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(request))}))}
             local ids: {string} = {}
             for index, future in ipairs(prepares) do
                 ids[index] = native_fixture.attempt_of(principals.reply(native_fixture.await(future))).attempt_id
@@ -137,7 +137,7 @@ local function define_tests()
         test.it("records the boot an attempt starts in before its child exists", function()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
             local db = assert(store.open())
-            test.is_true(store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting",
+            test.is_true(store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
                 fields = {runner_pid = tostring(process.pid())}, evidence = {kind = "runner.started", detail = "claimed"}}).ok)
             local row = assert(store.row(db, attempt_id))
             db:release()
@@ -184,7 +184,7 @@ local function define_tests()
             local gone = lost(attempt_id)
             test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "uncertain", gone)
             local db = assert(store.open())
-            assert(db:execute("UPDATE bee_placement_attempts SET boot_id = 'an-earlier-boot' WHERE attempt_id = ?", {attempt_id}))
+            assert(db:execute("UPDATE bee_attempts SET boot_id = 'an-earlier-boot' WHERE attempt_id = ?", {attempt_id}))
             db:release()
             local settled = native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id}))
             test.eq(settled.execution_state, "exited")
@@ -223,15 +223,43 @@ local function define_tests()
             ended(attempt_id)
         end)
 
-        test.it("records no spec a caller made itself, whatever functions it may call", function()
-            local spec = native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+        test.it("moves an attempt as its runner only for the process it names", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local runner = lost(attempt_id)
+            local db = assert(store.open())
+            local claimed = store.transition(db, attempt_id, {by = "runner", execution = "running", evidence = {kind = "child.started", detail = "said by another process"}})
+            test.is_false(claimed.ok)
+            test.eq(claimed.code, "CONFLICT")
+            local unnamed = store.transition(db, attempt_id, {execution = "running", evidence = {kind = "child.started", detail = "said by nobody"}})
+            test.is_false(unnamed.ok)
+            local row = assert(store.row(db, attempt_id))
+            db:release()
+            test.eq(row.execution_state, "starting")
+            test.eq(row.runner_pid, runner)
+        end)
+
+        test.it("takes what an agent runs from its row alone, and only for the process that carries it", function()
+            local request = native_fixture.launch({"sh", "-c", "true"}, "process_group")
+            local attempt_id = prepare(request)
+            -- An agent may call any function as the owner of its own attempt.
             local client = funcs.new():with_actor(principals.actor(OWNER, nil))
                 :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:any_function_policy"))}))
-            for _, target in ipairs({"bee.placement.native.binding:prepare", "bee.placement.docker.binding:prepare"}) do
-                local raw, call_error = client:call(target, {spec = spec})
+            local function code(target: string, value: unknown): string?
+                local raw, call_error = client:call(target, value)
                 test.is_nil(call_error)
-                local refused = principals.reply(raw)
-                test.eq(refused.error and refused.error.code, "FORBIDDEN", target)
+                local reply = principals.reply(raw)
+                return reply.error and reply.error.code
+            end
+            for _, method in ipairs({"spec", "start", "close_stdin"}) do
+                test.eq(code("bee.placement.native.binding:" .. method, {attempt_id = attempt_id}), "FORBIDDEN", method)
+            end
+            test.eq(code("bee.placement.native.binding:attach", {attempt_id = attempt_id, recipient = tostring(process.pid()), generation = 1}), "FORBIDDEN")
+            test.eq(state_of(attempt_id), "intended")
+            -- No stage takes anything but the attempt it names.
+            local spec = native_fixture.resolved(request)
+            for _, method in ipairs({"start", "attach", "stop", "cleanup", "clear", "reconcile"}) do
+                local refused = native_fixture.call(OWNER, method, {attempt_id = attempt_id, spec = spec})
+                test.eq(refused.error and refused.error.code, "INVALID", method)
             end
         end)
     end)

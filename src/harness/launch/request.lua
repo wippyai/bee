@@ -5,6 +5,7 @@ local definition = require("definition")
 local profiles = require("profiles")
 local M = {}
 M.MAX_BRIEF_BYTES = 16384
+type Overrides = profiles.Overrides
 type OriginView = {view_id: string, instance_id: string}
 type Continuation = {origin_request_id: string, previous_attempt_id: string, thread_id: string}
 type Request = {overrides: profiles.Overrides?,
@@ -23,11 +24,15 @@ type Request = {overrides: profiles.Overrides?,
     parent_action_id: string?,
     origin_view: OriginView?,
     requester_session: string?,
+    -- The key a window's session is opened under.
+    session_key: string?,
+    -- The process that shows how a container image is being prepared.
+    progress_recipient: string?,
 }
 function M.decode_request(value: unknown): (Request?, string?)
     local object = bounds.object(value)
     if not object then return nil, "request must be an object" end
-    local unknown_field = bounds.fields(object, {"request_id", "definition_ref", "workspace_id", "brief", "overrides", "mode", "workdir", "thread_id", "thread_title", "expected_plan_digest", "continuation", "saved_profile_id", "saved_profile_revision", "parent_action_id", "origin_view", "requester_session"})
+    local unknown_field = bounds.fields(object, {"request_id", "definition_ref", "workspace_id", "brief", "overrides", "mode", "workdir", "thread_id", "thread_title", "expected_plan_digest", "continuation", "saved_profile_id", "saved_profile_revision", "parent_action_id", "origin_view", "requester_session", "session_key", "progress_recipient"})
     if unknown_field then return nil, unknown_field end
     local spawn_overrides, override_error = profiles.overrides(object.overrides)
     if not spawn_overrides then return nil, override_error end
@@ -93,6 +98,16 @@ function M.decode_request(value: unknown): (Request?, string?)
         requester_session = bounds.id(object.requester_session)
         if not requester_session or not requester_session:match("^bs:") then return nil, "requester_session is not a session identifier" end
     end
+    local session_key: string? = nil
+    if object.session_key ~= nil then
+        session_key = bounds.line(object.session_key, 128)
+        if not session_key or session_key == "" then return nil, "session_key must be one short line" end
+    end
+    local progress_recipient: string? = nil
+    if object.progress_recipient ~= nil then
+        progress_recipient = bounds.line(object.progress_recipient, 512)
+        if not progress_recipient or progress_recipient == "" then return nil, "progress_recipient must be a process address" end
+    end
     local previous: Continuation? = nil
     if object.continuation ~= nil then
         local source = bounds.object(object.continuation)
@@ -109,6 +124,7 @@ function M.decode_request(value: unknown): (Request?, string?)
     end
     return {request_id = request_id, definition_ref = definition_ref, workspace_id = workspace_id, brief = brief, mode = mode, workdir = workdir, thread_id = thread_id,
         overrides = object.overrides ~= nil and spawn_overrides or nil, thread_title = thread_title, saved_profile_id = saved_id, saved_profile_revision = saved_revision,
-        expected_plan_digest = expected_plan_digest, continuation = previous, parent_action_id = parent_action_id, origin_view = origin_view, requester_session = requester_session}, nil
+        expected_plan_digest = expected_plan_digest, continuation = previous, parent_action_id = parent_action_id, origin_view = origin_view, requester_session = requester_session,
+        session_key = session_key, progress_recipient = progress_recipient}, nil
 end
 return M

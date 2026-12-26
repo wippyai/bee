@@ -133,8 +133,6 @@ entries:
     path: .imports.seam
   - entry: bee.placement.native.service:workdir_preparers
     path: .imports.seam
-  - entry: bee.placement.docker.binding:prepare
-    path: .imports.seam
   - entry: bee.placement.docker.binding:start
     path: .imports.seam
   - entry: bee.placement.docker.binding:status

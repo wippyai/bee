@@ -12,11 +12,8 @@ type Object = {[string]: unknown}
 function M.bind(db: sql.DB, attempt: string, grant: string, home: string, mapping: Object): string?
     local tx, begin_error = db:begin()
     if not tx then return tostring(begin_error) end
-    local rows, read_error = tx:query([[SELECT a.runner_pid,r.control_token FROM bee_placement_attempts a
-        JOIN bee_placement_runner_authorities r ON r.attempt_id=a.attempt_id WHERE a.attempt_id=? AND a.execution_state='starting']], {attempt})
-    if not rows or read_error or #rows ~= 1 then tx:rollback(); return "Folder trust requires an active runner authority" end
-    local runner, token = bounds.id(rows[1].runner_pid), bounds.id(rows[1].control_token)
-    if not runner or not token then tx:rollback(); return "Folder trust runner authority is invalid" end
+    local rows, read_error = tx:query("SELECT runner_pid FROM bee_attempts WHERE attempt_id = ? AND execution_state = 'starting'", {attempt})
+    if not rows or read_error or #rows ~= 1 or not bounds.id(rows[1].runner_pid) then tx:rollback(); return "Folder trust requires a starting runner" end
     local consent, consent_error = grants.read(tx, grant)
     if consent_error then tx:rollback(); return consent_error end
     local parameters = consent and bounds.object(consent.scope.parameters)
@@ -35,7 +32,7 @@ function M.publish(db: sql.DB, attempt: string, content: string, created: {[stri
     local _, lock_error = tx:execute("UPDATE bee_placement_trust SET grant_id = grant_id WHERE attempt_id = ?", {attempt})
     if lock_error then tx:rollback(); return nil, tostring(lock_error), false end
     local rows, read_error = tx:query([[SELECT t.home_path,t.mapping_json,t.grant_id FROM bee_placement_trust t
-        JOIN bee_placement_attempts a ON a.attempt_id=t.attempt_id
+        JOIN bee_attempts a ON a.attempt_id=t.attempt_id
         WHERE t.attempt_id=? AND a.execution_state='starting']], {attempt})
     if not rows or read_error or #rows ~= 1 then tx:rollback(); return nil, "Folder trust attempt or person consent is no longer active", false end
     local grant, grant_error = grants.read(tx,tostring(rows[1].grant_id))
@@ -84,8 +81,8 @@ end
 -- reconcile removes the trust that rests on a consent the person ended and
 -- stops the attempt it was given to. It returns the first that could not be.
 function M.reconcile(db: sql.DB): string?
-    local rows, err = db:query([[SELECT t.grant_id, t.home_path, t.mapping_json, a.runner_pid, r.control_token FROM bee_placement_trust t
-        JOIN bee_placement_attempts a ON a.attempt_id = t.attempt_id JOIN bee_placement_runner_authorities r ON r.attempt_id = t.attempt_id]])
+    local rows, err = db:query([[SELECT t.grant_id, t.home_path, t.mapping_json, a.runner_pid, a.control_token FROM bee_placement_trust t
+        JOIN bee_attempts a ON a.attempt_id = t.attempt_id]])
     if not rows or err then return "read folder trust: " .. tostring(err) end
     local problem: string? = nil
     for _, row in ipairs(rows) do

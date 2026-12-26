@@ -43,7 +43,7 @@ end
 local function workspace_id(prefix: string): string
     return assert(hash.sha256(fresh(prefix))):sub(1, 32)
 end
-local scope_names = {"bee.tests.harness:saved_profile_test_policy", "bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_recovery_runtime_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
+local scope_names = {"bee.tests.harness:saved_profile_test_policy", "bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_right_policy", "bee.tests.harness:launch_recovery_runtime_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
     "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
     "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy", "bee.harness.security:interactive_session_policy", "bee.tests.harness:setup_client_policy",
     "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
@@ -177,7 +177,7 @@ end
 local function carrier_io(workspace_id: string): machine.IO
     return {
         call = function(target: string, input: unknown): (unknown, string?)
-            return funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope({"bee.harness.security:attempt_prepare_policy"})):call(target, input)
+            return funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope({"bee.harness.security:attempt_run_policy"})):call(target, input)
         end,
         send = function(target: string, topic: string, input: unknown) end,
         self_pid = function(): string return process.pid() end,

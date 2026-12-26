@@ -17,3 +17,27 @@ entries:
     resolution: bee.harness.launch:resolve
     placement_profiles: bee.placement.profiles:profiles
     effective_schema: bee.drivers.descriptor:effective
+- name: record
+  kind: function.lua
+  meta:
+    type: test_support
+  source: file://record.lua
+  method: handle
+  imports:
+    bounds: bee.drivers.values:bounds
+    types: bee.placement:types
+    spec: bee.placement:spec
+    native: bee.placement.native.service:preparation
+    store: bee.placement.native.persist:store
+    docker: bee.placement.docker.binding:methods
+  security:
+    policies:
+    - bee.harness.security:carrier_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.placement.docker.security:docker_policy
+    - bee.placement.docker.security:host_user_policy
+    - bee.placement.docker.security:docker_socket_policy
+    - bee.placement.docker.security:image_client_policy

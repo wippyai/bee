@@ -1,5 +1,5 @@
--- MIT. The spec of one attempt as placement keeps it: its digest, which a
--- retry must match, and its stored form.
+-- MIT. The spec of one attempt as its row keeps it: its digest and its
+-- stored form.
 local hash = require("hash")
 local json = require("json")
 local bounds = require("bounds")

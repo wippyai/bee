@@ -4,6 +4,7 @@ local carrier_fixtures = require("carrier_fixtures")
 local bounds = require("bounds")
 local principals = require("principals")
 local process = require("process")
+local funcs = require("funcs")
 local json = require("json")
 local harness = require("harness")
 local support = require("support")
@@ -37,7 +38,9 @@ local function define_extension_tests()
             launch.resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
                 {name = "home", grant_ref = "session-host", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}}
             local spawner = process.with_context({}):with_actor(principals.actor(ACTOR, host.WORKSPACE)):with_scope(scope())
-            local pid = assert(spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", carrier_fixtures.request(launch), "open", process.pid()))
+            local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(principals.actor(ACTOR, host.WORKSPACE)):with_scope(scope()), launch)
+            if not attempt_id then error("record attempt: " .. tostring(refused)) end
+            local pid = assert(spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", attempt_id, "open", process.pid()))
             local outcome = await_exit(tostring(pid), "managed extension carrier", 30000)
             assert(outcome.value, tostring(outcome.error))
             test.eq(assert(bounds.object(outcome.value.settlement)).outcome, "succeeded")

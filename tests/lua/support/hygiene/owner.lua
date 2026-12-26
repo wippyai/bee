@@ -71,7 +71,7 @@ local function snapshot(): Snapshot
         if current.status == "running" or current.status == "starting" then value.owners[entry.id] = true end
     end
     local db = assert(sql.get("bee:db"))
-    for _, row in ipairs(assert(db:query("SELECT attempt_id FROM bee_placement_attempts"))) do
+    for _, row in ipairs(assert(db:query("SELECT attempt_id FROM bee_attempts"))) do
         registered("bee.harness.carrier/" .. tostring(row.attempt_id))
     end
     for _, row in ipairs(assert(db:query("SELECT session_ref FROM bee_sessions"))) do

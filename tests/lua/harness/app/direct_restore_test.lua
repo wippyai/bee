@@ -1,80 +1,56 @@
 local test = require("test")
 local bounds = require("bounds")
 local direct = require("direct")
-local admission = require("admission")
-local resolution = require("resolution")
+local part_request = require("part_request")
 local WORKSPACE = "0123456789abcdef0123456789abcdef"
-local function request(): admission.Request
+type Object = {[string]: unknown}
+local function request(): part_request.Request
     return {request_id = "resume-1", definition_ref = "bee.driver.claude.profiles:default_window", workspace_id = WORKSPACE,
-        brief = "", mode = "window", saved_profile_id = "saved", overrides = {model = "fixture"},
+        brief = "", mode = "window", saved_profile_id = "saved", overrides = {name = "fixture"}, session_key = "window-session:origin",
         continuation = {origin_request_id = "origin", previous_attempt_id = "attempt:origin", thread_id = "thread:origin"}}
+end
+-- host answers setup with one reply and refuses the start it hears.
+local function host(setup: Object): ((string, unknown) -> (unknown, string?), {{target: string, input: Object}})
+    local heard: {{target: string, input: Object}} = {}
+    return function(target: string, input: unknown): (unknown, string?)
+        heard[#heard + 1] = {target = target, input = assert(bounds.object(input))}
+        if target == "bee.harness.binding:setup" then return setup, nil end
+        return {ok = false, error = {code = "CONFLICT", message = "fixture stops here"}}, nil
+    end, heard
 end
 return test.run_cases(function()
     test.describe("Agent window restore", function()
-        test.it("runs the host setup of the saved launch before admitting its continuation", function()
-            local order: {string} = {}
-            local setup_request: {[string]: unknown}? = nil
-            local admitted_key: string? = nil
-            local function call(target: string, input: unknown): (unknown, string?)
-                order[#order + 1] = target
-                setup_request = bounds.object(input)
-                return {ok = true, plan = {mode = "window"}, resources = {"session"}, credentials = {}}, nil
-            end
-            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
-                order[#order + 1] = "admit"
-                admitted_key = operation_key
-                test.eq(candidate.request_id, "resume-1")
-                return nil, {ok = false, error = {code = "CONFLICT", message = "fixture stops here"}, value = nil}
-            end
-            local _, refused = direct.restore(request(), "window-session:origin", call, admit)
-            test.eq(order[1], "bee.harness.binding:setup")
-            test.eq(order[2], "admit")
-            test.eq(admitted_key, "window-session:origin")
+        test.it("runs the host setup of the saved launch before it starts its continuation", function()
+            local call, heard = host({ok = true, resources = {"session"}, credentials = {}})
+            local _, refused = direct.run(request(), nil, call)
+            test.eq(#heard, 2)
+            test.eq(heard[1].target, "bee.harness.binding:setup")
+            test.eq(heard[2].target, "bee.harness.launch:start")
+            test.eq(heard[2].input.request_id, "resume-1")
+            test.eq(heard[2].input.session_key, "window-session:origin")
             test.eq(refused and refused.error and refused.error.message, "fixture stops here")
-            local sent = assert(setup_request)
+            local sent = heard[1].input
             test.eq(sent.workspace_id, WORKSPACE)
             test.eq(sent.definition_ref, "bee.driver.claude.profiles:default_window")
             test.eq(sent.mode, "window")
             test.eq(sent.saved_profile_id, "saved")
-            test.eq((assert(bounds.object(sent.overrides))).model, "fixture")
+            test.eq((assert(bounds.object(sent.overrides))).name, "fixture")
         end)
-        test.it("refuses the continuation with the setup's reason and admits nothing", function()
-            local admitted = false
-            local function call(target: string, input: unknown): (unknown, string?)
-                return {ok = false, error = "host setup has no root for session"}, nil
-            end
-            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
-                admitted = true
-                return nil, nil
-            end
-            local choice, refused = direct.restore(request(), nil, call, admit)
-            test.is_nil(choice)
-            test.is_false(admitted)
+        test.it("refuses the continuation with the setup's reason and starts nothing", function()
+            local call, heard = host({ok = false, error = "host setup has no root for session"})
+            local started, refused = direct.run(request(), nil, call)
+            test.is_nil(started)
+            test.eq(#heard, 1)
             test.eq(refused and refused.error and refused.error.message, "host setup has no root for session")
         end)
-        test.it("forwards a prepared workdir override into the resumed admission request and rejects invalid workdir ids", function()
-            local forwarded: admission.Request? = nil
-            local function call_with_workdir(target: string, input: unknown): (unknown, string?)
-                return {ok = true, plan = {mode = "window"}, resources = {"project", "session"}, credentials = {}, workdir = "folder-0123456789abcdef"}, nil
-            end
-            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
-                forwarded = candidate
-                return nil, {ok = false, error = {code = "CONFLICT", message = "stop after check"}, value = nil}
-            end
-            local _, refused = direct.restore(request(), "window-session:origin", call_with_workdir, admit)
-            test.eq(refused and refused.error and refused.error.message, "stop after check")
-            test.eq(forwarded and forwarded.workdir, "folder-0123456789abcdef")
-
-            local bad_admitted = false
-            local function call_with_abs(target: string, input: unknown): (unknown, string?)
-                return {ok = true, plan = {mode = "window"}, resources = {"project"}, credentials = {}, workdir = "/etc/passwd"}, nil
-            end
-            local _, bad_refused = direct.restore(request(), nil, call_with_abs, function(): (admission.Admitted?, resolution.Reply?)
-                bad_admitted = true
-                return nil, nil
-            end)
-            test.is_false(bad_admitted)
-            test.eq(bad_refused and bad_refused.error and bad_refused.error.code, "UNAVAILABLE")
+        test.it("starts in the working folder setup names and refuses a path in its place", function()
+            local call, heard = host({ok = true, resources = {"project", "session"}, credentials = {}, workdir = "folder-0123456789abcdef"})
+            direct.run(request(), nil, call)
+            test.eq(heard[2].input.workdir, "folder-0123456789abcdef")
+            local other, other_heard = host({ok = true, resources = {"project"}, credentials = {}, workdir = "/etc/passwd"})
+            local _, refused = direct.run(request(), nil, other)
+            test.eq(#other_heard, 1)
+            test.eq(refused and refused.error and refused.error.code, "UNAVAILABLE")
         end)
     end)
 end)

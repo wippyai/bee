@@ -39,7 +39,7 @@ end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_prepare_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
@@ -53,7 +53,7 @@ local function call(actor: string, method: string, value: unknown): service.Repl
         if not spec then return {ok = false, error = assert(fault), value = nil} end
         value = {spec = spec}
     end
-    local reply, err = caller(actor, principals.workspace(value)):call("bee.placement.native.binding:" .. method, value)
+    local reply, err = caller(actor, principals.workspace(value)):call(method == "prepare" and "bee.tests.placement:record" or "bee.placement.native.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     return principals.reply(reply)
 end

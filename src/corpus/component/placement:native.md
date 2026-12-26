@@ -15,19 +15,16 @@ selects a different resource.
 | `bee.placement.native` | `protocol`: the runner/service wire protocol |
 | `bee.placement.native.binding` | The contract binding, one function per contract method plus `stop_revoked`, and `process_backend` |
 | `bee.placement.native.service` | `service` (operations), `runner`, `startup` supervision, `window`, `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
-| `bee.placement.native.persist` | `store`: attempts and append-only evidence |
-| `bee.placement.native.migrations` | Immutable schema migrations (`attempts`, `complete`) |
+| `bee.placement.native.persist` | `store`: `bee_attempts`, its transitions and its log |
+| `bee.placement.native.migrations` | Schema migrations (`attempt_row`, `executable_measurements`) |
 | `bee.placement.native.env` | Root, executor, host files, admitted roots, resource mode and preparer entries; `resources` and `configuration` libraries |
 | `bee.placement.native.security` | Permission policies (`placement_store_policy`, `placement_exec_policy`, `placement_service_policy`, `placement_sweeper_policy`, `placement_runner_policy`) |
 
 ## Order of a start
 
-1. `prepare` validates the request against this host's admitted roots,
-   measures what the runtime can clean, refuses a launch that needs more
-   than that, and records intent. Nothing external exists yet.
-   A host policy selecting another placement is refused before the native
-   capability probe or intent, even when a direct caller omits its placement
-   hint. Calling the native operation does not override host selection.
+1. `bee.harness.launch:start` checks the spec against this host's admitted
+   roots, measures what the runtime can clean, refuses a launch that needs
+   more than that, and records the attempt. Nothing external exists yet.
    A request for `bee.env:machine_home` is admitted only when the pinned host launch
    policy explicitly sets `allow_host_home: true`; profile metadata cannot grant
    that filesystem authority.
@@ -35,13 +32,12 @@ selects a different resource.
    home. An admitted file projection's source is also checked by metadata so
    a login about to be copied into a private or retained home does not produce a false
    warning. Neither check opens login bytes. An absent login adds an advisory
-   `LOGIN_REQUIRED` notice to the prepare reply and does not stop the launch.
+   `LOGIN_REQUIRED` notice to the spec and does not stop the launch.
    A retained session home has one holder per owner/session pair: another
    attempt is refused until the predecessor is exited and its existing cleanup
    operation has proved the required scope gone and recorded `complete`.
-   Repeating the same admitted idempotency key still returns its original
-   attempt. This is an admission predicate in the existing placement
-   transaction, not a home lock or a separate manager.
+   This is a predicate of the insert that records the attempt, not a home lock
+   or a separate manager.
 2. `start` returns the durable `starting` attempt once its runner is spawned
    and monitored by an attempt supervisor. The caller does not wait for child
    startup. The supervisor consumes authenticated acknowledgements and runner
@@ -49,8 +45,8 @@ selects a different resource.
    and identity resolution, or `start_failed` with the exact refusal cause.
    Exit before acknowledgement records the runner's exit reason as a startup
    failure. Recipient notifications use `bee.placement.started` as a hint to
-   read the authenticated owner status; the store reads attempt state and its
-   failure and cancellation evidence in one SQL snapshot.
+   read the authenticated owner status; the row holds the state with its
+   failure or cancellation.
    Slow startup stays `starting` until acknowledgement, refusal, observed exit
    or an explicit stop. Each executor operation keeps its own runtime bound.
    `stop` before the runner claims startup atomically records exit and complete
@@ -96,8 +92,8 @@ from the registry and authorized by the host's `bee.placement_workdir_preparers`
 authorizes), which lists `bee.git.worktree.binding:binding`. Each binding implements read-only `plan`, idempotent
 `setup`, and idempotent `cleanup`. Placement persists plan state and the selected
 method targets before calling setup, including for preparers without state. The
-plan record lives whole in `bee_placement_preparer_states` (at most 64 KiB; a larger
-state refuses the launch before setup) and one `workdir_preparer.state` evidence row
+plan and its outcome live in the attempt's row (a state is at most 64 KiB; a larger
+one refuses the launch before setup) and one `workdir_preparer.state` log line
 names the binding. The preparer methods require the runner's setup action or the
 service's cleanup action, so a caller without placement's policies is denied.
 Write roots handed to preparers are each grant's physical `root/subpath`; Git
@@ -129,7 +125,7 @@ Native placement owns `HOME`, selected from its attempt or retained session home
 For a driver's private provider home, placement also sets only its declared
 provider-home variables (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, or
 OpenCode's XDG roots) below that same private home. An admitted gateway owns its
-tool and hook token destinations. `prepare` refuses literal or referenced
+tool and hook token destinations. A start refuses literal or referenced
 environment values that collide with those names, and refuses a shared
 tool/hook destination, before recording intent. Materialization checks those
 assignments again for a retained request.
@@ -241,7 +237,7 @@ runner can only call `wait()` after both streams end, because `wait()`
 consumes the handle that signalling and input need: `eof_gated`. A child
 that exits while a descendant holds stdout is then observed late, and a
 child that closes its pipes while running would be lost to `wait()`.
-Managed harness launches require `independent`; `prepare` refuses them on
+Managed harness launches require `independent`; a start refuses them on
 an `eof_gated` runtime. Only bounded fixture and simple-command launches
 declare `required_exit_observation: eof_gated`.
 
@@ -270,12 +266,11 @@ request cannot. The shipped default is `granted`, so managed Agent resources
 are validated through their authority on use. In `host_configured` mode
 `bee.placement.native.env:placement_admitted_roots`
 lists the `fs.directory` roots a launch may name with the widest access the
-host allows, `prepare` checks the caller, the root, the subpath and the
+host allows, a start checks the caller, the root, the subpath and the
 access mode against that list, and a request's `grant_ref` is correlation
 data only. In `granted` mode every `grant_ref` is a grant id resolved
 through `bee.resources.binding:resolve` for the owner this placement admitted, with
-the attempt as scope; the authority's root and subpath replace the caller's,
-the resolved grants are recorded with the attempt, `start` resolves them
+the attempt as scope; the spec takes the authority's root and subpath, `start` resolves them
 again before spawning the runner (`grant.refused` evidence and the
 authority's code otherwise), and `reconcile` resolves them for a live
 attempt and stops it cooperatively when one no longer holds
@@ -291,7 +286,7 @@ those writes uncertain; the recipient must not write them again on its own.
 
 ## Credential projections
 
-A launch names credential projection ids. `prepare` checks each binding
+A launch names credential projection ids. A start checks each binding
 through `bee.credentials.binding:check` for the owner it admitted with the attempt
 as scope. Environment projections materialize right before the child starts
 at the provider's fixed environment destination. An absent optional environment

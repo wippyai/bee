@@ -21,6 +21,9 @@ local counter = 0
 local owners: {string} = {}
 local attempts: {string} = {}
 local roots: {string} = {}
+-- An attempt's log as rows.
+local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
+    json_extract(line.value, '$.detail') AS detail FROM bee_attempts a, json_each(a.log_json) line)]]
 local function fresh(prefix: string): string
     counter = counter + 1
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
@@ -100,10 +103,10 @@ local function claim_attempt(db, request: types.Spec)
     local owner = assert(process.spawn("bee.tests.placement.native:preparer_owner", "bee:workers"))
     owners[#owners + 1] = tostring(owner)
     local intended = store.intend(db, request, assert(spec_codec.digest(request)),
-        {capability = "direct_process", exit_observation = "eof_gated"})
+        {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
     local starting = store.transition(db, request.attempt_id, {
-        expected_execution = "intended",
+        by = "supervision", expected_execution = "intended",
         execution = "starting",
         fields = {runner_pid = tostring(owner)},
         evidence = {kind = "test.started", detail = "test setup"},
@@ -168,7 +171,7 @@ local function define_tests()
             claim_attempt(db, req)
             local result = service.reconcile_attempt(assert(store.attempt(db, req.attempt_id)))
             local observed = assert(store.attempt(db, req.attempt_id)).execution_state
-            store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+            store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                 evidence = {kind = "child.not_started", detail = "fixture supervision complete"}})
             db:release()
             test.is_true(result.ok)
@@ -193,9 +196,9 @@ local function define_tests()
                     local dir, _, err = workdir_preparers.setup(db, req, req.attempt_id, root, {root})
                     test.is_nil(dir)
                     test.not_nil(err)
-                    local intents = assert(db:query("SELECT detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {req.attempt_id}))
+                    local intents = assert(db:query("SELECT detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {req.attempt_id}))
                     test.eq(#intents, 1)
-                    store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
+                    store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
                     local attempt = assert(store.attempt(db, req.attempt_id))
                     db:release()
                     test.is_true(workdir_preparers.cleanup(attempt))
@@ -219,7 +222,7 @@ local function define_tests()
                     claim_attempt(db, req)
                     test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
                     if outcome ~= "failed" then
-                        test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+                        test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                             evidence = {kind = "child.not_started", detail = "fixture setup ended"}}).ok)
                     end
                     local attempt = assert(store.attempt(db, req.attempt_id))
@@ -255,7 +258,7 @@ local function define_tests()
                     end
                     process.unlisten(results)
                     db = assert(store.open())
-                    local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = ?",
+                    local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = ?",
                         {req.attempt_id, "workdir_preparer." .. outcome}))
                     db:release()
                     test.eq(calls, 1, "preparer cleanup invocations")
@@ -297,7 +300,7 @@ local function define_tests()
                     test.contains(reply.err or "", "fixture cleanup failure")
                 end
                 db = assert(store.open())
-                local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.failed'", {req.attempt_id}))
+                local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.failed'", {req.attempt_id}))
                 db:release()
                 test.eq(#rows, 1, "preparer cleanup invocations")
             end)
@@ -313,7 +316,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-fail"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
+                store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
                 local result = service.cleanup_attempt(attempt)
@@ -408,13 +411,13 @@ local function define_tests()
             test.is_true(extra_roots ~= nil and #extra_roots >= 1)
 
             -- Check that state evidence was written
-            local rows, q_err = db:query("SELECT kind, detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {attempt_id})
+            local rows, q_err = db:query("SELECT kind, detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {attempt_id})
             if q_err or not rows then error(tostring(q_err)) end
             test.eq(#rows, 1)
 
             -- Transition attempt to exited so cleanup can proceed
             store.transition(db, attempt_id, {
-                execution = "exited",
+                by = "supervision", execution = "exited",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"},
             })
@@ -432,7 +435,7 @@ local function define_tests()
 
             local check_db, check_db_err = store.open()
             if not check_db then error(tostring(check_db_err)) end
-            local cleaned_rows, c_err = check_db:query("SELECT kind FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {attempt_id})
+            local cleaned_rows, c_err = check_db:query("SELECT kind FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {attempt_id})
             check_db:release()
             if c_err or not cleaned_rows then error(tostring(c_err)) end
             test.eq(#cleaned_rows, 1)
@@ -452,7 +455,7 @@ local function define_tests()
             local work_dir, _, prep_err = workdir_preparers.setup(db, req, attempt_id, repo, {base})
             if not work_dir then error(tostring(prep_err)) end
             test.is_true(#work_dir * 3 > store.MAX_DETAIL_BYTES)
-            store.transition(db, attempt_id, {execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
+            store.transition(db, attempt_id, {by = "supervision", execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"}})
             local att = assert(store.attempt(db, attempt_id))
             db:release()
@@ -472,7 +475,7 @@ local function define_tests()
                 local dir, _, err = workdir_preparers.setup(db, req, req.attempt_id, root, {root})
                 test.is_nil(dir)
                 test.contains(tostring(err), "preparer state exceeds")
-                local plans = assert(store.preparer_plans(db, req.attempt_id))
+                local plans = assert(store.preparers(db, req.attempt_id))
                 test.eq(#plans, 0)
                 db:release()
             end)
@@ -496,7 +499,7 @@ local function define_tests()
             run_cmd({"sh", "-c", "echo dirty > " .. work_dir .. "/dirty.txt"})
 
             store.transition(db, attempt_id, {
-                execution = "exited",
+                by = "supervision", execution = "exited",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"},
             })
@@ -514,7 +517,7 @@ local function define_tests()
 
             local check_db, check_db_err = store.open()
             if not check_db then error(tostring(check_db_err)) end
-            local retained_rows, r_err = check_db:query("SELECT kind, detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.retained'", {attempt_id})
+            local retained_rows, r_err = check_db:query("SELECT kind, detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.retained'", {attempt_id})
             check_db:release()
             if r_err or not retained_rows then error(tostring(r_err)) end
             test.eq(#retained_rows, 1)
@@ -554,7 +557,7 @@ local function define_tests()
                 test.eq(ownership_error, "preparer cleanup runs under the attempt's cleanup lock")
                 test.is_true(workdir_preparers.cleanup(attempt))
                 db = assert(store.open())
-                local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
+                local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
                 db:release()
                 test.eq(#rows, 1)
             end)
@@ -571,7 +574,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-holder-ends"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -603,8 +606,8 @@ local function define_tests()
                 local reply = replied.value:payload():data()
                 test.is_true(reply.ok, reply.err)
                 db = assert(store.open())
-                local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
-                local ends = assert(db:query("SELECT detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = ? ORDER BY sequence", {req.attempt_id, workdir_preparers.ENDED}))
+                local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
+                local ends = assert(db:query("SELECT detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = ? ORDER BY sequence", {req.attempt_id, workdir_preparers.ENDED}))
                 db:release()
                 test.eq(#rows, 1)
                 test.eq(#ends, 2)
@@ -626,7 +629,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-one-process"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -651,7 +654,7 @@ local function define_tests()
                     if index == 1 then assert(process.send(tostring(process.pid()), "bee.test.preparer.proceed", {})) end
                 end
                 db = assert(store.open())
-                local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
+                local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
                 db:release()
                 test.eq(#rows, 1)
             end)
@@ -664,7 +667,7 @@ local function define_tests()
             local db = assert(store.open())
             local req = make_request(fresh("cleanup-release"))
             claim_attempt(db, req)
-            test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+            test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                 evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
             local attempt = assert(store.attempt(db, req.attempt_id))
             db:release()
@@ -691,7 +694,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-sweeper-down"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -704,7 +707,7 @@ local function define_tests()
                 assert(selected.ok and selected.channel == result, "cleanup caller did not return")
                 test.is_true(selected.value.ok, selected.value.err)
                 db = assert(store.open())
-                local rows = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
+                local rows = assert(db:query("SELECT sequence FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.cleaned'", {req.attempt_id}))
                 db:release()
                 test.eq(#rows, 1)
             end)
@@ -737,7 +740,7 @@ return {run = function(options)
     for _, id in ipairs(attempts) do
         local current = assert(store.attempt(db, id))
         if current.execution_state == "starting" or current.execution_state == "running" or current.execution_state == "uncertain" then
-            assert(store.transition(db, id, {execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
+            assert(store.transition(db, id, {by = "supervision", execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "test.fixture_retired", detail = "preparation fixture never creates an OS child"}}).ok)
         end
         assert(store.transition(db, id, {cleanup = "complete", evidence = {kind = "workdir_preparers.settled", detail = "fixture roots removed after assertions"}}).ok)

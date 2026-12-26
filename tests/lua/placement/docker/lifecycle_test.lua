@@ -28,12 +28,15 @@ local PROFILE = "bee.tests.placement.docker:profile"
 local REFUSED_PROFILE = "bee.tests.placement.docker:refused_profile"
 local POLICY = "bee.tests.placement.native:test_launch_policy_without_provider"
 local ROOT = "bee.tests.placement.native:project_fixture"
+-- An attempt's log as rows.
+local LOG = [[(SELECT a.attempt_id, json_extract(line.value, '$.sequence') AS sequence, json_extract(line.value, '$.kind') AS kind,
+    json_extract(line.value, '$.detail') AS detail FROM bee_attempts a, json_each(a.log_json) line)]]
 local function call(method: string, value: unknown, owner: string?, context: {[string]: unknown}?): service.Reply
     local grant = assert(security.policy("bee.tests.placement.docker:client_policy"))
-    local launches = assert(security.policy("bee.harness.security:attempt_prepare_policy"))
+    local launches = assert(security.policy("bee.harness.security:attempt_run_policy"))
     local client = assert(funcs.new():with_actor(principals.actor(owner or OWNER, "workspace-1")):with_scope(security.new_scope({grant, launches})))
     if context then client = client:with_context(context) end
-    local reply, err = client:call("bee.placement.docker.binding:" .. method, value)
+    local reply, err = client:call(method == "prepare" and "bee.tests.placement:record" or "bee.placement.docker.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     return principals.reply(reply)
 end
@@ -112,7 +115,7 @@ local function boundary()
             local loaded = assert(service.load({attempt_id = id}, true))
             loaded.request.environment.HOME = "/unadmitted-home"
             local db = assert(store.open())
-            assert(store.transition(db, id, {execution = "starting", fields = {runner_pid = process.pid()},
+            assert(store.transition(db, id, {by = "supervision", execution = "starting", fields = {runner_pid = process.pid()},
                 evidence = {kind = "runner.started", detail = "fixture owns materialization"}}).ok)
             local prepared, reason = materialization.prepare(db, loaded.request, id, 0, nil, nil, spec.HOME)
             test.is_nil(prepared)
@@ -131,7 +134,7 @@ local function boundary()
             value(call("prepare", {spec = request(id)}))
             local cause = "containers/create: HTTP 500: exact fixture refusal"
             local db = assert(store.open())
-            assert(store.transition(db, id, {execution = "starting", evidence = {kind = "child.creating", detail = "fixture create"}}).ok)
+            assert(store.transition(db, id, {by = "supervision", execution = "starting", spawn = "intended", fields = {runner_pid = process.pid()}, evidence = {kind = "child.creating", detail = "fixture create"}}).ok)
             assert(materialization.fail_start(db, id, cause, true).ok)
             db:release()
             for _, observe in ipairs({
@@ -155,7 +158,7 @@ local function boundary()
                 local id = "docker-failed-" .. tostring(index)
                 value(call("prepare", {spec = request(id)}))
                 local db = assert(store.open())
-                assert(store.transition(db, id, {execution = "starting", evidence = {kind = "child.creating", detail = "executor startup dispatched"}}).ok)
+                assert(store.transition(db, id, {by = "supervision", execution = "starting", spawn = "intended", fields = {runner_pid = process.pid()}, evidence = {kind = "child.creating", detail = "executor startup dispatched"}}).ok)
                 local recorded = materialization.fail_start(db, id, cause, true)
                 test.is_true(recorded.ok)
                 local attempt = assert(store.attempt(db, id))
@@ -220,7 +223,7 @@ local function run()
             local id = "docker-creating-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
             value(call("prepare", {spec = request(id)}))
             local creator = assert(process.spawn("bee.tests.placement.docker:creator", "bee:workers"))
-            assert(service.change(id, {execution = "starting", fields = {runner_pid = tostring(creator)},
+            assert(service.change(id, {by = "supervision", execution = "starting", fields = {runner_pid = tostring(creator)},
                 evidence = {kind = "test.creating", detail = "live creator before daemon dispatch"}}).ok)
             local result = call("reconcile", {attempt_id = id})
             local exits = assert(process.events())
@@ -233,7 +236,7 @@ local function run()
             process.unmonitor(tostring(creator))
             test.is_true(result.ok)
             test.eq((result.value).execution_state, "starting")
-            assert(service.change(id, {execution = "exited", cleanup = "complete", fields = {exit_source = "runner"},
+            assert(service.change(id, {by = "supervision", execution = "exited", cleanup = "complete", fields = {exit_source = "runner"},
                 evidence = {kind = "test.finished", detail = "fixture has no dispatched container"}}).ok)
         end)
         test.it("retains one environment-identified realization, fences foreign stop and proves cancellation before removal", function()
@@ -248,7 +251,7 @@ local function run()
                 test.eq(repeated.attempt_id, id)
                 local reconciled = value(call("reconcile", {attempt_id = id}))
                 test.eq(reconciled.execution_state, "running")
-                assert(service.change(id, {execution = "uncertain", evidence = {kind = "test.owner_lost", detail = "simulate unknown dispatch observation"}}).ok)
+                assert(service.change(id, {by = "supervision", execution = "uncertain", evidence = {kind = "test.owner_lost", detail = "simulate unknown dispatch observation"}}).ok)
                 local stopped = value(call("stop", {attempt_id = id, mode = "forced"}))
                 test.eq(stopped.execution_state, "exited")
                 test.not_nil(stopped.exit and stopped.exit.code)
@@ -278,13 +281,13 @@ local function run()
             local started = running(id)
             test.eq(started.execution_state, "running")
             local db = assert(store.open())
-            local original = assert(db:query("SELECT request_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1].request_json
+            local original = assert(db:query("SELECT spec_json FROM bee_attempts WHERE attempt_id = ?", {id}))[1].spec_json
             local ok, failure = pcall(function()
                 local stored = assert(bounds.object(json.decode(tostring(original))))
                 stored.launch = "retired"
-                local changes = assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}}))
+                local changes = assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}}))
                 local updates = changes:channel()
-                assert(db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id}))
+                assert(db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id}))
                 local owner = assert(process.registry.lookup("bee.placement.docker/image"))
                 assert(process.send(tostring(owner), "bee.placement.docker.wake", {}))
                 local attempt = assert(store.attempt(db, id))
@@ -300,12 +303,12 @@ local function run()
                 end
                 test.not_nil(detail)
                 test.is_true(tostring(detail):find("attempt spec is unreadable", 1, true) ~= nil, tostring(detail))
-                local recorded = assert(db:query("SELECT placement_identity_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1]
-                local identity = assert(bounds.object(json.decode(tostring(recorded.placement_identity_json))))
+                local recorded = assert(db:query("SELECT identity_json FROM bee_attempts WHERE attempt_id = ?", {id}))[1]
+                local identity = assert(bounds.object(json.decode(tostring(recorded.identity_json))))
                 local inspected = assert(bounds.object(daemon.inspect("container", tostring(identity.backend_ref))))
                 test.is_false(assert(bounds.object(inspected.State)).Running == true)
             end)
-            assert(db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {original, id}))
+            assert(db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {original, id}))
             db:release()
             call("reconcile", {attempt_id = id})
             call("stop", {attempt_id = id, mode = "forced"})
@@ -349,7 +352,7 @@ local function input_tests()
 end
 local function evidence_count(id: string, kind: string): integer
     local db = assert(store.open())
-    local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_evidence WHERE attempt_id = ? AND kind = ?", {id, kind}))
+    local rows = assert(db:query("SELECT COUNT(*) AS count FROM " .. LOG .. " WHERE attempt_id = ? AND kind = ?", {id, kind}))
     db:release()
     return rows[1].count
 end
@@ -368,7 +371,7 @@ local function cleanup_tests()
             local outcomes = assert(process.listen("bee.test.docker.cleanup.outcome", {message = true}))
             assert(process.registry.register("bee.test.docker.cleanup"))
             assert(process.registry.register("bee.test.docker.cleanup.outcome"))
-            local changes = assert(cdc.stream("bee:changes", {tables = {"bee_placement_evidence"}, ops = {"insert"}}))
+            local changes = assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}}))
             local source = assert(changes:channel())
             local watch = completion.listen()
             local owner: string? = nil
@@ -386,7 +389,7 @@ local function cleanup_tests()
                 local snapshot = assert((snapshots:receive()))
                 while true do
                     local db = assert(store.open())
-                    local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'docker.cleanup_requested'", {id}))
+                    local rows = assert(db:query("SELECT COUNT(*) AS count FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'docker.cleanup_requested'", {id}))
                     db:release()
                     if rows[1].count == 2 then break end
                     assert((source:receive()))
@@ -408,7 +411,7 @@ local function cleanup_tests()
                 owner = nil
                 test.eq(value(call("cleanup", {attempt_id = id})).cleanup_state, "complete")
                 local db = assert(store.open())
-                local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'docker.removed'", {id}))
+                local rows = assert(db:query("SELECT COUNT(*) AS count FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'docker.removed'", {id}))
                 db:release()
                 test.eq(rows[1].count, 1)
             end)
@@ -475,7 +478,7 @@ local function cleanup_tests()
                 local found = assert(service.find(assert(service.load({attempt_id = id}, true))))
                 test.eq(found.state, "running")
                 local db = assert(store.open())
-                local rows = assert(db:query("SELECT detail FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'runner.start_accepted'", {id}))
+                local rows = assert(db:query("SELECT detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'runner.start_accepted'", {id}))
                 db:release()
                 local supervisor = assert(tostring(rows[1].detail):match("^supervisor (.+)$"))
                 assert(process.registry.register("bee.test.docker.cleanup"))

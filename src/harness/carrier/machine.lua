@@ -6,22 +6,30 @@
 local settle_types = require("settle_types")
 local checkpoint_types = require("checkpoint_types")
 local json = require("json")
+local bounds = require("bounds")
 local checkpoint = require("checkpoint")
 local prestart = require("prestart")
 local settle = require("settle")
 local placement_types = require("placement_types")
 local placement_protocol = require("placement_protocol")
 local placement_decode = require("placement_decode")
-local carrier_types = require("carrier_types")
 local hints = require("hints")
 local permission_exchange = require("permission_exchange")
 local M = {}
 local part_output = require("part_output")
 type Object = part_output.Object
 type IO = part_output.IO
-type Plan = part_output.Plan
+type Spec = part_output.Spec
 local must = part_output.must
-M.plan = part_output.plan
+-- load reads what the attempt runs. The attempt id is all a carrier is given.
+M.SPEC = "bee.placement.native.binding:spec"
+function M.load(io: IO, attempt_id: string): (Spec?, string?)
+    local value, err = must(io, M.SPEC, {attempt_id = attempt_id})
+    if err then return nil, err end
+    local stored = bounds.object(value)
+    if not stored or stored.attempt_id ~= attempt_id then return nil, "the stored spec names another attempt" end
+    return stored :: Spec, nil
+end
 M.CARRIER_OPS = part_output.CARRIER_OPS
 M.MAX_RECORDS_PER_COMMIT = part_output.MAX_RECORDS_PER_COMMIT
 M.MAX_FRAME_BYTES = part_output.MAX_FRAME_BYTES
@@ -41,7 +49,6 @@ M.write = part_output.write
 local part_planning = require("part_planning")
 local part_launch = require("part_launch")
 local part_gateway = require("part_gateway")
-type Request = carrier_types.Request
 local reply_of = part_planning.reply_of
 M.required_file_refusal = part_planning.required_file_refusal
 M.tool_refusal = part_planning.tool_refusal
@@ -67,70 +74,69 @@ function M.close_hints(io: IO, session: Session)
     hints.close_hints(inbox_context(), io, session)
 end
 
-function M.open(io: IO, plan: Plan): (Session?, string?)
-    if plan.profile.mode == "window" or plan.profile.protocol ~= "stream-json" then
+function M.open(io: IO, spec: Spec): (Session?, string?)
+    if spec.mode == "window" or spec.protocol ~= "stream-json" then
         return nil, "structured carrier requires a stream-json session or batch profile"
     end
-    local prepared, preparation_error, failed_preparation = part_launch.prepare_attempt(io, plan)
+    local prepared, preparation_error, failed_preparation = part_launch.prepare_attempt(io, spec)
     if not prepared then
         if failed_preparation and failed_preparation.attempt and failed_preparation.epoch then
-            part_launch.settle_prestart_failure(io, plan, failed_preparation.epoch, failed_preparation.gateway_binding,
+            part_launch.settle_prestart_failure(io, spec, failed_preparation.epoch, failed_preparation.gateway_binding,
                 "launch preparation failed: " .. tostring(preparation_error))
         end
         return nil, preparation_error
     end
-    local request = plan.request
-    local epoch, gateway_binding = prepared.epoch, prepared.gateway_binding
-    local turn_id = "turn:" .. request.attempt_id .. ":1"
-    local _, turn_error = part_launch.thread_call(io, request, "request_turn", {action_id = request.action_id, attempt_id = request.attempt_id, turn_id = turn_id, carrier_epoch = epoch,
-        turn = {input_message_ids = {}, input = {text = request.brief}, resume_ref = plan.resume_ref, delivery_ids = {}}}, "turn")
+        local epoch, gateway_binding = prepared.epoch, prepared.gateway_binding
+    local turn_id = "turn:" .. spec.attempt_id .. ":1"
+    local _, turn_error = part_launch.thread_call(io, spec, "request_turn", {action_id = spec.action_id, attempt_id = spec.attempt_id, turn_id = turn_id, carrier_epoch = epoch,
+        turn = {input_message_ids = {}, input = {text = spec.brief}, resume_ref = spec.conversation, delivery_ids = {}}}, "turn")
     if turn_error then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "request turn failed: " .. turn_error, nil, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "request turn failed: " .. turn_error, nil, turn_id)
         return nil, turn_error
     end
     step(io, "turn_requested")
-    local point = checkpoint.new({binding_ref = plan.binding.binding_id, binding_digest = plan.binding.binding_digest.entry, profile_id = plan.profile.id, profile_digest = plan.binding.profile_digest.entry, plan_digest = plan.plan_digest, gateway_binding = gateway_binding}, epoch)
-    point.retained_session_ref = request.session_ref
-    local session = part_launch.new_session(plan, turn_id, epoch, 0, point)
+    local point = checkpoint.new({binding_ref = spec.binding_ref, binding_digest = spec.binding_digest, profile_id = spec.profile_id, profile_digest = spec.profile_digest, plan_digest = spec.plan_digest, gateway_binding = gateway_binding}, epoch)
+    point.retained_session_ref = spec.session_ref
+    local session = part_launch.new_session(spec, turn_id, epoch, 0, point)
     local committed, commit_error = M.commit(io, session, {})
     if not committed then
         local reason = "initial checkpoint failed: " .. tostring(commit_error or "commit")
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, reason, session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, reason, session, turn_id)
         return nil, commit_error or "commit"
     end
-    local attach_target = M.placement_target(plan, "attach")
+    local attach_target = M.placement_target(spec, "attach")
     if not attach_target then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "selected placement binds no attach", session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "selected placement binds no attach", session, turn_id)
         return nil, "selected placement binds no attach"
     end
-    local _, attach_error = must(io, attach_target, {attempt_id = request.attempt_id, recipient = io.self_pid(), generation = epoch})
+    local _, attach_error = must(io, attach_target, {attempt_id = spec.attempt_id, recipient = io.self_pid(), generation = epoch})
     if attach_error then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "placement attach failed: " .. attach_error, session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "placement attach failed: " .. attach_error, session, turn_id)
         return nil, attach_error
     end
     step(io, "attached")
     if gateway_binding then
         local readiness_error = part_gateway.ready(io, gateway_binding)
         if readiness_error then
-            part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, readiness_error, session, turn_id)
+            part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, readiness_error, session, turn_id)
             return nil, readiness_error
         end
     end
-    local start_target = M.placement_target(plan, "start")
+    local start_target = M.placement_target(spec, "start")
     if not start_target then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "selected placement binds no start", session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "selected placement binds no start", session, turn_id)
         return nil, "selected placement binds no start"
     end
-    local started_value, start_error = must(io, start_target, {attempt_id = request.attempt_id, gateway_binding = gateway_binding})
+    local started_value, start_error = must(io, start_target, {attempt_id = spec.attempt_id, gateway_binding = gateway_binding})
     if start_error then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "placement start failed: " .. start_error, session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "placement start failed: " .. start_error, session, turn_id)
         return nil, start_error
     end
     step(io, "placement_started")
     local attempt, attempt_error = placement_decode.attempt(started_value)
     if not attempt then
         local reason = "placement start returned an invalid attempt: " .. tostring(attempt_error)
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, reason, session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, reason, session, turn_id)
         return nil, reason
     end
     session.runner = attempt.runner
@@ -139,7 +145,7 @@ function M.open(io: IO, plan: Plan): (Session?, string?)
     session.start_cancelled = attempt.start_cancelled
     local started_error = part_launch.record_started(io, session, attempt)
     if started_error then
-        part_launch.settle_prestart_failure(io, plan, epoch, gateway_binding, "recording placement start failed: " .. started_error, session, turn_id)
+        part_launch.settle_prestart_failure(io, spec, epoch, gateway_binding, "recording placement start failed: " .. started_error, session, turn_id)
         return nil, started_error
     end
     local observed, observe_error = part_launch.placement_observation(io, session, attempt)
@@ -147,14 +153,14 @@ function M.open(io: IO, plan: Plan): (Session?, string?)
     return session, nil
 end
 function M.on_startup(io: IO, session: Session): (boolean, string?)
-    local target = M.placement_target(session.plan, "status")
+    local target = M.placement_target(session.spec, "status")
     if not target then return false, "selected placement binds no status" end
-    local raw, read_error = must(io, target, {attempt_id = session.plan.request.attempt_id})
+    local raw, read_error = must(io, target, {attempt_id = session.spec.attempt_id})
     if read_error then return false, read_error end
     local status, decode_error = placement_decode.status(raw)
     if not status then return false, "startup state: " .. tostring(decode_error) end
     local attempt = status.attempt
-    if attempt.attempt_id ~= session.plan.request.attempt_id or attempt.attachment_generation ~= session.epoch then return false, "startup state belongs to another attempt or generation" end
+    if attempt.attempt_id ~= session.spec.attempt_id or attempt.attachment_generation ~= session.epoch then return false, "startup state belongs to another attempt or generation" end
     session.placement_state = attempt.execution_state
     session.start_failure = attempt.start_failure
     session.start_cancelled = attempt.start_cancelled
@@ -164,12 +170,11 @@ function M.on_startup(io: IO, session: Session): (boolean, string?)
 end
 -- resume: a replacement carrier continues from the stored checkpoint under
 -- a new epoch; the runner resends what the old carrier never acknowledged.
-function M.resume(io: IO, plan: Plan): (Session?, string?)
-    if plan.profile.mode == "window" or plan.profile.protocol ~= "stream-json" then
+function M.resume(io: IO, spec: Spec): (Session?, string?)
+    if spec.mode == "window" or spec.protocol ~= "stream-json" then
         return nil, "structured carrier requires a stream-json session or batch profile"
     end
-    local request = plan.request
-    local stored, stored_error = must(io, M.CARRIER_OPS .. ":checkpoint", {thread_id = request.thread_id, attempt_id = request.attempt_id})
+        local stored, stored_error = must(io, M.CARRIER_OPS .. ":checkpoint", {thread_id = spec.thread_id, attempt_id = spec.attempt_id})
     if stored_error then return nil, stored_error end
     local view, view_error = checkpoint.decode_checkpoint_view(stored)
     if not view then return nil, "stored checkpoint view: " .. tostring(view_error) end
@@ -177,17 +182,14 @@ function M.resume(io: IO, plan: Plan): (Session?, string?)
     if view.checkpoint == nil then return nil, "no checkpoint to resume from" end
     local point, point_error = checkpoint.decode(view.checkpoint)
     if not point then return nil, "stored checkpoint: " .. tostring(point_error) end
-    if point.binding_digest ~= plan.binding.binding_digest.entry or point.profile_digest ~= plan.binding.profile_digest.entry then return nil, "pinned measurements changed since the checkpoint" end
-    if view.placement_binding ~= plan.placement_binding.binding_id then return nil, "placement binding changed since the checkpoint" end
-    if view.placement_binding_digest ~= plan.placement_binding.binding_digest then return nil, "placement binding digest missing or changed since the checkpoint" end
     step(io, "checkpoint_read")
-    local claimed, claim_error = must(io, M.CARRIER_OPS .. ":claim", {thread_id = request.thread_id, idempotency_key = io.key(), attempt_id = request.attempt_id})
+    local claimed, claim_error = must(io, M.CARRIER_OPS .. ":claim", {thread_id = spec.thread_id, idempotency_key = io.key(), attempt_id = spec.attempt_id})
     if claim_error then return nil, claim_error end
     local epoch, claim_decode_error = checkpoint.decode_claim(claimed)
     if not epoch then return nil, "carrier claim returned an invalid epoch: " .. tostring(claim_decode_error) end
     -- A live carrier commits until the claim fences it, so the replacement
     -- continues from the checkpoint as the claim left it, not as first read.
-    local fenced, fenced_error = must(io, M.CARRIER_OPS .. ":checkpoint", {thread_id = request.thread_id, attempt_id = request.attempt_id})
+    local fenced, fenced_error = must(io, M.CARRIER_OPS .. ":checkpoint", {thread_id = spec.thread_id, attempt_id = spec.attempt_id})
     if fenced_error then return nil, fenced_error end
     local fenced_view, fenced_view_error = checkpoint.decode_checkpoint_view(fenced)
     if not fenced_view then return nil, "fenced checkpoint view: " .. tostring(fenced_view_error) end
@@ -199,30 +201,24 @@ function M.resume(io: IO, plan: Plan): (Session?, string?)
     local moved = checkpoint.continues(point, fenced_point)
     if moved then return nil, "stored checkpoint: " .. moved end
     point = fenced_point
-    local session = part_launch.new_session(plan, "turn:" .. request.attempt_id .. ":1", epoch, view.checkpoint_revision, checkpoint.rebind(point, epoch))
+    local session = part_launch.new_session(spec, "turn:" .. spec.attempt_id .. ":1", epoch, view.checkpoint_revision, checkpoint.rebind(point, epoch))
     session.recovered = true
     session.attempt_started = view.attempt_state ~= "prepared"
-    local status_target = M.placement_target(plan, "status")
+    local status_target = M.placement_target(spec, "status")
     if not status_target then return nil, "selected placement binds no status" end
-    local status_value, status_error = must(io, status_target, {attempt_id = request.attempt_id})
+    local status_value, status_error = must(io, status_target, {attempt_id = spec.attempt_id})
     if status_error then return nil, status_error end
     local status, status_decode_error = placement_decode.status(status_value)
     if not status then return nil, "placement status is malformed: " .. tostring(status_decode_error) end
     local attempt = status.attempt
     if attempt.start_failure then return nil, "failed start: " .. attempt.start_failure end
-    -- Before placement starts, a plan whose digest differs from its record
-    -- refuses: nothing was materialized under it. A started attempt is
-    -- still carried, and revalidation refuses any dispatch under it.
-    if attempt.execution_state == "intended" and point.plan_digest and point.plan_digest ~= plan.plan_digest then
-        return nil, "pinned measurements changed since the checkpoint: the plan no longer digests as recorded"
-    end
     if attempt.execution_state == "intended" then
         -- A start that failed between placement intent and placement start
         -- resumes by starting the same attempt; placement start is idempotent.
         -- The gateway binding is admitted anew under this epoch, which
         -- supersedes whatever the lost carrier admitted, and readiness is
         -- taken again immediately before the start.
-        local gateway_binding, gateway_error = part_gateway.admit(io, plan, epoch)
+        local gateway_binding, gateway_error = part_gateway.admit(io, spec, epoch)
         if gateway_error then return nil, gateway_error end
         session.checkpoint.gateway_binding = gateway_binding
         local function abandon(err: string): (Session?, string?)
@@ -233,17 +229,17 @@ function M.resume(io: IO, plan: Plan): (Session?, string?)
             local committed, commit_error = M.commit(io, session, {})
             if not committed then return abandon(commit_error or "commit") end
         end
-        local attach_target = M.placement_target(plan, "attach")
+        local attach_target = M.placement_target(spec, "attach")
         if not attach_target then return abandon("selected placement binds no attach") end
-        local _, attach_first_error = must(io, attach_target, {attempt_id = request.attempt_id, recipient = io.self_pid(), generation = epoch})
+        local _, attach_first_error = must(io, attach_target, {attempt_id = spec.attempt_id, recipient = io.self_pid(), generation = epoch})
         if attach_first_error then return abandon(attach_first_error) end
         if gateway_binding then
             local readiness_error = part_gateway.ready(io, gateway_binding)
             if readiness_error then return abandon(readiness_error) end
         end
-        local start_target = M.placement_target(plan, "start")
+        local start_target = M.placement_target(spec, "start")
         if not start_target then return abandon("selected placement binds no start") end
-        local started_value, placement_error = must(io, start_target, {attempt_id = request.attempt_id, gateway_binding = gateway_binding})
+        local started_value, placement_error = must(io, start_target, {attempt_id = spec.attempt_id, gateway_binding = gateway_binding})
         if placement_error then return abandon(placement_error) end
         local started_attempt, started_decode_error = placement_decode.attempt(started_value)
         if not started_attempt then return abandon("placement start returned an invalid attempt: " .. tostring(started_decode_error)) end
@@ -273,10 +269,10 @@ function M.resume(io: IO, plan: Plan): (Session?, string?)
     -- is gone nothing resends output past the checkpoint, no write can be
     -- asked about, and settlement comes from the recorded exit after the
     -- drain.
-    local attach_target = M.placement_target(plan, "attach")
+    local attach_target = M.placement_target(spec, "attach")
     if not attach_target then return nil, "selected placement binds no attach" end
     -- A live reattachment requires placement's acknowledged, durable runner fence.
-    local attached_value, attach_error = must(io, attach_target, {attempt_id = request.attempt_id, recipient = io.self_pid(), generation = epoch})
+    local attached_value, attach_error = must(io, attach_target, {attempt_id = spec.attempt_id, recipient = io.self_pid(), generation = epoch})
     if attach_error then
         if attempt.execution_state ~= "exited" and attempt.execution_state ~= "uncertain" then return nil, attach_error end
         -- Placement can prove neither exit nor presence and no runner
@@ -306,7 +302,7 @@ end
 -- attached: the runner names itself to the recipient of the current
 -- generation; only that sender's traffic is honoured afterwards.
 function M.on_attached(session: Session, sender: string, message: placement_protocol.Attached): boolean
-    if message.generation ~= session.epoch or message.attempt_id ~= session.plan.request.attempt_id then return false end
+    if message.generation ~= session.epoch or message.attempt_id ~= session.spec.attempt_id then return false end
     session.runner = sender
     return true
 end
@@ -330,25 +326,25 @@ function M.drained(session: Session): boolean
     return session.eof.stdout and session.eof.stderr
 end
 local function input_record(session: Session, phase: string, extra: {[string]: unknown}): {[string]: unknown}
-    local payload: {[string]: unknown} = {attempt_id = session.plan.request.attempt_id, attachment_generation = session.epoch, phase = phase}
+    local payload: {[string]: unknown} = {attempt_id = session.spec.attempt_id, attachment_generation = session.epoch, phase = phase}
     for key, value in pairs(extra) do payload[key] = value end
-    return {source = "bee", body = {type = "extension", event_key = "input:" .. session.plan.request.attempt_id .. ":" .. tostring(session.epoch) .. ":" .. phase,
+    return {source = "bee", body = {type = "extension", event_key = "input:" .. session.spec.attempt_id .. ":" .. tostring(session.epoch) .. ":" .. phase,
         data = {type = "extension", event_name = "bee.carrier.input", event_revision = "1", payload_json = json.encode(payload)}}}
 end
 -- stop_session: the fallback end of a settled session, a cooperative stop
 -- through placement, which keeps signal and cleanup authority.
 function M.stop_session(io: IO, session: Session): (string, string?)
     if session.exit or not session.runner then return "none", nil end
-    local stop_target = M.placement_target(session.plan, "stop")
+    local stop_target = M.placement_target(session.spec, "stop")
     if not stop_target then return "none", "selected placement binds no stop" end
-    local _, stop_error = must(io, stop_target, {attempt_id = session.plan.request.attempt_id, mode = "cooperative"})
+    local _, stop_error = must(io, stop_target, {attempt_id = session.spec.attempt_id, mode = "cooperative"})
     if stop_error then return "none", stop_error end
     return "stopping", nil
 end
 local function evidence_of(session: Session, drain_elapsed: boolean): settle_types.Evidence
     local delivery_ended = session.runner == nil or session.runner_ended == true
     return {terminal = session.terminal, stream_ended = session.stream_ended, exit = session.exit, drained = M.drained(session) or (delivery_ended and drain_elapsed),
-        exit_codes_trustworthy = session.plan.exit_codes_trustworthy}
+        exit_codes_trustworthy = false}
 end
 -- ready_to_settle: the turn's outcome is decidable and no write is still
 -- awaiting its answer, so a declared session end may run before the
@@ -375,7 +371,7 @@ end
 -- Returns "closed", "stopping" or "none".
 function M.end_session(io: IO, session: Session, record: boolean): (string, string?)
     if session.exit or not session.runner then return "none", nil end
-    if session.plan.launch.session_end == "stdin_close" then
+    if session.spec.launch.session_end == "stdin_close" then
         if record and not session.checkpoint.input_closed then
             session.checkpoint.input_closed = true
             local intended, intent_error = M.commit(io, session, {input_record(session, "close_intended", {})})
@@ -384,15 +380,15 @@ function M.end_session(io: IO, session: Session, record: boolean): (string, stri
         -- A refused closure with an observed exit needs no signal.
         -- A successful closure remains recorded even if the child exits
         -- during the reply; other refusals retain the stop fallback.
-        local close_target = session.plan.placement_binding.methods.close_stdin
+        local close_target = session.spec.placement_binding.methods.close_stdin
         if not close_target then return "none", "selected placement cannot close stdin" end
-        local raw, call_error = io.call(close_target, {attempt_id = session.plan.request.attempt_id})
+        local raw, call_error = io.call(close_target, {attempt_id = session.spec.attempt_id})
         local reply, reply_error = reply_of(raw, call_error)
         if not reply then return "none", reply_error end
         local closed = false
         local reason = "stdin could not be closed"
         if reply.ok then
-            local answer, answer_error = placement_decode.stdin_closure(reply.value, session.plan.request.attempt_id)
+            local answer, answer_error = placement_decode.stdin_closure(reply.value, session.spec.attempt_id)
             if not answer then return "none", "placement returned malformed close_stdin data: " .. tostring(answer_error) end
             if answer.attempt.attachment_generation ~= session.epoch then return "none", "stdin closure belongs to another generation" end
             if not answer.closed and answer.attempt.execution_state == "exited" and answer.attempt.exit_source then
@@ -423,13 +419,13 @@ end
 -- close: record the placement's final states as observations once the
 -- attempt is settled; cleanup runs when the placement can prove its scope.
 function M.close(io: IO, session: Session): (placement_types.Attempt?, string?)
-    local request = session.plan.request
+    local spec = session.spec
     -- Intake ends in order: seal, drain what was accepted within the host's
     -- drain budget, reject explicitly what is left, then revoke.
     local binding_id = session.checkpoint.gateway_binding
-    if binding_id and session.plan.gateway and #session.plan.gateway.hooks > 0 then
+    if binding_id and session.spec.gateway and #session.spec.gateway.hooks > 0 then
         io.call(part_gateway.GATEWAY .. ":seal", {binding_id = binding_id})
-        local deadline = io.now_ms() + session.plan.policy.drain_ms
+        local deadline = io.now_ms() + session.spec.timeouts.hook_drain_ms
         local was_settled = session.settled
         session.settled = nil
         while io.now_ms() < deadline do
@@ -440,17 +436,17 @@ function M.close(io: IO, session: Session): (placement_types.Attempt?, string?)
         io.call(part_gateway.GATEWAY .. ":hook_reject", {binding_id = binding_id, carrier_epoch = session.epoch, reason = "attempt settled"})
     end
     part_gateway.revoke(io, binding_id)
-    local status_target = M.placement_target(session.plan, "status")
+    local status_target = M.placement_target(session.spec, "status")
     if not status_target then return nil, "selected placement binds no status" end
-    local status_value, status_error = must(io, status_target, {attempt_id = request.attempt_id})
+    local status_value, status_error = must(io, status_target, {attempt_id = spec.attempt_id})
     if status_error then return nil, status_error end
     local status, status_decode_error = placement_decode.status(status_value)
     if not status then return nil, "placement status is malformed: " .. tostring(status_decode_error) end
     local attempt = status.attempt
     if attempt.execution_state == "exited" and attempt.cleanup_state == "pending" then
-        local cleanup_target = M.placement_target(session.plan, "cleanup")
+        local cleanup_target = M.placement_target(session.spec, "cleanup")
         if not cleanup_target then return nil, "selected placement binds no cleanup" end
-        local cleaned, cleanup_error = io.call(cleanup_target, {attempt_id = request.attempt_id})
+        local cleaned, cleanup_error = io.call(cleanup_target, {attempt_id = spec.attempt_id})
         local reply, reply_error = reply_of(cleaned, cleanup_error)
         if not reply then return nil, "placement cleanup reply is malformed: " .. tostring(reply_error) end
         if reply.ok == true then
@@ -555,7 +551,7 @@ function M.settle(io: IO, session: Session, drain_elapsed: boolean): (settle_typ
     -- ends; anything queued after this is rejected at close.
     local _, hooks_error = part_gateway.drain_hooks(io, session)
     if hooks_error then return nil, hooks_error end
-    local request = session.plan.request
+    local spec = session.spec
     local fault: {code: string, message: string, retryable: boolean}? = nil
     if session.terminal and session.terminal.error then fault = session.terminal.error end
     if decision.outcome ~= "succeeded" and not fault then fault = {code = decision.outcome, message = decision.reason, retryable = false} end
@@ -563,19 +559,19 @@ function M.settle(io: IO, session: Session, drain_elapsed: boolean): (settle_typ
     -- The output state is recorded before the turn ends, once per carrier
     -- generation since each observed its own stretch: complete only when
     -- both streams ended on their own; anything else is not complete output.
-    local state_record: {[string]: unknown} = {source = "bee", body = {type = "extension", event_key = "output:" .. request.attempt_id .. ":" .. tostring(session.epoch),
-        data = {type = "extension", event_name = "bee.carrier.output", event_revision = "1", payload_json = json.encode({attempt_id = request.attempt_id, state = session.output, attachment_generation = session.epoch})}}}
+    local state_record: {[string]: unknown} = {source = "bee", body = {type = "extension", event_key = "output:" .. spec.attempt_id .. ":" .. tostring(session.epoch),
+        data = {type = "extension", event_name = "bee.carrier.output", event_revision = "1", payload_json = json.encode({attempt_id = spec.attempt_id, state = session.output, attachment_generation = session.epoch})}}}
     if session.turn_open then state_record.turn_id = session.turn_id end
     local state_committed, state_error = M.commit(io, session, {state_record})
     if not state_committed then return nil, state_error end
     if session.turn_open then
-        local _, end_error = part_launch.thread_call(io, request, "end_turn", {action_id = request.action_id, attempt_id = request.attempt_id, turn_id = session.turn_id, carrier_epoch = session.epoch,
+        local _, end_error = part_launch.thread_call(io, spec, "end_turn", {action_id = spec.action_id, attempt_id = spec.attempt_id, turn_id = session.turn_id, carrier_epoch = session.epoch,
             turn_end = {outcome = decision.outcome, answer_message_ids = {}, evidence_refs = {}, usage = session.terminal and session.terminal.usage or nil, error = fault}})
         if end_error then return nil, end_error end
         session.turn_open = false
     end
     step(io, "turn_ended")
-    local _, receipt_error = part_launch.thread_call(io, request, "receipt", {action_id = request.action_id, attempt_id = request.attempt_id, carrier_epoch = session.epoch,
+    local _, receipt_error = part_launch.thread_call(io, spec, "receipt", {action_id = spec.action_id, attempt_id = spec.attempt_id, carrier_epoch = session.epoch,
         receipt = {scope = "attempt", outcome = decision.outcome, evidence_refs = {}, error = fault}})
     if receipt_error then return nil, receipt_error end
     session.settled = decision

@@ -17,10 +17,13 @@ local SELECTION = {"policy_ref", "preferences", "placement_profile_ref"}
 -- configuration rules. The case keeps no alias into the spec.
 function M.spec(fields: Object): types.Spec
     local value: Object = {owner_incarnation = 1, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
-        placement_binding_ref = "bee.placement.native.binding:binding", resources = {}, environment = {}, environment_refs = {}, projections = {},
+        placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = DIGEST, placement_kind = "native", methods = {}},
+        thread_id = "thread", title = "Fixture", mode = fields.profile_id == "window" and "window" or "batch", protocol = "stream-json", brief = "", driver_id = "fixture",
+        driver_title = "Fixture", normalize_target = "bee.tests.placement.native:fixture_agent_normalize", prepare_options = {}, profile_grants = {}, gateway_ttl_ms = 60000,
+        selection = {binding_ref = "bee.test:binding", profile_id = "batch", policy_ref = "bee.test:policy"}, plan_digest = DIGEST, resources = {}, environment = {}, environment_refs = {}, projections = {},
         required_cleanup = "direct_process", required_exit_observation = "independent"}
     for key, item in pairs(fields) do if not bounds.member(key, SELECTION) then value[key] = item end end
-    local timeouts: Object = {stop_grace_ms = 5000, drain_ms = 5000, retain_ms = 30000}
+    local timeouts: Object = {stop_grace_ms = 5000, drain_ms = 5000, retain_ms = 30000, hook_drain_ms = 1000}
     for key, item in pairs(bounds.object(fields.timeouts) or {}) do timeouts[key] = item end
     value.timeouts = timeouts
     local placement = assert(placement_profiles.placement(nil))
@@ -44,7 +47,7 @@ function M.of(choice: harness_types.Choice, fields: Object, configuration: confi
     local value: Object = {}
     for key, item in pairs(fields) do value[key] = item end
     local preferences = choice.selection.preferences
-    value.placement_binding_ref = choice.placement_binding.binding_id
+    value.placement_binding = choice.placement_binding
     value.placement_profile = choice.placement_profile
     value.authority_grant_id = preferences and preferences.authority_grant_id or nil
     value.rules = {policy_ref = choice.policy.ref, policy = choice.policy_data, descriptor = choice.descriptor, placement = choice.placement, options = preferences and preferences.options or {}}

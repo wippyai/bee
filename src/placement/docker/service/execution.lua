@@ -145,7 +145,7 @@ function M.identity(request: types.Spec): ({[string]: unknown}?, string?)
     if not found then return nil, find_error or "container identity was not observed after start" end
     local encoded, encode_error = json.encode(found)
     if not encoded then return nil, tostring(encode_error) end
-    return {placement_identity_json = encoded}, nil
+    return {identity_json = encoded}, nil
 end
 function M.absent(request: types.Spec): (boolean, string?)
     local loaded, load_error = service.load({attempt_id = request.attempt_id})

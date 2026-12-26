@@ -15,7 +15,7 @@ end
 function M.start(request: unknown): service.Reply
     return service.start_local(request, "bee.tests.placement.native:startup_runner")
 end
-function M.main(attempt_id: string, supervisor: string, reply_topic: string, _binding: string?, _key: string?, control_token: string, _materialization_epoch: integer)
+function M.main(attempt_id: string, supervisor: string, reply_topic: string, _binding: string?, _key: string?, _materialization_epoch: integer)
     local events = assert(process.events())
     local advances = assert(process.listen("bee.test.startup.advance", {message = true}))
     local controls = assert(process.listen(protocol.TOPIC_CONTROL, {message = true}))
@@ -28,13 +28,14 @@ function M.main(attempt_id: string, supervisor: string, reply_topic: string, _bi
     local function retire()
         local current = assert(store.attempt(db, attempt_id))
         if current.execution_state == "running" or current.execution_state == "starting" or current.execution_state == "stopping" then
-            assert(store.transition(db, attempt_id, {execution = "exited", cleanup = "complete",
+            assert(store.transition(db, attempt_id, {by = "supervision", execution = "exited", cleanup = "complete",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "test.fixture_retired", detail = "controllable fixture has no OS child"}}).ok)
         end
     end
     local pending = assert(store.row(db, attempt_id))
-    local pending_request = assert(store.request(pending))
+    local control_token = pending.control_token
+    local pending_request = assert(store.spec(pending))
     local recipient = pending.recipient
     assert(type(recipient) == "string", "fixture recipient")
     if pending_request.launch.argv[1] == "cancel_before_claim" then
@@ -56,11 +57,11 @@ function M.main(attempt_id: string, supervisor: string, reply_topic: string, _bi
         return true
     end
     local cancelled = row.execution_state == "stopping"
-    local request = assert(store.request(row))
+    local request = assert(store.spec(row))
     assert(type(row.recipient) == "string")
     assert(process.send(row.recipient, "bee.test.startup.pending", {attempt_id = attempt_id, supervisor = supervisor, reply_topic = reply_topic}))
     if cancelled then
-        assert(store.transition(db, attempt_id, {execution = "exited", cleanup = "complete",
+        assert(store.transition(db, attempt_id, {by = "supervision", execution = "exited", cleanup = "complete",
             evidence = {kind = "child.not_started", detail = "explicit cancellation before child creation"}}).ok)
         assert(process.send(row.recipient, "bee.test.startup.state", {attempt_id = attempt_id}))
     end
@@ -75,7 +76,7 @@ function M.main(attempt_id: string, supervisor: string, reply_topic: string, _bi
             if status(selected.value, data) then
             elseif data.control_token == control_token and data.command == "stop" then
                 cancelled = true
-                assert(store.transition(db, attempt_id, {execution = "exited", cleanup = "complete",
+                assert(store.transition(db, attempt_id, {by = "supervision", execution = "exited", cleanup = "complete",
                     evidence = {kind = "child.not_started", detail = "explicit cancellation before child creation"}}).ok)
                 assert(process.send(row.recipient, "bee.test.startup.state", {attempt_id = attempt_id}))
             end
@@ -88,12 +89,12 @@ function M.main(attempt_id: string, supervisor: string, reply_topic: string, _bi
         error("fixture runner crashed before acknowledgement")
     elseif request.launch.argv[1] == "refuse" then
         local reason = "fixture daemon refused containers/create"
-        assert(store.transition(db, attempt_id, {execution = "start_failed", evidence = {kind = "child.start_failed", detail = reason}}).ok)
+        assert(store.transition(db, attempt_id, {by = "supervision", execution = "start_failed", evidence = {kind = "child.start_failed", detail = reason}}).ok)
         assert(process.send(supervisor, reply_topic, {started = false, reason = reason}))
         db:release()
         return
     else
-        local running = store.transition(db, attempt_id, {expected_execution = "starting", execution = "running", evidence = {kind = "child.started", detail = "fixture acknowledged"}})
+        local running = store.transition(db, attempt_id, {by = "runner", expected_execution = "starting", execution = "running", evidence = {kind = "child.started", detail = "fixture acknowledged"}})
         assert(running.ok, running.message)
         assert(process.send(supervisor, reply_topic, {started = true}))
     end

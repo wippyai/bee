@@ -11,6 +11,7 @@ local hook_records = require("hook_records")
 local codex = require("codex")
 local claude = require("claude")
 local machine = require("machine")
+local planning = require("planning")
 local catalog = require("catalog")
 local hooks = require("hooks")
 local interrupted = require("interrupted")
@@ -332,11 +333,12 @@ local function define_tests()
             rows = {observation(1028, "provider-session", "old-binding", false, "previous")}
             test.is_nil(continuation.resolve_window(call, request))
         end)
-        test.it("starts afresh after a previous attempt the thread never recorded, with nothing to recover", function()
+        test.it("starts afresh after a previous attempt the thread never recorded, and ends the row it left", function()
             local calls: {string} = {}
             local function never_recorded(target: string, input: unknown): (unknown, string?)
                 calls[#calls + 1] = target
                 if target == "bee.threads.binding:checkpoint" then return {ok = false, error = {code = "NOT_FOUND", message = "attempt does not exist"}}, nil end
+                if target == PLACEMENT_METHODS.stop then return {ok = true, value = {}}, nil end
                 return nil, "unexpected target " .. target
             end
             local request: continuation.Request = {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice",
@@ -348,7 +350,9 @@ local function define_tests()
             test.eq(resume_error, continuation.NEVER_RECORDED)
             local recovered, recover_error = interrupted.recover(request, never_recorded)
             test.is_true(recovered, tostring(recover_error))
-            for _, target in ipairs(calls) do test.eq(target, "bee.threads.binding:checkpoint") end
+            local stops = 0
+            for _, target in ipairs(calls) do if target == PLACEMENT_METHODS.stop then stops = stops + 1 else test.eq(target, "bee.threads.binding:checkpoint") end end
+            test.eq(stops, 1)
             local function denied(target: string, input: unknown): (unknown, string?)
                 return {ok = false, error = {code = "DENIED", message = "caller is not a member of the thread"}}, nil
             end
@@ -572,13 +576,13 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local planned = assert(machine.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+            local planned = assert(planning.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                 binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:fixture_policy",
                 placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
                 resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
                 environment = {}, previous_attempt_id = "previous", session_ref = "session"})))
-            test.eq(planned.spec.configuration.request.context, "resume")
-            test.eq(planned.spec.configuration.target, planned.binding.methods.configure)
+            test.eq(planned.configuration.request.context, "resume")
+            test.eq(planned.configuration.target, "bee.drivers.claude.binding:configure")
         end)
         test.it("pins the executable content in the plan digest and carries the file identity only to placement", function()
             local snapshot = assert(catalog.snapshot())
@@ -592,7 +596,7 @@ local function define_tests()
                 profile_id = "batch", profile_digest = profile_digest}, 1)
             point.retained_session_ref = "session"
             point.terminal = {outcome = "succeeded", resume_ref = "provider-session"}
-            local function plan_with(identity: {[string]: unknown}?): machine.Plan
+            local function plan_with(identity: {[string]: unknown}?): machine.Spec
                 local io: machine.IO = {
                     call = function(target: string, input: unknown): (unknown, string?)
                         if target == "bee.threads.binding:checkpoint" then
@@ -614,7 +618,7 @@ local function define_tests()
                     now_ms = function(): integer return 0 end,
                     key = function(): string return "key" end,
                 }
-                return assert(machine.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+                return assert(planning.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                     binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:selection_policy",
                     placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
                     resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
@@ -623,8 +627,8 @@ local function define_tests()
             local hashed = plan_with(nil)
             local identified = plan_with({dev = "2049", ino = "77", size = 4096, ctime_ns = "1700000000000000000", mtime_ns = "1700000000000000000"})
             test.eq(identified.plan_digest, hashed.plan_digest)
-            test.is_nil((assert(hashed.spec.executable)).identity)
-            local carried = assert((assert(identified.spec.executable)).identity)
+            test.is_nil((assert(hashed.executable)).identity)
+            local carried = assert((assert(identified.executable)).identity)
             test.eq(carried.ino, "77")
             test.eq(carried.ctime_ns, "1700000000000000000")
         end)
@@ -686,17 +690,17 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local request: machine.Request = carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+            local request = carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                 binding_ref = "bee.drivers.claude.binding:binding", profile_id = "window", brief = "", policy_ref = "bee.tests.harness:fixture_policy",
                 placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest, placement_methods = PLACEMENT_METHODS,
                 resources = {}, environment = {}, previous_attempt_id = "previous", session_ref = "session"})
-            local planned, err = machine.plan(io, request)
+            local planned, err = planning.plan(io, request)
             test.is_nil(planned)
             test.is_true(err ~= nil and err:find("dispatch reached", 1, true) ~= nil)
             test.eq(dispatched, 1)
             calls = 0
             request.brief = "never replay this input"
-            local denied, denied_error = machine.plan(io, request)
+            local denied, denied_error = planning.plan(io, request)
             test.is_nil(denied)
             test.eq(denied_error, "window continuation cannot replay a brief")
             test.eq(calls, 0)

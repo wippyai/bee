@@ -14,7 +14,7 @@ M.DEFAULT = "bee.placement.native.binding:binding"
 -- serve the carrier's measured capability and session-end paths and the idle
 -- check, and therefore must be selected by the same binding rather than
 -- falling back to native targets.
-M.METHODS = {"prepare", "start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin", "activity"}
+M.METHODS = {"start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin", "activity"}
 type Entry = {[string]: unknown}
 local function digest(value: unknown): (string?, string?)
     local encoded, encode_error = canonical.encode(value)

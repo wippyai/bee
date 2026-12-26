@@ -111,7 +111,9 @@ end
 type Outcome = {value: {[string]: unknown}?, error: string?}
 local function spawn_carrier(entry: string, request_value: {[string]: unknown}, mode: string, crash_after: string?, batch: number?, pause_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, batch, pause_after)
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope()), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", attempt_id, mode, process.pid(), crash_after, batch, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -430,7 +432,7 @@ local function define_tests()
         -- generation's input and acknowledgements are refused from then on.
         local function await_fenced(attempt_id: string, generation: integer)
             local wanted = "runner installed generation " .. tostring(generation)
-            local fenced = await_changes.until_changed({"bee_placement_evidence"}, function(): boolean
+            local fenced = await_changes.until_changed({"bee_attempts"}, function(): boolean
                 local page = call("bee.placement.native.binding:evidence", {attempt_id = attempt_id, limit = 128})
                 for _, item in ipairs(principals.objects(page.evidence)) do
                     if item.kind == "attach.fenced" and item.detail == wanted then return true end

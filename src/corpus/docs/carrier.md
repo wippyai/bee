@@ -77,11 +77,12 @@ protocol outcome even when output is incomplete; without one the turn is
 
 The owner uses this order:
 
-1. `admit_action` validates the host-selected launch plan and preallocates the
-   attempt ID.
-2. `prepare_attempt` records `attempt.prepared` with binding/profile
-   measurements, placement binding and placement attempt ID.
-3. Placement records its `prepare` intent.
+1. `bee.harness.launch:start` records the attempt and its spec. The carrier is
+   given the attempt id and reads the rest.
+2. `admit_action` records the action, and `prepare_attempt` records
+   `attempt.prepared` with binding/profile measurements, placement binding and
+   placement attempt ID. An attempt the thread refuses is stopped.
+3. The carrier claims its epoch and admits the gateway binding.
 4. `request_turn` records `turn.request` on the prepared attempt before the
    initial prompt, including a prompt supplied as a launch argument.
 5. Placement starts the runner.

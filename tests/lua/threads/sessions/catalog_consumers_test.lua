@@ -15,6 +15,8 @@ local protocol = require("protocol")
 local form = require("form")
 local direct = require("direct")
 local resolution = require("resolution")
+local admission = require("admission")
+local part_request = require("part_request")
 local definition = require("definition")
 local resources = require("resources")
 local node_client = require("node_client")
@@ -32,6 +34,20 @@ local PROBE_POLICIES = {
     "bee.node.security:application_catalog_node",
     "bee.tests.threads.sessions:catalog_consumers_probe_policy",
 }
+
+-- admitted sets up and admits one launch, starting nothing, and answers its mode.
+local function admitted(workspace: string, definition_ref: string, brief: string): (string?, resolution.Reply?)
+    local request: part_request.Request = {request_id = assert(uuid.v7()), workspace_id = workspace, definition_ref = definition_ref, brief = brief}
+    local refused = direct.setup(function(target: string, input: unknown): (unknown, string?)
+        local reply, err = funcs.call(target, input)
+        return reply, err and tostring(err) or nil
+    end, request)
+    if refused then return nil, refused end
+    local plan, plan_refused = admission.resolve(request)
+    if not plan then return nil, plan_refused end
+    local value, value_refused = admission.admit(request, plan)
+    return value and plan.mode or nil, value_refused
+end
 
 function M.probe(path: string): Object
     local actor = assert(security.actor())
@@ -56,12 +72,12 @@ function M.probe(path: string): Object
                 profile_id = draft.profile_id
             end
         end
-        local admitted, refused = direct.run(workspace, "bee.driver.codex.profiles:research_batch", nil, nil, nil, "Inspect stored memory")
+        local mode, refused = admitted(workspace, "bee.driver.codex.profiles:research_batch", "Inspect stored memory")
         local listed, catalog_error = sessions.client():catalog({include_unavailable = true})
         local page = assert(listed, tostring(catalog_error and catalog_error.message))
-        local window, window_error = direct.run(workspace, "bee.tests.harness:window_ready_definition")
-        return {batch = batch, profile_id = profile_id, listing = listing, page = page, mode = admitted and admitted.plan.mode, error = refused,
-            window_mode = window and window.plan.mode, window_error = window_error}
+        local window_mode, window_error = admitted(workspace, "bee.tests.harness:window_ready_definition", "")
+        return {batch = batch, profile_id = profile_id, listing = listing, page = page, mode = mode, error = refused,
+            window_mode = window_mode, window_error = window_error}
     end
     local saved = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", {
         operation = "put", workspace_id = workspace, profile_id = "catalog-consumer-profile",

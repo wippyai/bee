@@ -1,5 +1,5 @@
--- MIT. The carrier's plan: one driver launch over the host's resolved
--- choices, frozen as the spec placement runs.
+-- MIT. One driver launch over the host's resolved choices, frozen as the
+-- spec its attempt runs.
 local gateway_configuration = require("gateway_configuration")
 local bounds = require("bounds")
 local continuation = require("continuation")
@@ -20,7 +20,7 @@ type IO = carrier_types.IO
 type Request = carrier_types.Request
 type Exchange = carrier_types.Exchange
 type Choice = carrier_types.Choice
-type Plan = carrier_types.Plan
+type Spec = placement_types.Spec
 local function reply_of(value: unknown, err: string?): (Reply?, string?)
     if err then return nil, err end
     return service_reply.decode(value)
@@ -179,7 +179,7 @@ end
 -- its executable and requirements from the host policy, and freeze them. A
 -- window may start its agent with a prompt: the message waiting for it,
 -- which is not the admitted brief.
-function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
+function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
     local choice = request.choice
     local binding, profile, launch_policy, placement_binding, exchange = choice.binding, choice.profile, choice.policy, choice.placement_binding, choice.exchange
     if exchange and not request.workspace_id then return nil, "a permission exchange needs the request's workspace" end
@@ -282,7 +282,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
         launch.executable = "/usr/local/bin/" .. name
     end
     local measurement, exchange_refusal, measure_error = M.measure_executable(io, choice, launch.executable)
-    if measure_error then return nil, measure_error end
+    if measure_error or exchange_refusal then return nil, measure_error or exchange_refusal end
     local environment: {[string]: string} = {}
     for name, value in pairs(request.environment) do environment[name] = value end
     for name, value in pairs(launch_policy.environment) do
@@ -304,21 +304,26 @@ function M.plan(io: IO, request: Request, prompt: string?): (Plan?, string?)
     refusal = driver_reply.unsupplied(launch, request.resources, environment, environment_refs)
     if refusal then return nil, refusal end
     local preferences = choice.selection.preferences
-    local spec: placement_types.Spec = {
-        workspace_id = request.workspace_id, idempotency_key = "placement:" .. request.attempt_id, owner_id = request.owner_id, owner_incarnation = request.owner_incarnation,
+    local spec: Spec = {
+        workspace_id = request.workspace_id, idempotency_key = request.request_key, owner_id = request.owner_id, owner_incarnation = request.owner_incarnation,
         action_id = request.action_id, attempt_id = request.attempt_id, binding_ref = binding.binding_id, profile_id = profile.id,
         binding_digest = binding.binding_digest.entry, profile_digest = binding.profile_digest.entry,
-        placement_binding_ref = placement_binding.binding_id, placement_profile = choice.placement_profile, authority_grant_id = preferences and preferences.authority_grant_id or nil,
+        placement_binding = placement_binding, placement_profile = choice.placement_profile, authority_grant_id = preferences and preferences.authority_grant_id or nil,
         launch = launch, executable = measurement, gateway = gateway, resources = request.resources, environment = environment, environment_refs = environment_refs,
         projections = request.projections or {}, session_ref = request.session_ref, account_ref = request.account_ref, resume_ref = request.resume_ref, options = request.options,
         required_cleanup = launch_policy.required_cleanup, required_exit_observation = launch_policy.required_exit_observation,
-        timeouts = {stop_grace_ms = launch_policy.stop_grace_ms, drain_ms = launch_policy.runner_drain_ms, retain_ms = launch_policy.retain_ms},
+        timeouts = {stop_grace_ms = launch_policy.stop_grace_ms, drain_ms = launch_policy.runner_drain_ms, retain_ms = launch_policy.retain_ms, hook_drain_ms = launch_policy.drain_ms},
         rules = {policy_ref = launch_policy.ref, policy = choice.policy_data, descriptor = choice.descriptor, placement = choice.placement, options = preferences and preferences.options or {}},
-        configuration = {target = assert(binding.methods.configure), writable_roots = choice.writable_roots, request = configuration}}
+        configuration = {target = assert(binding.methods.configure), writable_roots = choice.writable_roots, request = configuration},
+        thread_id = request.thread_id, parent_action_id = request.parent_action_id, previous_attempt_id = request.previous_attempt_id, origin_view = request.origin_view,
+        title = request.title, mode = profile.mode, protocol = profile.protocol, brief = request.brief, driver_id = binding.driver_id, driver_title = binding.title,
+        descriptor_ref = binding.descriptor_ref, normalize_target = normalize_target, conversation = resume_ref, selection = choice.selection,
+        prepare_options = launch_policy.prepare_options, profile_grants = request.profile_grants or {}, gateway_surface = launch_policy.gateway_surface,
+        gateway_ttl_ms = launch_policy.gateway_ttl_ms, exchange = exchange, plan_digest = ""}
     local plan_digest, digest_error = placement_spec.digest(spec)
     if not plan_digest then return nil, digest_error end
-    return {request = request, binding = binding, profile = profile, launch = launch, policy = launch_policy, placement_binding = placement_binding, plan_digest = plan_digest,
-        spec = spec, exit_codes_trustworthy = false, prepare_target = prepare_target, resume_ref = resume_ref, normalize_target = normalize_target, exchange = exchange, exchange_refusal = exchange_refusal, gateway = gateway}, nil
+    spec.plan_digest = plan_digest
+    return spec, nil
 end
 M.reply_of = reply_of
 M.must = must

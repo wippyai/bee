@@ -26,20 +26,3 @@ entries:
     principals: bee.tests.support.principals:bound
     accounts: bee.placement.native.service:accounts
     native_fixture: bee.tests.placement.native:native_fixture
-- name: start_key_specification
-  kind: function.lua
-  source: file://start_key_specification.lua
-  method: run
-  meta:
-    type: pending_specification
-    step: 3
-    comment: A start is found by its key before anything that can change is read; the step that brings the attempt row moves this case into the launch recovery suite.
-    timeout: 120s
-  security:
-    policies:
-    - bee.tests.support:schema_policy
-    - bee.tests.harness:apply_test_policy
-    - bee.tests.harness:carrier_spawn_policy
-  imports:
-    test: wippy.test:test
-    fixture: bee.tests.harness:launch_fixture

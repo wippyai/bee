@@ -338,17 +338,16 @@ local function home_tests()
             if not restored then error(tostring(restore_error)) end
             if not ok then error(tostring(failure)) end
         end)
-        test.it("returns a typed login notice from prepare and its replay", function()
+        test.it("records whether the person has yet to sign in", function()
             local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             raw.profile_id = "window"
             local spec = assert(bounds.object(raw.launch))
             spec.login = {provider = "codex", command = "codex login", files = {{variable = "HOME", path = ".codex/auth.json"}}}
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", raw))
-            test.eq(prepared.notice and prepared.notice.code, "LOGIN_REQUIRED")
-            test.eq(prepared.notice and prepared.notice.provider, "codex")
-            test.eq(prepared.notice and prepared.notice.command, "codex login")
-            local replay = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", raw))
-            test.eq(replay.notice and replay.notice.code, "LOGIN_REQUIRED")
+            local notice = assert(bounds.object(native_fixture.value(native_fixture.call(native_fixture.OWNER, "spec", {attempt_id = prepared.attempt_id})).notice))
+            test.eq(notice.code, "LOGIN_REQUIRED")
+            test.eq(notice.provider, "codex")
+            test.eq(notice.command, "codex login")
             native_fixture.value(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = prepared.attempt_id}))
         end)
         test.it("treats a concurrently created parent directory as ready while preserving failures and attempt collisions", function()

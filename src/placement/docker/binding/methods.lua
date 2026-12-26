@@ -6,6 +6,7 @@ local security = require("security")
 local registry = require("registry")
 local funcs = require("funcs")
 local json = require("json")
+local sql = require("sql")
 local bounds = require("bounds")
 local profiles = require("profiles")
 local spec_codec = require("spec")
@@ -44,9 +45,9 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if not row or not attempt then return nil, row_error or attempt_error or "attempt is not recorded" end
     if row.placement_kind ~= "docker" then return nil, "attempt belongs to another placement" end
     if not supervision and row.owner_id ~= actor() then return nil, "attempt belongs to another actor" end
-    local request, request_error = store.request(row)
+    local request, request_error = store.spec(row)
     if not request then return nil, request_error end
-    local decoded, decode_error = spec_codec.decode(row.placement_spec_json, id)
+    local decoded, decode_error = spec_codec.decode(row.host_json, id)
     if not decoded then return nil, decode_error end
     return {row = row, request = request, spec = decoded, attempt = attempt}, nil
 end
@@ -80,7 +81,7 @@ end
 function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     local known: string? = nil
     local known_image: string? = nil
-    local recorded_identity = loaded.row.placement_identity_json
+    local recorded_identity = loaded.row.identity_json
     if recorded_identity ~= nil then
         if type(recorded_identity) ~= "string" then return nil, "recorded container identity is malformed" end
         local identity, parse_error = json.decode(recorded_identity)
@@ -129,19 +130,19 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     if not found then return nil, nil, true end
     if not known then
         local identity_json = json.encode(found)
-        local recorded = M.change(loaded.attempt.attempt_id, {fields = {placement_identity_json = identity_json},
+        local recorded = M.change(loaded.attempt.attempt_id, {fields = {identity_json = identity_json},
             evidence = {kind = "docker.identified", detail = "container " .. found.backend_ref .. " matches attempt environment, provider home and image digest"}})
         if not recorded.ok then return nil, "container identity could not be recorded" end
         local row: store.Row = loaded.row
-        row.placement_identity_json = identity_json
+        row.identity_json = identity_json
     end
     return found, nil, false
 end
-function M.prepare(input: types.Preparation): Reply
-    local request = input.spec
+-- record writes the attempt of one spec that runs in a container: the image
+-- is found or built, and its limits and mounts chosen, before
+-- the row exists.
+function M.record(request: types.Spec, digest: string, progress_recipient: string?): Reply
     if environment.revoked() then return fail("DENIED", "Docker network and gateway admission was revoked") end
-    local denied = local_attempts.may_prepare(request)
-    if denied then return denied end
     local profile = request.placement_profile
     if not profile then return fail("DENIED", "Docker launch requires a host-admitted placement profile") end
     local admission_error = spec_codec.admit(profile, request)
@@ -154,7 +155,7 @@ function M.prepare(input: types.Preparation): Reply
         or request.gateway.endpoint:match("^%[::1%]:")) then
         return fail("UNAVAILABLE", "Docker gateway is bound to host loopback; the host must select a restricted reachable interface")
     end
-    local image, route, image_error = image_service.resolve(profile, input.progress_recipient)
+    local image, route, image_error = image_service.resolve(profile, progress_recipient)
     if image_error then return fail("UNAVAILABLE", image_error) end
     local spec, spec_error = spec_codec.build(profile, request, image, route)
     if not spec then return fail("DENIED", spec_error or "Docker specification refused") end
@@ -168,7 +169,7 @@ function M.prepare(input: types.Preparation): Reply
     spec.hook_source = gateway and gateway.hook_command or nil
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
-    return local_attempts.prepare(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
+    return local_attempts.record(request, digest, {binding = spec_codec.BINDING, host_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
         capability = "contained_tree", exit_observation = "independent", stdin_close = true})
 end
@@ -203,7 +204,7 @@ function M.prepare_environment(value: unknown): Reply
     return succeed({address = address})
 end
 function M.start(value: unknown): Reply
-    return with_loaded(value, function(loaded: Loaded): Reply return local_attempts.start_local(value, "bee.placement.docker.service:runner", loaded) end)
+    return with_loaded(value, function(_loaded: Loaded): Reply return local_attempts.start_local(value, "bee.placement.docker.service:runner") end)
 end
 function M.reconcile(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply return (M.reconcile_loaded(loaded)) end)
@@ -215,21 +216,21 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
     local found, find_error, absent = M.find(loaded)
     if find_error then
         if loaded.attempt.execution_state == "exited" then return fail("UNAVAILABLE", find_error) end
-        return M.change(loaded.attempt.attempt_id, {execution = "uncertain", evidence = {kind = "docker.unobserved", detail = find_error}})
+        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "docker.unobserved", detail = find_error}})
     end
     if absent then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
         -- Creation intent is not absence proof after a lost dispatch.
-        return M.change(loaded.attempt.attempt_id, {execution = "uncertain", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
+        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
     end
     if not found then return fail("UNAVAILABLE", "Docker observation is missing") end
-    local fields: {[string]: unknown} = {placement_identity_json = json.encode(found)}
+    local fields: {[string]: unknown} = {identity_json = json.encode(found)}
     if found.state == "exited" or found.state == "stopped" then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
         local_attempts.retire_gateway(loaded.attempt, "container exit observed")
         fields.exit_source = "reconcile"
         fields.exit_code = found.exit_code
-        return M.change(loaded.attempt.attempt_id, {execution = "exited", fields = fields,
+        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "exited", fields = fields,
             evidence = {kind = "docker.exited", detail = "container " .. found.backend_ref .. " is " .. found.state .. "; exit result may be unknown"}})
     end
     local refused, subject = local_attempts.check_grants(loaded.row, loaded.request)
@@ -268,14 +269,14 @@ function M.stop(value: unknown): Reply
 end
 function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     if loaded.attempt.execution_state == "intended" then
-        return M.change(loaded.attempt.attempt_id, {expected_execution = "intended", execution = "exited", cleanup = "complete",
+        return M.change(loaded.attempt.attempt_id, {by = "owner", expected_execution = "intended", execution = "exited", cleanup = "complete",
             evidence = {kind = "stop.before_start", detail = "explicit stop before Docker runner claim; no container dispatched"}})
     end
     if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
     if loaded.attempt.execution_state == "starting" then return local_attempts.stop_attempt(loaded.attempt, "cooperative") end
     local stopping: types.ExecutionState? = nil
     if loaded.attempt.execution_state ~= "start_failed" and loaded.attempt.execution_state ~= "uncertain" then stopping = "stopping" end
-    local requested = M.change(loaded.attempt.attempt_id, {execution = stopping, evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
+    local requested = M.change(loaded.attempt.attempt_id, {by = "owner", execution = stopping, evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
     if not requested.ok then
         local current, current_error = M.load({attempt_id = loaded.attempt.attempt_id}, true)
         if current and current.attempt.execution_state == "exited" then return succeed(current.attempt) end
@@ -295,7 +296,7 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     local stopped, verify_error = M.find(loaded)
     if not stopped or stopped.state ~= "exited" then return fail("UNAVAILABLE", verify_error or "Docker stop is unproven") end
     local_attempts.retire_gateway(loaded.attempt, "container stopped")
-    return M.change(loaded.attempt.attempt_id, {execution = "exited", fields = {exit_source = "reconcile", exit_code = stopped.exit_code, placement_identity_json = json.encode(stopped)},
+    return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "reconcile", exit_code = stopped.exit_code, identity_json = json.encode(stopped)},
         evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}})
 end
 function M.cleanup_preparers(value: unknown): Reply
@@ -317,13 +318,13 @@ function M.cleanup(value: unknown): Reply
     if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
         return fail("CONFLICT", "cleanup requires proven container exit")
     end
-    local changes, subscribe_error = cdc.stream("bee:changes", {tables = {"bee_placement_attempts", "bee_placement_evidence"}, ops = {"insert", "update"}})
+    local changes, subscribe_error = cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})
     if not changes then return fail("UNAVAILABLE", tostring(subscribe_error)) end
     local called, result = pcall(function(): Reply
         local source = assert(changes:channel())
-        local requested = M.change(loaded.attempt.attempt_id, {evidence = {kind = "docker.cleanup_requested", detail = "authorized cleanup"}})
+        local requested = M.change(loaded.attempt.attempt_id, {fields = {cleanup_requested = 1, cleanup_error = sql.NULL},
+            evidence = {kind = "docker.cleanup_requested", detail = "authorized cleanup"}})
         if not requested.ok then return requested end
-        local sequence = assert(bounds.count(assert(bounds.object(requested.value)).evidence_count))
         local wake_db = assert(store.open())
         local sent = local_attempts.wake_supervision(wake_db, loaded.attempt.attempt_id, "docker")
         wake_db:release()
@@ -331,13 +332,9 @@ function M.cleanup(value: unknown): Reply
         while true do
             local current, failure = M.load(value)
             if not current then return fail("STORAGE", failure or "cleanup receipt unavailable") end
-            local db = assert(store.open())
-            local rows, read_error = db:query("SELECT detail FROM bee_placement_evidence WHERE attempt_id = ? AND sequence > ? AND kind = 'docker.cleanup_failed' ORDER BY sequence LIMIT 1", {current.attempt.attempt_id, sequence})
-            db:release()
-            if read_error or not rows then return fail("STORAGE", tostring(read_error or "cleanup outcome unavailable")) end
-            if rows[1] then
-                local code, message = tostring(rows[1].detail):match("^([A-Z_]+): ([%s%S]*)$")
-                if not code or not message then return fail("STORAGE", "cleanup failure evidence is malformed") end
+            if current.row.cleanup_error ~= nil then
+                local code, message = tostring(current.row.cleanup_error):match("^([A-Z_]+): ([%s%S]*)$")
+                if not code or not message then return fail("STORAGE", "cleanup failure is malformed") end
                 return fail(code, message)
             end
             if current.attempt.cleanup_state == "complete" then return succeed(current.attempt) end
@@ -395,19 +392,19 @@ function M.stop_unreadable(attempt_id: string, reason: string): Reply
     if not db then return fail("STORAGE", open_error or "receipt store unavailable") end
     local row, row_error = store.row(db, attempt_id)
     local attempt, attempt_error = store.attempt(db, attempt_id)
-    local recorded, recorded_error = db:query("SELECT 1 FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'request.unreadable' LIMIT 1", {attempt_id})
+    local log = store.evidence(db, attempt_id, 0, store.MAX_LOG)
     db:release()
     if not row or not attempt then return fail("STORAGE", row_error or attempt_error or "attempt is not recorded") end
-    if not recorded or recorded_error then return fail("STORAGE", tostring(recorded_error or "attempt evidence unavailable")) end
-    if recorded[1] then return succeed(attempt) end
+    if not log then return fail("STORAGE", "attempt log unavailable") end
+    for _, line in ipairs(log.evidence) do if line.kind == "request.unreadable" then return succeed(attempt) end end
     logger:error("Docker attempt request is unreadable; stopping the attempt", {attempt_id = attempt_id, cause = reason})
     local evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}
     if attempt.execution_state ~= "starting" and attempt.execution_state ~= "running" and attempt.execution_state ~= "stopping" then
         return M.change(attempt_id, {evidence = evidence})
     end
-    local requested = M.change(attempt_id, {expected_execution = attempt.execution_state, execution = "stopping", evidence = evidence})
+    local requested = M.change(attempt_id, {by = "supervision", expected_execution = attempt.execution_state, execution = "stopping", evidence = evidence})
     if not requested.ok then return requested end
-    local identity = type(row.placement_identity_json) == "string" and bounds.object(json.decode(row.placement_identity_json)) or nil
+    local identity = type(row.identity_json) == "string" and bounds.object(json.decode(row.identity_json)) or nil
     local container = identity and spec_codec.container_id(identity.backend_ref) or nil
     if not container then
         return M.change(attempt_id, {evidence = {kind = "docker.stop_unproven", detail = "no container identity is recorded"}})
@@ -450,18 +447,15 @@ function M.sweep(): Reply
         end
         if loaded and (loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed") then
             local present = local_attempts.runner_present(loaded.row)
-            local pending_db = assert(store.open())
-            local requests, request_error = pending_db:query("SELECT 1 FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'docker.cleanup_requested' LIMIT 1", {loaded.attempt.attempt_id})
-            pending_db:release()
-            if not requests or request_error then return fail("STORAGE", tostring(request_error or "cleanup intent unavailable")) end
-            if present == false or requests[1] then result = M.cleanup_loaded(loaded)
+            if present == false or loaded.row.cleanup_requested == 1 then result = M.cleanup_loaded(loaded)
             else
                 seam.call("bee.placement.docker.binding.methods.cleanup_awaits_runner", {attempt_id = loaded.attempt.attempt_id})
                 result = succeed(loaded.attempt)
             end
             if not result.ok then
                 local cause = assert(result.error)
-                local recorded = M.change(loaded.attempt.attempt_id, {evidence = {kind = "docker.cleanup_failed", detail = cause.code .. ": " .. cause.message}})
+                local recorded = M.change(loaded.attempt.attempt_id, {fields = {cleanup_error = cause.code .. ": " .. cause.message},
+                    evidence = {kind = "docker.cleanup_failed", detail = cause.code .. ": " .. cause.message}})
                 if not recorded.ok then return recorded end
                 seam.hold("bee.placement.docker.binding.methods.cleanup_failure_recorded")
                 failure = failure or result

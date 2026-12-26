@@ -1,8 +1,10 @@
--- MIT. The receipts store: attempts and their append-only evidence. Every
--- transition is one transaction that checks the state machine, appends
--- evidence and bumps the attempt, so a projection never runs ahead of its
--- proof.
+-- MIT. bee_attempts: one row is one execution, from the spec it runs to the
+-- proof of its end. Every change is one transaction that checks the state
+-- machine and who asks, and appends to the attempt's log.
 local sql = require("sql")
+local json = require("json")
+local uuid = require("uuid")
+local process = require("process")
 local time = require("time")
 local env = require("env")
 local node_database = require("node_database")
@@ -15,19 +17,31 @@ local bounds = require("bounds")
 local seam = require("seam")
 local M = {}
 M.MAX_EVIDENCE_PAGE = 64
+-- An attempt keeps the last lines of its log; thread records tell the rest.
+M.MAX_LOG = 64
 M.MAX_DETAIL_BYTES = 2048
 M.MAX_PREPARER_STATE_BYTES = 65536
 type Row = {[string]: unknown}
+-- One planned preparer of an attempt and what became of it.
+type Preparer = {binding_id: string, plan: string, setup: string, cleanup: string, state: unknown,
+    outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
+-- Whether a child of this attempt can exist: none was asked for, one was, or
+-- one was seen.
+type Spawn = "none" | "intended" | "seen"
 type Update = {
+    by: transitions.Role?,
     expected_execution: types.ExecutionState?,
     execution: types.ExecutionState?,
     cleanup: types.CleanupState?,
+    spawn: Spawn?,
+    preparers: (({Preparer}, integer) -> string?)?,
     fields: {[string]: unknown}?,
     evidence: {kind: string, detail: string},
 }
 type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
-type Measured = {capability: types.Capability, exit_observation: types.ExitObservation}
-type Placement = {kind: string, spec_json: string?, identity_json: string?}
+-- What a placement adds to the spec it records: the driver configuration it
+-- rendered, what it can promise, and the container a Docker attempt runs in.
+type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?}
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
 end
@@ -82,72 +96,36 @@ local function project(row: Row): (types.Attempt?, string?)
     if code ~= nil or signal ~= nil then exit = {code = code, signal = signal} end
     local home: string? = nil
     if home_key then home = "home:" .. home_key end
+    local failure: string? = nil
+    if row.start_failure ~= nil then
+        failure = bounds.text(row.start_failure, 4096)
+        if not failure then return nil, "attempt start failure is corrupt" end
+    end
+    local cancelled = execution == "exited" and not failure and row.spawn == "none" and integer(row.stop_requested) == 1
     return {
         attempt_id = attempt_id, action_id = action_id, owner_id = owner_id,
         owner_incarnation = owner_incarnation, request_digest = text(row.request_digest) or "",
         execution_state = execution, cleanup_state = cleanup, capability = capability, required_cleanup = required,
-        exit_observation = observation, exit_source = exit_source,
+        exit_observation = observation, exit_source = exit_source, start_failure = failure, start_cancelled = cancelled or nil,
         attachment_generation = attachment_generation, exit = exit, session_ref = text(row.session_ref),
         home_ref = home, runner = runner, evidence_count = evidence_count,
-        created_at = created_at, updated_at = updated_at, notice = nil,
+        created_at = created_at, updated_at = updated_at,
     }, nil
 end
 -- The full row, for the runner and the service; never returned to callers.
-function M.row(db: sql.DB, attempt_id: string): (Row?, string?)
-    local rows, err = db:query("SELECT * FROM bee_placement_attempts WHERE attempt_id = ?", {attempt_id})
-    if err or not rows then return nil, "read attempt" end
-    if #rows == 0 then return nil, nil end
+function M.row(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
+    local rows, err = db:query("SELECT * FROM bee_attempts WHERE attempt_id = ?", {attempt_id})
+    if err or not rows then return nil, "read attempt: " .. tostring(err or "query returned no rows") end
     return rows[1], nil
 end
--- Runner controls carry a private per-attempt token. The caller can create it
--- once at start; later owner operations only read the recorded value.
-function M.runner_authority(db: sql.DB, attempt_id: string, issued: string?): (string?, string?)
-    if issued ~= nil then
-        if not bounds.id(issued) then return nil, "runner authority token is invalid" end
-        local _, insert_error = db:execute([[INSERT OR IGNORE INTO bee_placement_runner_authorities
-            (attempt_id, control_token) VALUES (?, ?)]], {attempt_id, issued})
-        if insert_error then return nil, "record runner authority" end
-    end
-    local rows, query_error = db:query("SELECT control_token FROM bee_placement_runner_authorities WHERE attempt_id = ?", {attempt_id})
-    if query_error or not rows then return nil, "read runner authority" end
-    if #rows == 0 then return nil, "runner authority is unavailable" end
-    local token = bounds.id((rows[1]).control_token)
-    if not token then return nil, "runner authority is corrupt" end
-    return token, nil
-end
 function M.attempt(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, string?)
-    local rows, err = db:query([[SELECT attempt.*,
-        (SELECT detail FROM bee_placement_evidence failed
-            WHERE failed.attempt_id = attempt.attempt_id AND failed.kind = 'child.start_failed'
-            ORDER BY sequence DESC LIMIT 1) AS observed_start_failure,
-        EXISTS (SELECT 1 FROM bee_placement_evidence cancelled
-            WHERE cancelled.attempt_id = attempt.attempt_id
-            AND (cancelled.kind = 'stop.before_start' OR (cancelled.kind = 'child.not_started' AND EXISTS
-                (SELECT 1 FROM bee_placement_evidence stopped
-                    WHERE stopped.attempt_id = attempt.attempt_id AND stopped.kind = 'stop.requested')))
-            AND NOT EXISTS (SELECT 1 FROM bee_placement_evidence started
-                WHERE started.attempt_id = attempt.attempt_id AND started.kind = 'child.started')) AS observed_start_cancelled
-        FROM bee_placement_attempts attempt WHERE attempt.attempt_id = ?]], {attempt_id})
-    if err or not rows then return nil, "read attempt: " .. tostring(err or "query returned no rows") end
-    if #rows == 0 then return nil, nil end
-    local row = rows[1]
+    local row, err = M.row(db, attempt_id)
+    if not row then return nil, err end
     seam.hold("bee.placement.native.persist.store.attempt_read", {attempt_id = attempt_id})
-    local attempt, project_error = project(row)
-    if not attempt then return nil, project_error end
-    if row.observed_start_failure ~= nil then
-        local reason = bounds.text(row.observed_start_failure, 4096)
-        if not reason then return nil, "start failure evidence is corrupt" end
-        attempt.start_failure = reason
-    end
-    local cancelled = bounds.integer(row.observed_start_cancelled)
-    if cancelled ~= 0 and cancelled ~= 1 then return nil, "startup cancellation evidence is corrupt" end
-    if attempt.execution_state == "exited" and not attempt.start_failure then
-        if cancelled == 1 then attempt.start_cancelled = true end
-    end
-    return attempt, nil
+    return project(row)
 end
 function M.by_key(db: sql.DB, owner_id: string, key: string): (Row?, string?)
-    local rows, err = db:query("SELECT * FROM bee_placement_attempts WHERE owner_id = ? AND idempotency_key = ?", {owner_id, key})
+    local rows, err = db:query("SELECT * FROM bee_attempts WHERE owner_id = ? AND request_key = ?", {owner_id, key})
     if err or not rows then return nil, "read attempt by key" end
     if #rows == 0 then return nil, nil end
     return rows[1], nil
@@ -206,19 +184,19 @@ end
 -- session_held reports whether an attempt of the owner still runs, or has
 -- not yet started, in the session's home.
 function M.session_held(db: sql.DB, owner_id: string, session_ref: string): (boolean?, string?)
-    local rows, err = db:query([[SELECT COUNT(*) AS count FROM bee_placement_attempts
+    local rows, err = db:query([[SELECT COUNT(*) AS count FROM bee_attempts
         WHERE owner_id = ? AND session_ref = ? AND execution_state NOT IN ('exited', 'start_failed')]], {owner_id, session_ref})
     if err or not rows or #rows ~= 1 then return nil, "read session holders" end
     return (tonumber(rows[1].count) or 0) > 0, nil
 end
-function M.request(row: Row): (types.Spec?, string?)
-    return spec_codec.decode(row.request_json, row)
+-- spec reads what the attempt runs, frozen when it was recorded.
+function M.spec(row: Row): (types.Spec?, string?)
+    return spec_codec.decode(row.spec_json, row)
 end
--- Derive the retained session's HOME choice from the original admitted
--- request. Callers receive only the choice, never either physical path.
+-- The retained session's HOME choice, never a physical path.
 function M.private_home(row: Row): (boolean?, string?)
     if text(row.session_ref) == nil then return nil, nil end
-    local request, request_error = M.request(row)
+    local request, request_error = M.spec(row)
     if not request then return nil, request_error end
     if request.session_ref ~= text(row.session_ref) or not request.launch.home_ref then
         return nil, "retained placement request has another session home"
@@ -228,240 +206,164 @@ function M.private_home(row: Row): (boolean?, string?)
     if selected == "bee.env:machine_home" then return false, nil end
     return nil, "retained placement request has an unsupported HOME selection"
 end
-local function rollback(tx: sql.Transaction)
-    tx:rollback()
+-- log appends one line to an attempt's log and keeps the last ones.
+local function log(row: Row, kind: string, detail: string, at: string): (integer?, string?)
+    local count = integer(row.evidence_count)
+    local lines = bounds.array((json.decode(tostring(row.log_json))))
+    if not count or count < 0 or not lines then return nil, "attempt log is corrupt" end
+    lines[#lines + 1] = {sequence = count + 1, at = at, kind = kind, detail = detail:sub(1, M.MAX_DETAIL_BYTES)}
+    if #lines > M.MAX_LOG then table.remove(lines, 1) end
+    row.log_json = json.encode(lines)
+    return count + 1, nil
 end
-local function append(tx: sql.Transaction, attempt_id: string, count: integer, kind: string, detail: string, at: string): (integer?, string?)
-    local sequence = count + 1
-    local bounded = detail
-    if #bounded > M.MAX_DETAIL_BYTES then bounded = bounded:sub(1, M.MAX_DETAIL_BYTES) end
-    local _, err = tx:execute("INSERT INTO bee_placement_evidence (attempt_id, sequence, at, kind, detail) VALUES (?, ?, ?, ?, ?)",
-        {attempt_id, sequence, at, kind, bounded})
-    if err then return nil, "append evidence" end
-    return sequence, nil
+local function preparers(row: Row): ({Preparer}?, string?)
+    local list = bounds.array((json.decode(tostring(row.prepared_json))))
+    if not list then return nil, "attempt preparers are corrupt" end
+    return list :: {Preparer}, nil
 end
--- Records intent: the attempt exists before anything external does.
-function M.intend(db: sql.DB, request: types.Spec, digest: string, measured: Measured, grants_json: string?, placement: Placement?): Result
-    local encoded, encode_error = spec_codec.encode(request)
+-- intend is the only insert: the attempt exists, with everything it runs,
+-- before anything external does. The session home is writable state with one
+-- unfinished holder, released only by a completed cleanup, so the same
+-- statement refuses a second holder.
+function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: Placed): Result
+    local encoded, encode_error = spec_codec.encode(spec)
     if not encoded then return {ok = false, code = "INVALID", message = encode_error} end
-    local tx, begin_err = db:begin()
-    if not tx then return {ok = false, code = "STORAGE", message = "begin intent"} end
+    local token, token_error = uuid.v4()
+    if not token then return {ok = false, code = "INTERNAL", message = "runner authority: " .. tostring(token_error)} end
     local at = M.now()
-    -- The session home is writable state, so it has one unfinished holder.
-    -- This predicate is part of the insert transaction: an observation before
-    -- the insert cannot admit a second holder. A completed cleanup is the
-    -- only release; exit alone deliberately leaves the holder in place.
-    local inserted, insert_err = tx:execute([[INSERT INTO bee_placement_attempts (attempt_id, owner_id, owner_incarnation, action_id, idempotency_key,
-        request_digest, request_json, grants_json, placement_kind, placement_spec_json, placement_identity_json,
-        execution_state, cleanup_state, capability, required_cleanup, exit_observation, session_ref, evidence_count, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'intended', 'pending', ?, ?, ?, ?, 1, ?, ?
+    local first: Row = {evidence_count = 0, log_json = "[]"}
+    log(first, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
+    local inserted, insert_error = db:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, action_id, request_key,
+        request_digest, spec_json, placement_kind, host_json, capability, required_cleanup, exit_observation, session_ref, control_token,
+        log_json, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE ? IS NULL OR NOT EXISTS (
-            SELECT 1 FROM bee_placement_attempts
+            SELECT 1 FROM bee_attempts
             WHERE session_ref = ? AND owner_id = ?
               AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
         )]],
-        {request.attempt_id, request.owner_id, request.owner_incarnation, request.action_id, request.idempotency_key, digest, encoded, grants_json,
-            placement and placement.kind or nil, placement and placement.spec_json or nil, placement and placement.identity_json or nil,
-            measured.capability, request.required_cleanup, measured.exit_observation, request.session_ref, at, at,
-            request.session_ref, request.session_ref, request.owner_id})
-    if insert_err then
-        rollback(tx)
-        -- The service normally finds a replay before reaching this point.
-        -- This fallback preserves that result if two identical prepares race
-        -- between its read and this guarded insert.
-        local existing, existing_error = M.by_key(db, request.owner_id, request.idempotency_key)
-        if existing_error then return {ok = false, code = "STORAGE", message = existing_error} end
-        if existing and existing.request_digest == digest then return {ok = true, attempt = project(existing)} end
-        -- The attempt id is the durable identity and its uniqueness is not
-        -- scoped to an owner, while the replay lookup above is. So a launch
-        -- that repeats a request identity an earlier run already recorded is
-        -- refused here by the primary key, and reporting the idempotency key
-        -- names the one thing that did not refuse it. Say which attempt held
-        -- the identity, so the caller knows a new run needs a new one.
-        local recorded, recorded_error = M.row(db, request.attempt_id)
-        if recorded_error then return {ok = false, code = "STORAGE", message = recorded_error} end
-        if recorded then
-            local owner = text(recorded.owner_id) or ""
-            if owner ~= request.owner_id then
-                return {ok = false, code = "CONFLICT", message = "attempt " .. request.attempt_id .. " is already recorded by owner " .. owner .. "; a new run needs a new request identity"}
-            end
-            return {ok = false, code = "CONFLICT", message = "attempt " .. request.attempt_id .. " is already recorded under a different request"}
-        end
-        return {ok = false, code = "CONFLICT", message = "attempt or idempotency key already recorded"}
+        {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.action_id, spec.idempotency_key, digest, encoded, placed.kind, placed.host_json,
+            placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, first.log_json, at, at,
+            spec.session_ref, spec.session_ref, spec.owner_id})
+    if inserted and not insert_error and integer(inserted.rows_affected) == 1 then return {ok = true, attempt = M.attempt(db, spec.attempt_id)} end
+    -- Another start under the same key may have won since the caller looked.
+    local existing, existing_error = M.by_key(db, spec.owner_id, spec.idempotency_key)
+    if existing_error then return {ok = false, code = "STORAGE", message = existing_error} end
+    if existing then
+        if existing.request_digest == digest then return {ok = true, attempt = project(existing)} end
+        return {ok = false, code = "CONFLICT", message = "idempotency key reused with a different request"}
     end
-    if not inserted or integer(inserted.rows_affected) ~= 1 then
-        rollback(tx)
-        -- A simultaneous replay can see the already-recorded holder through
-        -- the session predicate rather than the unique-key error above.
-        local existing, existing_error = M.by_key(db, request.owner_id, request.idempotency_key)
-        if existing_error then return {ok = false, code = "STORAGE", message = existing_error} end
-        if existing and existing.request_digest == digest then return {ok = true, attempt = project(existing)} end
-        return {ok = false, code = "CONFLICT", message = "retained session is still held until predecessor cleanup is complete"}
+    local recorded, recorded_error = M.row(db, spec.attempt_id)
+    if recorded_error then return {ok = false, code = "STORAGE", message = recorded_error} end
+    if recorded then
+        return {ok = false, code = "CONFLICT", message = "attempt " .. spec.attempt_id .. " is already recorded by owner " .. tostring(recorded.owner_id) .. "; a new run needs a new request identity"}
     end
-    local _, evidence_err = append(tx, request.attempt_id, 0, "intent.recorded", "capability " .. measured.capability .. " (" .. measured.exit_observation .. "), required " .. request.required_cleanup .. " (" .. request.required_exit_observation .. ")", at)
-    if evidence_err then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = evidence_err}
-    end
-    local committed, commit_err = tx:commit()
-    if commit_err or committed ~= true then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "commit intent"}
-    end
-    local attempt = M.attempt(db, request.attempt_id)
-    return {ok = true, attempt = attempt}
+    if insert_error then return {ok = false, code = "STORAGE", message = "record attempt: " .. tostring(insert_error)} end
+    return {ok = false, code = "CONFLICT", message = "retained session is still held until predecessor cleanup is complete"}
 end
--- One transition: the state machine decides, evidence is appended, fields
--- are set, all in one transaction.
+-- transition is the only change: the state machine decides whether this role
+-- may make it, and the state, its facts and its log line are one write.
 function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
     local tx, begin_err = db:begin()
     if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
-    local rows, read_err = tx:query("SELECT * FROM bee_placement_attempts WHERE attempt_id = ?", {attempt_id})
-    if read_err or not rows then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "read attempt"}
+    local function refuse(code: string, message: string): Result
+        tx:rollback()
+        return {ok = false, code = code, message = message}
     end
-    if #rows == 0 then
-        rollback(tx)
-        return {ok = false, code = "NOT_FOUND", message = "attempt is not recorded"}
-    end
-    local row = rows[1]
+    local row, read_err = M.row(tx, attempt_id)
+    if read_err then return refuse("STORAGE", read_err) end
+    if not row then return refuse("NOT_FOUND", "attempt is not recorded") end
     local execution = placement_decode.execution(row.execution_state)
     local cleanup = placement_decode.cleanup(row.cleanup_state)
-    if not execution or not cleanup then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "attempt state is corrupt"}
-    end
-    local count = integer(row.evidence_count)
-    if not count or count < 0 then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "attempt evidence count is corrupt"}
-    end
+    if not execution or not cleanup then return refuse("STORAGE", "attempt state is corrupt") end
+    local before = execution
+    local fields: {[string]: unknown} = {}
+    for name, value in pairs(update.fields or {}) do fields[name] = value end
     if update.expected_execution and execution ~= update.expected_execution then
-        rollback(tx)
-        return {ok = false, code = "CONFLICT", message = "execution " .. execution .. " is not the expected " .. update.expected_execution}
+        return refuse("CONFLICT", "execution " .. execution .. " is not the expected " .. update.expected_execution)
     end
     if update.execution and update.execution ~= execution then
-        if not transitions.execution(execution, update.execution) then
-            rollback(tx)
-            return {ok = false, code = "CONFLICT", message = "execution " .. execution .. " does not move to " .. update.execution}
+        local by = update.by
+        if not by or not transitions.execution(execution, update.execution, by) then
+            return refuse("CONFLICT", "execution " .. execution .. " does not move to " .. update.execution .. " by " .. tostring(by))
         end
+        -- A runner is the process the attempt names, not one that says so.
+        local runner = fields.runner_pid
+        if before ~= "intended" or type(runner) ~= "string" then runner = row.runner_pid end
+        if by == "runner" and runner ~= process.pid() then return refuse("CONFLICT", "attempt belongs to another runner") end
         execution = update.execution
     end
     if update.cleanup and update.cleanup ~= cleanup then
         if not transitions.cleanup(cleanup, update.cleanup) then
-            rollback(tx)
-            return {ok = false, code = "CONFLICT", message = "cleanup " .. cleanup .. " does not move to " .. update.cleanup}
+            return refuse("CONFLICT", "cleanup " .. cleanup .. " does not move to " .. update.cleanup)
         end
         cleanup = update.cleanup
     end
     if execution == "exited" or execution == "start_failed" or cleanup == "complete" then
         local trust_error = trust_lifetime.finish(tx, attempt_id)
-        if trust_error then rollback(tx); return {ok = false, code = "STORAGE", message = trust_error} end
+        if trust_error then return refuse("STORAGE", trust_error) end
+    end
+    if execution ~= before then
+        -- The claim of a native attempt names the boot it starts in, before any
+        -- child exists: a later boot then proves that whatever ran has ended.
+        if execution == "starting" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL
+        elseif execution == "running" then fields.spawn = "seen"
+        elseif execution == "start_failed" then fields.start_failure = update.evidence.detail
+        elseif execution == "stopping" or before == "intended" then fields.stop_requested = 1 end
+    end
+    if update.spawn then fields.spawn = update.spawn end
+    if update.preparers then
+        local list, list_error = preparers(row)
+        local change_error = list and update.preparers(list, (integer(row.evidence_count) or 0) + 1) or list_error
+        if not list or change_error then return refuse("STORAGE", change_error or "attempt preparers are corrupt") end
+        fields.prepared_json = json.encode(list)
     end
     local at = M.now()
-    local sequence, evidence_err = append(tx, attempt_id, count, update.evidence.kind, update.evidence.detail, at)
-    if not sequence then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = evidence_err}
-    end
-    local assignments: {string} = {"execution_state = ?", "cleanup_state = ?", "evidence_count = ?", "updated_at = ?"}
-    local values: {unknown} = {execution, cleanup, sequence, at}
-    -- The claim of a native attempt names the boot it starts in, before any
-    -- child exists: a later boot then proves that whatever ran has ended.
-    if update.execution == "starting" and row.execution_state ~= "starting" and row.placement_kind ~= "docker" then
-        assignments[#assignments + 1] = "boot_id = ?"
-        values[#values + 1] = M.host_boot() or sql.NULL
-    end
-    for name, value in pairs(update.fields or {}) do
-        if not name:match("^[a-z_]+$") then
-            rollback(tx)
-            return {ok = false, code = "STORAGE", message = "invalid field"}
-        end
+    local sequence, log_error = log(row, update.evidence.kind, update.evidence.detail, at)
+    if not sequence then return refuse("STORAGE", log_error or "append log") end
+    fields.execution_state, fields.cleanup_state, fields.evidence_count = execution, cleanup, sequence
+    fields.log_json, fields.updated_at = row.log_json, at
+    local assignments: {string} = {}
+    local values: {unknown} = {}
+    for name, value in pairs(fields) do
+        if not name:match("^[a-z_]+$") then return refuse("STORAGE", "invalid field") end
         assignments[#assignments + 1] = name .. " = ?"
         values[#values + 1] = value
     end
     values[#values + 1] = attempt_id
-    local _, update_err = tx:execute("UPDATE bee_placement_attempts SET " .. table.concat(assignments, ", ") .. " WHERE attempt_id = ?", values)
-    if update_err then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "update attempt"}
-    end
+    local _, update_err = tx:execute("UPDATE bee_attempts SET " .. table.concat(assignments, ", ") .. " WHERE attempt_id = ?", values)
+    if update_err then return refuse("STORAGE", "update attempt: " .. tostring(update_err)) end
     local attempt, attempt_error = M.attempt(tx, attempt_id)
-    if attempt_error or not attempt then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = attempt_error or "read transitioned attempt"}
-    end
+    if attempt_error or not attempt then return refuse("STORAGE", attempt_error or "read transitioned attempt") end
     local committed, commit_err = tx:commit()
-    if commit_err or committed ~= true then
-        rollback(tx)
-        return {ok = false, code = "STORAGE", message = "commit transition"}
-    end
+    if commit_err or committed ~= true then return refuse("STORAGE", "commit transition") end
     seam.call("bee.placement.native.persist.store.transition_committed", {attempt_id = attempt_id, evidence = update.evidence,
         transition = function(next: Update): Result return M.transition(db, attempt_id, next) end})
     return {ok = true, attempt = attempt}
 end
--- Records one preparer's plan whole in its own table and the fact of the plan
--- as evidence, in one transaction.
-function M.record_preparer_plan(db: sql.DB, attempt_id: string, binding_id: string, record_json: string): string?
-    if #record_json > M.MAX_PREPARER_STATE_BYTES then return "preparer state exceeds " .. tostring(M.MAX_PREPARER_STATE_BYTES) .. " bytes" end
-    local tx, begin_err = db:begin()
-    if not tx then return "begin preparer plan" end
-    local rows, read_err = tx:query("SELECT evidence_count FROM bee_placement_attempts WHERE attempt_id = ?", {attempt_id})
-    local count = rows and rows[1] and integer(rows[1].evidence_count)
-    if read_err or not count or count < 0 then
-        rollback(tx)
-        return "read attempt evidence count"
-    end
-    local at = M.now()
-    local sequence, evidence_err = append(tx, attempt_id, count, "workdir_preparer.state", binding_id, at)
-    if not sequence then
-        rollback(tx)
-        return evidence_err
-    end
-    local _, insert_err = tx:execute("INSERT INTO bee_placement_preparer_states (attempt_id, binding_id, position, record_json, created_at) VALUES (?, ?, ?, ?, ?)",
-        {attempt_id, binding_id, sequence, record_json, at})
-    local _, update_err = tx:execute("UPDATE bee_placement_attempts SET evidence_count = ?, updated_at = ? WHERE attempt_id = ?", {sequence, at, attempt_id})
-    if insert_err or update_err then
-        rollback(tx)
-        return "record preparer plan"
-    end
-    local committed, commit_err = tx:commit()
-    if commit_err or committed ~= true then
-        rollback(tx)
-        return "commit preparer plan"
-    end
-    return nil
-end
--- The preparer plans of one attempt in the order they were recorded.
-function M.preparer_plans(db: sql.DB, attempt_id: string): ({{binding_id: string, record_json: string}}?, string?)
-    local rows, err = db:query("SELECT binding_id, record_json FROM bee_placement_preparer_states WHERE attempt_id = ? ORDER BY position", {attempt_id})
-    if err or not rows then return nil, "read preparer plans" end
-    local plans: {{binding_id: string, record_json: string}} = {}
-    for _, row in ipairs(rows) do
-        local binding_id, record_json = text(row.binding_id), text(row.record_json)
-        if not binding_id or not record_json then return nil, "preparer plan row is corrupt" end
-        plans[#plans + 1] = {binding_id = binding_id, record_json = record_json}
-    end
-    return plans, nil
+-- The preparers one attempt planned, in order.
+function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)
+    local row, err = M.row(db, attempt_id)
+    if not row then return nil, err or "attempt is not recorded" end
+    return preparers(row)
 end
 function M.evidence(db: sql.DB, attempt_id: string, after: integer, limit: integer): (types.EvidencePage?, string?)
     local page = math.floor(limit)
     if page < 1 or page > M.MAX_EVIDENCE_PAGE then page = M.MAX_EVIDENCE_PAGE end
-    local rows, err = db:query("SELECT sequence, at, kind, detail FROM bee_placement_evidence WHERE attempt_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
-        {attempt_id, after, page + 1})
-    if err or not rows then return nil, "read evidence" end
+    local row, err = M.row(db, attempt_id)
+    local lines = row and bounds.array((json.decode(tostring(row.log_json))))
+    if not lines then return nil, err or "attempt log is corrupt" end
     local list: {types.Evidence} = {}
-    local next_after: integer? = nil
-    for index, row in ipairs(rows) do
-        if index > page then
-            next_after = list[#list].sequence
-            break
+    for _, item in ipairs(lines) do
+        local line = bounds.object(item)
+        local sequence, at = line and integer(line.sequence), line and text(line.at)
+        local kind, detail = line and text(line.kind), line and text(line.detail)
+        if not sequence or not at or not kind or not detail then return nil, "attempt log is corrupt" end
+        if sequence > after then
+            if #list == page then return {attempt_id = attempt_id, evidence = list, next_after = list[page].sequence}, nil end
+            list[#list + 1] = {sequence = sequence, at = at, kind = kind, detail = detail}
         end
-        local sequence, at, kind, detail = integer(row.sequence), text(row.at), text(row.kind), text(row.detail)
-        if not sequence or sequence < 1 or not at or not kind or not detail then return nil, "evidence row is corrupt" end
-        list[index] = {sequence = sequence, at = at, kind = kind, detail = detail}
     end
-    return {attempt_id = attempt_id, evidence = list, next_after = next_after}, nil
+    return {attempt_id = attempt_id, evidence = list, next_after = nil}, nil
 end
 return M

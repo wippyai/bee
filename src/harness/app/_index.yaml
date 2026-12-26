@@ -58,6 +58,7 @@ entries:
     input_event: bee.harness.app:input
     window_end: bee.harness.app:window_end
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     machine: bee.harness.carrier:machine
     part_launch: bee.harness.carrier:launch
@@ -106,7 +107,7 @@ entries:
     - bee.harness.security:waiting_policy
     - bee.harness.security:waiting_attention_policy
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
     - bee.harness.security:attempt_clear_policy
     - bee.harness.security:launch_spawn_policy
     - bee.harness.security:interactive_session_policy
@@ -364,8 +365,8 @@ entries:
 - name: direct
   kind: library.lua
   source: file://direct.lua
-  modules: [funcs, uuid]
+  modules: [funcs]
   imports:
-    admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds

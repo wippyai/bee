@@ -11,8 +11,7 @@ local function digest(value: unknown): string?
     if not candidate or #candidate ~= 64 or not candidate:match("^[0-9a-f]+$") then return nil end
     return candidate
 end
--- handle resolves what a caller starts, sets the host up for it and answers
--- with the plan it set up, so the caller admits that same plan.
+-- handle resolves what a caller is about to start and sets the host up for it.
 local function handle(raw: unknown): {[string]: unknown}
     local request = bounds.object(raw)
     if not request then return {ok = false, error = "request must be an object"} end
@@ -30,9 +29,7 @@ local function handle(raw: unknown): {[string]: unknown}
         return {ok = false, error = fault and fault.message or "launch plan unavailable", code = fault and fault.code}
     end
     if request.expected_plan_digest and plan.plan_digest ~= request.expected_plan_digest then return {ok = false, error = "selected launch plan changed"} end
-    local prepared = setup.run(plan, workspace, request.workdir)
-    if prepared.ok == true then prepared.plan = plan end
-    return prepared
+    return setup.run(plan, workspace, request.workdir)
 end
 
 local function set_credential(raw: unknown): {[string]: unknown}

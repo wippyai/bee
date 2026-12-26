@@ -24,8 +24,6 @@ local transition = part_preparation.transition
 local attempt_access = require("attempt_access")
 local load = attempt_access.load
 local named = attempt_access.named
-local recorded_row = attempt_access.recorded_row
-local runner_authority = attempt_access.runner_authority
 local M = {}
 function M.status(value: unknown): Reply
     local id, invalid = named(value)
@@ -46,6 +44,16 @@ function M.status(value: unknown): Reply
         private_home = selected
     end
     return succeed({attempt = attempt, liveness = liveness, private_home = private_home})
+end
+-- spec is what the attempt runs, for the process that carries it.
+function M.spec(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied, row = load(id, attempt_access.RUN)
+    if not attempt or not row then return assert(denied) end
+    local spec, spec_error = store.spec(row)
+    if not spec then return fail("STORAGE", spec_error or "attempt spec unreadable") end
+    return succeed(spec)
 end
 function M.activity(value: unknown): Reply
     local id, invalid = named(value)
@@ -111,17 +119,14 @@ function M.close_stdin(value: unknown): Reply
     if not object then return fail("INVALID", "close_stdin request must be an object") end
     local unknown_field = bounds.fields(object, {"attempt_id"})
     if unknown_field then return fail("INVALID", unknown_field) end
-    local attempt, denied = load(object.attempt_id)
-    if not attempt then return assert(denied) end
+    local attempt, denied, row = load(object.attempt_id, attempt_access.RUN)
+    if not attempt or not row then return assert(denied) end
     if attempt.execution_state == "exited" then
         return succeed({attempt = attempt, closed = false, reason = "the child has exited"})
     end
     if not transitions.live(attempt.execution_state) then return fail("CONFLICT", "the attempt is not live") end
-    local row = recorded_row(attempt.attempt_id)
-    local runner = row and row.runner_pid or nil
+    local runner = row.runner_pid
     if type(runner) ~= "string" or runner == "" then return fail("CONFLICT", "no runner supervises the attempt") end
-    local control_token, authority_error = runner_authority(attempt.attempt_id)
-    if not control_token then return fail("CONFLICT", authority_error or "runner authority is unavailable") end
     local probe, probe_error = uuid.v4()
     if probe_error or not probe then return fail("INTERNAL", "probe") end
     local expected: protocol.StatusProbe = {runner = runner, attempt_id = attempt.attempt_id, generation = attempt.attachment_generation, probe = probe}
@@ -132,7 +137,7 @@ function M.close_stdin(value: unknown): Reply
         process.unlisten(replies)
         return fail("CONFLICT", "stdin closure cannot monitor runner: " .. tostring(monitor_error))
     end
-    local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "close_stdin", control_token = control_token, attempt_id = attempt.attempt_id, probe = probe})
+    local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "close_stdin", control_token = row.control_token, attempt_id = attempt.attempt_id, probe = probe})
     local answer: protocol.StdinReply? = nil
     local failure: string? = nil
     if not sent then failure = "stdin closure send failed: " .. tostring(send_error) end
@@ -196,27 +201,22 @@ function M.attach(value: unknown): Reply
     if not recipient or recipient == "" then return fail("INVALID", "recipient must be a process address") end
     local generation = bounds.integer(object.generation)
     if not generation or generation < 1 then return fail("INVALID", "generation must be a positive integer") end
-    local attempt, denied = load(object.attempt_id)
-    if not attempt then return assert(denied) end
+    local attempt, denied, row = load(object.attempt_id, attempt_access.RUN)
+    if not attempt or not row then return assert(denied) end
     -- A runner outlives an exited child while it holds unacknowledged
     -- output or an unanswered write, so an exited attempt is attachable
     -- exactly as long as its runner still answers the fence.
     local exited = attempt.execution_state == "exited"
     if not transitions.live(attempt.execution_state) and attempt.execution_state ~= "intended" and not exited then return fail("CONFLICT", "the attempt is not live") end
     if generation <= attempt.attachment_generation then return fail("CONFLICT", "generation " .. tostring(generation) .. " is not newer than " .. tostring(attempt.attachment_generation)) end
-    local row = recorded_row(attempt.attempt_id)
-    local runner = row and row.runner_pid or nil
+    local runner = row.runner_pid
     local previous_recipient: unknown = sql.NULL
-    if row and type(row.recipient) == "string" then previous_recipient = row.recipient end
+    if type(row.recipient) == "string" then previous_recipient = row.recipient end
     if exited and (type(runner) ~= "string" or runner == "") then return fail("CONFLICT", "the attempt has exited and its runner is gone") end
-    local control_token: string? = nil
     if type(runner) == "string" and runner ~= "" then
-        local authority_error: string?
-        control_token, authority_error = runner_authority(attempt.attempt_id)
-        if not control_token then return fail("CONFLICT", authority_error or "runner authority is unavailable") end
         -- Startup is supervised and unbounded. The fence protocol begins
         -- only once the runner can receive controls after materialization.
-        local changes = assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}}))
+        local changes = assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}}))
         local updates, updates_error = changes:channel()
         if not updates then changes:close(); return fail("UNAVAILABLE", "attachment cannot follow the attempt: " .. tostring(updates_error)) end
         local events = assert(process.events())
@@ -256,7 +256,7 @@ function M.attach(value: unknown): Reply
         -- evidence commits. A deadline records uncertainty and refuses attach;
         -- it cannot acknowledge replacement of the execution-channel recipient.
         local fences = assert(process.listen(protocol.TOPIC_FENCED, {message = true}))
-        process.send(runner, protocol.TOPIC_CONTROL, {command = "attach", control_token = control_token, recipient = recipient, generation = generation})
+        process.send(runner, protocol.TOPIC_CONTROL, {command = "attach", control_token = row.control_token, recipient = recipient, generation = generation})
         local timer = seam.after("bee.placement.native.service.service.fence_timer", tostring(protocol.FENCE_TIMEOUT_MS) .. "ms", {attempt_id = attempt.attempt_id})
         local fenced = false
         local answered = false
@@ -289,7 +289,7 @@ function M.attach(value: unknown): Reply
                 transition(attempt.attempt_id, {evidence = {kind = "attach.unanswered", detail = "runner gone after exit; generation " .. tostring(generation) .. " has nothing to attach to"}})
                 return fail("CONFLICT", "the attempt has exited and its runner is gone")
             end
-            local uncertain = transition(attempt.attempt_id, {execution = "uncertain", evidence = {kind = "attach.unfenced", detail = "runner did not acknowledge generation " .. tostring(generation) .. " within " .. tostring(protocol.FENCE_TIMEOUT_MS) .. " ms"}})
+            local uncertain = transition(attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "attach.unfenced", detail = "runner did not acknowledge generation " .. tostring(generation) .. " within " .. tostring(protocol.FENCE_TIMEOUT_MS) .. " ms"}})
             if not uncertain.ok then return uncertain end
             return fail("UNAVAILABLE", "runner did not acknowledge attachment generation " .. tostring(generation))
         end

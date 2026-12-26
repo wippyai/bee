@@ -48,7 +48,7 @@ end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_prepare_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.tests.placement.native:builder_test_caller_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.tests.placement.native:builder_test_caller_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
@@ -62,7 +62,7 @@ local function call(actor: string, method: string, value: unknown): service.Repl
         if not spec then return {ok = false, error = assert(fault), value = nil} end
         value = {spec = spec}
     end
-    local reply, err = caller(actor, principals.workspace(value)):call("bee.placement.native.binding:" .. method, value)
+    local reply, err = caller(actor, principals.workspace(value)):call(method == "prepare" and "bee.tests.placement:record" or "bee.placement.native.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     return principals.reply(reply)
 end
@@ -351,7 +351,7 @@ local function define_tests()
                 if type(prepared_attempt_id) ~= "string" then error("invalid fixture prepared_attempt_id") end
                 local initial_row, initial_row_error = store.row(db, prepared_attempt_id)
                 if not initial_row then db:release(); error(tostring(initial_row_error or "read committed attempt")) end
-                local initial_request, initial_request_error = store.request(initial_row)
+                local initial_request, initial_request_error = store.spec(initial_row)
                 if not initial_request or not initial_request.delivery then db:release(); error(tostring(initial_request_error or "read frozen delivery")) end
                 local initial_delivery, initial_delivery_error = canonical.encode(initial_request.delivery)
                 db:release()
@@ -381,7 +381,7 @@ local function define_tests()
                 if type(prepared_attempt_id) ~= "string" then error("invalid fixture prepared_attempt_id") end
                 local replay_row, replay_row_error = store.row(replay_db, prepared_attempt_id)
                 if not replay_row then replay_db:release(); error(tostring(replay_row_error or "read replayed attempt")) end
-                local replay_request, replay_request_error = store.request(replay_row)
+                local replay_request, replay_request_error = store.spec(replay_row)
                 if not replay_request or not replay_request.delivery then replay_db:release(); error(tostring(replay_request_error or "read replayed delivery")) end
                 local replay_delivery, replay_delivery_error = canonical.encode(replay_request.delivery)
                 replay_db:release()

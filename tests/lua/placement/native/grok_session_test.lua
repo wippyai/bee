@@ -139,7 +139,7 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},
     })
     local intended = store.intend(db, request, assert(spec_codec.digest(request)),
-        {capability = "direct_process", exit_observation = "eof_gated"})
+        {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     test.is_true(intended.ok)
     local runner = runner_fixture.claim("bee.tests.placement.native:materialization_runner_process", request, 0)
     -- A sweep inside the materialization window finds the hosted runner
@@ -157,7 +157,7 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
     local child_argv = {selected.executable}
     for _, argument in ipairs(prepared.arguments) do child_argv[#child_argv + 1] = argument end
     test.eq(command(child_argv, prepared.environment), "ready")
-    test.is_true(store.transition(db, attempt_id, {expected_execution = "starting", execution = "exited", cleanup = "complete",
+    test.is_true(store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "exited", cleanup = "complete",
         fields = {runner_pid = sql.NULL, exit_source = "runner", exit_code = 0},
         evidence = {kind = "test.child_exited", detail = "fixture child wait proves direct-process exit"}}).ok)
     local before_release = retirement_wakes()

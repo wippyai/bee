@@ -50,7 +50,7 @@ local function cases()
                 delivery = delivery})
             local db = assert(store.open())
             local intended = store.intend(db, value, assert(spec_codec.digest(value)),
-                {capability = "process_group", exit_observation = "independent"})
+                {kind = "native", capability = "process_group", exit_observation = "independent"})
             test.is_true(intended.ok)
             local runner = runner_fixture.claim("bee.tests.placement.native.service:materialization_runner_process", value, 0)
             local changes = assert(cdc.stream("bee:changes", {tables = {"bee_approval_requests"}, ops = {"insert", "update"}}))

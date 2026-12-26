@@ -176,7 +176,9 @@ local function request(thread_id: string, attempt_id: string, policy_ref: string
 end
 local function spawn_carrier(entry: string, request_value: Object, mode: string, crash_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after)
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope()), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", attempt_id, mode, process.pid(), crash_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -371,8 +373,8 @@ local function define_tests()
                 test.is_nil((json.encode(item):find(SENTINEL, 1, true)))
             end
             if not has(write_phases(records), "refused") then error("no refused write recorded; writes " .. table.concat(write_phases(records), ",")) end
-            -- Changed configuration: a plan pinned before placement start no
-            -- longer digests once the provider changes, so a resume refuses.
+            -- An attempt runs what was recorded: a provider that changed
+            -- before its child started changes nothing about it.
             local changed_thread, changed_attempt = thread(), fresh("attempt")
             local changed_request = request(changed_thread, changed_attempt, POLICY, {projection_for(workspace, changed_attempt)})
             local crashed = await_carrier(spawn_carrier("bee.tests.harness:carrier_faulted", changed_request, "open", "attached"), "attach crash")
@@ -384,15 +386,10 @@ local function define_tests()
             provider_data.model = "gpt-5-codex"
             apply(provider)
             local resumed = await_carrier(spawn_carrier("bee.tests.harness:carrier_faulted", changed_request, "resume", nil), "changed provider")
-            if resumed.value then
-                local stored = call("bee.threads.binding:checkpoint", {thread_id = changed_thread, attempt_id = changed_attempt})
-                error("changed provider resumed: " .. json.encode(resumed.value):sub(1, 700)
-                    .. "; crash " .. tostring(crashed.error) .. "; stored " .. json.encode(stored):sub(1, 700))
+            if not resumed.value then
+                error("a changed provider stopped the recorded attempt: " .. tostring(resumed.error) .. "; crash " .. tostring(crashed.error))
             end
-            if not tostring(resumed.error):find("no longer digests as recorded", 1, true) then
-                local stored = call("bee.threads.binding:checkpoint", {thread_id = changed_thread, attempt_id = changed_attempt})
-                error("resume did not refuse the changed provider: " .. tostring(resumed.error) .. "; crash " .. tostring(crashed.error) .. "; stored " .. json.encode(stored):sub(1, 600))
-            end
+            test.is_nil((shell("cat " .. record):find("gpt-5-codex", 1, true)))
             provider_data.model = previous_model
             apply(provider)
             -- A policy without a provider is supported for an existing Codex

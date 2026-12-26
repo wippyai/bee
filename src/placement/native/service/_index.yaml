@@ -184,8 +184,8 @@ entries:
   - tty
   - security
   - funcs
-  - uuid
   imports:
+    attempt_access: bee.placement.native.service.attempt:access
     protocol: bee.placement.native:protocol
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
@@ -380,11 +380,8 @@ entries:
   source: file://preparation.lua
   modules:
   - funcs
-  - security
-  - json
   imports:
     configuration_types: bee.drivers:configuration_types
-    spec: bee.placement:spec
     configuration: bee.drivers.binding:configuration
     placement_resolver: bee.placement.binding:resolver
     bounds: bee.drivers.values:bounds

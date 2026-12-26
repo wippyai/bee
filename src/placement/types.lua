@@ -8,6 +8,7 @@ local descriptors = require("descriptors")
 local driver_placement = require("driver_placement")
 local configuration_types = require("configuration_types")
 local placement_profiles = require("placement_profiles")
+local permission = require("permission")
 type Preferences = preferences.Value
 type Capability = "direct_process" | "process_group" | "contained_tree"
 -- How a runtime lets the runner learn the exit: independently of the pipes,
@@ -30,8 +31,9 @@ type ResourceGrant = {name: string, grant_ref: string, root_ref: string, subpath
 -- observed exit while descendants hold the pipes open; expiry closes the
 -- streams and is recorded as output.drain_elapsed. retain_ms bounds how
 -- long unacknowledged output is kept after the child exited and both
--- streams ended; expiry is recorded as output.lost.
-type Timeouts = {stop_grace_ms: integer, drain_ms: integer, retain_ms: integer}
+-- streams ended; expiry is recorded as output.lost. hook_drain_ms bounds how
+-- long the carrier still takes hooks of an agent that ended.
+type Timeouts = {stop_grace_ms: integer, drain_ms: integer, retain_ms: integer, hook_drain_ms: integer}
 -- A generated configuration file for the private home: reviewed content
 -- rendered by the driver at admission, created in an attempt home or atomically
 -- published in a retained session home. Provider state has separate ownership.
@@ -62,9 +64,26 @@ type ConfigurationRules = {policy_ref: string, policy: {[string]: unknown}, desc
 -- The driver's configuration call: its target and every input the host chose.
 -- Placement adds only its own home directory and the attempt.
 type ConfigurationCall = {target: string, request: configuration_types.Request, writable_roots: writable_roots.Declaration?}
--- What one attempt runs, as its launch resolved it. Placement
--- takes it as it is: only its grants, credential projections, gateway
--- binding and the driver's window observer are looked up again.
+-- How this agent's permission questions reach the person, as accepted when
+-- the attempt was recorded.
+type Exchange = {
+    transport: string?,
+    answer_mode: string?,
+    adapter: permission.Adapter,
+    acceptance_ref: string,
+    acceptance_digest: string,
+    executable_revision: string,
+    executable_kind: string,
+    executable_digest: string,
+    approver_policy: string,
+    ttl_ms: integer,
+}
+type ProfileGrant = {workspace_id: string, name: string, subpath: string, access: Access, grant_ref: string}
+-- The names a launch selects its host choices by.
+type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: Preferences?}
+-- What one attempt runs, as its launch resolved it, and the only thing any
+-- later step reads: only its grants, credential projections, gateway binding
+-- and the driver's window observer are looked up again.
 type Spec = {
     workspace_id: string?,
     idempotency_key: string,
@@ -76,7 +95,7 @@ type Spec = {
     profile_id: string,
     binding_digest: string,
     profile_digest: string,
-    placement_binding_ref: string,
+    placement_binding: PlacementBinding,
     placement_profile: placement_profiles.Resolved?,
     -- The saved profile's grant this launch rests on.
     authority_grant_id: string?,
@@ -96,12 +115,33 @@ type Spec = {
     options: WorkdirOptions?,
     rules: ConfigurationRules,
     configuration: ConfigurationCall,
-    -- The rendered configuration, which placement adds when it records the
-    -- attempt.
+    -- What the process that carries the agent works with.
+    thread_id: string,
+    parent_action_id: string?,
+    previous_attempt_id: string?,
+    origin_view: {view_id: string, instance_id: string}?,
+    title: string,
+    mode: string,
+    protocol: string,
+    brief: string,
+    driver_id: string,
+    driver_title: string,
+    descriptor_ref: string?,
+    normalize_target: string,
+    -- The provider conversation this attempt continues.
+    conversation: string?,
+    selection: Selection,
+    prepare_options: {[string]: unknown},
+    profile_grants: {ProfileGrant},
+    gateway_surface: {[string]: unknown}?,
+    gateway_ttl_ms: integer,
+    exchange: Exchange?,
+    plan_digest: string,
+    -- What placement adds when it records the attempt: the rendered
+    -- configuration, and whether the person has yet to sign in.
     delivery: ConfigurationDelivery?,
+    notice: LoginNotice?,
 }
--- What a placement prepares, and who hears its image being prepared.
-type Preparation = {spec: Spec, progress_recipient: string?}
 type WorkdirOptions = {worktree: "dedicated"?}
 type WorkdirPreparerSetupInput = {
     state: unknown,
@@ -156,8 +196,6 @@ type Attempt = {
     evidence_count: integer,
     created_at: string,
     updated_at: string,
-    -- Prepare-only hint, derived from existence in the selected provider home.
-    notice: LoginNotice?,
 }
 type Evidence = {sequence: integer, at: string, kind: string, detail: string}
 type EvidencePage = {attempt_id: string, evidence: {Evidence}, next_after: integer?}

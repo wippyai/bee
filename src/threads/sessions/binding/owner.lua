@@ -252,7 +252,9 @@ function M.attach(raw_request: unknown): Reply
     local previous = current and object(current.route)
     local active = current and object(current.active_turn)
     if existing_error then return unavailable(existing_error, operation_key) end
-    local attach_key = "attach:" .. tostring(request.attempt_id)
+    -- An opened session's agent starts later, under what holds then: the same
+    -- attempt attaches again when its choices differ.
+    local attach_key = "attach:" .. tostring(request.attempt_id) .. ":" .. tostring(admitted.plan_digest):sub(1, 16)
     -- Earlier versions could leave accepted work even after reattachment.
     -- Its checkpoint identifies the attempt that must be proved exited.
     if active and active.phase == "accepted" and previous and receipt then
@@ -278,7 +280,7 @@ function M.attach(raw_request: unknown): Reply
     -- person; the answer holds for this attempt alone.
     local attempt, last_attempt = bounds.id(request.attempt_id), previous and bounds.id(previous.native_attempt_id)
     local session = receipt and ref(receipt.session)
-    if attempt and last_attempt and session and attempt ~= last_attempt then
+    if attempt and last_attempt and session then
         local more = authority.wider(previous and previous.authority, admitted.authority :: authority.Authority)
         if #more > 0 then
             local target = {workspace_id = workspace, requester = requester, session = session, attempt_id = attempt, title = title, more = more}

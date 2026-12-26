@@ -21,6 +21,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -48,6 +49,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -57,7 +59,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
     - bee.harness.security:attempt_clear_policy
     - bee.harness.security:interactive_session_policy
     - bee.harness.security:carrier_environment_policy
@@ -89,7 +91,7 @@ entries:
   source: file://executor.lua
   method: main
   imports:
-    admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     runtime: bee.harness.app:runtime
     windows: bee.harness.binding:windows
 - name: open
@@ -113,6 +115,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -169,6 +172,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -223,6 +227,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -274,6 +279,7 @@ entries:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
@@ -326,7 +332,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
     - bee.harness.security:carrier_process_registry_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.security:waits

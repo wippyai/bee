@@ -376,7 +376,7 @@ local function credentials_tests()
                 end
             end
             local function retire(db, attempt_id: string)
-                local retired = store.transition(db, attempt_id, {execution = "exited",
+                local retired = store.transition(db, attempt_id, {by = "supervision", execution = "exited",
                     fields = {runner_pid = sql.NULL, exit_source = "runner"},
                     evidence = {kind = "child.not_started", detail = "composition acceptance did not create a child"}})
                 if not retired.ok then error(tostring(retired.message or "retire Grok composition attempt")) end
@@ -576,8 +576,8 @@ local function credentials_tests()
             end
             local receipt_db = assert(store.open())
             local counts = assert(receipt_db:query([[SELECT evidence_count,
-                (SELECT COUNT(*) FROM bee_placement_evidence e WHERE e.attempt_id = a.attempt_id) AS actual_count
-                FROM bee_placement_attempts a WHERE attempt_id = ?]], {attempt_id}))
+                json_array_length(a.log_json) AS actual_count
+                FROM bee_attempts a WHERE attempt_id = ?]], {attempt_id}))
             receipt_db:release()
             test.eq(counts[1].evidence_count, counts[1].actual_count)
             test.is_true(evidence_count > 0)
@@ -586,7 +586,7 @@ local function credentials_tests()
             -- execution scope, even with a genuine pre-creation receipt.
             local db = store.open()
             if not db then error("store") end
-            local _, corrupt_error = db:execute("UPDATE bee_placement_attempts SET pgid = 99999999 WHERE attempt_id = ?", {attempt_id})
+            local _, corrupt_error = db:execute("UPDATE bee_attempts SET pgid = 99999999 WHERE attempt_id = ?", {attempt_id})
             db:release()
             if corrupt_error then error(tostring(corrupt_error)) end
             local contradictory = native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = attempt_id})
@@ -594,7 +594,7 @@ local function credentials_tests()
             test.eq(contradictory.error and contradictory.error.code, "CONFLICT")
             db = store.open()
             if not db then error("store") end
-            local _, restore_error = db:execute("UPDATE bee_placement_attempts SET pgid = NULL WHERE attempt_id = ?", {attempt_id})
+            local _, restore_error = db:execute("UPDATE bee_attempts SET pgid = NULL WHERE attempt_id = ?", {attempt_id})
             db:release()
             if restore_error then error(tostring(restore_error)) end
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = attempt_id}))
@@ -646,7 +646,7 @@ local function credentials_tests()
             if not db then error("store") end
             local row = store.row(db, assert(bounds.id(attempt_id)))
             db:release()
-            if tostring(row and row.request_json):find(native_fixture.SENTINEL, 1, true) then error("sentinel leaked into the stored request") end
+            if tostring(row and row.spec_json):find(native_fixture.SENTINEL, 1, true) then error("sentinel leaked into the stored request") end
             local other_attempt = native_fixture.fresh("attempt")
             local foreign = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             foreign.attempt_id = other_attempt
@@ -770,7 +770,7 @@ local function credentials_tests()
                 if not db then error("placement store") end
                 local row = store.row(db, assert(bounds.id(attempt_id)))
                 db:release()
-                test.is_nil((tostring(row and row.request_json):find(native_fixture.SENTINEL, 1, true)))
+                test.is_nil((tostring(row and row.spec_json):find(native_fixture.SENTINEL, 1, true)))
             end
         end)
     end)

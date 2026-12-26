@@ -29,6 +29,7 @@ entries:
     checkpoint: bee.harness.carrier:checkpoint
     service_reply: bee.drivers.values:reply
     carrier_types: bee.harness:types
+    placement_types: bee.placement:types
 - name: settle
   kind: library.lua
   source: file://settle.lua
@@ -83,13 +84,13 @@ entries:
   modules:
   - json
   imports:
+    bounds: bee.drivers.values:bounds
     checkpoint: bee.harness.carrier:checkpoint
     settle: bee.harness.carrier:settle
     placement_types: bee.placement:types
     prestart: bee.harness.carrier:prestart
     placement_decode: bee.placement:decode
     placement_protocol: bee.placement.native:protocol
-    carrier_types: bee.harness:types
     hints: bee.harness.carrier:hints
     permission_exchange: bee.harness.permission:exchange
     part_planning: bee.harness.carrier:planning
@@ -125,7 +126,6 @@ entries:
     prestart: bee.harness.carrier:prestart
     stream_json: bee.drivers.transport:stream_json
     placement_types: bee.placement:types
-    placement_decode: bee.placement:decode
     record_types: bee.drivers.records:record_types
     thread_record: bee.drivers.records:record
     hints: bee.harness.carrier:hints
@@ -201,6 +201,7 @@ entries:
     observation_decode: bee.drivers.records:observation
     placement_protocol: bee.placement.native:protocol
     carrier_types: bee.harness:types
+    placement_types: bee.placement:types
     permission_exchange: bee.harness.permission:exchange
     part_planning: bee.harness.carrier:planning
     permission_types: bee.harness:permission_types

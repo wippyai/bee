@@ -290,20 +290,17 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
   imports:
     carrier_fixtures: bee.tests.harness:carrier_fixtures
-    placement_profiles: bee.placement.profiles:profiles
     spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
     machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     driver_types: bee.drivers:types
     placement_decode: bee.placement:decode
     bounds: bee.drivers.values:bounds
-    policy: bee.harness:policy_types
-    placement_types: bee.placement:types
-    classify: bee.harness:classification
     checkpoint: bee.harness.carrier:checkpoint
     stream_json: bee.drivers.transport:stream_json
 - name: placement_fixture
@@ -757,7 +754,9 @@ entries:
     - bee.threads.binding:claim
     - bee.threads.binding:commit
     - bee.threads.binding:checkpoint
-    - bee.placement.native.binding:prepare
+    - bee.tests.placement:record
+    - bee.tests.harness:record_attempt
+    - bee.placement.native.binding:spec
     - bee.placement.native.binding:start
     - bee.placement.native.binding:status
     - bee.placement.native.binding:stop
@@ -805,6 +804,8 @@ entries:
   modules:
   - process
   - time
+  - funcs
+  - uuid
   imports:
     resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
@@ -814,11 +815,14 @@ entries:
     placement_types: bee.placement:types
     preferences_codec: bee.drivers.descriptor:effective
     carrier_process: bee.harness.service:carrier
+    part_request: bee.harness.launch:request
+    store: bee.placement.native.persist:store
+    starting: bee.harness.launch:starting
     machine: bee.harness.carrier:machine
   security:
     policies:
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
     - bee.threads.security:waits
     - bee.harness.security:carrier_hook_signals
 - name: carrier_test
@@ -1325,6 +1329,15 @@ entries:
       start_menu: false
       fullscreen: false
       reuse: never
+- name: launch_right_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: The host's grant to start any definition
+  policy:
+    actions: [bee.harness.launch]
+    resources: '*'
+    effect: allow
 - name: launch_client_policy
   kind: security.policy
   meta:
@@ -1335,7 +1348,7 @@ entries:
     resources:
     - bee.tests.harness.launch:resolve
     - bee.tests.harness.launch:admit
-    - bee.tests.harness.launch:start
+    - bee.harness.launch:start
     - bee.resources.binding:associate
     - bee.resources.binding:grant
     - bee.credentials.binding:define
@@ -1919,7 +1932,7 @@ entries:
     test: wippy.test:test
     catalog: bee.harness.catalog:catalog
     adapter: bee.harness.permission:adapter
-    machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     approvals: bee.approvals.binding:service
     placement_fixture: bee.tests.harness:placement_fixture
@@ -2275,7 +2288,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_run_policy
   modules:
   - channel
   - time
@@ -2293,6 +2306,7 @@ entries:
     codex: bee.tests.support.driver:codex_launch
     claude: bee.tests.support.driver:claude_launch
     machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     catalog: bee.harness.catalog:catalog
     hooks: bee.harness.carrier:hooks
     interrupted: bee.harness.carrier:interrupted
@@ -2418,7 +2432,6 @@ entries:
   contracts:
   - contract: bee.placement:placement
     methods:
-      prepare: bee.placement.native.binding:prepare
       start: bee.placement.native.binding:start
       status: bee.placement.native.binding:status
       stop: bee.placement.native.binding:stop
@@ -2526,6 +2539,8 @@ entries:
   modules:
   - process
   - time
+  - funcs
+  - uuid
   imports:
     resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
@@ -2536,6 +2551,9 @@ entries:
     preferences_codec: bee.drivers.descriptor:effective
     machine: bee.harness.carrier:machine
     carrier_process: bee.harness.service:carrier
+    part_request: bee.harness.launch:request
+    store: bee.placement.native.persist:store
+    starting: bee.harness.launch:starting
 - name: exits
   kind: library.lua
   source: file://exits.lua
@@ -2777,6 +2795,7 @@ entries:
     definitions: bee.harness.launch:definitions
     trait_access: bee.gateway.security:traits
     machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
 - name: launch_credentials_test
@@ -2827,7 +2846,7 @@ entries:
   imports:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
-    admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     definitions: bee.harness.launch:definitions
     launch_policy: bee.harness.carrier:policy
     bounds: bee.drivers.values:bounds
@@ -2876,7 +2895,7 @@ entries:
     test: wippy.test:test
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     principals: bee.tests.support.principals:bound
-    machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     placement_store: bee.placement.native.persist:store
     bounds: bee.drivers.values:bounds
@@ -2918,6 +2937,7 @@ entries:
   - process
   - channel
   - registry
+  - security
   - time
   security:
     policies:
@@ -2954,7 +2974,7 @@ entries:
     principals: bee.tests.support.principals:bound
     admission: bee.harness.launch:admission
     resolution: bee.harness.launch:resolve
-    machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     checkpoint: bee.harness.carrier:checkpoint
     hook_records: bee.harness.carrier:hook_records
@@ -3071,6 +3091,7 @@ entries:
     type: test_support
   source: file://gateway_carrier_extension_cases.lua
   modules:
+  - funcs
   - json
   - process
   imports:
@@ -3216,3 +3237,32 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
+- name: record_attempt
+  kind: function.lua
+  source: file://carrier_faulted.lua
+  method: record
+  meta:
+    type: test_support
+  modules: [process, time, funcs, uuid]
+  imports:
+    resolution: bee.harness.launch:resolve
+    catalog: bee.harness.catalog:catalog
+    carrier_types: bee.harness:types
+    bounds: bee.drivers.values:bounds
+    principals: bee.tests.support.principals:bound
+    placement_types: bee.placement:types
+    preferences_codec: bee.drivers.descriptor:effective
+    machine: bee.harness.carrier:machine
+    carrier_process: bee.harness.service:carrier
+    part_request: bee.harness.launch:request
+    store: bee.placement.native.persist:store
+    starting: bee.harness.launch:starting
+  security:
+    policies:
+    - bee.harness.security:carrier_policy
+    - bee.harness.security:carrier_environment_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.docker.security:docker_policy

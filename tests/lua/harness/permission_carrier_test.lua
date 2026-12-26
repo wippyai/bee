@@ -25,7 +25,7 @@ local exec = require("exec")
 local hash = require("hash")
 local catalog = require("catalog")
 local adapter = require("adapter")
-local machine = require("machine")
+local planning = require("planning")
 local carrier_fixtures = require("carrier_fixtures")
 local placement_fixture = require("placement_fixture")
 local exits = require("exits")
@@ -50,7 +50,7 @@ local function fresh(prefix: string): string
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
 end
 local carrier_scope = {"bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle",
-    "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.security.approvals:approval_request_policy", "bee.security.approvals:approval_consume_policy"}
+    "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.harness.security:attempt_run_policy", "bee.tests.harness:carrier_spawn_policy", "bee.security.approvals:approval_request_policy", "bee.security.approvals:approval_consume_policy"}
 local scope = shared_authority.scope
 
 local actor = security.new_actor(ACTOR)
@@ -244,7 +244,9 @@ local function request(thread_id: string, attempt_id: string, workspace: string,
 end
 local function spawn_carrier(entry: string, request_value: Object, mode: string, crash_after: string?, pause_after: string?): string
     local spawner = process.with_context({["bee.test.carrier.progress"] = true}):with_actor(actor):with_scope(scope(carrier_scope))
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, nil, pause_after)
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope(carrier_scope)), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", attempt_id, mode, process.pid(), crash_after, nil, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -449,14 +451,14 @@ local function define_tests()
                     end
                     credential("define", {workspace_id = workspace, name = "grok_login", provider = "grok", optional = true,
                         source = {kind = "fs_directory", ref = "bee.tests.harness:grok_login_fixture"}})
-                    local plan = assert(machine.plan({call = function(target: string, input: unknown): (unknown, string?)
+                    local plan = assert(planning.plan({call = function(target: string, input: unknown): (unknown, string?)
                             local raw, err = funcs.new():with_actor(actor):with_scope(scope(carrier_scope)):call(target, input)
                             return raw, err and tostring(err) or nil
                         end, send = function(_: string, _: string, _: unknown) end, self_pid = function(): string return process.pid() end,
                         now_ms = function(): integer return 0 end, key = function(): string return fresh("key") end}, carrier_fixtures.request(launch)))
                     local projection = credential("issue_projection", {workspace_id = workspace, name = "grok_login", audience = ACTOR,
-                        attempt_id = launch.attempt_id, profile_id = "batch", profile_digest = plan.binding.profile_digest.entry,
-                        binding_digest = plan.binding.binding_digest.entry, launch_policy_digest = plan.policy.digest, idempotency_key = fresh("key")})
+                        attempt_id = launch.attempt_id, profile_id = "batch", profile_digest = plan.profile_digest,
+                        binding_digest = plan.binding_digest, launch_policy_digest = carrier_fixtures.request(launch).choice.policy.digest, idempotency_key = fresh("key")})
                     launch.projections = {projection.projection_id}
                     local pid = spawn_carrier(scenario.crash and "bee.tests.harness:carrier_faulted" or "bee.harness.service:carrier", launch, "open", scenario.crash)
                     if scenario.crash then
@@ -546,9 +548,9 @@ local function define_tests()
             local pinned_thread, pinned_workspace = thread(), fresh("ws")
             local pinned_launch = request(pinned_thread, fresh("attempt"), pinned_workspace, stream, nil)
             pinned_launch.policy_ref = PRODUCTION_POLICY
-            local outcome = await_carrier(spawn_carrier("bee.harness.service:carrier", pinned_launch, "open", nil), "production policy")
-            test.is_nil(outcome.value)
-            if not tostring(outcome.error):find("production exchange:", 1, true) then error("production policy ended with: " .. tostring(outcome.error)) end
+            local recorded, refusal = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope(carrier_scope)), pinned_launch)
+            test.is_nil(recorded)
+            if not tostring(refusal):find("production exchange:", 1, true) then error("production policy ended with: " .. tostring(refusal)) end
             test.eq(#records_of(thread_id), 0)
             test.eq(#records_of(pinned_thread), 0)
         end)
@@ -633,7 +635,7 @@ local function define_tests()
             test.eq(count(phases(records), "consumed"), 1)
             test.eq(tool_results(records), 1)
         end)
-        test.it("refuses to dispatch after recovery when the launch policy no longer measures as planned", function()
+        test.it("refuses to dispatch after recovery when the launch policy no longer enables the exchange", function()
             local thread_id, workspace = thread(), fresh("ws")
             local launch = request(thread_id, fresh("attempt"), workspace, stream, nil)
             local first = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "open", "permission_consumed")
@@ -643,12 +645,12 @@ local function define_tests()
             local policy = registry.get(POLICY)
             if not policy then error("permission policy entry") end
             local data = assert(bounds.object(policy.data))
-            local drain = data.drain_ms
-            data.drain_ms = 2500
+            local enabled = data.permission_exchange
+            data.permission_exchange = nil
             apply(policy)
             local resumed = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "resume", nil)
             local settlement = settlement_of(await_carrier(resumed, "changed policy"), "changed policy")
-            data.drain_ms = drain
+            data.permission_exchange = enabled
             apply(policy)
             test.neq(settlement.outcome, "succeeded")
             local records = records_of(thread_id)
@@ -656,7 +658,7 @@ local function define_tests()
             test.eq(tool_results(records), 0)
             local closed = false
             for _, payload in ipairs(payloads(records, "bee.carrier.permission")) do
-                if payload.phase == "closed" and tostring(payload.reason):find("proposal no longer digests as recorded", 1, true) then closed = true end
+                if payload.phase == "closed" and tostring(payload.reason):find("permission exchange no longer enabled", 1, true) then closed = true end
             end
             test.is_true(closed)
         end)

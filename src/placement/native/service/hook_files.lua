@@ -133,7 +133,7 @@ function M.read(raw: unknown): Reply
     local row = store.row(db, attempt_id)
     db:release()
     if not row then return fail("NOT_FOUND", "attempt is not recorded") end
-    local request, request_error = store.request(row)
+    local request, request_error = store.spec(row)
     if not request then return fail("STORAGE", tostring(request_error)) end
     local pinned, pin_error = resolver.pin()
     if not pinned then return fail("UNAVAILABLE", tostring(pin_error)) end

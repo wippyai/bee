@@ -4,6 +4,7 @@ entries:
 - name: access
   kind: library.lua
   source: file://access.lua
+  modules: [security]
   imports:
     bounds: bee.drivers.values:bounds
     types: bee.placement:types

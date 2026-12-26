@@ -1,11 +1,9 @@
 -- MIT. Launch admission: admit a resolved plan for the authenticated
--- requester, obtaining attempt-bound grants and credential projections in
--- that requester's own authority, and start the carrier with a durable
--- identity so a retry after an ambiguous start recovers the same attempt.
-local registry = require("registry")
+-- requester, obtaining its thread, its window session, and attempt-bound
+-- grants and credential projections in that requester's own authority. Every
+-- acquisition keys on the request id, so a retry replays.
 local funcs = require("funcs")
 local process = require("process")
-local time = require("time")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local definition = require("definition")
@@ -26,25 +24,16 @@ M.HELD = "HELD"
 local function recovery_code(reason: string?): string
     return reason == continuation.MAY_RUN and M.HELD or "CONFLICT"
 end
-type OriginView = part_request.OriginView
 type Continuation = part_request.Continuation
 type Request = part_request.Request
-M.decode_request = part_request.decode_request
-M.CARRIER = "bee.harness.service:carrier"
-M.CARRIER_HOST_REF = "bee.harness.env:carrier_host_ref"
 M.THREADS = "bee.threads.binding"
-M.CARRIER_OPS = "bee.threads.binding"
 M.RESOURCES = "bee.resources.binding"
 M.CREDENTIALS = "bee.credentials.binding"
 type Admitted = {
     plan: resolution.Plan, request: harness_types.Request, requester: string,
     request_id: string, thread_id: string, action_id: string, attempt_id: string,
     session_ref: string?,
-    carrier: string?, mode: string?, started_at: string?,
 }
-local function succeed(value: unknown): resolution.Reply
-    return {ok = true, error = nil, value = value}
-end
 local actor = identity.actor
 
 local function call(target: string, request: unknown): ({[string]: unknown}?, resolution.Reply?)
@@ -99,6 +88,7 @@ local function attach_session(input: {[string]: unknown}): (string?, resolution.
     if not session then return nil, resolution.fail("UNAVAILABLE", "interactive session owner omitted its ref") end
     return session, nil
 end
+M.call = call
 function M.identities(request_id: string): {action_id: string, attempt_id: string}
     return {action_id = "action:" .. request_id, attempt_id = "attempt:" .. request_id}
 end
@@ -113,21 +103,36 @@ function M.resolve(request: Request): (resolution.Plan?, resolution.Reply?)
     end
     return plan, nil
 end
+local function new_thread(request: Request, plan: resolution.Plan): (string?, resolution.Reply?)
+    local created, refused = call(M.THREADS .. ":create", {thread_id = "thread:" .. request.request_id, idempotency_key = "launch:" .. request.request_id .. ":thread", title = request.thread_title or plan.title})
+    return created and tostring(created.thread_id) or nil, refused
+end
+-- window_session attaches one attempt to its session: the one the origin
+-- request opened, which its first attach creates.
+local function window_session(plan: resolution.Plan, thread_id: string?, attempt_id: string, origin: string, session_key: string?): (string?, resolution.Reply?)
+    return attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
+        attempt_id = attempt_id, origin_request_id = origin, operation_key = session_key or "window-session:" .. origin})
+end
+-- open gives a window its thread and session before its agent is needed. The
+-- start that follows, under the same request, records what the agent runs.
+function M.open(request: Request, plan: resolution.Plan): ({thread_id: string, session_ref: string}?, resolution.Reply?)
+    local policy = plan.definition.thread_policy
+    local thread_id, refused = nil, nil
+    if policy.kind == "named" then thread_id = policy.thread_ref
+    elseif policy.kind == "caller" then return nil, resolution.fail("INVALID", "definition expects the caller's thread")
+    else thread_id, refused = new_thread(request, plan) end
+    if not thread_id then return nil, refused end
+    local session, attach_refused = window_session(plan, thread_id, M.identities(request.request_id).attempt_id, request.request_id, request.session_key)
+    if not session then return nil, attach_refused end
+    return {thread_id = thread_id, session_ref = session}, nil
+end
 -- admit: for the authenticated requester, settle the plan's thread, obtain
 -- the attempt-bound resource grants and credential projections in the
--- requester's own authority, and return the carrier request. Every
--- acquisition keys on the request id, so a retry replays.
+-- requester's own authority, and return what planning freezes.
 function M.admit(request: Request, plan: resolution.Plan, session_operation_key: string?): (Admitted?, resolution.Reply?)
     local requester = actor()
     if not requester then return nil, resolution.fail("UNAUTHENTICATED", "no actor") end
     local launch, profile = plan.definition, plan.effective_profile
-    -- Setup may have waited for the person since the plan was resolved: the
-    -- saved profile it rests on must still be the approved one.
-    if plan.saved_profile_id then
-        local standing, _, refusal = resolution.standing({definition_ref = plan.definition_ref, binding_ref = plan.binding_ref, profile_id = plan.profile_id,
-            workspace_id = request.workspace_id, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision})
-        if not standing then return nil, resolution.fail("DENIED", refusal or "saved profile is unavailable") end
-    end
     if request.brief == "" and plan.mode ~= "window" then return nil, resolution.fail("INVALID", "a structured launch needs a nonempty brief") end
     if request.workdir and not resolution.overrides(plan, "workdir") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a workdir override") end
     local defined_thread = launch.thread_policy.kind == "named" and request.thread_id == launch.thread_policy.thread_ref
@@ -136,7 +141,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
     if thread_override and not resolution.overrides(plan, "thread") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a thread override") end
     if plan.placement_kind == "docker" and plan.placement_profile_ref then
         local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.placement_profile_ref,
-            workspace_id = request.workspace_id, progress_recipient = tostring(process.pid())}
+            workspace_id = request.workspace_id, progress_recipient = request.progress_recipient or tostring(process.pid())}
         if not request.origin_view then prepare_req.wait_ms = 5000 end
         if request.requester_session then prepare_req.requester_session = request.requester_session end
         local prepared, prepare_error = call("bee.placement.docker.binding:prepare_environment", prepare_req)
@@ -198,9 +203,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
     -- default remains ephemeral and receives no session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
-        local session, attach_error = attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
-            attempt_id = previous.previous_attempt_id, origin_request_id = previous.origin_request_id,
-            operation_key = session_operation_key or "window-session:" .. previous.origin_request_id})
+        local session, attach_error = window_session(plan, thread_id, previous.previous_attempt_id, previous.origin_request_id, session_operation_key)
         if not session then return nil, attach_error end
         interactive_session = session
     end
@@ -248,14 +251,12 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         if refused then return nil, refused end
     end
     if not thread_id then
-        local created, create_refused = call(M.THREADS .. ":create", {thread_id = "thread:" .. request.request_id, idempotency_key = "launch:" .. request.request_id .. ":thread", title = request.thread_title or plan.title})
+        local created, create_refused = new_thread(request, plan)
         if not created then return nil, create_refused end
-        thread_id = tostring(created.thread_id)
+        thread_id = created
     end
     if plan.mode == "window" then
-        local session, attach_error = attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
-            attempt_id = ids.attempt_id, origin_request_id = previous and previous.origin_request_id or request.request_id,
-            operation_key = session_operation_key or "window-session:" .. (previous and previous.origin_request_id or request.request_id)})
+        local session, attach_error = window_session(plan, thread_id, ids.attempt_id, previous and previous.origin_request_id or request.request_id, session_operation_key)
         if not session then return nil, attach_error end
         interactive_session = session
         session_ref = interactive_session
@@ -284,7 +285,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         resources[#resources + 1] = typed
         working = workdir_name
     end
-    local profile_grants: {harness_types.ProfileGrant} = {}
+    local profile_grants: {placement_types.ProfileGrant} = {}
     for index, file in ipairs(profile.bee.files or {}) do
         local granted, refused = call(M.RESOURCES .. ":grant", {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath,
             access = file.access, purpose = "project", audience = requester, attempt_id = ids.attempt_id,
@@ -317,68 +318,11 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         ::continue_credential::
     end
     local launch_opts: placement_types.WorkdirOptions? = profile.worktree == "dedicated" and {worktree = "dedicated"} or launch.options
-    local carrier_request: harness_types.Request = {choice = plan.choice, profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id,
+    local carrier_request: harness_types.Request = {title = plan.title, request_key = request.request_id, choice = plan.choice, profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id,
         owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id, brief = request.brief, resources = resources, environment = {},
         working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
         previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, origin_view = request.origin_view, options = launch_opts}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,
         thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, session_ref = session_ref}, nil
-end
-local function carrier_host(): (string?, resolution.Reply?)
-    local linked = registry.get(M.CARRIER_HOST_REF)
-    local data = linked and bounds.object(linked.data) or nil
-    local host = data and bounds.id(data.host_ref) or nil
-    if not host then return nil, resolution.fail("UNAVAILABLE", "carrier process host is not linked") end
-    local target = registry.get(host)
-    if not target or target.kind ~= "process.host" then return nil, resolution.fail("UNAVAILABLE", "carrier process host is unavailable") end
-    return host, nil
-end
-local function start_admitted(outcome: Admitted, host: string): resolution.Reply
-    local carrier_request = outcome.request
-    local stored = call(M.CARRIER_OPS .. ":checkpoint", {thread_id = outcome.thread_id, attempt_id = outcome.attempt_id})
-    local mode = "open"
-    if stored then
-        if stored.attempt_state == "ended" then
-            if carrier_request.brief == "" then
-                return resolution.fail("CONFLICT", "request " .. tostring(outcome.attempt_id) .. " already settled")
-            end
-            local grant_refs: {string} = {}
-            for index, grant in ipairs(carrier_request.resources) do grant_refs[index] = grant.grant_ref end
-            local admitted = harness_types.admitted_action(carrier_request, outcome.plan.binding_ref,
-                outcome.plan.binding_digest, outcome.plan.policy_ref, grant_refs, carrier_request.brief)
-            local checked, replay_refused = call(M.THREADS .. ":admit_action", {thread_id = outcome.thread_id,
-                idempotency_key = "launch:" .. outcome.attempt_id .. ":admit",
-                action_id = outcome.action_id, admitted = admitted})
-            if not checked then
-                return replay_refused or resolution.fail("CONFLICT", "settled launch does not match this request")
-            end
-            outcome.mode = "settled"
-            return succeed(outcome)
-        end
-        if stored.checkpoint ~= nil then mode = "resume" end
-    end
-    -- The carrier outlives this call; whoever routes the launch monitors it.
-    local pid, spawn_error = process.with_context({}):spawn(M.CARRIER, host, carrier_request, mode, process.pid())
-    if not pid then return resolution.fail("UNAVAILABLE", "spawn carrier: " .. tostring(spawn_error)) end
-    outcome.carrier = tostring(pid)
-    outcome.mode = mode
-    outcome.started_at = time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
-    return succeed(outcome)
-end
-function M.start_admitted(outcome: Admitted): resolution.Reply
-    local host, refused = carrier_host()
-    if not host then return refused or resolution.fail("UNAVAILABLE", "carrier process host is unavailable") end
-    return start_admitted(outcome, host)
-end
-function M.start(value: unknown): resolution.Reply
-    local host, host_error = carrier_host()
-    if not host then return host_error or resolution.fail("UNAVAILABLE", "carrier process host is unavailable") end
-    local request, decode_error = M.decode_request(value)
-    if not request then return resolution.fail("INVALID", decode_error or "invalid request") end
-    local plan, plan_refused = M.resolve(request)
-    if not plan then return plan_refused or resolution.fail("UNAVAILABLE", "launch plan is unavailable") end
-    local outcome, refused = M.admit(request, plan)
-    if not outcome then return refused or resolution.fail("UNAVAILABLE", "launch admission did not return a result") end
-    return start_admitted(outcome, host)
 end
 return M

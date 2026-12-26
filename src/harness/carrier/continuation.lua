@@ -7,7 +7,7 @@ local record = require("record")
 local hooks = require("hooks")
 local json = require("json")
 local M = {}
-local PLACEMENT_METHODS = {"prepare", "start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}
+local PLACEMENT_METHODS = {"start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}
 type Request = {thread_id: string, action_id: string, attempt_id: string, owner_id: string, previous_attempt_id: string, session_ref: string,
     binding_ref: string, binding_digest: string, profile_id: string, profile_digest: string, placement_binding_ref: string, placement_binding_digest: string, placement_methods: {[string]: string}}
 type Call = (string, unknown) -> (unknown, string?)

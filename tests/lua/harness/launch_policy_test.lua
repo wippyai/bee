@@ -4,7 +4,7 @@ local principals = require("principals")
 local funcs = require("funcs")
 local security = require("security")
 local registry = require("registry")
-local admission = require("admission")
+local part_request = require("part_request")
 local definitions = require("definitions")
 local launch_policy = require("launch_policy")
 local bounds = require("bounds")
@@ -53,7 +53,7 @@ local function define_tests()
         end)
         test.it("decodes an empty window prompt but refuses it for a resolved structured launch", function()
             local request = {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = fresh("workspace"), brief = ""}
-            local decoded, decode_error = admission.decode_request(request)
+            local decoded, decode_error = part_request.decode_request(request)
             if not decoded then error(tostring(decode_error)) end
             test.eq(decoded.brief, "")
             local reply = call("bee.tests.harness.launch:admit", request)
@@ -65,7 +65,7 @@ local function define_tests()
             local valid = {}
             for key, item in pairs(base) do valid[key] = item end
             valid.origin_view = {view_id = "view-origin", instance_id = "instance-origin"}
-            local decoded, decode_error = admission.decode_request(valid)
+            local decoded, decode_error = part_request.decode_request(valid)
             if not decoded then error(tostring(decode_error)) end
             test.eq(decoded.origin_view and decoded.origin_view.view_id, "view-origin")
             test.eq(decoded.origin_view and decoded.origin_view.instance_id, "instance-origin")
@@ -80,8 +80,26 @@ local function define_tests()
                 local request = {}
                 for key, item in pairs(base) do request[key] = item end
                 request.origin_view = origin_view
-                local _, invalid = admission.decode_request(request)
+                local _, invalid = part_request.decode_request(request)
                 test.eq(invalid == nil, false)
+            end
+        end)
+        test.it("bounds everything a start may ask for before it reads or writes anything", function()
+            local long = string.rep("x", 70000)
+            local wrong: {[string]: {unknown}} = {
+                request_id = {"", 7, long}, definition_ref = {long, false}, workspace_id = {long, {}}, brief = {long, 7}, mode = {"root", 7},
+                workdir = {"../outside", "/etc", long}, thread_id = {long}, thread_title = {long, "two\nlines"}, parent_action_id = {long}, expected_plan_digest = {"short"},
+                overrides = {"traits", {unknown = true}, {context = {note = long}}}, session_key = {"", long, "two\nlines"}, progress_recipient = {"", long},
+                requester_session = {"someone"}, continuation = {{}, "attempt"}, saved_profile_revision = {0, 1},
+                spec = {{}}, resources = {{}}, environment = {{PATH = "/tmp"}}, projections = {{}}, account_ref = {"work"}, resume_ref = {"other"}, timeouts = {{}},
+                gateway = {{}}, required_cleanup = {"none"}, configuration = {{target = "bee.tests:any"}}, plan = {{}},
+            }
+            for field, values in pairs(wrong) do
+                for _, item in ipairs(values) do
+                    local request: {[string]: unknown} = {request_id = fresh("bounds"), definition_ref = DEFINITION, workspace_id = "workspace", brief = "ping"}
+                    request[field] = item
+                    test.eq(code(call("bee.harness.launch:start", request)), "INVALID", field .. " " .. tostring(item):sub(1, 40))
+                end
             end
         end)
         test.it("pins explicit machine-login projections for Docker windows", function()

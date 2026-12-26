@@ -118,7 +118,7 @@ local function define_tests()
                 open_gateway()
                 local measured = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION, workspace_id = workspace,
                     saved_profile_id = parent_id, saved_profile_revision = 1, overrides = {name = "Parent", role = "Inspect", traits = {"bee.tests.memory:review", "bee.tests.memory:trait"}, context = {task = "Review", readonly = false}}}))
-                local started = value(call("bee.tests.harness.launch:start", {request_id = fresh("spec-start"), definition_ref = DEFINITION,
+                local started = value(call("bee.harness.launch:start", {request_id = fresh("spec-start"), definition_ref = DEFINITION,
                     workspace_id = workspace, saved_profile_id = parent_id, saved_profile_revision = 1, expected_plan_digest = measured.plan_digest,
                     brief = "Read the supplied context", overrides = {name = "Parent", role = "Inspect", traits = {"bee.tests.memory:review", "bee.tests.memory:trait"}, context = {task = "Review", readonly = false}}}))
                 await_settled(tostring(started.thread_id), tostring(started.attempt_id))

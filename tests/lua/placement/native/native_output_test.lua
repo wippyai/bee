@@ -272,7 +272,7 @@ local function output_tests()
             test.eq(started.execution_state, "running")
             local db = store.open()
             if not db then error("store") end
-            local _, clear_error = db:execute("UPDATE bee_placement_attempts SET pid = NULL, pgid = NULL, start_ticks = NULL, boot_id = NULL WHERE attempt_id = ?", {prepared.attempt_id})
+            local _, clear_error = db:execute("UPDATE bee_attempts SET pid = NULL, pgid = NULL, boot_id = NULL WHERE attempt_id = ?", {prepared.attempt_id})
             db:release()
             if clear_error then error("clear identity: " .. tostring(clear_error)) end
             local reconciled = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id}))
@@ -295,7 +295,7 @@ local function output_tests()
             -- Inject the persisted state left by an unobserved execution.
             -- Starting and killing a real child first allowed the background
             -- sweep to prove its exit before the fixture removed its identity.
-            local _, clear_error = db:execute("UPDATE bee_placement_attempts SET execution_state = 'running', runner_pid = NULL, pid = NULL, pgid = NULL, start_ticks = NULL, boot_id = NULL WHERE attempt_id = ?", {prepared.attempt_id})
+            local _, clear_error = db:execute("UPDATE bee_attempts SET execution_state = 'running', runner_pid = NULL, pid = NULL, pgid = NULL, boot_id = NULL WHERE attempt_id = ?", {prepared.attempt_id})
             db:release()
             if clear_error then error("clear identity: " .. tostring(clear_error)) end
             local reconciled = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id}))
@@ -314,10 +314,10 @@ local function output_tests()
             local db = store.open()
             if not db then error("store") end
             local pgid = group or EMPTY_GROUP
-            local _, inject_error = db:execute("UPDATE bee_placement_attempts SET execution_state = ?, runner_pid = NULL, pid = ?, pgid = ?, boot_id = ? WHERE attempt_id = ?",
+            local _, inject_error = db:execute("UPDATE bee_attempts SET execution_state = ?, runner_pid = NULL, pid = ?, pgid = ?, boot_id = ? WHERE attempt_id = ?",
                 {execution, pgid, pgid, boot, prepared.attempt_id})
             if not inject_error and exit_source then
-                _, inject_error = db:execute("UPDATE bee_placement_attempts SET exit_source = ? WHERE attempt_id = ?", {exit_source, prepared.attempt_id})
+                _, inject_error = db:execute("UPDATE bee_attempts SET exit_source = ? WHERE attempt_id = ?", {exit_source, prepared.attempt_id})
             end
             db:release()
             if inject_error then error("inject orphan: " .. tostring(inject_error)) end
@@ -388,7 +388,7 @@ local function output_tests()
             local leader_only = orphan("exited", current, "reconcile")
             test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = leader_only})).cleanup_state, "complete")
         end)
-        test.it("keeps a starting attempt whose runner is present while it prepares the child", function()
+        test.it("keeps a starting attempt while its runner is present, and once it is gone knows whether a child was asked for", function()
             local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "direct_process")
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local db = store.open()
@@ -396,7 +396,7 @@ local function output_tests()
             -- A runner materializing configuration is a live host process
             -- that does not answer status probes until its child exists.
             local runner = tostring(assert(process.spawn("bee.tests.support.host:idle_process", "bee:workers")))
-            local _, claim_error = db:execute("UPDATE bee_placement_attempts SET execution_state = 'starting', runner_pid = ?, pid = NULL, pgid = NULL, start_ticks = NULL, boot_id = NULL WHERE attempt_id = ?", {runner, prepared.attempt_id})
+            local _, claim_error = db:execute("UPDATE bee_attempts SET execution_state = 'starting', runner_pid = ?, pid = NULL, pgid = NULL, boot_id = NULL WHERE attempt_id = ?", {runner, prepared.attempt_id})
             db:release()
             if claim_error then error("claim attempt: " .. tostring(claim_error)) end
             local reconciled = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id}))
@@ -405,10 +405,16 @@ local function output_tests()
             assert(process.cancel(runner, "runner stand-in released"))
             local released = store.open()
             if not released then error("store") end
-            local _, release_error = released:execute("UPDATE bee_placement_attempts SET runner_pid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
+            local _, release_error = released:execute("UPDATE bee_attempts SET runner_pid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
             released:release()
             if release_error then error("release attempt: " .. tostring(release_error)) end
-            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id})).execution_state, "uncertain")
+            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = prepared.attempt_id})).execution_state, "exited", "no child was asked for")
+            test.is_true(native_fixture.has(native_fixture.kinds(prepared.attempt_id), "child.not_started"))
+            local asked = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.launch({"sh", "-c", "true"}, "direct_process")))
+            local claims = assert(store.open())
+            assert(claims:execute("UPDATE bee_attempts SET execution_state = 'starting', spawn = 'intended' WHERE attempt_id = ?", {asked.attempt_id}))
+            claims:release()
+            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "reconcile", {attempt_id = asked.attempt_id})).execution_state, "uncertain")
         end)
         test.it("resolves grants through the resource authority when the host selects granted mode", function()
             local workspace = native_fixture.fresh("ws")
@@ -468,7 +474,7 @@ local function output_tests()
             test.is_true(before.execution_state == "running" or before.execution_state == "uncertain")
             local db = store.open()
             if not db then error("store") end
-            local _, identify_error = db:execute("UPDATE bee_placement_attempts SET pid = COALESCE(pid, 0) WHERE attempt_id = ?", {attempt_id})
+            local _, identify_error = db:execute("UPDATE bee_attempts SET pid = COALESCE(pid, 0) WHERE attempt_id = ?", {attempt_id})
             db:release()
             if identify_error then error("identify: " .. tostring(identify_error)) end
             local revoked = native_fixture.resource_call("revoke", {grant_id = granted.grant_id})

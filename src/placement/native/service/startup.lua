@@ -37,7 +37,7 @@ local function adopt(events: channel.Channel<process.Event>): string?
     return refusal
 end
 local function main(attempt_id: string, caller: string, reply_topic: string, runner_ref: string,
-    host: string, gateway_binding: string?, materialization_key: string?, control_token: string, materialization_epoch: integer)
+    host: string, gateway_binding: string?, materialization_key: string?, materialization_epoch: integer)
     local replies = assert(process.listen(reply_topic, {message = true}))
     local events = assert(process.events())
     local refusal = adopt(events)
@@ -46,8 +46,8 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         return
     end
     local db = assert(store.open())
-    local starting = store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting",
-        evidence = {kind = "runner.start_accepted", detail = "supervisor " .. process.pid()}})
+    local starting = store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
+        fields = {supervisor_pid = process.pid()}, evidence = {kind = "runner.start_accepted", detail = "supervisor " .. process.pid()}})
     if not starting.ok then
         if starting.code ~= "CONFLICT" then
             assert(process.send(caller, reply_topic, {ok = false, error = {code = starting.code, message = starting.message}}))
@@ -62,11 +62,11 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         return
     end
     local runner, spawn_error = process.spawn_monitored(runner_ref, host, attempt_id, process.pid(), reply_topic,
-        gateway_binding, materialization_key, control_token, materialization_epoch)
+        gateway_binding, materialization_key, materialization_epoch)
     if not runner then
         local reason = "spawn runner: " .. tostring(spawn_error)
         assert(store.transition(db, attempt_id, {evidence = {kind = "child.not_started", detail = reason}}).ok)
-        assert(store.transition(db, attempt_id, {execution = "start_failed", evidence = {kind = "child.start_failed", detail = reason}}).ok)
+        assert(store.transition(db, attempt_id, {by = "supervision", execution = "start_failed", evidence = {kind = "child.start_failed", detail = reason}}).ok)
         assert(process.send(caller, reply_topic, {ok = false, error = {code = "UNAVAILABLE", message = reason}}))
         db:release()
         return
@@ -96,20 +96,20 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         local value = bounds.object(payload)
         if value and value.ready == true and not released then
             released = true
-            assert(process.send(runner, reply_topic .. ".launch", {control_token = control_token}))
+            assert(process.send(runner, reply_topic .. ".launch", {control_token = monitored_row.control_token}))
             return
         end
         if not value or type(value.started) ~= "boolean" then error("invalid runner startup acknowledgement") end
         if not value.started and not bounds.text(value.reason, 4096) then error("runner refusal has no cause") end
         local current = assert(store.attempt(db, attempt_id))
         if not value.started and not current.start_failure and current.execution_state == "starting" then
-            local failed = store.transition(db, attempt_id, {expected_execution = "starting", execution = "start_failed",
+            local failed = store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "start_failed",
                 evidence = {kind = "child.start_failed", detail = assert(bounds.text(value.reason, 4096))}})
             assert(failed.ok, failed.message)
             current = assert(failed.attempt)
         end
-        local started = assert(db:query("SELECT sequence FROM bee_placement_evidence WHERE attempt_id = ? AND kind = 'child.started' LIMIT 1", {attempt_id}))
-        if value.started and (current.execution_state == "stopping" or #started == 0) then
+        local row = assert(store.row(db, attempt_id))
+        if value.started and (current.execution_state == "stopping" or row.spawn ~= "seen") then
             assert(store.transition(db, attempt_id, {evidence = {kind = "runner.ack_late", detail = "acknowledgement after " .. current.execution_state}}).ok)
         else
             acknowledged = true
@@ -138,10 +138,10 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
                 if not acknowledged and not current.start_failure and current.execution_state == "starting" then
                     local result = bounds.object(event.result)
                     local reason = "runner exited before acknowledging startup: " .. tostring(result and result.error or event.kind)
-                    assert(store.transition(db, attempt_id, {expected_execution = "starting", execution = "start_failed",
+                    assert(store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "start_failed",
                         fields = {runner_pid = sql.NULL}, evidence = {kind = "child.start_failed", detail = reason}}).ok)
                 elseif current.execution_state == "running" or current.execution_state == "stopping" then
-                    assert(store.transition(db, attempt_id, {execution = "uncertain", fields = {runner_pid = sql.NULL},
+                    assert(store.transition(db, attempt_id, {by = "supervision", execution = "uncertain", fields = {runner_pid = sql.NULL},
                         evidence = {kind = "runner.exited", detail = "runtime owner exited without publishing its native child result"}}).ok)
                 end
                 notify()

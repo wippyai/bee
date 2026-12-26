@@ -39,7 +39,7 @@ local function cleanup_tests()
             local previous_bound = service.SWEEP_BOUND
             service.SWEEP_BOUND = 2
             local db = assert(store.open())
-            local rows = assert(db:query("SELECT COUNT(*) AS total FROM bee_placement_attempts"))
+            local rows = assert(db:query("SELECT COUNT(*) AS total FROM bee_attempts"))
             db:release()
             local retained = assert(bounds.integer(rows[1].total))
             local sweep_bound = math.ceil(retained / service.SWEEP_BOUND)
@@ -128,7 +128,7 @@ local function cleanup_tests()
                 local recorded_row = assert(store.row(db, prepared.attempt_id))
                 local recorded_group = recorded_row.pgid
                 test.not_nil(recorded_group)
-                local _, clear_error = db:execute("UPDATE bee_placement_attempts SET exit_source = NULL, pgid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
+                local _, clear_error = db:execute("UPDATE bee_attempts SET exit_source = NULL, pgid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
                 db:release()
                 if clear_error then error("clear completion source: " .. tostring(clear_error)) end
                 local refused = native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = prepared.attempt_id})
@@ -145,7 +145,7 @@ local function cleanup_tests()
                 test.eq(after.cleanup_state, "pending")
                 -- Restore the observed proof after the missing-proof assertion so preparers can retire.
                 db = assert(store.open())
-                assert(db:execute("UPDATE bee_placement_attempts SET exit_source = ?, pgid = ? WHERE attempt_id = ?", {completion_source, recorded_group, prepared.attempt_id}))
+                assert(db:execute("UPDATE bee_attempts SET exit_source = ?, pgid = ? WHERE attempt_id = ?", {completion_source, recorded_group, prepared.attempt_id}))
                 db:release()
                 local cleaned = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = prepared.attempt_id}))
                 test.eq(cleaned.cleanup_state, "complete")
@@ -160,7 +160,7 @@ local function cleanup_tests()
                 local row = store.row(db, prepared.attempt_id)
                 local runner = tostring(row and row.runner_pid)
                 local group = assert(bounds.integer(row and row.pgid))
-                local _, clear_error = db:execute("UPDATE bee_placement_attempts SET runner_pid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
+                local _, clear_error = db:execute("UPDATE bee_attempts SET runner_pid = NULL WHERE attempt_id = ?", {prepared.attempt_id})
                 db:release()
                 if clear_error then error("clear runner: " .. tostring(clear_error)) end
                 local before = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id}))
@@ -198,10 +198,9 @@ local function cleanup_tests()
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
-                test.is_true(store.transition(db, prepared.attempt_id, {expected_execution = "intended", execution = "starting",
-                    fields = {runner_pid = owner}, evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
-                test.is_true(store.transition(db, prepared.attempt_id, {expected_execution = "starting", execution = "running",
-                    fields = service.child_identity(leader, true), evidence = {kind = "child.attached", detail = "managed PTY attached"}}).ok)
+                test.is_true(store.transition(db, prepared.attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
+                    fields = {runner_pid = owner, is_window = 1}, evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'running', spawn = 'seen', pid = ?, pgid = ? WHERE attempt_id = ?", {leader, leader, prepared.attempt_id}))
                 db:release()
                 native_fixture.value(service.sweep())
                 local read = assert(store.open())
@@ -235,10 +234,9 @@ local function cleanup_tests()
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
-                test.is_true(store.transition(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner},
+                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "starting", fields = {runner_pid = owner, is_window = 1},
                     evidence = {kind = "window.started", detail = "previous runtime window"}}).ok)
-                test.is_true(store.transition(db, attempt.attempt_id, {execution = "running", fields = service.child_identity(leader, true),
-                    evidence = {kind = "child.attached", detail = "previous runtime terminal"}}).ok)
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'running', spawn = 'seen', pid = ?, pgid = ? WHERE attempt_id = ?", {leader, leader, attempt.attempt_id}))
                 db:release()
 
                 local swept = native_fixture.value(service.sweep())
@@ -268,9 +266,9 @@ local function cleanup_tests()
                 -- does, was refused the detach, and ended without acknowledging it.
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff1}")
                 local db = assert(store.open())
-                test.is_true(store.transition(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner},
+                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "starting", fields = {runner_pid = owner, is_window = 1},
                     evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
-                test.is_true(store.transition(db, attempt.attempt_id, {execution = "exited", fields = {exit_source = "terminal", exit_code = 3},
+                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "terminal", exit_code = 3},
                     evidence = {kind = "child.exited", detail = "terminal process completed; exit code 3"}}).ok)
                 db:release()
                 test.is_true(service.pending())

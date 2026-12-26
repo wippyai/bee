@@ -4,6 +4,7 @@ local thread_record = require("thread_record")
 local checkpoint = require("checkpoint")
 local service_reply = require("service_reply")
 local carrier_types = require("carrier_types")
+local placement_types = require("placement_types")
 local M = {}
 local THREADS: string = "bee.threads.binding"
 local DELIVERY: string = "bee.threads.binding"
@@ -12,12 +13,11 @@ M.THREADS = THREADS
 M.DELIVERY = DELIVERY
 M.DELIVERY_PAGE_RECORDS = DELIVERY_PAGE_RECORDS
 type IO = carrier_types.IO
-type Request = carrier_types.Request
 type Session = carrier_types.Session
 type Object = {[string]: unknown}
 type Context = {threads: string, delivery: string, must: (IO, string, unknown) -> (unknown, string?),
     commit: (IO, Session, {{[string]: unknown}}) -> (boolean, string?), step: (IO, string) -> (),
-    thread_call: (IO, Request, string, {[string]: unknown}, string?) -> (unknown, string?),
+    thread_call: (IO, placement_types.Spec, string, {[string]: unknown}, string?) -> (unknown, string?),
     write: (IO, Session, string, string) -> (boolean, string?)}
 local function reply_of(value: unknown, err: string?): (service_reply.Reply?, string?)
     if err then return nil, err end
@@ -105,12 +105,12 @@ end
 -- open_hints: resume the checkpointed subscription under this carrier's
 -- lease, or subscribe afresh.
 function M.open_hints(ctx: Context, io: IO, session: Session): string?
-    if not session.plan.exchange then return nil end
-    local request = session.plan.request
-    local key = "launch:" .. request.attempt_id .. ":hints:" .. tostring(session.epoch)
+    if not session.spec.exchange then return nil end
+    local spec = session.spec
+    local key = "launch:" .. spec.attempt_id .. ":hints:" .. tostring(session.epoch)
     local existing = session.checkpoint.hint_subscription
     if existing then
-        local resumed, resume_code, resume_error = hints_call(io, ctx.delivery .. ":resume", {thread_id = request.thread_id, idempotency_key = key, subscription_id = existing})
+        local resumed, resume_code, resume_error = hints_call(io, ctx.delivery .. ":resume", {thread_id = spec.thread_id, idempotency_key = key, subscription_id = existing})
         if resumed then
             local view, view_error = subscription_view(resumed, existing)
             if not view then return "delivery resume returned malformed data: " .. tostring(view_error) end
@@ -118,7 +118,7 @@ function M.open_hints(ctx: Context, io: IO, session: Session): string?
         end
         -- A subscription that cannot be resumed is closed before another is
         -- opened, so superseded rows never accumulate.
-        local closed, close_code, close_error = hints_call(io, ctx.delivery .. ":unsubscribe", {thread_id = request.thread_id, idempotency_key = key .. ":close", subscription_id = existing})
+        local closed, close_code, close_error = hints_call(io, ctx.delivery .. ":unsubscribe", {thread_id = spec.thread_id, idempotency_key = key .. ":close", subscription_id = existing})
         if closed then
             local view, view_error = subscription_view(closed, existing)
             if not view then return "delivery unsubscribe returned malformed data: " .. tostring(view_error) end
@@ -131,8 +131,8 @@ function M.open_hints(ctx: Context, io: IO, session: Session): string?
     -- is refused by the owner, and the carrier reopens the subscription at a
     -- doubling delay.
     local kinds: {string} = {}
-    if session.plan.exchange then kinds[#kinds + 1] = "approval.transition" end
-    local created, code, message = hints_call(io, ctx.delivery .. ":subscribe", {thread_id = request.thread_id, idempotency_key = key, consumer_id = "carrier:" .. request.attempt_id,
+    if session.spec.exchange then kinds[#kinds + 1] = "approval.transition" end
+    local created, code, message = hints_call(io, ctx.delivery .. ":subscribe", {thread_id = spec.thread_id, idempotency_key = key, consumer_id = "carrier:" .. spec.attempt_id,
         after_sequence = 0, filter = {kinds = kinds}, durability = "durable"})
     if not created then
         if code == "CONFLICT" then return nil end
@@ -152,8 +152,8 @@ end
 function M.take_hints(ctx: Context, io: IO, session: Session): (boolean, string?)
     local subscription = session.checkpoint.hint_subscription
     if not subscription then return false, nil end
-    local request = session.plan.request
-    local page, code = hints_call(io, ctx.delivery .. ":page", {thread_id = request.thread_id, subscription_id = subscription, limit = 64})
+    local spec = session.spec
+    local page, code = hints_call(io, ctx.delivery .. ":page", {thread_id = spec.thread_id, subscription_id = subscription, limit = 64})
     if not page then
         if code == "NOT_FOUND" or code == "INVALID_STATE" or code == "DENIED" then session.checkpoint.hint_subscription = nil end
         if code == "INTERNAL" then return false, "delivery page returned malformed data" end
@@ -172,8 +172,8 @@ function M.acknowledge_hints(ctx: Context, io: IO, session: Session): (boolean, 
     local subscription = session.checkpoint.hint_subscription
     session.pending_hint = nil
     if not pending or not subscription then return true, nil end
-    local request = session.plan.request
-    local acknowledged, code = hints_call(io, ctx.delivery .. ":ack_page", {thread_id = request.thread_id, idempotency_key = io.key(), subscription_id = subscription, page_id = pending.page_id, scanned_through = pending.scanned_through})
+    local spec = session.spec
+    local acknowledged, code = hints_call(io, ctx.delivery .. ":ack_page", {thread_id = spec.thread_id, idempotency_key = io.key(), subscription_id = subscription, page_id = pending.page_id, scanned_through = pending.scanned_through})
     if acknowledged then
         local view, view_error = acknowledgment(acknowledged, subscription)
         if not view then return false, "delivery acknowledgment returned malformed data: " .. tostring(view_error) end
@@ -181,7 +181,7 @@ function M.acknowledge_hints(ctx: Context, io: IO, session: Session): (boolean, 
         return true, nil
     end
     if code == "CONFLICT" then
-        local resumed, _, resume_error = hints_call(io, ctx.delivery .. ":resume", {thread_id = request.thread_id, idempotency_key = io.key(), subscription_id = subscription})
+        local resumed, _, resume_error = hints_call(io, ctx.delivery .. ":resume", {thread_id = spec.thread_id, idempotency_key = io.key(), subscription_id = subscription})
         if resumed then
             local view, view_error = subscription_view(resumed, subscription)
             if not view then return false, "delivery resume returned malformed data: " .. tostring(view_error) end
@@ -195,8 +195,8 @@ end
 function M.close_hints(ctx: Context, io: IO, session: Session)
     local subscription = session.checkpoint.hint_subscription
     if not subscription then return end
-    local request = session.plan.request
-    hints_call(io, ctx.delivery .. ":unsubscribe", {thread_id = request.thread_id, idempotency_key = "launch:" .. request.attempt_id .. ":hints:close:" .. tostring(session.epoch), subscription_id = subscription})
+    local spec = session.spec
+    hints_call(io, ctx.delivery .. ":unsubscribe", {thread_id = spec.thread_id, idempotency_key = "launch:" .. spec.attempt_id .. ":hints:close:" .. tostring(session.epoch), subscription_id = subscription})
     session.checkpoint.hint_subscription = nil
 end
 

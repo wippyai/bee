@@ -36,7 +36,7 @@ local function launch(session: string): types.Spec
     return value
 end
 local function intend(db: sql.DB, value: types.Spec): store.Result
-    return store.intend(db, value, assert(spec_codec.digest(value)), {capability = "process_group", exit_observation = "independent"})
+    return store.intend(db, value, assert(spec_codec.digest(value)), {kind = "native", capability = "process_group", exit_observation = "independent"})
 end
 -- A hosted runner claims the attempt, as its own runner or recording
 -- claim_as; a sweep inside the window leaves a present runner's claim.
@@ -76,7 +76,7 @@ local function define_tests()
             local id = runner.attempt_id
             local stored = json.decode(assert(json.encode(value)))
             stored.delivery.files[1].digest = string.rep("d", 64)
-            local _, corrupt_error = db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id})
+            local _, corrupt_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id})
             if corrupt_error then db:release(); error(tostring(corrupt_error)) end
             test.is_true(service.sweep().ok)
             local attempt = assert(store.attempt(db, id))
@@ -127,7 +127,7 @@ local function define_tests()
                 local runner = claim(db, value, foreign and "foreign-runner" or nil)
                 local id = runner.attempt_id
                 if not foreign then
-                    local changed = store.transition(db, id, {execution = "uncertain", evidence = {kind = "test.retired", detail = "retired before publication"}})
+                    local changed = store.transition(db, id, {by = "supervision", execution = "uncertain", evidence = {kind = "test.retired", detail = "retired before publication"}})
                     if not changed.ok then db:release(); error(changed.message or "retire") end
                 end
                 local before = own_evidence(db, id)

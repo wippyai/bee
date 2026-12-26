@@ -165,7 +165,9 @@ local function request(thread_id: string, attempt_id: string, projections: {stri
 end
 local function spawn_carrier(request_value: Object): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", carrier_fixtures.request(request_value), "open", process.pid())
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(actor):with_scope(scope()), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", attempt_id, "open", process.pid())
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end

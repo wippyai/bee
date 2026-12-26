@@ -60,7 +60,7 @@ end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
 local function caller(actor: string, workspace_id: unknown, extra: {string}?)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_prepare_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_run_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
@@ -222,9 +222,9 @@ local function call(actor: string, method: string, value: unknown): service.Repl
         end
         value = {spec = spec}
     end
-    local changes = method == "start" and assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}})) or nil
+    local changes = method == "start" and assert(cdc.stream("bee:changes", {tables = {"bee_attempts"}, ops = {"update"}})) or nil
     local updates = changes and assert(changes:channel()) or nil
-    local raw, err = client:call("bee.placement.native.binding:" .. method, value)
+    local raw, err = client:call(method == "prepare" and "bee.tests.placement:record" or "bee.placement.native.binding:" .. method, value)
     if err then
         if changes then changes:close() end
         error(method .. ": " .. tostring(err))
@@ -382,7 +382,7 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
 end
 local function intend_materialization(db, request: types.Spec)
     local intended = store.intend(db, request, assert(spec_codec.digest(request)),
-        {capability = "direct_process", exit_observation = "eof_gated"})
+        {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
 end
 local READONLY = "bee.tests.placement.native:readonly_fixture"
@@ -416,7 +416,7 @@ local function activate_fixture_binding()
     if not applied then error("activate fixture binding: " .. tostring(err)) end
 end
 local function wait_for(predicate: () -> boolean, timeout_ms: integer, source: channel.Channel<any>?): boolean
-    return await_changes.until_changed({"bee_placement_attempts", "bee_placement_evidence"}, predicate, timeout_ms, source)
+    return await_changes.until_changed({"bee_attempts"}, predicate, timeout_ms, source)
 end
 local function kinds(attempt_id: string): {string}
     local page = value(call(OWNER, "evidence", {attempt_id = attempt_id, limit = 64}))

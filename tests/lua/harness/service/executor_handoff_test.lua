@@ -3,7 +3,7 @@ local registry = require("registry")
 local funcs = require("funcs")
 local function cases()
     test.describe("Retained launch admission", function()
-        test.it("hands the owner's admission to the executor without admitting it again", function()
+        test.it("hands what the window was asked to start to its executor", function()
             local executor = assert(registry.get("bee.harness.service:presentation_executor"))
             executor.id = "bee.tests.harness.service:executor_probe"
             executor.kind = "function.lua"

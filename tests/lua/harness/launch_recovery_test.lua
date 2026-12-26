@@ -5,6 +5,7 @@ local funcs = require("funcs")
 local process = require("process")
 local channel = require("channel")
 local registry = require("registry")
+local security = require("security")
 local time = require("time")
 local bounds = require("bounds")
 local fixture = require("fixture")
@@ -78,12 +79,14 @@ local function define_tests()
             apply(entry)
             if not ok then error(tostring(failure)) end
         end)
-        test.it("recovers a start that failed after placement intent and before the first checkpoint", function()
+        test.it("recovers a start that failed after its attempt was recorded and before the first checkpoint", function()
             local request_id = fresh("request")
             local admitted = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             local carrier_request = assert(bounds.object(admitted.request))
             local spawner = process.with_context({}):with_actor(principals.actor(REQUESTER, workspace)):with_scope(scope())
-            local crashed_pid, spawn_error = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", carrier_request, "open", process.pid(), "placement_intent")
+            carrier_request.start = {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
+            value(call("bee.tests.harness:record_attempt", carrier_request))
+            local crashed_pid, spawn_error = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", admitted.attempt_id, "open", process.pid(), "prepared")
             if not crashed_pid then error("spawn faulted carrier: " .. tostring(spawn_error)) end
             local events = assert(process.events())
             local deadline = time.after("30s")
@@ -94,14 +97,14 @@ local function define_tests()
                 local event = selected.value
                 if event.kind == process.event.EXIT and tostring(event.from) == tostring(crashed_pid) then
                     crashed = true
-                    if not tostring(event.result and event.result.error):find("crash after placement_intent", 1, true) then error("unexpected end: " .. tostring(event.result and event.result.error)) end
+                    if not tostring(event.result and event.result.error):find("crash after prepared", 1, true) then error("unexpected end: " .. tostring(event.result and event.result.error)) end
                 end
             end
             local before = kinds("thread:" .. request_id)
             test.eq(count(before, "action.admitted"), 1)
             test.eq(count(before, "attempt.prepared"), 1)
             test.eq(count(before, "turn.request"), 0)
-            local retried = value(call("bee.tests.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
+            local retried = value(call("bee.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(retried.mode, "open")
             test.eq(await_settled("thread:" .. request_id, tostring(retried.attempt_id)).answer, "pong")
             local after = kinds("thread:" .. request_id)
@@ -114,7 +117,7 @@ local function define_tests()
         test.it("starts one attempt when the same start arrives twice at once, and refuses its key for other work", function()
             local request = {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
             local client = funcs.new():with_actor(principals.actor(REQUESTER, workspace)):with_scope(scope())
-            local starts = {assert(client:async("bee.tests.harness.launch:start", request)), assert(client:async("bee.tests.harness.launch:start", request))}
+            local starts = {assert(client:async("bee.harness.launch:start", request)), assert(client:async("bee.harness.launch:start", request))}
             local attempts: {string} = {}
             for _, future in ipairs(starts) do
                 local _, open = future:response():receive()
@@ -129,11 +132,33 @@ local function define_tests()
             local list = kinds(thread_id)
             for _, kind in ipairs({"action.admitted", "attempt.prepared", "attempt.started", "turn.request", "receipt"}) do test.eq(count(list, kind), 1, kind) end
             request.brief = "other work"
-            test.is_false(call("bee.tests.harness.launch:start", request).ok)
+            test.eq(code(call("bee.harness.launch:start", request)), "CONFLICT")
+        end)
+        test.it("answers a retried start with its attempt after the launch policy changed", function()
+            local request = {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
+            local started = value(call("bee.harness.launch:start", request))
+            test.eq(await_settled(tostring(started.thread_id), tostring(started.attempt_id)).answer, "pong")
+            fixture.with_entry(fixture.POLICY, function(data) data.executables, data.executable_env = {}, {} end, function()
+                test.eq(value(call("bee.harness.launch:start", request)).attempt_id, started.attempt_id)
+            end)
+        end)
+        test.it("starts nothing for a caller the host has not granted the definition", function()
+            local policies: {security.Policy} = {}
+            for index, name in ipairs({"bee.harness.security:carrier_policy", "bee.threads.security:create"}) do policies[index] = assert(security.policy(name)) end
+            local request = {request_id = fresh("ungranted"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
+            local raw, call_error = funcs.new():with_actor(principals.actor(REQUESTER, workspace)):with_scope(security.new_scope(policies)):call("bee.harness.launch:start", request)
+            test.is_nil(call_error)
+            test.eq(code(principals.reply(raw)), "FORBIDDEN")
+            test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. request.request_id})), "NOT_FOUND")
+        end)
+        test.it("answers a start with ids and nothing of what the agent runs", function()
+            local started = value(call("bee.harness.launch:start", {request_id = fresh("request"), definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
+            await_settled(tostring(started.thread_id), tostring(started.attempt_id))
+            test.is_nil(bounds.fields(started, {"thread_id", "action_id", "attempt_id", "session_ref", "mode", "carrier", "started_at"}))
         end)
         test.it("starts the carrier to settlement and a retried start recovers the same attempt", function()
             local request_id = fresh("request")
-            local started = value(call("bee.tests.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
+            local started = value(call("bee.harness.launch:start", {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(started.mode, "open")
             local thread_id = tostring(started.thread_id)
             test.eq(await_settled(thread_id, tostring(started.attempt_id)).answer, "pong")
@@ -141,7 +166,7 @@ local function define_tests()
             test.eq(count(list, "action.admitted"), 1)
             test.eq(count(list, "attempt.prepared"), 1)
             test.eq(count(list, "receipt"), 1)
-            local settled_replay = value(call("bee.tests.harness.launch:start", {request_id = request_id,
+            local settled_replay = value(call("bee.harness.launch:start", {request_id = request_id,
                 definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(settled_replay.mode, "settled")
             test.eq(settled_replay.thread_id, started.thread_id)
@@ -149,7 +174,7 @@ local function define_tests()
             test.eq(settled_replay.attempt_id, started.attempt_id)
             test.eq(count(kinds(thread_id), "receipt"), 1)
             local retried_id = fresh("request")
-            local first = value(call("bee.tests.harness.launch:start", {request_id = retried_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
+            local first = value(call("bee.harness.launch:start", {request_id = retried_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}))
             test.eq(await_settled(tostring(first.thread_id), tostring(first.attempt_id)).answer, "pong")
             local retried_list = kinds(tostring(first.thread_id))
             test.eq(count(retried_list, "attempt.started"), 1)

@@ -6,7 +6,6 @@ entries:
   contracts:
   - contract: bee.placement:placement
     methods:
-      prepare: bee.placement.native.binding:prepare
       start: bee.placement.native.binding:start
       status: bee.placement.native.binding:status
       stop: bee.placement.native.binding:stop
@@ -21,13 +20,14 @@ entries:
   meta:
     type: placement
     placement_kind: native
-- name: prepare
+- name: spec
   kind: function.lua
-  source: file://prepare_method.lua
+  meta:
+    comment: What an attempt runs, for the process that carries it
+  source: file://spec_method.lua
   method: handle
   imports:
-    types: bee.placement:types
-    service: bee.placement.native.service:service
+    operations: bee.placement.native.service.attempt:operations
   security:
     policies: &id001
     - bee.placement.native.security:placement_store_policy

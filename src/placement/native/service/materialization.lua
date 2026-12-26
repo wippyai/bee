@@ -34,15 +34,15 @@ function M.fail_start(db: sql.DB, attempt_id: string, reason: string, docker: bo
     local fields: {[string]: unknown} = {}
     if stopped_during_materialization then
         fields.runner_pid = sql.NULL
-        return store.transition(db, attempt_id, {expected_execution = "stopping",
-            execution = "exited", fields = fields,
+        return store.transition(db, attempt_id, {by = "runner", expected_execution = "stopping",
+            execution = "exited", spawn = "none", fields = fields,
             evidence = {kind = "child.not_started", detail = reason}})
     end
     if not docker then
-        local absent = store.transition(db, attempt_id, {evidence = {kind = "child.not_started", detail = reason}})
+        local absent = store.transition(db, attempt_id, {spawn = "none", evidence = {kind = "child.not_started", detail = reason}})
         if not absent.ok then return absent end
     end
-    return store.transition(db, attempt_id, {execution = "start_failed",
+    return store.transition(db, attempt_id, {by = "runner", execution = "start_failed",
         evidence = {kind = "child.start_failed", detail = reason}})
 end
 type WriteBack = {projection_id: string, generation: integer, source_digest: string, path: string}

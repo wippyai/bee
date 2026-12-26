@@ -7,6 +7,7 @@ local catalog = require("catalog")
 local registry = require("registry")
 local funcs = require("funcs")
 local machine = require("machine")
+local planning = require("planning")
 local launch_checks = require("launch_checks")
 local json = require("json")
 local env = require("env")
@@ -235,7 +236,7 @@ local function define_tests()
                 attempt_id = "catalog-login-attempt", owner_id = "bee.test.catalog-login", owner_incarnation = 1,
                 binding_ref = definition.binding_ref, profile_id = definition.profile_id, policy_ref = definition.policy_ref,
                 brief = "", resources = {}, environment = {}})
-            local plan, plan_error = machine.plan({
+            local plan, plan_error = planning.plan({
                 call = function(target: string, input: unknown): (unknown, string?)
                     local reply, err = funcs.call(target, input)
                     return reply, err and tostring(err) or nil
@@ -246,8 +247,8 @@ local function define_tests()
                 key = function(): string return "catalog-login-key" end,
             }, request)
             if not plan then error(tostring(plan_error)) end
-            test.eq(plan.spec.environment_refs.HOME, "bee.env:machine_home")
-            test.is_nil(launch_checks.prepare_login_notice(plan.spec, "/unused-private-home"))
+            test.eq(plan.environment_refs.HOME, "bee.env:machine_home")
+            test.is_nil(launch_checks.prepare_login_notice(plan, "/unused-private-home"))
         end)
         test.it("lists a driver declared by its descriptor, launch definition and policy alone ready, with no hook points", function()
             local namespace = "bee.tests.threads.sessions.solo"

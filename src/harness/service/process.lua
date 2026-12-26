@@ -1,5 +1,5 @@
--- MIT. The production carrier process: real IO, no hooks. Arguments name
--- the attempt and its request; the process plans, opens or resumes, pumps
+-- MIT. The production carrier process: real IO, no hooks. Its argument names
+-- the attempt; the process reads what it runs, opens or resumes it, pumps
 -- output into thread records, settles, closes, and returns the settlement.
 local process = require("process")
 local channel = require("channel")
@@ -43,7 +43,7 @@ end
 local TOPIC_INPUT = "bee.carrier.input"
 -- run drives one attempt; the test harness passes hooks, production none.
 -- controller is the only process whose input requests are honoured.
-local function drive(request: machine.Request, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
+local function drive(attempt_id: string, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
     local io = io_for(after, controller)
     -- Subscriptions come first: the runner announces itself and may emit
     -- output the moment placement starts it.
@@ -57,11 +57,11 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     local attached = assert(process.listen(placement_protocol.TOPIC_ATTACHED, {message = true}))
     local statuses = assert(process.listen(placement_protocol.TOPIC_WRITE_STATUS, {message = true}))
     local events = assert(process.events())
-    local plan, plan_error = machine.plan(io, request)
-    if not plan then error("plan: " .. tostring(plan_error)) end
+    local spec, spec_error = machine.load(io, attempt_id)
+    if not spec then error("load: " .. tostring(spec_error)) end
     local session: machine.Session?
     local open_error: string?
-    if mode == "resume" then session, open_error = machine.resume(io, plan) else session, open_error = machine.open(io, plan) end
+    if mode == "resume" then session, open_error = machine.resume(io, spec) else session, open_error = machine.open(io, spec) end
     if not session then error(mode .. ": " .. tostring(open_error)) end
     if session.runner then assert(process.monitor(session.runner)) end
     if mode == "resume" then
@@ -94,7 +94,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     -- service, pages the approval-transition subscription. The carrier hears
     -- commits before it first pages, so a transition committed after any
     -- page wakes it.
-    local hints = plan.exchange and assert(eventbus.subscribe(commits.system(request.thread_id), commits.KIND)) or nil
+    local hints = spec.exchange and assert(eventbus.subscribe(commits.system(spec.thread_id), commits.KIND)) or nil
     -- One coalesced refresh: page the hints, read the owner when a hint or
     -- the tick asks for it, then acknowledge the page.
     local function refresh(poll: boolean)
@@ -103,9 +103,9 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         if hinted or poll then advance(true) end
         local _, acknowledgment_error = machine.acknowledge_hints(io, session)
         if acknowledgment_error then error("hints: " .. acknowledgment_error) end
-        if poll and not session.checkpoint.hint_subscription and plan.exchange then machine.open_hints(io, session) end
+        if poll and not session.checkpoint.hint_subscription and spec.exchange then machine.open_hints(io, session) end
     end
-    if plan.exchange then
+    if spec.exchange then
         local hints_error = machine.open_hints(io, session)
         if hints_error then error("hints: " .. tostring(hints_error)) end
         refresh(true)
@@ -113,7 +113,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     -- Hook intake: the gateway signals each hook it queues for this binding,
     -- and the queue is drained at start and on every signal; nothing it
     -- holds decides anything.
-    local hooking = plan.gateway ~= nil and #(plan.gateway).hooks > 0 and session.checkpoint.gateway_binding ~= nil
+    local hooking = spec.gateway ~= nil and #(spec.gateway).hooks > 0 and session.checkpoint.gateway_binding ~= nil
     local hook_signals = hooking and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
     local hook_queue = hook_signals and hook_signals:channel() or nil
     if hook_signals and io.after then io.after("hooks_subscribed") end
@@ -164,7 +164,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         local ending, end_error = machine.end_session(io, session, record)
         if end_error then error("end session: " .. tostring(end_error)) end
         if ending == "closed" and not session.exit then
-            close_grace = time.after(tostring(plan.policy.stop_grace_ms) .. "ms")
+            close_grace = time.after(tostring(spec.timeouts.stop_grace_ms) .. "ms")
         end
     end
     while true do
@@ -207,7 +207,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
         if selected.channel == states then
             local message = selected.value
             local hint = placement_protocol.decode_state_hint(message:payload():data())
-            if hint and hint.attempt_id == request.attempt_id and hint.generation == session.epoch then
+            if hint and hint.attempt_id == spec.attempt_id and hint.generation == session.epoch then
                 local ok, err = machine.on_startup(io, session)
                 if not ok then error("startup state: " .. tostring(err)) end
                 flush_queued()
@@ -313,7 +313,7 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
                 if permission.phase == "closed" then end_session(false); break end
             end
         end
-        if plan.launch.session_end == "stdin_close" and not session.exit and session.runner and not ended and machine.ready_to_settle(session, drain_elapsed) then
+        if spec.launch.session_end == "stdin_close" and not session.exit and session.runner and not ended and machine.ready_to_settle(session, drain_elapsed) then
             -- Every exchange is closed on record before input closes.
             local closed_all, close_error = machine.close_exchanges(io, session, drain_elapsed)
             if close_error then error("close exchanges: " .. tostring(close_error)) end
@@ -356,19 +356,16 @@ local function drive(request: machine.Request, mode: Mode, controller: string?, 
     local attempt = machine.close(io, session)
     return {settlement = settlement, placement = attempt, epoch = session.epoch, revision = session.revision}
 end
-local function run(request: machine.Request, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
-    return drive(request, mode, controller, after)
-end
-local function main(request: machine.Request, mode: string, controller: string?): {[string]: unknown}
+local function main(attempt_id: string, mode: string, controller: string?): {[string]: unknown}
     local chosen: Mode = "open"
     if mode == "resume" then chosen = "resume" end
-    local name = machine.CARRIER_REGISTRY_PREFIX .. request.attempt_id
+    local name = machine.CARRIER_REGISTRY_PREFIX .. attempt_id
     local registered, register_error = process.registry.register(name)
     if not registered then error("register carrier: " .. tostring(register_error)) end
-    local ok, result = pcall(run, request, chosen, controller, nil)
+    local ok, result = pcall(drive, attempt_id, chosen, controller, nil)
     local _, unregister_error = process.registry.unregister(name)
     if not ok then error(result) end
     if unregister_error then error("unregister carrier: " .. tostring(unregister_error)) end
     return result
 end
-return {main = main, run = run}
+return {main = main, run = drive}

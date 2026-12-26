@@ -126,7 +126,7 @@ credential projection in [credentials](component/credentials).
 
 Each driver declares its provider login evidence as a path relative to the
 provider home. Missing evidence yields a typed `LOGIN_REQUIRED` notice from
-placement's prepare step and the agent window shows the provider's own sign-in
+the attempt's spec and the agent window shows the provider's own sign-in
 command; Bee checks existence only and leaves sign-in to the provider.
 
 | Driver | Login | Ambient configuration |

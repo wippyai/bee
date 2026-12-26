@@ -86,7 +86,8 @@ entries:
     actions:
     - funcs.call
     resources:
-    - bee.placement.native.binding:prepare
+    - bee.tests.placement:record
+    - bee.placement.native.binding:spec
     - bee.placement.native.binding:start
     - bee.placement.native.binding:status
     - bee.placement.native.binding:stop
@@ -1242,30 +1243,6 @@ entries:
     test: wippy.test:test
     measurements: bee.placement.native.persist:measurements
     native_fixture: bee.tests.placement.native:native_fixture
-- name: writable_roots_migration_db
-  kind: db.sql.sqlite
-  meta: {type: test_support}
-  file: .wippy/placement-writable-roots-migration-test.db
-  lifecycle: {auto_start: true}
-- name: writable_roots_migration_test
-  kind: function.lua
-  source: file://writable_roots_migration_test.lua
-  method: run
-  meta: {type: test, suite: bee, timeout: "60s"}
-  modules: [sql, funcs, json]
-  imports:
-    test: wippy.test:test
-    canonical: bee.drivers.values:canonical
-    descriptor: bee.drivers.descriptor:descriptor
-  security:
-    policies: [bee.tests.placement.native:writable_roots_migration_policy, bee.tests.support:schema_policy]
-- name: writable_roots_migration_policy
-  kind: security.policy
-  meta: {type: test_support}
-  policy:
-    actions: [db.get]
-    resources: [bee.tests.placement.native:writable_roots_migration_db]
-    effect: allow
 - name: agy_hook_input_test
   kind: function.lua
   source: file://agy_hook_input_test.lua

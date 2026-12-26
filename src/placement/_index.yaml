@@ -13,6 +13,7 @@ entries:
     writable_roots: bee.drivers.descriptor:writable_roots
     preferences: bee.drivers.descriptor:effective
     composition: bee.drivers.binding:composition
+    permission: bee.harness:permission_types
 - name: driver_reply
   kind: library.lua
   source: file://driver_reply.lua
@@ -50,12 +51,6 @@ entries:
     comment: One attempt per admitted launch; intent before creation, evidence for every transition, cleanup only after proven
       absence
   methods:
-  - name: prepare
-    description: Record the intent of one spec under the grants it holds; idempotent by key and digest
-    input_schemas:
-    - {format: application/schema+json, definition: {"type":"object","required":["spec"],"properties":{"spec":{"type":"object"},"progress_recipient":{"type":"string"}},"additionalProperties":false}}
-    output_schemas:
-    - {format: application/schema+json, definition: {"oneOf":[{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":true}},"additionalProperties":true,"required":["ok"]},{"type":"object","properties":{"value":{},"replayed":{"type":"boolean"},"ok":{"const":false},"error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"},"retryable":{"type":"boolean"}},"additionalProperties":true,"required":["code","message"]}},"additionalProperties":true,"required":["ok","error"]}]}}
   - name: start
     description: Spawn the attempt runner, which materializes resources and starts the child; idempotent
     input_schemas:

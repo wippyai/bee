@@ -7,7 +7,7 @@ local security = require("security")
 local registry = require("registry")
 local admission = require("admission")
 local resolution = require("resolution")
-local machine = require("machine")
+local planning = require("planning")
 local part_launch = require("part_launch")
 local checkpoint = require("checkpoint")
 local hook_records = require("hook_records")
@@ -45,9 +45,9 @@ local function define_tests()
                 local shared = fresh("autoresearch")
                 value(call("bee.threads.binding:create", {thread_id = shared, idempotency_key = fresh("create"), title = "Autoresearch"}))
                 local first_id, second_id = fresh("research-one"), fresh("research-two")
-                local first = value(call("bee.tests.harness.launch:start", {request_id = first_id, definition_ref = DEFINITION,
+                local first = value(call("bee.harness.launch:start", {request_id = first_id, definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "investigate the first hypothesis", thread_id = shared}))
-                local second = value(call("bee.tests.harness.launch:start", {request_id = second_id, definition_ref = DEFINITION,
+                local second = value(call("bee.harness.launch:start", {request_id = second_id, definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "investigate the second hypothesis", thread_id = shared}))
                 test.eq(first.thread_id, shared)
                 test.eq(second.thread_id, shared)
@@ -82,7 +82,7 @@ local function define_tests()
                 test.is_nil(caught_up.page_id)
                 value(call("bee.threads.binding:unsubscribe", {thread_id = shared,
                     idempotency_key = fresh("close-consumer"), subscription_id = subscribed.subscription_id}))
-                local settled_replay = value(call("bee.tests.harness.launch:start", {request_id = first_id,
+                local settled_replay = value(call("bee.harness.launch:start", {request_id = first_id,
                     definition_ref = DEFINITION, workspace_id = workspace, brief = "investigate the first hypothesis", thread_id = shared}))
                 test.eq(settled_replay.mode, "settled")
                 test.eq(settled_replay.thread_id, first.thread_id)
@@ -94,6 +94,32 @@ local function define_tests()
             entry.data = original
             apply(entry)
             if not ok then error(tostring(failure)) end
+        end)
+        test.it("records what an opened session runs when its agent first starts, under what holds then", function()
+            fixture.with_entry(RETAINED_DEFINITION, function(data) data.profile_id, data.default_mode = "window", "window" end, function()
+                fixture.with_entry(POLICY, function(data) data.prepare_options, data.allow_host_home = {permission_mode = "manual"}, true end, function()
+                    local request = {request_id = fresh("opened"), definition_ref = RETAINED_DEFINITION, workspace_id = workspace, brief = "",
+                        mode = "window", session_key = fresh("session-key")}
+                    local opened = value(call("bee.tests.harness.launch:open", request))
+                    local attempt_id = "attempt:" .. request.request_id
+                    local db = assert(placement_store.open())
+                    local early = placement_store.row(db, attempt_id)
+                    db:release()
+                    test.is_nil(early)
+                    fixture.with_entry(POLICY, function(data) data.retain_ms = 54321 end, function()
+                        local started = value(call("bee.harness.launch:start", request))
+                        test.eq(started.attempt_id, attempt_id)
+                        test.eq(started.thread_id, opened.thread_id)
+                        test.eq(started.session_ref, opened.session_ref)
+                        test.is_nil(started.carrier)
+                        db = assert(placement_store.open())
+                        local spec = assert(placement_store.spec(assert(placement_store.row(db, attempt_id))))
+                        db:release()
+                        test.eq(spec.timeouts.retain_ms, 54321)
+                    end)
+                    value(call("bee.placement.native.binding:stop", {attempt_id = attempt_id}))
+                end)
+            end)
         end)
         test.it("readmits a recorded window with fresh grants and its original action and session", function()
             -- Construct committed predecessor state through the actual owners.
@@ -120,8 +146,9 @@ local function define_tests()
             local first = value(call("bee.tests.harness.launch:admit", {request_id = origin, definition_ref = RETAINED_DEFINITION,
                 workspace_id = workspace, brief = ""}))
             local transport = carrier_io(workspace)
-            local planned, plan_error = machine.plan(transport, carrier_fixtures.request(first.request))
+            local planned, plan_error = planning.plan(transport, carrier_fixtures.request(first.request))
             if not planned then error(tostring(plan_error)) end
+            value(call("bee.tests.harness:record_attempt", first.request))
             local prepared, prepare_error = part_launch.prepare_attempt(transport, planned)
             if not prepared then error(tostring(prepare_error)) end
             local first_plan = assert(bounds.object(first.plan))
@@ -148,8 +175,8 @@ local function define_tests()
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
             local db, db_error = placement_store.open()
             if not db then error(tostring(db_error)) end
-            test.is_true(placement_store.transition(db, first.attempt_id, {execution = "starting", evidence = {kind = "fixture", detail = "no process started"}}).ok)
-            test.is_true(placement_store.transition(db, first.attempt_id, {execution = "exited", evidence = {kind = "fixture", detail = "no process exists"}}).ok)
+            test.is_true(placement_store.transition(db, first.attempt_id, {by = "supervision", execution = "starting", spawn = "intended", evidence = {kind = "fixture", detail = "a process was asked for"}}).ok)
+            test.is_true(placement_store.transition(db, first.attempt_id, {by = "supervision", execution = "exited", evidence = {kind = "fixture", detail = "no process exists"}}).ok)
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
             test.is_true(placement_store.transition(db, first.attempt_id, {cleanup = "complete", evidence = {kind = "fixture", detail = "no home materialized"}}).ok)
@@ -166,9 +193,9 @@ local function define_tests()
             local replay = value(call("bee.tests.harness.launch:admit", request))
             test.eq(replay.request.resources[1].grant_ref, resumed.request.resources[1].grant_ref)
             test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. request.request_id})), "NOT_FOUND")
-            local resume_plan, resume_error = machine.plan(transport, carrier_fixtures.request(resumed.request))
+            local resume_plan, resume_error = planning.plan(transport, carrier_fixtures.request(resumed.request))
             if not resume_plan then error(tostring(resume_error)) end
-            test.eq(resume_plan.resume_ref, "provider-session")
+            test.eq(resume_plan.conversation, "provider-session")
             test.is_nil(resume_plan.launch.stdin)
             test.eq(resume_plan.launch.argv[#resume_plan.launch.argv], "provider-session")
             local prior_retention = window_policy.retain_ms
@@ -182,9 +209,9 @@ local function define_tests()
             test.eq(reviewed.plan.plan_digest, current.plan_digest)
             test.eq(reviewed.session_ref, first.session_ref)
             test.eq(reviewed.action_id, first.action_id)
-            local reviewed_plan, reviewed_error = machine.plan(transport, carrier_fixtures.request(reviewed.request))
+            local reviewed_plan, reviewed_error = planning.plan(transport, carrier_fixtures.request(reviewed.request))
             if not reviewed_plan then error(tostring(reviewed_error)) end
-            test.eq(reviewed_plan.resume_ref, "provider-session")
+            test.eq(reviewed_plan.conversation, "provider-session")
             window_policy.retain_ms = prior_retention
             policy_entry.data = window_policy
             apply(policy_entry)

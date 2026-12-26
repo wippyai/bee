@@ -99,6 +99,7 @@ entries:
     test: wippy.test:test
     catalog: bee.threads.sessions.binding:catalog_service
     machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     launch_checks: bee.placement.native.service.launch:checks
 - name: catalog_test
   kind: function.lua
@@ -147,6 +148,8 @@ entries:
   imports: &catalog_consumers_imports
     form: bee.harness.app:profile_form
     direct: bee.harness.app:direct
+    admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
     definition: bee.harness.launch:definitions
     resources: bee.resources.env:resources

@@ -24,7 +24,7 @@ local function execution_tests()
         test.it("returns the committed transition snapshot when a subsequent writer advances the attempt", function()
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.launch({"sh", "-c", "true"}, "direct_process")))
             local db = assert(store.open())
-            local result = store.transition(db, prepared.attempt_id, {execution = "exited",
+            local result = store.transition(db, prepared.attempt_id, {by = "supervision", execution = "exited",
                 evidence = {kind = "test.transition_snapshot", detail = "transition response boundary"}})
             local current = store.attempt(db, prepared.attempt_id)
             db:release()
@@ -41,7 +41,7 @@ local function execution_tests()
             local db, open_error = store.open()
             if not db then error(open_error or "store") end
             local winner = process.pid()
-            local claimed = store.transition(db, prepared.attempt_id, {expected_execution = "intended", execution = "starting",
+            local claimed = store.transition(db, prepared.attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
                 fields = {runner_pid = winner}, evidence = {kind = "test.claimed", detail = "first runner already owns materialization"}})
             if not claimed.ok then db:release(); error(claimed.message or "claim") end
             local topic = "bee.test.duplicate-runner." .. native_fixture.fresh("reply")

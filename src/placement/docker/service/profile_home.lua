@@ -64,8 +64,8 @@ function M.destroy(tx: sql.Transaction, node: string, workspace: string, profile
     local name = M.name(node, workspace, profile)
     local volume, err = root()
     if not volume then return err or "Profile home receipts unavailable" end
-    local rows, query_error = tx:query([[SELECT attempt_id FROM bee_placement_attempts
-        WHERE placement_kind = 'docker' AND json_extract(placement_spec_json, '$.home_volume') = ?
+    local rows, query_error = tx:query([[SELECT attempt_id FROM bee_attempts
+        WHERE placement_kind = 'docker' AND json_extract(host_json, '$.home_volume') = ?
         AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete') LIMIT 1]], {name})
     if not rows then return tostring(query_error) end
     if #rows > 0 then return "Stop and close this profile's agents before resetting or removing its home" end

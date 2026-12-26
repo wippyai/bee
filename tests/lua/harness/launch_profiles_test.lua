@@ -8,6 +8,7 @@ local resolution = require("resolution")
 local definitions = require("definitions")
 local trait_access = require("trait_access")
 local machine = require("machine")
+local planning = require("planning")
 local bounds = require("bounds")
 local json = require("json")
 local fixture = require("fixture")
@@ -34,7 +35,7 @@ local function define_tests()
         test.it("routes every placement method a session uses, including the activity check that idles agents", function()
             local plan = assert((resolution.resolve("bee.driver.claude.profiles:default_window", "window")))
             local methods = assert(bounds.object(plan.placement_methods))
-            for _, name in ipairs({"prepare", "start", "status", "stop", "reconcile", "cleanup", "activity"}) do
+            for _, name in ipairs({"start", "status", "stop", "reconcile", "cleanup", "activity"}) do
                 test.not_nil(methods[name], name)
             end
             test.eq(methods.activity, "bee.placement.native.binding:activity")
@@ -161,9 +162,9 @@ local function define_tests()
                     local requested = assert(bounds.object(admitted.request))
                     local preferences = assert(bounds.object(assert(bounds.object(assert(bounds.object(requested.choice)).selection)).preferences))
                     test.eq(assert(bounds.ids(preferences.active_traits, true))[1], "bee.tests.memory:trait")
-                    local planned, problem = machine.plan(carrier_io(workspace), carrier_fixtures.request(requested))
+                    local planned, problem = planning.plan(carrier_io(workspace), carrier_fixtures.request(requested))
                     test.not_nil(planned, tostring(problem))
-                    local configured = assert(assert(planned).policy.gateway_surface)
+                    local configured = assert(assert(planned).gateway_surface)
                     test.eq(assert(bounds.ids(configured.active_traits, true))[1], "bee.tests.memory:trait")
                     test.eq(assert(bounds.object(configured.fixed_context)).project, "Bee")
                     test.eq(assert(bounds.object(configured.fixed_context)).readonly, false)
@@ -196,12 +197,11 @@ local function define_tests()
                 workspace_id = workspace_id, brief = "never launch", saved_profile_id = saved_id, saved_profile_revision = 1,
                 expected_plan_digest = original.plan_digest})
             test.eq(code(refused), "CONFLICT")
-            -- A start whose setup waited while the profile changed holds a plan
-            -- nobody approves any more, and leaves nothing behind.
+            -- A start resolves after its setup, so one whose setup waited while
+            -- the profile changed is refused and leaves nothing behind.
             local waited = fresh("waited-profile")
-            local late = principals.reply(assert(funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope()):call("bee.tests.harness.launch:admit",
-                {request_id = waited, definition_ref = DEFINITION, workspace_id = workspace_id, brief = "never launch", saved_profile_id = saved_id, saved_profile_revision = 1}, original)))
-            test.eq(code(late), "DENIED")
+            test.eq(code(call("bee.harness.launch:start", {request_id = waited, definition_ref = DEFINITION, workspace_id = workspace_id, brief = "never launch",
+                saved_profile_id = saved_id, saved_profile_revision = 1})), "CONFLICT")
             test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. waited})), "NOT_FOUND")
             local updated = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION, workspace_id = workspace_id,
                 saved_profile_id = saved_id, saved_profile_revision = 2}))

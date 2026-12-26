@@ -9,17 +9,15 @@ executors, directories and receipts; this contract module owns none of them.
 
 | Namespace | Responsibility |
 |---|---|
-| `bee.placement` | `types`: request, grant, attempt, evidence and capability values; `request`: exact decoding and canonical digest; `transitions`: the execution and cleanup state machines; `decode`: decoders for values that cross an owner boundary; contracts `placement` and `workdir_preparer` |
+| `bee.placement` | `types`: spec, grant, attempt, evidence and capability values; `spec`: the digest and stored form of a spec; `transitions`: the execution and cleanup state machines and who may move them; `decode`: decoders for values that cross an owner boundary; contracts `placement` and `workdir_preparer` |
 | `bee.placement.binding` | `resolver`: measures one selected placement contract binding and its exact method targets from a caller-owned registry snapshot |
 | `bee.placement.profiles` | `profiles`: `bee.placement_profile` entry decoding and the default `bee.placement.profiles:native`; `paths`: physical directory resolution and write-root containment |
 
 The host resolves one `bee.placement:placement` contract binding from the
 registry snapshot used for launch admission. Its digest and method targets
-travel in the measured plan and launch request, and the carrier records the
-binding ID in `attempt.prepared` before placement preparation. Retries and
-recovery verify that recorded ID and digest before dispatching. The native
-implementation rejects requests naming another binding before durable intent;
-native windows require the exact native binding ID.
+travel in the attempt's spec, and the carrier records the binding ID in
+`attempt.prepared`. The native implementation records no spec naming another
+binding; native windows require the exact native binding ID.
 
 `bee.placement_profile` entries use `schema_revision: bee.placement-profile@1`
 and name a `placement_binding`. The native default selects
@@ -38,16 +36,25 @@ Failures are recorded as placement evidence.
 
 ## Rules
 
-- `prepare` takes one `Spec` (`placement/types.lua`): the owner, action and
-  attempt it is for, the driver launch with its host-bound executable, the
-  granted folders, environment, credential projections, gateway, timeouts,
-  required cleanup, and the driver configuration call with every input the
-  host fixed. The harness builds it once from one registry snapshot;
-  placement looks up again only its grants, credential projections, gateway
-  binding and the driver's window observer.
-- Only the processes that resolve a launch call `prepare`: it needs the right
-  `bee.placement.attempt.prepare`, which an agent's session does not hold.
-- `prepare` records the physical path, device and inode of each work folder.
+- One attempt is one row of `bee_attempts`, written once by
+  `bee.harness.launch:start` with the `Spec` (`placement/types.lua`) it runs:
+  the owner, action and attempt, the driver launch with its host-bound
+  executable, the granted folders, environment, credential projections,
+  gateway, timeouts, required cleanup and what its carrier works with. The
+  entry resolves it from one registry snapshot; its caller receives ids and
+  needs `bee.harness.launch` on the definition.
+- Every later step takes the attempt id and reads the row. None accepts a
+  spec, a plan or a request. `spec`, `attach`, `start`, `close_stdin` and
+  opening a window need the owner and the right `bee.placement.attempt.run`,
+  which an agent's session does not hold; `status`, `evidence`, `stop`,
+  `cleanup` and `reconcile` need the owner.
+- A start is found by its principal and request id before anything that can
+  change is read: the same request answers with its attempt, another request
+  under the same id is refused.
+- `transitions` names who makes each change: the owner stops, the runner the
+  row names starts and ends the child, supervision acts on proof it observed,
+  the person clears an attempt whose end nobody can prove.
+- The row records the physical path, device and inode of each work folder.
   Directly before the child starts they are compared again, and a folder that
   was replaced refuses the start. A replacement after that check is not seen.
 - A native claim records the machine's boot before any child exists. A later
@@ -56,14 +63,12 @@ Failures are recorded as placement evidence.
   person, who looked for the agent, calls `clear`
   (`bee.placement.attempt.clear`); `clear` refuses while the agent is seen.
 - Once a stop is requested the runner writes no more input to the child.
-- `prepare` renders the driver configuration with this attempt's own home and
-  records it with the spec. The caller cannot supply `delivery`; a retry with
-  the same key and digest answers with the recorded attempt, and another
-  digest is refused.
-- A window launch may declare `login` evidence. `prepare` returns an optional
-  `LOGIN_REQUIRED` notice on its attempt value when the selected provider home
-  has no evidence. The notice contains only a provider and display command;
-  it does not refuse the attempt or certify authentication.
+- The spec holds the driver configuration rendered with this attempt's own
+  home. No caller can supply `delivery`.
+- A window launch may declare `login` evidence. The spec carries a
+  `LOGIN_REQUIRED` notice when the selected provider home has no evidence. The
+  notice contains only a provider and display command; it does not refuse the
+  attempt or certify authentication.
 - A launch may declare a private `provider_home` with exact source and
   destination paths for its ambient login and configuration files, plus the
   provider environment roots that must point inside the private attempt home.
@@ -85,8 +90,8 @@ Failures are recorded as placement evidence.
   The runner closes it and answers, recording `stdin.closed` or
   `stdin.uncertain` apart from input acceptance and exit; stop and cleanup
   keep signal and cleanup authority.
-- `prepare` fails closed when the runtime cannot provide `required_cleanup`;
-  nothing is materialized first.
+- A start is refused, and no row is written, when the runtime cannot provide
+  `required_cleanup`.
 - Execution state (`intended`, `starting`, `running`, `stopping`, `exited`,
   `start_failed`, `uncertain`) and cleanup state (`pending`, `complete`, `uncertain`) are
   separate. Cleanup requires an observed exit, proven absence, or recorded proof that no child was created. A process-group absence proof

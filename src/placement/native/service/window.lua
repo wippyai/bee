@@ -5,7 +5,6 @@
 -- consumes the current actor's grant and cannot be performed through a
 -- funcs.call boundary. The caller keeps the application lifecycle loop and
 -- uses this value only as a process-local facade.
-local uuid = require("uuid")
 local exec = require("exec")
 local tty = require("tty")
 local process = require("process")
@@ -19,6 +18,7 @@ local executable = require("executable")
 local quote = require("quote")
 local funcs = require("funcs")
 local service = require("service")
+local attempt_access = require("attempt_access")
 local protocol = require("protocol")
 local process_backend = require("process_backend")
 local observer = require("observer")
@@ -142,13 +142,12 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     if not db then return nil, open_error or "open placement store" end
     local row, row_error = store.row(db, attempt_id)
     if not row then return fail(db, backend, row_error or "attempt is not recorded", nil) end
-    if row.owner_id ~= owner then return fail(db, backend, "attempt is owned by another actor", nil) end
-    local request, request_error = store.request(row)
+    if row.owner_id ~= owner or not security.can(attempt_access.RUN, attempt_id) then return fail(db, backend, "attempt is owned by another actor", nil) end
+    local request, request_error = store.spec(row)
     if not request then return fail(db, backend, request_error or "attempt request is unreadable", nil) end
-    if request.owner_id ~= owner or request.attempt_id ~= attempt_id then return fail(db, backend, "attempt owner does not match its request", nil) end
     local generation = bounds.count(row.attachment_generation)
     if not generation then return fail(db, backend, "attempt attachment generation is corrupt", nil) end
-    if request.placement_binding_ref ~= (backend and backend.binding or "bee.placement.native.binding:binding") then
+    if request.placement_binding.binding_id ~= (backend and backend.binding or "bee.placement.native.binding:binding") then
         return fail(db, backend, "native window cannot use a non-native placement binding", nil)
     end
     if chosen.generation and (generation ~= chosen.generation or row.recipient ~= process.pid()) then
@@ -156,12 +155,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     end
     if row.execution_state ~= "intended" then return fail(db, backend, "attempt is already in use or has settled", nil) end
 
-    local issued_authority, authority_error = uuid.v4()
-    if not issued_authority then return fail(db, backend, tostring(authority_error or "runner authority"), nil) end
-    local control_token, control_error = store.runner_authority(db, attempt_id, issued_authority)
-    if not control_token then return fail(db, backend, control_error or "runner authority unavailable", nil) end
-
-    local starting = store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting", fields = {runner_pid = process.pid()}, evidence = {kind = "window.started", detail = "managed window owner " .. process.pid()}})
+    local starting = store.transition(db, attempt_id, {by = "runner", expected_execution = "intended", execution = "starting", fields = {runner_pid = process.pid(), is_window = 1}, evidence = {kind = "window.started", detail = "managed window owner " .. process.pid()}})
     if not starting.ok then return fail(db, backend, starting.message or "attempt is no longer intended", nil) end
 
     local attempt, attempt_error = store.attempt(db, attempt_id)
@@ -192,13 +186,13 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     local executor_error
     if executor_ref then executor, executor_error = exec.get(executor_ref) else executor_error = reference_error end
     if not executor then
-        store.transition(db, attempt_id, {execution = "exited", evidence = {kind = "executor.failed", detail = tostring(executor_error)}})
+        store.transition(db, attempt_id, {by = "runner", execution = "exited", evidence = {kind = "executor.failed", detail = tostring(executor_error)}})
         return fail(db, backend, "executor unavailable", gateway_binding, attempt_id)
     end
     if request.executable then
         local verified, verify_error = executable.verify(request.launch.executable, request.executable)
         if not verified then
-            store.transition(db, attempt_id, {execution = "exited", evidence = {kind = "executable.changed", detail = tostring(verify_error)}})
+            store.transition(db, attempt_id, {by = "runner", execution = "exited", evidence = {kind = "executable.changed", detail = tostring(verify_error)}})
             executor:release()
             return fail(db, backend, verify_error or "executable changed", gateway_binding, attempt_id)
         end
@@ -252,7 +246,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
             local raw: unknown = message:payload():data()
             if type(raw) == "table" then
                 local data = raw
-                local authorized = data.control_token == control_token
+                local authorized = data.control_token == row.control_token
                     or (tostring(message:from()) == tostring(process.pid()) and data.command == "status")
                 if not authorized then goto next_control end
                 local current_terminal = terminal
@@ -295,7 +289,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
         executor:release()
         return fail(db, backend, replaced, gateway_binding, attempt_id)
     end
-    local creating = store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "native terminal start"}})
+    local creating = store.transition(db, attempt_id, {expected_execution = "starting", spawn = "intended", evidence = {kind = "child.creating", detail = "native terminal start"}})
     if not creating.ok then
         process.unlisten(controls)
         stop_observer()
@@ -353,9 +347,9 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     local settled
     local startup_exit = started:status() == "done"
     if startup_exit then
-        settled = store.transition(db, attempt_id, {expected_execution = "starting", execution = "exited", fields = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup; " .. identity_detail}})
+        settled = store.transition(db, attempt_id, {by = "runner", expected_execution = "starting", execution = "exited", spawn = "seen", fields = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup; " .. identity_detail}})
     else
-        settled = store.transition(db, attempt_id, {expected_execution = "starting", execution = "running", fields = fields, evidence = {kind = "child.attached", detail = "managed PTY attached to the broker terminal grant; " .. identity_detail}})
+        settled = store.transition(db, attempt_id, {by = "runner", expected_execution = "starting", execution = "running", fields = fields, evidence = {kind = "child.attached", detail = "managed PTY attached to the broker terminal grant; " .. identity_detail}})
     end
     if not settled.ok then
         finished = true
@@ -369,9 +363,9 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
         end
         local stopped
         if started:status() == "done" then
-            stopped = store.transition(db, attempt_id, {expected_execution = "stopping", execution = "exited", fields = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup stop; " .. identity_detail}})
+            stopped = store.transition(db, attempt_id, {by = "runner", expected_execution = "stopping", execution = "exited", spawn = "seen", fields = fields_with_exit(), evidence = {kind = "child.exited", detail = "terminal completed during startup stop; " .. identity_detail}})
         else
-            stopped = store.transition(db, attempt_id, {expected_execution = "stopping", fields = fields, evidence = {kind = "stop.pending", detail = "terminal close requested during startup; " .. identity_detail}})
+            stopped = store.transition(db, attempt_id, {expected_execution = "stopping", spawn = "seen", fields = fields, evidence = {kind = "stop.pending", detail = "terminal close requested during startup; " .. identity_detail}})
         end
         executor:release()
         if not stopped.ok then return fail(db, backend, stopped.message or "record terminal stop", gateway_binding, attempt_id, true) end
@@ -412,7 +406,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
         if status_error then detail = detail .. ": " .. tostring(status_error) end
         local exit_fields: {[string]: unknown} = {}
         record_exit(exit_fields, result)
-        local ended = store.transition(db, attempt_id, {execution = "exited", fields = exit_fields, evidence = {kind = "child.exited", detail = detail}})
+        local ended = store.transition(db, attempt_id, {by = "runner", execution = "exited", fields = exit_fields, evidence = {kind = "child.exited", detail = detail}})
         if not ended.ok then
             finished = false
             return false, ended.message or "record terminal exit"

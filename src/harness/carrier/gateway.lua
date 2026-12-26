@@ -13,7 +13,7 @@ local part_output = require("part_output")
 local part_planning = require("part_planning")
 type Object = part_output.Object
 type IO = part_output.IO
-type Plan = part_output.Plan
+type Spec = part_output.Spec
 type Session = part_output.Session
 local must = part_output.must
 local step = part_output.step
@@ -24,14 +24,13 @@ M.GATEWAY = "bee.gateway.binding"
 -- The gateway binding of an attempt under a carrier epoch: admitted after
 -- the durable action and attempt preparation, superseding whatever an
 -- earlier or retried carrier admitted, and identified in the checkpoint.
-function M.admit(io: IO, plan: Plan, epoch: integer): (string?, string?)
-    local gateway = plan.gateway
+function M.admit(io: IO, spec: Spec, epoch: integer): (string?, string?)
+    local gateway = spec.gateway
     if not gateway then return nil, nil end
-    local request = plan.request
-    -- The admitted attempt's workspace is host-selected and travels as the
+        -- The admitted attempt's workspace is host-selected and travels as the
     -- binding's workspace: every call the bound subject makes carries it.
-    local surface_value = plan.policy.gateway_surface
-    local preferences = request.choice.selection.preferences
+    local surface_value = spec.gateway_surface
+    local preferences = spec.selection.preferences
     if preferences then
         local composed: Object = {}
         for key, value in pairs(surface_value or {tools = {}, traits = {}, base_tools = gateway.tools, active_traits = {}, fixed_context = {}, dynamic_keys = {}}) do composed[key] = value end
@@ -40,10 +39,10 @@ function M.admit(io: IO, plan: Plan, epoch: integer): (string?, string?)
         local grants: {Object} = {}
         for _, file in ipairs(preferences.bee and preferences.bee.files or {}) do
             local found = false
-            for _, resource in ipairs(request.profile_grants or {}) do
+            for _, resource in ipairs(spec.profile_grants or {}) do
                 if resource.workspace_id == file.workspace_id and resource.name == file.resource and resource.subpath == file.subpath and resource.access == file.access then
                     grants[#grants + 1] = {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath,
-                        access = file.access, grant_ref = resource.grant_ref, subject = request.owner_id}; found = true
+                        access = file.access, grant_ref = resource.grant_ref, subject = spec.owner_id}; found = true
                 end
             end
             if not found then return nil, "gateway profile file has no admitted resource grant" end
@@ -51,9 +50,9 @@ function M.admit(io: IO, plan: Plan, epoch: integer): (string?, string?)
         composed.resource_grants = grants
         surface_value = composed
     end
-    local admitted, admit_error = must(io, M.GATEWAY .. ":admit", {subject = request.session_ref and request.session_ref:match("^bs:") and request.session_ref or request.owner_id, action_id = request.action_id, attempt_id = request.attempt_id, thread_id = request.thread_id,
-        owner_incarnation = request.owner_incarnation, carrier_epoch = epoch, tools = gateway.tools, hooks = gateway.hooks, ttl_ms = plan.policy.gateway_ttl_ms, surface = surface_value,
-        policy_ref = plan.policy.ref, workspace_id = request.workspace_id, origin_view = request.origin_view})
+    local admitted, admit_error = must(io, M.GATEWAY .. ":admit", {subject = spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or spec.owner_id, action_id = spec.action_id, attempt_id = spec.attempt_id, thread_id = spec.thread_id,
+        owner_incarnation = spec.owner_incarnation, carrier_epoch = epoch, tools = gateway.tools, hooks = gateway.hooks, ttl_ms = spec.gateway_ttl_ms, surface = surface_value,
+        policy_ref = spec.rules.policy_ref, workspace_id = spec.workspace_id, origin_view = spec.origin_view})
     if admit_error then return nil, "gateway admit: " .. admit_error end
     local binding, binding_error = gateway_protocol.admitted_binding(admitted)
     if not binding then return nil, "gateway admit returned an invalid binding: " .. tostring(binding_error) end
@@ -89,7 +88,7 @@ M.DRAIN_BOUND = M.DRAIN_BATCH * M.DRAIN_ROUNDS
 -- anything or extends an attempt.
 function M.drain_hooks(io: IO, session: Session): (integer, string?)
     local binding_id = session.checkpoint.gateway_binding
-    local gateway = session.plan.gateway
+    local gateway = session.spec.gateway
     if not binding_id then return 0, nil end
     if not gateway then return 0, nil end
     if #gateway.hooks == 0 or session.settled then return 0, nil end
@@ -129,11 +128,11 @@ function M.permission_hook(io: IO, session: Session, raw: unknown): (Object?, st
     local input = bounds.object(raw)
     local event_id = input and bounds.id(input.event_id)
     local payload = input and bounds.object(input.payload)
-    local request = session.plan.request
+    local spec = session.spec
     if not input or not event_id or not payload or input.binding_id ~= session.checkpoint.gateway_binding
-        or input.attempt_id ~= request.attempt_id or input.subject ~= (request.session_ref and request.session_ref:match("^bs:") and request.session_ref or request.owner_id)
+        or input.attempt_id ~= spec.attempt_id or input.subject ~= (spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or spec.owner_id)
         or input.epoch ~= session.epoch then return nil, "hook differs from this carrier attachment" end
-    local selected = session.plan.exchange
+    local selected = session.spec.exchange
     if not selected then return {}, nil end
     if selected.transport ~= "hook_http" then return nil, "carrier does not answer HTTP permission hooks" end
     local checked, check_error = must(io, M.GATEWAY .. ":check", {binding_id = input.binding_id})
@@ -167,10 +166,10 @@ function M.extension_hook(io: IO, session: Session, raw: unknown): (Object?, str
     local input = bounds.object(raw)
     local payload = input and bounds.object(input.payload)
     local event_id = input and bounds.id(input.event_id)
-    local request = session.plan.request
+    local spec = session.spec
     if not input or not payload or not event_id or input.binding_id ~= session.checkpoint.gateway_binding
-        or input.attempt_id ~= request.attempt_id or input.epoch ~= session.epoch
-        or input.subject ~= (request.session_ref and request.session_ref:match("^bs:") and request.session_ref or request.owner_id) then return nil, "hook differs from this carrier attachment" end
+        or input.attempt_id ~= spec.attempt_id or input.epoch ~= session.epoch
+        or input.subject ~= (spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or spec.owner_id) then return nil, "hook differs from this carrier attachment" end
     local checked, check_error = must(io, M.GATEWAY .. ":check", {binding_id = input.binding_id})
     local binding = bounds.object(checked)
     if not binding or binding.valid ~= true or binding.carrier_epoch ~= session.epoch then return nil, check_error or "hook binding changed" end
@@ -193,11 +192,11 @@ function M.extension_hook(io: IO, session: Session, raw: unknown): (Object?, str
     if not point then return nil, "unknown extension hook point" end
     local tool_input: unknown = payload.tool_input
     if type(tool_input) == "string" then tool_input = json.decode(tool_input) end
-    local response, err = must(io, "bee.threads.hooks:dispatch", {session_ref = request.session_ref and request.session_ref:match("^bs:") and request.session_ref or nil,
-        action_id = request.action_id, thread_id = request.thread_id, workspace_id = request.workspace_id,
+    local response, err = must(io, "bee.threads.hooks:dispatch", {session_ref = spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or nil,
+        action_id = spec.action_id, thread_id = spec.thread_id, workspace_id = spec.workspace_id,
         point = point, occurrence_id = event_id, turn_ref = session.turn_id, tool_name = payload.tool_name, tool_call_id = payload.tool_use_id,
         input = tool_input, output = payload.tool_response, text = payload.prompt})
     if not response then return nil, err end
-    return {extension_response = response, hook_driver = session.plan.binding.driver_id}, nil
+    return {extension_response = response, hook_driver = session.spec.driver_id}, nil
 end
 return M

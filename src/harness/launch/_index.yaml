@@ -17,8 +17,6 @@ entries:
   modules:
   - funcs
   - process
-  - registry
-  - time
   imports:
     harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
@@ -32,6 +30,49 @@ entries:
     resolution: bee.harness.launch:resolve
     part_request: bee.harness.launch:request
     ask: bee.approvals.binding:ask
+- name: starting
+  kind: library.lua
+  source: file://start.lua
+  modules: &start_modules [funcs, process, registry, security, time, uuid]
+  imports: &start_imports
+    admission: bee.harness.launch:admission
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    docker: bee.placement.docker.binding:methods
+    harness_types: bee.harness:types
+    identity: bee.security.identity:identity
+    native: bee.placement.native.service:preparation
+    part_request: bee.harness.launch:request
+    placement_types: bee.placement:types
+    planning: bee.harness.carrier:planning
+    resolution: bee.harness.launch:resolve
+    store: bee.placement.native.persist:store
+- name: start
+  kind: function.lua
+  meta:
+    comment: The one entry that starts an agent; every later step is given the attempt id it returns
+  source: file://start.lua
+  method: start
+  modules: *start_modules
+  imports: *start_imports
+  security:
+    policies:
+    - bee.harness.security:carrier_policy
+    - bee.harness.security:carrier_environment_policy
+    - bee.harness.security:launch_spawn_policy
+    - bee.harness.security:interactive_session_policy
+    - bee.threads.security:create
+    - bee.resources.security:resource_grant_policy
+    - bee.resources.security:resource_resolve_policy
+    - bee.credentials.security:credential_issue_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:workspace_folder_browse_policy
+    - bee.placement.docker.security:docker_policy
+    - bee.placement.docker.security:host_user_policy
+    - bee.placement.docker.security:docker_socket_policy
+    - bee.placement.docker.security:image_client_policy
 - name: resolve
   kind: library.lua
   source: file://resolve.lua

@@ -1,14 +1,12 @@
--- MIT. Records one attempt from its spec: the grants, projections and gateway
--- binding it holds, what this runtime can promise, and the driver
--- configuration rendered for its home.
+-- MIT. Records one attempt from the spec its launch resolved: the grants,
+-- projections and gateway binding it holds, what this runtime can promise,
+-- and the driver configuration rendered for its home. Only the entry that
+-- starts an agent calls it; every later step names the attempt.
 local configuration_types = require("configuration_types")
 local funcs = require("funcs")
-local security = require("security")
-local json = require("json")
 local bounds = require("bounds")
 local types = require("types")
 local store = require("store")
-local spec_codec = require("spec")
 local resources = require("resources")
 local capability = require("capability")
 local homes = require("homes")
@@ -25,10 +23,9 @@ local M = {}
 -- A local placement renders its delivery with its own home directory and, when
 -- the host selects a hook command, with that command as it exists inside the
 -- placement.
-type LocalPreparation = {binding: string, kind: string, spec_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
+type LocalPreparation = {binding: string, host_json: string, home_directory: string, hook_command: string?, capability: types.Capability, exit_observation: types.ExitObservation, stdin_close: boolean}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
-type Access = "read" | "write"
 local function fail(code: string, message: string): Reply
     return {ok = false, error = {code = code, message = message}, value = nil}
 end
@@ -46,10 +43,9 @@ local function transition(attempt_id: string, update: store.Update): Reply
     if not result.ok then return fail(result.code or "STORAGE", result.message or "transition failed") end
     return succeed(result.attempt)
 end
-type Resolved = {grant_id: string, root_ref: string, root_digest: string, subpath: string, access: Access, association_revision: integer, expires_at: string}
 -- Resolves one grant through the resource authority for the owner this
 -- placement admitted; the reply's own code is the refusal.
-local function resolve_grant(request: types.Spec, grant: types.ResourceGrant): (Resolved?, Reply?)
+local function resolve_grant(request: types.Spec, grant: types.ResourceGrant): (resource_resolution.Resolution?, Reply?)
     local raw, call_error = funcs.call(resources.RESOLVE, {grant_id = grant.grant_ref, subject = request.owner_id, audience = request.owner_id, attempt_id = request.attempt_id})
     if call_error then return nil, fail("UNAVAILABLE", "resource authority did not answer for grant " .. grant.grant_ref .. ": " .. tostring(call_error)) end
     local reply, reply_error = decode_reply(raw)
@@ -59,36 +55,33 @@ local function resolve_grant(request: types.Spec, grant: types.ResourceGrant): (
     if not resolved then return nil, fail("UNAVAILABLE", "resource authority returned an invalid grant " .. grant.grant_ref .. ": " .. tostring(decode_error)) end
     if resolved.grant_id ~= grant.grant_ref then return nil, fail("UNAVAILABLE", "resource authority returned another grant for " .. grant.grant_ref) end
     if grant.access == "write" and resolved.access ~= "write" then return nil, fail("FORBIDDEN", "grant " .. grant.grant_ref .. " allows " .. resolved.access .. " only") end
-    return {grant_id = resolved.grant_id, root_ref = resolved.root_ref, root_digest = resolved.root_digest, subpath = resolved.subpath,
-        access = grant.access, association_revision = resolved.association_revision, expires_at = resolved.expires_at}, nil
+    return resolved, nil
 end
--- In granted mode every grant is resolved and the caller's concrete root
--- is replaced by the authority's; in host_configured mode the caller's root
--- is checked against the host list. The host selects the mode.
-local function admit_resources(request: types.Spec): ({Resolved}?, Reply?)
+-- In granted mode every grant is resolved and the spec takes the authority's
+-- root; in host_configured mode its root is checked against the host list.
+-- The host selects the mode.
+local function admit_resources(request: types.Spec): Reply?
     local mode, mode_error, mode_code = resources.resource_mode()
-    if not mode then return nil, fail(mode_code or "UNAVAILABLE", "resource mode is unavailable: " .. tostring(mode_error)) end
-    local resolved_list: {Resolved} = {}
+    if not mode then return fail(mode_code or "UNAVAILABLE", "resource mode is unavailable: " .. tostring(mode_error)) end
     if mode == "granted" then
         for _, grant in ipairs(request.resources) do
             local resolved, refused = resolve_grant(request, grant)
-            if not resolved then return nil, refused end
+            if not resolved then return refused end
             grant.root_ref = resolved.root_ref
             grant.subpath = resolved.subpath
-            resolved_list[#resolved_list + 1] = resolved
         end
-        return resolved_list, nil
+        return nil
     end
     local roots, roots_error = resources.admitted_roots()
-    if not roots then return nil, fail("STORAGE", roots_error or "admitted roots") end
+    if not roots then return fail("STORAGE", roots_error or "admitted roots") end
     for _, grant in ipairs(request.resources) do
         local admitted = roots[grant.root_ref]
-        if not admitted then return nil, fail("FORBIDDEN", "resource root " .. grant.root_ref .. " is not admitted on this host") end
-        if grant.access == "write" and admitted ~= "write" then return nil, fail("FORBIDDEN", "resource root " .. grant.root_ref .. " is admitted read-only on this host") end
+        if not admitted then return fail("FORBIDDEN", "resource root " .. grant.root_ref .. " is not admitted on this host") end
+        if grant.access == "write" and admitted ~= "write" then return fail("FORBIDDEN", "resource root " .. grant.root_ref .. " is admitted read-only on this host") end
         local _, directory_error = resources.directory(grant.root_ref)
-        if directory_error then return nil, fail("INVALID", directory_error) end
+        if directory_error then return fail("INVALID", directory_error) end
     end
-    return resolved_list, nil
+    return nil
 end
 -- Checks one credential projection's bindings without bytes. File logins are
 -- meaningful only in a caller-selected retained home: an attempt home would
@@ -228,98 +221,66 @@ function M.render_input(request: types.Spec, home_directory: string, context: Lo
         instruction_builder = fixed.instruction_builder, provider_ref = fixed.provider_ref, provider = fixed.provider, fixture = fixed.fixture, gateway = gateway,
         private_home = context ~= nil or (provider_home ~= nil and provider_home.private == true), home_directory = home_directory, attempt_id = request.attempt_id}, nil
 end
--- A spec says everything the child may do, so only the launch owner, which
--- resolved it under the host's policy, may record one; holding the right to
--- call this method is not enough.
-M.PREPARE = "bee.placement.attempt.prepare"
-function M.may_prepare(request: types.Spec): Reply?
-    local caller = actor()
-    if not caller then return fail("UNAUTHENTICATED", "no actor") end
-    if caller ~= request.owner_id then return fail("FORBIDDEN", "owner_id is not the caller") end
-    if not security.can(M.PREPARE, request.placement_binding_ref) then return fail("FORBIDDEN", "only a launch prepares an attempt") end
-    return nil
-end
--- prepare records the intent of one spec for its authenticated owner, after
--- refusing what its grants or this runtime cannot support. The same key and
--- digest answer with the recorded attempt.
-function M.prepare(request: types.Spec, context: LocalPreparation?): Reply
-    if request.placement_binding_ref ~= (context and context.binding or placement_resolver.DEFAULT) then
+-- record writes the attempt of one spec, after refusing what its grants or
+-- this runtime cannot support. The same key and digest answer with the
+-- recorded attempt.
+function M.record(spec: types.Spec, digest: string, context: LocalPreparation?): Reply
+    if spec.placement_binding.binding_id ~= (context and context.binding or placement_resolver.DEFAULT) then
         return fail("DENIED", "native placement cannot prepare a non-native placement binding")
     end
-    local denied = M.may_prepare(request)
-    if denied then return denied end
-    local environment_conflict = launch_checks.environment_conflict(request)
+    if spec.owner_id ~= actor() then return fail("FORBIDDEN", "owner_id is not the caller") end
+    local environment_conflict = launch_checks.environment_conflict(spec)
     if environment_conflict then return fail("INVALID", environment_conflict) end
     -- A declared host file is available only from the inherited user home.
     -- Refuse the launch before intent when it is absent, rather than letting
     -- the executable start and fail. Existence only; contents are never read.
-    local missing_file = launch_checks.required_file_missing(request)
+    local missing_file = launch_checks.required_file_missing(spec)
     if missing_file then return fail("DENIED", missing_file) end
-    local digest, digest_error = spec_codec.digest(request)
-    if not digest then return fail("INVALID", digest_error or "launch spec is not measurable") end
-    local home_directory, home_error = configured_home(request)
+    local home_directory, home_error = configured_home(spec)
     if context then home_directory, home_error = context.home_directory, nil end
     if not home_directory then return fail("UNAVAILABLE", home_error or "configuration home unavailable") end
-    local resolved_grants, resources_refused = admit_resources(request)
-    if not resolved_grants then return resources_refused end
+    local resources_refused = admit_resources(spec)
+    if resources_refused then return resources_refused end
     local file_projection = false
     local projected_login_path: string? = nil
-    for _, projection_id in ipairs(request.projections) do
-        local refused, kind, present, provider, path = check_projection(request, projection_id)
+    for _, projection_id in ipairs(spec.projections) do
+        local refused, kind, present, provider, path = check_projection(spec, projection_id)
         if refused then return refused end
         if kind == "file" then
             if file_projection then return fail("DENIED", "only one file credential projection may select a retained home") end
             file_projection = true
-            if present and request.launch.login and provider == request.launch.login.provider and path then
+            if present and spec.launch.login and provider == spec.launch.login.provider and path then
                 projected_login_path = home_directory .. "/" .. path
             end
         end
     end
-    local login_notice = launch_checks.prepare_login_notice(request, home_directory, projected_login_path)
+    spec.notice = launch_checks.prepare_login_notice(spec, home_directory, projected_login_path)
     local measured: capability.Measurement
     if context then measured = {capability = context.capability, exit_observation = context.exit_observation, stdin_close = context.stdin_close, detail = "host-admitted Docker profile"}
     else measured = capability.measure() end
-    if not types.satisfies(measured.capability, request.required_cleanup) then
-        return fail("UNSUPPORTED_CAPABILITY", "this runtime offers " .. measured.capability .. " (" .. measured.detail .. "); the launch requires " .. request.required_cleanup)
+    if not types.satisfies(measured.capability, spec.required_cleanup) then
+        return fail("UNSUPPORTED_CAPABILITY", "this runtime offers " .. measured.capability .. " (" .. measured.detail .. "); the launch requires " .. spec.required_cleanup)
     end
-    if not types.observes(measured.exit_observation, request.required_exit_observation) then
-        return fail("UNSUPPORTED_CAPABILITY", "this runtime observes exit " .. measured.exit_observation .. "; the launch requires " .. request.required_exit_observation)
+    if not types.observes(measured.exit_observation, spec.required_exit_observation) then
+        return fail("UNSUPPORTED_CAPABILITY", "this runtime observes exit " .. measured.exit_observation .. "; the launch requires " .. spec.required_exit_observation)
     end
-    if request.launch.stdin_eof == true and not measured.stdin_close then
+    if spec.launch.stdin_eof == true and not measured.stdin_close then
         return fail("UNSUPPORTED_CAPABILITY", "this runtime cannot close a child's stdin; the launch reads its input until end of file")
     end
+    local folder_error = launch_environment.record_folders(spec)
+    if folder_error then return fail("DENIED", folder_error) end
+    local input, input_error = M.render_input(spec, home_directory, context)
+    if not input then return fail("DENIED", input_error or "configuration inputs unavailable") end
+    local delivery, delivery_error = configuration_protocol.call(spec.binding_ref, spec.configuration.target, input)
+    if not delivery then return fail("DENIED", delivery_error and tostring(delivery_error) or "configuration rendering failed") end
+    delivery.git_writable_roots = spec.configuration.writable_roots
+    spec.delivery = delivery
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
-    local existing, existing_error = store.by_key(db, request.owner_id, request.idempotency_key)
-    if existing_error then
-        db:release()
-        return fail("STORAGE", existing_error)
-    end
-    if existing then
-        if existing.request_digest ~= digest then
-            db:release()
-            return fail("CONFLICT", "idempotency key reused with a different request")
-        end
-        local attempt, attempt_error = store.attempt(db, tostring(existing.attempt_id))
-        db:release()
-        if attempt_error or not attempt then return fail("STORAGE", attempt_error or "attempt row is corrupt") end
-        attempt.notice = login_notice
-        return succeed(attempt)
-    end
-    local folder_error = launch_environment.record_folders(request)
-    if folder_error then db:release(); return fail("DENIED", folder_error) end
-    local input, input_error = M.render_input(request, home_directory, context)
-    if not input then db:release(); return fail("DENIED", input_error or "configuration inputs unavailable") end
-    local delivery, delivery_error = configuration_protocol.call(request.binding_ref, request.configuration.target, input)
-    if not delivery then db:release(); return fail("DENIED", delivery_error and tostring(delivery_error) or "configuration rendering failed") end
-    delivery.git_writable_roots = request.configuration.writable_roots
-    request.delivery = delivery
-    local grants_json: string? = #resolved_grants > 0 and json.encode(resolved_grants) or nil
-    local placement: store.Placement? = context and {kind = context.kind, spec_json = context.spec_json} or nil
-    local result = store.intend(db, request, digest, {capability = measured.capability, exit_observation = measured.exit_observation}, grants_json, placement)
+    local result = store.intend(db, spec, digest, {kind = context and "docker" or "native", capability = measured.capability,
+        exit_observation = measured.exit_observation, host_json = context and context.host_json or nil})
     db:release()
     if not result.ok then return fail(result.code or "STORAGE", result.message or "record intent") end
-    if result.attempt then result.attempt.notice = login_notice end
     return succeed(result.attempt)
 end
 M.fail = fail

@@ -176,7 +176,8 @@ function M.define()
         local first = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.retained_launch(native_fixture.OWNER, session_ref, "uncertain")))
         local db, open_error = store.open()
         if not db then error(open_error or "open store") end
-        local uncertain = store.transition(db, first.attempt_id, {execution = "uncertain",
+        test.is_true(store.transition(db, first.attempt_id, {by = "supervision", execution = "starting", evidence = {kind = "test.claimed", detail = "claimed"}}).ok)
+        local uncertain = store.transition(db, first.attempt_id, {by = "supervision", execution = "uncertain",
             evidence = {kind = "test.uncertain", detail = "placement outcome is not proven"}})
         db:release()
         test.eq(uncertain.ok, true)

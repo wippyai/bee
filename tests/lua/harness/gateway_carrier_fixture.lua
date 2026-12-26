@@ -130,7 +130,9 @@ end
 type Outcome = {value: Object?, error: string?}
 local function spawn_carrier(request_value: Object, mode: string, crash_after: string?, pause_after: string?, fence_controller: string?): string
     local spawner = process.with_context({["bee.test.attach.controller"] = fence_controller, ["bee.test.carrier.wakes"] = true}):with_actor(principals.actor(ACTOR, request_value.workspace_id)):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(CARRIER, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, nil, pause_after)
+    local attempt_id, refused = carrier_fixtures.attempt(funcs.new():with_actor(principals.actor(ACTOR, request_value.workspace_id)):with_scope(scope()), request_value)
+    if not attempt_id then error("record attempt: " .. tostring(refused)) end
+    local pid, err = spawner:spawn_monitored(CARRIER, "bee:workers", attempt_id, mode, process.pid(), crash_after, nil, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -247,7 +249,7 @@ end
 -- Placement evidence the runner records on its own schedule; a marker
 -- narrows the wait to evidence of that kind whose detail carries it.
 local function await_evidence(attempt_id: string, kind: string, marker: string?)
-    local recorded = await_changes.until_changed({"bee_placement_evidence"}, function(): boolean
+    local recorded = await_changes.until_changed({"bee_attempts"}, function(): boolean
         local names, details = evidence_kinds(attempt_id)
         for index, name in ipairs(names) do
             if name == kind and (marker == nil or details[index]:find(marker, 1, true)) then return true end

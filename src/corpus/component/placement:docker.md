@@ -73,9 +73,8 @@ build contexts are removed on completion or refusal.
 The image owner process authenticates request senders against recorded requests
 and verifies the current profile digest. It serializes builds and publishes the
 derived executor and interactive route in its protected
-`bee.placement.docker:runtime` overlay. `prepare` accepts an optional
-`progress_recipient` for build output, excluded from the stored launch
-identity. Owner exit or caller cancellation returns the cause with an unknown
+`bee.placement.docker:runtime` overlay. A start may name a
+`progress_recipient` for build output, which is no part of what is started. Owner exit or caller cancellation returns the cause with an unknown
 outcome and no automatic retry; cancellation closes the build and removes its context.
 
 ## Environment provisioning

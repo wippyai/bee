@@ -34,7 +34,7 @@ local function fresh(prefix: string): string
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
 end
 
-local scope_names = {"bee.tests.harness:launch_client_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
+local scope_names = {"bee.tests.harness:launch_client_policy", "bee.tests.harness:launch_right_policy", "bee.tests.harness:carrier_client_policy", "bee.threads.security:create", "bee.threads.security:observe",
     "bee.threads.security:lifecycle", "bee.threads.security:carrier", "bee.harness.security:carrier_policy", "bee.tests.harness:carrier_spawn_policy", "bee.resources.security:resource_manage_policy",
     "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy", "bee.harness.security:launch_spawn_policy",
     "bee.node.security:workspace_folder_read_policy", "bee.tests.harness:launch_cwd_policy"}
@@ -215,9 +215,9 @@ local function define_tests()
                 call("bee.resources.binding:associate", {workspace_id = workspace, name = "project", root_ref = ROOT, subpath = subpath, allowed_access = "write"})
                 call("bee.credentials.binding:define", {workspace_id = workspace, name = "anthropic", provider = "claude", source = {kind = "env_variable", ref = SOURCE}})
                 local events = assert(process.events())
-                local alpha = call("bee.tests.harness.launch:start", {request_id = fresh("profile-alpha"), definition_ref = ALPHA, workspace_id = workspace, brief = "ping"})
+                local alpha = call("bee.harness.launch:start", {request_id = fresh("profile-alpha"), definition_ref = ALPHA, workspace_id = workspace, brief = "ping"})
                 attempts[#attempts + 1] = tostring(alpha.attempt_id)
-                local beta = call("bee.tests.harness.launch:start", {request_id = fresh("profile-beta"), definition_ref = BETA, workspace_id = workspace, brief = "ping"})
+                local beta = call("bee.harness.launch:start", {request_id = fresh("profile-beta"), definition_ref = BETA, workspace_id = workspace, brief = "ping"})
                 attempts[#attempts + 1] = tostring(beta.attempt_id)
                 for _, started in ipairs({alpha, beta}) do
                     local status = await_receipt(tostring(started.thread_id), tostring(started.attempt_id))

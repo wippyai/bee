@@ -71,7 +71,7 @@ end
 function M.attempt(value: unknown): (types.Attempt?, string?)
     local object = bounds.object(value)
     if not object then return nil, "attempt must be an object" end
-    local unknown_field = bounds.fields(object, {"attempt_id", "action_id", "owner_id", "owner_incarnation", "request_digest", "execution_state", "cleanup_state", "capability", "required_cleanup", "exit_observation", "exit_source", "start_failure", "start_cancelled", "attachment_generation", "exit", "session_ref", "home_ref", "runner", "evidence_count", "created_at", "updated_at", "notice"})
+    local unknown_field = bounds.fields(object, {"attempt_id", "action_id", "owner_id", "owner_incarnation", "request_digest", "execution_state", "cleanup_state", "capability", "required_cleanup", "exit_observation", "exit_source", "start_failure", "start_cancelled", "attachment_generation", "exit", "session_ref", "home_ref", "runner", "evidence_count", "created_at", "updated_at"})
     if unknown_field then return nil, "attempt: " .. unknown_field end
     local attempt_id, action_id, owner_id = bounds.id(object.attempt_id), bounds.id(object.action_id), bounds.id(object.owner_id)
     local owner_incarnation = bounds.count(object.owner_incarnation)
@@ -127,20 +127,11 @@ function M.attempt(value: unknown): (types.Attempt?, string?)
         if (declared_exit.code ~= nil and code == nil) or (declared_exit.signal ~= nil and signal == nil) then return nil, "attempt exit values are invalid" end
         exit = {code = code, signal = signal}
     end
-    local notice: types.LoginNotice? = nil
-    if object.notice ~= nil then
-        local declared_notice = bounds.object(object.notice)
-        if not declared_notice then return nil, "attempt notice must be an object" end
-        local notice_field = bounds.fields(declared_notice, {"code", "provider", "command"})
-        local provider, command = bounds.id(declared_notice.provider), bounds.line(declared_notice.command, 2048)
-        if notice_field or declared_notice.code ~= "LOGIN_REQUIRED" or not provider or not command then return nil, "attempt notice is malformed" end
-        notice = {code = "LOGIN_REQUIRED", provider = provider, command = command}
-    end
     return {attempt_id = attempt_id, action_id = action_id, owner_id = owner_id, owner_incarnation = owner_incarnation,
         request_digest = request_digest, execution_state = execution_state, cleanup_state = cleanup_state, capability = capability_value,
         required_cleanup = required_cleanup, exit_observation = observation, exit_source = exit_source, start_failure = start_failure, start_cancelled = start_cancelled,
         attachment_generation = attachment_generation, exit = exit, session_ref = session_ref, home_ref = home_ref, runner = runner,
-        evidence_count = evidence_count, created_at = created_at, updated_at = updated_at, notice = notice}, nil
+        evidence_count = evidence_count, created_at = created_at, updated_at = updated_at}, nil
 end
 
 function M.status(value: unknown): (types.Status?, string?)

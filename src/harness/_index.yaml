@@ -13,7 +13,6 @@ entries:
     driver_types: bee.drivers:types
     placement_types: bee.placement:types
     policy: bee.harness:policy_types
-    permission: bee.harness:permission_types
     checkpoint: bee.harness:checkpoint_types
     stream_json: bee.drivers:stream_types
     settle: bee.harness:settlement_types

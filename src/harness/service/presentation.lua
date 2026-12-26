@@ -11,6 +11,7 @@ local tty = require("tty")
 local eventbus = require("events")
 local bounds = require("bounds")
 local admission = require("admission")
+local part_request = require("part_request")
 local resolution = require("resolution")
 local setup = require("setup")
 local canonical = require("canonical")
@@ -69,11 +70,11 @@ function M.open(value: unknown): Object
     local prepared = setup.run(plan, workspace, spec.workdir)
     if prepared.ok ~= true then return fail(tostring(prepared.error or "window setup failed")) end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil
-    -- The owner process admits this same plan; the request names what the
-    -- caller asked for, which a retry of its key must repeat.
-    local request: admission.Request = {request_id = digest, definition_ref = plan.definition_ref, workspace_id = workspace, brief = "", mode = "window",
+    -- The request names what the caller asked for, which a retry of its key
+    -- must repeat; the agent it starts is resolved when it is first needed.
+    local request: part_request.Request = {request_id = digest, definition_ref = plan.definition_ref, workspace_id = workspace, brief = "", mode = "window",
         workdir = bounds.id(prepared.workdir), saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
-        overrides = plan.spawn_overrides, requester_session = requester_session}
+        overrides = plan.spawn_overrides, requester_session = requester_session, session_key = operation_key}
     local name = OWNER .. digest
     local owner = process.registry.lookup(name)
     local reply: Object
@@ -81,7 +82,7 @@ function M.open(value: unknown): Object
     else
         local owner_window = window(workspace, digest, bounds.ids(ctx.get("bee.agent.trait_ceiling"), true))
         if not owner_window then return fail("window principal could not be created") end
-        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request, plan = plan}, name, operation_key, owner_window)
+        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request}, name, operation_key, owner_window)
     end
     -- The session runs whether or not anyone watches it; the person opens its
     -- terminal from Agents.
@@ -160,7 +161,7 @@ end
 M.attach = viewer.attach
 
 -- start spawns the window executor on a fresh viewport and returns both.
-local function start(workspace_id: string, request_id: string, resume_state: string, operation_key: string, admitted: admission.Admitted?): (tty.Viewport, string)
+local function start(workspace_id: string, request_id: string, resume_state: string, operation_key: string, request: part_request.Request?): (tty.Viewport, string)
     local view = assert(tty.viewport({width = 80, height = 24}))
     local grant = assert(view:grant())
     local pid = assert(process.with_options({terminal = grant})
@@ -169,10 +170,9 @@ local function start(workspace_id: string, request_id: string, resume_state: str
         version = 1, broker_pid = process.pid(), workspace_pid = process.pid(), workspace_id = workspace_id,
         instance_id = request_id, view_id = request_id, definition_id = "bee.harness.app:app",
         execution_generation = 1, definition_revision = "1", registry_revision = "1", launch_token = request_id,
-        resume_schema = recovery.SCHEMA, resume_state = resume_state, arguments = {}}, operation_key, admitted))
+        resume_schema = recovery.SCHEMA, resume_state = resume_state, arguments = {}}, operation_key, request))
     return view, tostring(pid)
 end
-type Opening = {request: admission.Request, plan: resolution.Plan}
 local function run(value: unknown, name: unknown, initial_token: string, operation_key: string, supervisor: string)
     local requests = assert(process.listen(TOPIC, {message = true}))
     local events = assert(process.events())
@@ -182,7 +182,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     local thread_id: string? = nil
     local request_body = bounds.object(value)
     local restoring = request_body and bounds.object(request_body.resume)
-    local request: admission.Request? = nil
+    local request: part_request.Request? = nil
     local aliases: {string} = {}
     local session_ref: string? = nil
     local view: tty.Viewport? = nil
@@ -218,19 +218,20 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         view, pid = start(workspace, assert(uuid.v7()), encoded, operation_key)
         reply_to(initial_token, {ok = true, value = {session = session, started = true}})
     else
-        local opening = assert(request_body, "invalid presentation owner") :: Opening
-        local asked = opening.request
-        if name ~= OWNER .. asked.request_id then error("invalid presentation owner") end
+        local asked, invalid = part_request.decode_request(request_body and request_body.request)
+        if not asked or name ~= OWNER .. asked.request_id then error(invalid or "invalid presentation owner") end
         request = asked
         assert(process.registry.register(OWNER .. asked.request_id))
-        local admitted, refused = admission.admit(asked, opening.plan, operation_key)
-        if not admitted or not admitted.session_ref then error(tostring(refused and refused.error and refused.error.message or "window was not admitted"), 0) end
+        local plan, refused = admission.resolve(asked)
+        local admitted: {thread_id: string, session_ref: string}? = nil
+        if plan then admitted, refused = admission.open(asked, plan) end
+        if not admitted then error(tostring(refused and refused.error and refused.error.message or "window was not admitted"), 0) end
         local alias = OWNER .. admitted.session_ref
         session_ref = admitted.session_ref
         thread_id = admitted.thread_id
         assert(process.registry.register(alias))
         aliases = {OWNER .. asked.request_id, alias}
-        launch = function() view, pid = start(asked.workspace_id, asked.request_id, "", operation_key, admitted) end
+        launch = function() view, pid = start(asked.workspace_id, asked.request_id, "", operation_key, asked) end
         reply_to(initial_token, receipt())
     end
     local mount: string? = nil

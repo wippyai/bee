@@ -66,7 +66,7 @@ local function configuration_tests()
             if not db then error(open_error or "store") end
             local row, row_error = store.row(db, prepared.attempt_id)
             if not row then db:release(); error(row_error or "stored request") end
-            local frozen, frozen_error = store.request(row)
+            local frozen, frozen_error = store.spec(row)
             db:release()
             if not frozen then error(frozen_error or "frozen request") end
             test.eq(#(frozen.delivery and frozen.delivery.files or {}), 1)
@@ -78,7 +78,7 @@ local function configuration_tests()
             if not replay_db then error(replay_open_error or "store") end
             local replay_row, replay_row_error = store.row(replay_db, prepared.attempt_id)
             if not replay_row then replay_db:release(); error(replay_row_error or "replayed stored request") end
-            local replayed, replay_error = store.request(replay_row)
+            local replayed, replay_error = store.spec(replay_row)
             replay_db:release()
             if not replayed then error(replay_error or "replayed frozen request") end
             test.eq(replayed.delivery and replayed.delivery.files[1].digest, rendered.digest)
@@ -101,10 +101,10 @@ local function configuration_tests()
         end)
         test.it("prepares only its owner's spec for its own placement", function()
             local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            raw.placement_binding_ref = "bee.placement.docker.binding:binding"
+            raw.placement_binding = {binding_id = "bee.placement.docker.binding:binding", binding_digest = string.rep("b", 64), placement_kind = "native", methods = {}}
             local foreign = native_fixture.call(native_fixture.OWNER, "prepare", raw)
             test.eq(foreign.error and foreign.error.code, "DENIED")
-            raw.placement_binding_ref = nil
+            raw.placement_binding = nil
             local intruder = native_fixture.call("bee.test.intruder", "prepare", raw)
             test.eq(intruder.error and intruder.error.code, "FORBIDDEN")
             test.is_true(tostring(intruder.error and intruder.error.message):find("owner_id is not the caller", 1, true) ~= nil)
@@ -122,7 +122,7 @@ local function configuration_tests()
             if not db then error(open_error or "store") end
             local row, row_error = store.row(db, prepared.attempt_id)
             if not row then db:release(); error(row_error or "stored request") end
-            local original = row.request_json
+            local original = row.spec_json
             local decoded = assert(bounds.object(assert(json.decode(original))))
             local delivery = assert(bounds.object(decoded.delivery))
             local file = (principals.objects(delivery.files))[1]
@@ -137,10 +137,10 @@ local function configuration_tests()
             for index, damaged in ipairs(corruptions) do
                 decoded.delivery = damaged
                 local encoded = assert(json.encode(decoded))
-                local _, write_error = db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
+                local _, write_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
                 if write_error then db:release(); error("corrupt fixture row: " .. tostring(write_error)) end
                 local damaged_row = assert(store.row(db, prepared.attempt_id))
-                local persisted, persisted_error = store.request(damaged_row)
+                local persisted, persisted_error = store.spec(damaged_row)
                 test.is_nil(persisted, "persisted delivery corruption " .. tostring(index) .. " was accepted")
                 test.not_nil(persisted_error)
                 local refused = native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id})
@@ -148,10 +148,10 @@ local function configuration_tests()
                 test.is_false(homes.attempt_exists(home_key))
                 test.eq(#native_fixture.kinds(prepared.attempt_id), 1)
             end
-            local _, restore_error = db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {original, prepared.attempt_id})
+            local _, restore_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {original, prepared.attempt_id})
             if restore_error then db:release(); error("restore fixture request: " .. tostring(restore_error)) end
             local restored_row = assert(store.row(db, prepared.attempt_id))
-            local restored, restored_error = store.request(restored_row)
+            local restored, restored_error = store.spec(restored_row)
             db:release()
             if not restored then error(restored_error or "restored request") end
             test.eq(restored.delivery and restored.delivery.files[1].digest, file.digest)
@@ -163,12 +163,12 @@ local function configuration_tests()
             if not db then error(open_error or "store") end
             local row, row_error = store.row(db, prepared.attempt_id)
             if not row then db:release(); error(row_error or "stored request") end
-            local decoded = assert(bounds.object(assert(json.decode(row.request_json))))
+            local decoded = assert(bounds.object(assert(json.decode(row.spec_json))))
             local delivery = assert(bounds.object(decoded.delivery))
             local file = (principals.objects(delivery.files))[1]
             file.path = ".bee-retained-login-ready.json"
             local encoded = assert(json.encode(decoded))
-            local _, write_error = db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
+            local _, write_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
             db:release()
             if write_error then error("corrupt overlap fixture: " .. tostring(write_error)) end
 
@@ -187,7 +187,7 @@ local function configuration_tests()
             request.delivery = {arguments = {"--forged"}, files = {}}
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local db = assert(store.open())
-            local recorded = assert(store.request(assert(store.row(db, prepared.attempt_id))))
+            local recorded = assert(store.spec(assert(store.row(db, prepared.attempt_id))))
             db:release()
             local delivery = assert(recorded.delivery)
             test.is_false(native_fixture.has(delivery.arguments, "--forged"))
@@ -197,8 +197,8 @@ local function configuration_tests()
             local session_ref = native_fixture.fresh("contended-session")
             local first = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "contender-one")
             local second = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "contender-two")
-            local a, a_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(first)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(first))})
-            local b, b_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(second)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(second))})
+            local a, a_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(first)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(first))})
+            local b, b_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(second)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(second))})
             if a_error or not a or b_error or not b then error("start prepare race: " .. tostring(a_error or b_error)) end
             local first_reply, second_reply = principals.reply(native_fixture.await(a)), principals.reply(native_fixture.await(b))
             local replies = {first_reply, second_reply}
@@ -226,8 +226,8 @@ local function configuration_tests()
             -- An overlapping retry is not a second holder: both replies name
             -- the one recorded intent, with no additional receipt.
             local replay = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("replay-session"), "same-request")
-            local first_retry, first_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(replay))})
-            local second_retry, second_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(replay))})
+            local first_retry, first_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(replay))})
+            local second_retry, second_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.tests.placement:record", {spec = assert(native_fixture.resolved(replay))})
             if first_retry_error or not first_retry or second_retry_error or not second_retry then error("start replay race: " .. tostring(first_retry_error or second_retry_error)) end
             local replay_a, replay_b = native_fixture.attempt_of(principals.reply(native_fixture.await(first_retry))), native_fixture.attempt_of(principals.reply(native_fixture.await(second_retry)))
             test.eq(replay_a.attempt_id, replay.attempt_id)

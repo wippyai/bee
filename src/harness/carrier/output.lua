@@ -14,6 +14,7 @@ local placement_decode = require("placement_decode")
 local record_types = require("record_types")
 local observation_decode = require("observation_decode")
 local carrier_types = require("carrier_types")
+local placement_types = require("placement_types")
 local permission_exchange = require("permission_exchange")
 local part_planning = require("part_planning")
 local resolution = require("resolution")
@@ -21,10 +22,9 @@ local catalog = require("catalog")
 local M = {}
 type Object = {[string]: unknown}
 type IO = carrier_types.IO
-type Plan = carrier_types.Plan
+type Spec = placement_types.Spec
 local must = part_planning.must
 local digest_of = canonical.digest
-M.plan = part_planning.plan
 M.CARRIER_OPS = "bee.threads.binding"
 M.MAX_RECORDS_PER_COMMIT = 64
 -- A frame may be as large as the chunks the runner holds unacknowledged; a
@@ -45,10 +45,10 @@ local function mark_output(session: Session, state: OutputState)
 end
 -- commit: records and the current checkpoint in one thread transaction.
 function M.commit(io: IO, session: Session, records: {{[string]: unknown}}): (boolean, string?)
-    local value, err = must(io, M.CARRIER_OPS .. ":commit", {thread_id = session.plan.request.thread_id, idempotency_key = io.key(), attempt_id = session.plan.request.attempt_id,
+    local value, err = must(io, M.CARRIER_OPS .. ":commit", {thread_id = session.spec.thread_id, idempotency_key = io.key(), attempt_id = session.spec.attempt_id,
         carrier_epoch = session.epoch, expected_revision = session.revision, checkpoint = session.checkpoint, records = records})
     if err then return false, err end
-    local revision, decode_error = checkpoint.decode_commit(value, session.plan.request.attempt_id, session.epoch)
+    local revision, decode_error = checkpoint.decode_commit(value, session.spec.attempt_id, session.epoch)
     if not revision then return false, "carrier commit returned an invalid revision: " .. tostring(decode_error) end
     session.revision = revision
     return true, nil
@@ -85,10 +85,9 @@ local function feed_stdout(session: Session, chunk: string, exhausted: boolean):
     local envelopes, problems, feed_error = stream_json.feed(session.decoder, data)
     return envelopes, problems, feed_error
 end
--- Every placement operation is selected once in the measured plan. Persisted
--- and admitted plans always carry the concrete binding and its targets.
-function M.placement_target(plan: Plan, method: string): string?
-    return plan.placement_binding.methods[method]
+-- Every placement operation is the one the attempt was recorded with.
+function M.placement_target(spec: Spec, method: string): string?
+    return spec.placement_binding.methods[method]
 end
 -- attach_action: a fresh sequential attempt on an action an earlier attempt
 -- already admitted. The admit call reports the action exists; this verifies
@@ -162,12 +161,12 @@ local function decode_normalized(value: unknown): (Normalized?, string?)
     return {state = state, observations = observations, terminal = terminal, writes = writes}, nil
 end
 local function normalize(io: IO, session: Session, index: integer, envelope: {[string]: unknown}?, eof: boolean): ({record_types.Observation}?, driver_types.Terminal?, string?, {string}?)
-    local input: Object = {descriptor_ref = session.plan.binding.descriptor_ref, state = session.normalizer, index = index, envelope = envelope, eof = eof, resumed = false}
-    if session.plan.exchange and session.plan.exchange.transport == "stdio" then
-        input.context = {permission_exchange = true, brief = session.plan.request.brief, resume_ref = session.plan.resume_ref,
-            options = session.plan.policy.prepare_options}
+    local input: Object = {descriptor_ref = session.spec.descriptor_ref, state = session.normalizer, index = index, envelope = envelope, eof = eof, resumed = false}
+    if session.spec.exchange and session.spec.exchange.transport == "stdio" then
+        input.context = {permission_exchange = true, brief = session.spec.brief, resume_ref = session.spec.conversation,
+            options = session.spec.prepare_options}
     end
-    local reply, err = io.call(session.plan.normalize_target, input)
+    local reply, err = io.call(session.spec.normalize_target, input)
     if err then return nil, nil, "driver normalize: " .. err end
     local result, decode_error = decode_normalized(reply)
     if not result then return nil, nil, "driver normalize: " .. tostring(decode_error) end
@@ -186,7 +185,7 @@ local function acknowledged_through(session: Session, sequence: integer): intege
     return sequence
 end
 local function revalidate_permission(io: IO, session: Session): string?
-    local exchange = session.plan.exchange
+    local exchange = session.spec.exchange
     if not exchange then return "permission exchange no longer enabled" end
     if session.terminal or session.settled or not session.runner then return "attempt no longer waiting" end
     -- The carrier answers under the exchange it was admitted with. The host
@@ -195,22 +194,22 @@ local function revalidate_permission(io: IO, session: Session): string?
     -- when the carrier next starts.
     local pinned, pin_error = catalog.pin()
     if not pinned then return pin_error or "pin the registry" end
-    local fresh, fault = resolution.choose(pinned, session.plan.request.choice.selection)
+    local fresh, fault = resolution.choose(pinned, session.spec.selection)
     if not fresh then return "This session's launch plan is no longer admitted: " .. tostring(fault and fault.message) .. "; restart this session." end
     if not fresh.exchange then return "permission exchange no longer enabled" end
-    local _, exchange_refusal, measure_error = part_planning.measure_executable(io, fresh, session.plan.launch.executable)
+    local _, exchange_refusal, measure_error = part_planning.measure_executable(io, fresh, session.spec.launch.executable)
     if exchange_refusal or measure_error then return exchange_refusal or measure_error end
     for _, state in ipairs(session.checkpoint.permissions) do
         local found: permission_types.Request = {permission_request_id = state.permission_request_id, correlation_id = state.correlation_id,
             acknowledgment_id = state.acknowledgment_id or state.correlation_id, tool_name = state.tool_name,
             input_digest = state.input_digest, input = {}, prompt = state.prompt}
-        local proposal_digest = digest_of(permission.proposal(exchange.adapter, {action_id = session.plan.request.action_id,
-            attempt_id = session.plan.request.attempt_id, plan_digest = session.plan.plan_digest}, found))
+        local proposal_digest = digest_of(permission.proposal(exchange.adapter, {action_id = session.spec.action_id,
+            attempt_id = session.spec.attempt_id, plan_digest = session.spec.plan_digest}, found))
         if proposal_digest ~= state.proposal_digest then return "proposal no longer digests as recorded" end
     end
-    local reconcile_target = M.placement_target(session.plan, "reconcile")
+    local reconcile_target = M.placement_target(session.spec, "reconcile")
     if not reconcile_target then return "selected placement binds no reconcile" end
-    local reconciled, reconcile_error = must(io, reconcile_target, {attempt_id = session.plan.request.attempt_id})
+    local reconciled, reconcile_error = must(io, reconcile_target, {attempt_id = session.spec.attempt_id})
     if reconcile_error then return "placement reconcile: " .. reconcile_error end
     local attempt, attempt_decode_error = placement_decode.attempt(reconciled)
     if not attempt then return "placement reconcile returned an invalid attempt: " .. tostring(attempt_decode_error) end
@@ -218,16 +217,16 @@ local function revalidate_permission(io: IO, session: Session): string?
     return nil
 end
 local function permission_context(io: IO, session: Session): permission_exchange.Context
-    return {state = {binding_id = session.checkpoint.gateway_binding, request = {owner_id = session.plan.request.owner_id, attempt_id = session.plan.request.attempt_id, action_id = session.plan.request.action_id,
-                thread_id = session.plan.request.thread_id, workspace_id = session.plan.request.workspace_id, session_ref = session.plan.request.session_ref,
-                preferences = session.plan.request.choice.selection.preferences}, plan_digest = session.plan.plan_digest, exchange = session.plan.exchange,
+    return {state = {binding_id = session.checkpoint.gateway_binding, request = {owner_id = session.spec.owner_id, attempt_id = session.spec.attempt_id, action_id = session.spec.action_id,
+                thread_id = session.spec.thread_id, workspace_id = session.spec.workspace_id, session_ref = session.spec.session_ref,
+                preferences = session.spec.selection.preferences}, plan_digest = session.spec.plan_digest, exchange = session.spec.exchange,
             permissions = session.checkpoint.permissions, epoch = session.epoch, turn_id = session.turn_open and session.turn_id or nil},
         now_ms = io.now_ms, approvals = M.APPROVALS,
         commit = function(records: {Object}): (boolean, string?) return M.commit(io, session, records) end,
         call = io.call, digest_of = digest_of,
         step = function(name: string) step(io, name) end,
         write = function(write_id: string, line: string): (boolean, string?)
-            if session.plan.exchange and session.plan.exchange.transport == "hook_http" then
+            if session.spec.exchange and session.spec.exchange.transport == "hook_http" then
                 return M.commit(io, session, {{source = "bee", body = {type = "extension", event_key = "write:" .. write_id .. ":prepared",
                     data = {type = "extension", event_name = "bee.carrier.write", event_revision = "1",
                         payload_json = canonical.encode({write_id = write_id, phase = "prepared", delivery = "hook", acknowledgment = "unproven"})}}}})
@@ -296,8 +295,8 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
         session.eof[message.stream] = true
         if message.truncated then
             mark_output(session, "truncated")
-            local truncation: {[string]: unknown} = {source = "bee", body = {type = "extension", event_key = "output:" .. session.plan.request.attempt_id .. ":" .. message.stream .. ":truncated",
-                data = {type = "extension", event_name = "bee.carrier.output", event_revision = "1", payload_json = json.encode({attempt_id = session.plan.request.attempt_id, stream = message.stream, state = "truncated", attachment_generation = session.epoch})}}}
+            local truncation: {[string]: unknown} = {source = "bee", body = {type = "extension", event_key = "output:" .. session.spec.attempt_id .. ":" .. message.stream .. ":truncated",
+                data = {type = "extension", event_name = "bee.carrier.output", event_revision = "1", payload_json = json.encode({attempt_id = session.spec.attempt_id, stream = message.stream, state = "truncated", attachment_generation = session.epoch})}}}
             records[#records + 1] = truncation
         elseif session.eof.stdout and session.eof.stderr and session.output == "open" then
             mark_output(session, "complete")
@@ -340,7 +339,7 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
                 end
                 if terminal and not session.terminal then session.terminal = terminal end
                 for write_index, line in ipairs(writes or {}) do
-                    if not session.plan.exchange or session.plan.exchange.transport ~= "stdio" or session.plan.launch.stdin_eof == true then
+                    if not session.spec.exchange or session.spec.exchange.transport ~= "stdio" or session.spec.launch.stdin_eof == true then
                         return refuse("normalizer writes require an admitted duplex channel")
                     end
                     local write_id = "protocol:" .. tostring(envelope.index) .. ":" .. tostring(write_index)
@@ -436,7 +435,7 @@ function M.on_output(io: IO, session: Session, sender: string, message: placemen
     return true, nil
 end
 local function control_record(session: Session, write_id: string, phase: string, extra: {[string]: unknown}): {[string]: unknown}
-    local payload: {[string]: unknown} = {write_id = write_id, attempt_id = session.plan.request.attempt_id, turn_id = session.turn_id, attachment_generation = session.epoch, phase = phase}
+    local payload: {[string]: unknown} = {write_id = write_id, attempt_id = session.spec.attempt_id, turn_id = session.turn_id, attachment_generation = session.epoch, phase = phase}
     for key, value in pairs(extra) do payload[key] = value end
     return {source = "bee", body = {type = "extension", event_key = "write:" .. write_id .. ":" .. phase, data = {type = "extension", event_name = "bee.carrier.write", event_revision = "1", payload_json = json.encode(payload)}}}
 end
@@ -453,7 +452,7 @@ end
 -- so a fenced carrier never dispatches.
 function M.write(io: IO, session: Session, write_id: string, data: string): (boolean, string?)
     if not session.runner then return false, "no runner is bound" end
-    if session.plan.launch.stdin_eof == true then
+    if session.spec.launch.stdin_eof == true then
         -- The launch closed stdin after its initial input; a later write is
         -- refused on record rather than dispatched or dropped silently.
         local digest = digest_of(data) or ""

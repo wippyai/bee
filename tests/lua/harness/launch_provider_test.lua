@@ -3,7 +3,7 @@ local test = require("test")
 local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
 local registry = require("registry")
-local machine = require("machine")
+local planning = require("planning")
 local part_launch = require("part_launch")
 local placement_store = require("placement_store")
 local bounds = require("bounds")
@@ -41,9 +41,10 @@ local function define_tests()
                     if launch then for name, item in pairs(changes) do launch[name] = item end end
                     return reply, err
                 end
-                local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
+                local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then return tostring(plan_error) end
-                test.neq(planned.spec.launch.working_directory_ref, "elsewhere")
+                test.neq(planned.launch.working_directory_ref, "elsewhere")
+                value(call("bee.tests.harness:record_attempt", admitted.request))
                 local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
                 return not prepared and tostring(prepare_error) or nil
             end
@@ -73,13 +74,14 @@ local function define_tests()
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION,
                     workspace_id = workspace, brief = "ping", expected_plan_digest = selected.plan_digest}))
                 local io = carrier_io(workspace)
-                local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
+                local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
+                value(call("bee.tests.harness:record_attempt", admitted.request))
                 local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
                 if not prepared then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
                 local row = assert(placement_store.row(db, assert(bounds.id(admitted.attempt_id))))
-                local stored, stored_error = placement_store.request(row)
+                local stored, stored_error = placement_store.spec(row)
                 db:release()
                 if not stored then error(tostring(stored_error)) end
                 local delivery = stored.delivery
@@ -155,13 +157,13 @@ local function define_tests()
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("claude-host-home-admit"),
                     definition_ref = SHIPPED_SHAPE_DEFINITION, workspace_id = workspace_id, brief = "host config fixture",
                     expected_plan_digest = selected.plan_digest}))
-                local planned, plan_error = machine.plan(carrier_io(workspace), carrier_fixtures.request(admitted.request))
+                local planned, plan_error = planning.plan(carrier_io(workspace), carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
                 local provider_home = assert(bounds.object(planned.launch.provider_home))
                 test.eq(provider_home.variable, "CLAUDE_CONFIG_DIR")
                 test.is_false(provider_home.private == true)
-                test.eq(planned.spec.environment_refs.HOME, "bee.env:machine_home")
-                test.eq(planned.spec.environment.CLAUDE_CONFIG_DIR, "/fixture/host-home/.claude")
+                test.eq(planned.environment_refs.HOME, "bee.env:machine_home")
+                test.eq(planned.environment.CLAUDE_CONFIG_DIR, "/fixture/host-home/.claude")
             end)
 
             profile_entry.data = original_profiles
@@ -202,7 +204,7 @@ local function define_tests()
                 if not applied then error("configure missing provider: " .. tostring(apply_error)) end
                 local unapproved = value(call("bee.tests.harness.launch:admit", {request_id = fresh("unapproved-host-home"), definition_ref = DEFINITION,
                     workspace_id = workspace, brief = ""}))
-                local refused_plan, refusal = machine.plan(carrier_io(workspace), carrier_fixtures.request(unapproved.request))
+                local refused_plan, refusal = planning.plan(carrier_io(workspace), carrier_fixtures.request(unapproved.request))
                 test.is_nil(refused_plan)
                 test.eq(refusal, "launch policy does not authorize host HOME")
                 local refused_db = assert(placement_store.open())
@@ -214,8 +216,9 @@ local function define_tests()
                 local admitted = value(call("bee.tests.harness.launch:admit", {request_id = request_id, definition_ref = DEFINITION,
                     workspace_id = workspace, brief = ""}))
                 local io = carrier_io(workspace)
-                local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
+                local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
+                value(call("bee.tests.harness:record_attempt", admitted.request))
                 local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
                 if not prepared then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
@@ -224,7 +227,7 @@ local function define_tests()
                 test.is_nil(row_error)
                 if not row then error("inherited configuration attempt missing") end
                 test.eq(row.execution_state, "intended")
-                local stored, stored_error = placement_store.request(row)
+                local stored, stored_error = placement_store.spec(row)
                 if not stored then error(tostring(stored_error)) end
                 if not stored.delivery then error("configuration delivery missing") end
                 test.eq(#stored.delivery.files, 0)
@@ -233,7 +236,7 @@ local function define_tests()
                 apply(policy_entry)
                 local conflicted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("provider-home-conflict"), definition_ref = DEFINITION,
                     workspace_id = workspace, brief = ""}))
-                local refused, refusal = machine.plan(io, carrier_fixtures.request(conflicted.request))
+                local refused, refusal = planning.plan(io, carrier_fixtures.request(conflicted.request))
                 test.is_nil(refused)
                 test.eq(refusal, "selected provider configuration requires a private-home profile")
                 local check_db = assert(placement_store.open())
@@ -250,7 +253,7 @@ local function define_tests()
                 local private = value(call("bee.tests.harness.launch:admit", {request_id = fresh("provider-private-home-admit"),
                     definition_ref = DEFINITION, workspace_id = workspace, brief = "",
                     saved_profile_id = saved_id, saved_profile_revision = 1, expected_plan_digest = private_selected.plan_digest}))
-                local private_plan, private_error = machine.plan(io, carrier_fixtures.request(private.request))
+                local private_plan, private_error = planning.plan(io, carrier_fixtures.request(private.request))
                 assert(private_plan, tostring(private_error))
                 test.is_true(assert(private_plan.launch.provider_home).private)
             end)
@@ -318,16 +321,17 @@ local function define_tests()
                 test.eq((assert(bounds.object(preferences.options))).config_profile, "fixture-profile")
                 open_gateway()
                 local io = carrier_io(workspace)
-                local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
+                local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
                 -- Codex layers the named profile on its base user config.
                 test.eq(planned.launch.argv[1], "--profile")
                 test.eq(planned.launch.argv[2], "fixture-profile")
+                value(call("bee.tests.harness:record_attempt", admitted.request))
                 local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
                 if not prepared then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
                 local row = assert(placement_store.row(db, assert(bounds.id(admitted.attempt_id))))
-                local stored, stored_error = placement_store.request(row)
+                local stored, stored_error = placement_store.spec(row)
                 db:release()
                 if not stored then error(tostring(stored_error)) end
                 if not stored.delivery then error("configuration delivery missing") end

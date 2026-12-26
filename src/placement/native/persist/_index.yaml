@@ -8,6 +8,9 @@ entries:
   - sql
   - time
   - env
+  - json
+  - uuid
+  - process
   imports:
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds

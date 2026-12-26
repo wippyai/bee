@@ -21,7 +21,6 @@ entries:
     - bee.approvals.binding:consume
     - bee.resources.binding:grant
     - bee.credentials.binding:issue_projection
-    - bee.placement.native.binding:prepare
     - bee.placement.native.binding:attach
     - bee.placement.native.binding:close_stdin
     - bee.placement.native.binding:start

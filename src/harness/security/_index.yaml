@@ -51,13 +51,13 @@ entries:
     - custom
     - security
     effect: allow
-- name: attempt_prepare_policy
+- name: attempt_run_policy
   kind: security.policy
   meta:
-    comment: Only the processes that resolve a launch record its attempt - the Agents app, the owner of a session's window and the carrier
+    comment: Only the processes that carry an agent run its attempt - the Agents app, the owner of a session's window and the carrier
   policy:
     actions:
-    - bee.placement.attempt.prepare
+    - bee.placement.attempt.run
     resources: '*'
     effect: allow
 - name: attempt_clear_policy

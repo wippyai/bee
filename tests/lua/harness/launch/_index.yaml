@@ -61,14 +61,13 @@ entries:
   method: handle
   imports:
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
-- name: start
+- name: open
   kind: function.lua
-  source: file://start_method.lua
-  method: handle
+  source: file://admit_method.lua
+  method: open
   imports:
     admission: bee.harness.launch:admission
+    part_request: bee.harness.launch:request
     resolution: bee.harness.launch:resolve
-  security:
-    policies:
-    - bee.harness.security:launch_spawn_policy

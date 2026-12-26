@@ -42,7 +42,8 @@ end
 local function define_tests()
     test.describe("Hub dependency graph", function()
         test.it("forwards bound requirement defaults through a dependency chain", function()
-            local result, problem = graph.resolve({
+            local own_default: unknown = nil
+            local function chain(): (graph.Result?, string?) return graph.resolve({
                 {component = "acme/root", version = "1.0.0", parameters = {{name = "target_db", value = false}}},
             }, {
                 versions = function(_: string, _: integer): ({string}?, boolean?, string?) return {}, false, nil end,
@@ -53,15 +54,20 @@ local function define_tests()
                     local namespace = name:gsub("/", ".")
                     local destination = next_name and next_name:gsub("/", ".") .. ":target_db" or namespace .. ":config"
                     return forwarding_artifact(name, version, deps,
-                        {{entry = destination, path = next_name and ".default" or ".database"}}, "fallback"), nil
+                        {{entry = destination, path = next_name and ".default" or ".database"}}, name == "acme/root" and "fallback" or own_default), nil
                 end,
-            })
+            }) end
+            local result, problem = chain()
             test.is_nil(problem); test.not_nil(result)
             if result then
                 test.eq(#result.missing, 0)
                 test.eq(result.packages[1].requirements.requirements[1].default, false)
                 test.eq(result.packages[2].requirements.requirements[1].default, false)
             end
+            -- The linker keeps a default the package declares itself.
+            own_default = "own"
+            local _, replaced = chain()
+            test.contains(assert(replaced), "replaces the default of")
         end)
         for _, explicit in ipairs({false, true}) do
             test.it(explicit and "preserves explicit selections over forwarded defaults" or "rejects conflicting forwarded defaults", function()

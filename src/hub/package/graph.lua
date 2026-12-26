@@ -7,7 +7,7 @@ local semver = require("semver")
 local canonical = require("canonical")
 local M = {}
 type Edge = {component: string, version: string, parameters: {requirements.Parameter}}
-type Package = {component: string, version: string, digest: string,
+type Package = {component: string, version: string, digest: string, namespace: string?,
     entries: {inspection.Entry}, dependencies: {Edge}, requirements: requirements.Result}
 type Source = {
     versions: (string, integer) -> ({string}?, boolean?, string?),
@@ -31,8 +31,9 @@ function M.edge(raw: unknown): (Edge?, string?)
 end
 
 local function package(artifact: inspection.Inspection): (Package?, string?)
-    local dependencies: {Edge} = {}
+    local dependencies: {Edge}, namespace: string? = {}, nil
     for _, entry in ipairs(artifact.entries) do
+        if entry.kind == "ns.definition" then namespace = entry.id:match("^[^:]+") end
         if entry.kind == "ns.dependency" then
             local edge, problem = M.edge(entry.data)
             if not edge then return nil, entry.id .. ": " .. tostring(problem) end
@@ -41,7 +42,7 @@ local function package(artifact: inspection.Inspection): (Package?, string?)
         end
     end
     table.sort(dependencies, function(a: Edge, b: Edge): boolean return a.component < b.component end)
-    return {component = artifact.component, version = artifact.version, digest = artifact.digest,
+    return {component = artifact.component, version = artifact.version, digest = artifact.digest, namespace = namespace,
         entries = artifact.entries, dependencies = dependencies, requirements = artifact.requirements}, nil
 end
 
@@ -56,7 +57,7 @@ local function forward_defaults(packages: {Package}): ({Package}?, string?)
     local writers: {[string]: {string}} = {}
     for _, hole in pairs(holes) do
         for _, target in ipairs(hole.targets) do
-            if holes[target.entry] and (target.path == ".default" or target.path == "default") then
+            if target.entry ~= hole.id and holes[target.entry] and (target.path == ".default" or target.path == "default") then
                 local sources = writers[target.entry] or {}
                 sources[#sources + 1] = hole.id
                 writers[target.entry] = sources
@@ -88,6 +89,11 @@ local function forward_defaults(packages: {Package}): ({Package}?, string?)
                 end
                 chosen = source
             end
+        end
+        -- The linker reads every default before it writes one, so a default
+        -- another requirement replaces keeps its first value there.
+        if chosen.present and hole.has_default and canonical.encode(chosen.value) ~= canonical.encode(hole.default) then
+            return nil, "a package replaces the default of " .. id .. "; give it as a dependency parameter"
         end
         if not chosen.present and hole.has_default then chosen = {value = hole.default, present = true} end
         visiting[id] = nil
@@ -265,7 +271,9 @@ function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?
                 local item = assigned[component]
                 if not item then return end
                 for _, hole in ipairs(item.requirements.requirements) do
-                    if hole.id == parameter.name or (not qualified and hole.id:match(":([^:]+)$") == parameter.name) then
+                    -- A bare name reaches the namespaces the package defines.
+                    local owned = not item.namespace or hole.id:sub(1, #item.namespace + 1):match("[.:]$") and hole.id:sub(1, #item.namespace) == item.namespace
+                    if hole.id == parameter.name or (not qualified and owned and hole.id:match(":([^:]+)$") == parameter.name) then
                         addressed[#addressed + 1] = hole.id
                     end
                 end

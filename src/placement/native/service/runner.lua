@@ -7,7 +7,6 @@
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
-local sql = require("sql")
 local exec = require("exec")
 local funcs = require("funcs")
 local store = require("store")
@@ -26,15 +25,8 @@ local seam = require("seam")
 type Stream = "stdout" | "stderr"
 type Chunk = {stream: Stream, data: string?, eof: boolean}
 type Pending = {sequence: integer, stream: Stream, data: string?, eof: boolean, bytes: integer, truncated: boolean?}
-local function evidence(db, attempt_id: string, kind: string, detail: string, update: {execution: types.ExecutionState?, fields: {[string]: unknown}?}?): (boolean, string?)
-    local execution: types.ExecutionState? = nil
-    local fields: {[string]: unknown}? = nil
-    if update then
-        execution = update.execution
-        fields = update.fields
-    end
-    local result = store.transition(db, attempt_id, {by = "runner", execution = execution, fields = fields,
-        evidence = {kind = kind, detail = detail}})
+local function evidence(db, attempt_id: string, kind: string, detail: string): (boolean, string?)
+    local result = store.transition(db, attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
     if not result.ok then return false, result.message end
     return true, nil
 end
@@ -90,8 +82,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         if owned and not child_created then
             local current = store.attempt(db, attempt_id)
             if not current or (not current.start_failure and not current.start_cancelled) then
-                local recorded = materialization.fail_start(db, attempt_id, reason, backend ~= nil,
-                    current ~= nil and current.execution_state == "stopping")
+                local recorded = store.fail_start(db, attempt_id, reason)
                 if not recorded.ok then reason = reason .. "; record failed start: " .. tostring(recorded.message) end
             end
             local attempt = store.attempt(db, attempt_id)
@@ -133,14 +124,14 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     if row.runner_pid ~= process.pid() then return refuse("attempt belongs to another runner") end
     owned = true
     if row.execution_state == "stopping" then
-        local cancelled = materialization.fail_start(db, attempt_id, "explicit stop before runner materialization", backend ~= nil, true)
+        local cancelled = store.fail_start(db, attempt_id, "explicit stop before runner materialization")
         assert(cancelled.ok, cancelled.message)
         acknowledge_start({started = false, reason = "explicit stop before runner materialization"})
         db:release()
         return
     end
     seam.hold("bee.placement.native.service.runner.claimed", {attempt_id = attempt_id, environment = request.environment})
-    local starting = store.transition(db, attempt_id, {expected_execution = "starting", fields = {runner_pid = process.pid()}, evidence = {kind = "runner.started", detail = "runner " .. process.pid()}})
+    local starting = store.transition(db, attempt_id, {change = "run", evidence = {kind = "runner.started", detail = "runner " .. process.pid()}})
     if not starting.ok then return refuse(starting.message or "attempt is not starting") end
     local initial_carrier_loss: string? = nil
     if recipient then
@@ -169,7 +160,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         local executor_error
         if executor_ref then executor, executor_error = exec.get(executor_ref) else executor_error = reference_error end
         if not executor then
-            evidence(db, attempt_id, "executor.failed", tostring(executor_error), {})
+            evidence(db, attempt_id, "executor.failed", tostring(executor_error))
             return refuse("executor unavailable: " .. tostring(executor_error))
         end
         -- The plan's measurement is checked against what the path opens,
@@ -177,7 +168,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         if request.executable then
             local verified, verify_error = executable.verify(request.launch.executable, request.executable)
             if not verified then
-                evidence(db, attempt_id, "executable.changed", tostring(verify_error), {})
+                evidence(db, attempt_id, "executable.changed", tostring(verify_error))
                 executor:release()
                 return refuse(verify_error or "executable changed")
             end
@@ -192,7 +183,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         if backend then executor:release(); return refuse("executor refused the command") end
         -- The executor's own text is not recorded: it may quote the command
         -- or the environment it refused.
-        evidence(db, attempt_id, "child.refused", "executor refused the command", {})
+        evidence(db, attempt_id, "child.refused", "executor refused the command")
         executor:release()
         return refuse("executor refused the command")
     end
@@ -200,7 +191,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     local stderr = not backend and proc:stderr_stream() or nil
     local replaced = launch_environment.folders_changed(request)
     if replaced then executor:release(); return refuse(replaced) end
-    local creating = store.transition(db, attempt_id, {expected_execution = "starting", spawn = "intended", evidence = {kind = "child.creating", detail = "executor process start"}})
+    local creating = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "executor process start"}})
     if not creating.ok then executor:release(); return refuse(creating.message or "attempt stopped before start") end
     seam.hold("bee.placement.native.service.runner.starting", {attempt_id = attempt_id, environment = request.environment, recipient = recipient})
     local started, start_error = proc:start()
@@ -212,6 +203,8 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             return refuse(tostring(start_error))
         end
         executor:release()
+        -- The executor returns this refusal only when no child was created.
+        store.transition(db, attempt_id, {change = "child_refused", evidence = {kind = "child.refused", detail = tostring(start_error)}})
         return refuse(tostring(start_error))
     end
     child_created = true
@@ -220,22 +213,22 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         stderr = proc:stderr_stream()
     end
     assert(evidence(db, attempt_id, "child.streams_ready", "executor stdout and stderr streams acquired"))
-    local fields: {[string]: unknown} = {}
+    local fields: store.Facts = {}
     assert(evidence(db, attempt_id, "child.identity_requested", "resolve execution identity before acknowledgement"))
     if backend then
         local identified, identify_error = backend.identity(request)
         if not identified then proc:signal(9); executor:release(); return refuse(identify_error or "Docker identity unavailable") end
-        fields = identified
+        fields = {identity_json = identified.identity_json}
     end
     local pid = proc:pid()
     if not backend and pid then fields = service.child_identity(pid, group) end
     assert(evidence(db, attempt_id, "child.identity_returned", "runtime process handle acquired"))
     local detail = "runtime process handle pid " .. tostring(pid)
-    local running = store.transition(db, attempt_id, {by = "runner", expected_execution = "starting", execution = "running", fields = fields, evidence = {kind = "child.started", detail = detail}})
+    local running = store.transition(db, attempt_id, {change = "started", facts = fields, evidence = {kind = "child.started", detail = detail}})
     if not running.ok then
         local current = store.row(db, attempt_id)
         if current and current.execution_state == "stopping" and current.runner_pid == process.pid() then
-            local recorded_start = store.transition(db, attempt_id, {expected_execution = "stopping", spawn = "seen", fields = fields,
+            local recorded_start = store.transition(db, attempt_id, {change = "started_stopping", facts = fields,
                 evidence = {kind = "child.started", detail = detail .. "; stop requested during startup"}})
             if not recorded_start.ok then
                 proc:close(true)
@@ -427,7 +420,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         local ok, err = proc:signal(number)
         local detail = why .. (ok and "" or ("; signal failed: " .. tostring(err)))
         if group then detail = detail .. "; delivered to the group" else detail = detail .. "; delivered to the direct process only" end
-        evidence(db, attempt_id, kind, detail, {execution = "stopping"})
+        store.transition(db, attempt_id, {change = "stop", evidence = {kind = kind, detail = detail}})
     end
     local stop_requested = false
     local function request_stop(mode: string, grace_ms: integer, why: string)
@@ -482,13 +475,13 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             drain_armed = false
             if eof_seen < 2 then
                 truncated = true
-                evidence(db, attempt_id, "output.drain_elapsed", "drain of " .. tostring(request.timeouts.drain_ms) .. " ms elapsed after exit with " .. tostring(2 - eof_seen) .. " stream(s) still open; the streams are closed, which is forced truncation, not observed end of output", {})
+                evidence(db, attempt_id, "output.drain_elapsed", "drain of " .. tostring(request.timeouts.drain_ms) .. " ms elapsed after exit with " .. tostring(2 - eof_seen) .. " stream(s) still open; the streams are closed, which is forced truncation, not observed end of output")
                 close_streams()
             end
         elseif retain_armed and selected.channel == retain_timer then
             flush_buffers()
             local bytes = spooled
-            evidence(db, attempt_id, "output.lost", "retention of " .. tostring(request.timeouts.retain_ms) .. " ms elapsed with " .. tostring(unacknowledged()) .. " unacknowledged chunks (" .. tostring(bytes) .. " bytes); consumed through " .. tostring(consumed_through) .. ", sent through " .. tostring(sent_through) .. (eof_seen < 2 and "; unread pipe output is also lost" or ""), {})
+            evidence(db, attempt_id, "output.lost", "retention of " .. tostring(request.timeouts.retain_ms) .. " ms elapsed with " .. tostring(unacknowledged()) .. " unacknowledged chunks (" .. tostring(bytes) .. " bytes); consumed through " .. tostring(consumed_through) .. ", sent through " .. tostring(sent_through) .. (eof_seen < 2 and "; unread pipe output is also lost" or ""))
             pending = {}
             break
         end
@@ -517,7 +510,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             exited = true
             if type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
             local detail = exit_code and ("exit code " .. tostring(exit_code)) or ("wait returned no code: " .. tostring(outcome.error))
-            store.transition(db, attempt_id, {by = "runner", execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = detail}})
+            store.transition(db, attempt_id, {change = "finish", facts = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = detail}})
             service.wake_supervision(db, attempt_id, row.placement_kind)
             -- The child's end seals intake; the carrier drains what was
             -- accepted and revokes when it closes.
@@ -672,7 +665,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                     signal(9, "signal.kill", "runner cancelled")
                     local outcome = exits:receive()
                     if type(outcome) == "table" and type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
-                    store.transition(db, attempt_id, {by = "runner", execution = "exited", fields = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = "after runner cancellation, exit code " .. tostring(exit_code)}})
+                    store.transition(db, attempt_id, {change = "finish", facts = {exit_code = exit_code, exit_source = "runner"}, evidence = {kind = "child.exited", detail = "after runner cancellation, exit code " .. tostring(exit_code)}})
                     service.wake_supervision(db, attempt_id, row.placement_kind)
                     exited = true
                 end
@@ -728,7 +721,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     process.unlisten(controls)
     process.unlisten(inputs)
     process.unlisten(acks)
-    evidence(db, attempt_id, "runner.finished", "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through), {fields = {runner_pid = sql.NULL}})
+    store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.finished", detail = "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through)}})
     local ended = store.attempt(db, attempt_id)
     if ended and ended.execution_state == "exited" then cleanup(ended) end
     -- Supervision removes what an ended attempt leaves only once its runner

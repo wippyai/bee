@@ -222,7 +222,7 @@ local function define_tests()
             local caller = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.threads.security:sessions_owner")),
                 assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
             local open_key = harness.key()
-            local function attach(attempt: string, approval: string?): {[string]: unknown}
+            local function attach(attempt: string?, approval: string?): {[string]: unknown}
                 local raw, err = caller:call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title,
                     thread_id = thread, attempt_id = attempt, origin_request_id = "origin-wider", operation_key = open_key, approval_id = approval})
                 if err then error(tostring(err)) end
@@ -234,6 +234,9 @@ local function define_tests()
             local function attached(): unknown
                 return assert(bounds.object(harness.value(journal:call("session_describe", {session = session})).route)).native_attempt_id
             end
+            local found = assert(bounds.object(attach(nil).value))
+            test.eq(found.session, session)
+            test.is_nil(found.approval_id, "naming the session asks nothing")
             local approval = bounds.id(assert(bounds.object(attach("attempt:wider-2").value)).approval_id)
             test.not_nil(approval, "the restart waits for the person")
             test.eq(attached(), "attempt:wider-1")
@@ -246,6 +249,8 @@ local function define_tests()
             test.eq(attach("attempt:wider-2", approval).ok, true)
             test.eq(attached(), "attempt:wider-2")
             test.is_nil(assert(bounds.object(attach("attempt:wider-4").value)).approval_id, "the approved start is the new measure")
+            plan.binding_ref = "bee.test:other-driver"
+            test.not_nil(assert(bounds.object(attach("attempt:wider-5").value)).approval_id, "another driver is the person's choice")
         end)
         test.it("lists sessions in pages that fit one reply value, each session exactly once", function()
             local workspace = string.rep("c", 32)

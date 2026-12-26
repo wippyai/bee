@@ -18,7 +18,7 @@ local STATEMENTS = {
   identity_json TEXT,
   execution_state TEXT NOT NULL DEFAULT 'intended' CHECK (execution_state IN ('intended', 'starting', 'running', 'stopping', 'exited', 'start_failed', 'uncertain')),
   spawn TEXT NOT NULL DEFAULT 'none' CHECK (spawn IN ('none', 'intended', 'seen')),
-  stop_requested INTEGER NOT NULL DEFAULT 0 CHECK (stop_requested IN (0, 1)),
+  stop_reason TEXT,
   start_failure TEXT CHECK (execution_state != 'start_failed' OR start_failure IS NOT NULL),
   exit_source TEXT CHECK (exit_source IN ('runner', 'reconcile', 'terminal', 'person')),
   exit_code INTEGER,

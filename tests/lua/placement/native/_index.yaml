@@ -43,6 +43,7 @@ entries:
   - security
   - time
   imports:
+    arrange: bee.tests.placement:arrange
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
     materialization: bee.placement.native.service:materialization
@@ -61,6 +62,7 @@ entries:
   - security
   - time
   imports:
+    arrange: bee.tests.placement:arrange
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
     materialization: bee.placement.native.service:materialization
@@ -205,6 +207,7 @@ entries:
   - process
   - channel
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
@@ -225,6 +228,7 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
@@ -244,6 +248,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_service_policy
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
@@ -284,6 +289,7 @@ entries:
     - bee.placement.native.security:placement_runner_policy
     - bee.git.worktree.security:worktree_policy
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
     test: wippy.test:test
@@ -615,6 +621,7 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    arrange: bee.tests.placement:arrange
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
@@ -649,6 +656,7 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    arrange: bee.tests.placement:arrange
     placement_decode: bee.placement:decode
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -768,6 +776,7 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     grok_configuration: bee.drivers.grok.binding:configuration
@@ -812,6 +821,7 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
@@ -925,6 +935,7 @@ entries:
     - bee.credentials.security:credential_materialize_policy
     - bee.tests.placement.native:fixture_retirement_policy
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
@@ -1142,6 +1153,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_service_policy
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
     protocol: bee.placement.native:protocol
@@ -1211,6 +1223,7 @@ entries:
   modules:
   - hash
   imports:
+    arrange: bee.tests.placement:arrange
     test: wippy.test:test
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes

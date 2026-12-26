@@ -15,6 +15,7 @@ local launch = require("grok_launch")
 local configuration = require("grok_configuration")
 local homes = require("homes")
 local store = require("store")
+local arrange = require("arrange")
 local placement_service = require("placement_service")
 local runner_fixture = require("runner_fixture")
 local spec_codec = require("spec")
@@ -157,7 +158,7 @@ local function turn(db: sql.DB, workspace: string, profile: string, session_ref:
     local child_argv = {selected.executable}
     for _, argument in ipairs(prepared.arguments) do child_argv[#child_argv + 1] = argument end
     test.eq(command(child_argv, prepared.environment), "ready")
-    test.is_true(store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "exited", cleanup = "complete",
+    test.is_true(arrange.put(db, attempt_id, {execution = "exited", cleanup = "complete",
         fields = {runner_pid = sql.NULL, exit_source = "runner", exit_code = 0},
         evidence = {kind = "test.child_exited", detail = "fixture child wait proves direct-process exit"}}).ok)
     local before_release = retirement_wakes()

@@ -108,8 +108,9 @@ local function new_thread(request: Request, plan: resolution.Plan): (string?, re
     return created and tostring(created.thread_id) or nil, refused
 end
 -- window_session attaches one attempt to its session: the one the origin
--- request opened, which its first attach creates.
-local function window_session(plan: resolution.Plan, thread_id: string?, attempt_id: string, origin: string, session_key: string?): (string?, resolution.Reply?)
+-- request opened, which its first attach creates. Without an attempt it only
+-- finds the session.
+local function window_session(plan: resolution.Plan, thread_id: string?, attempt_id: string?, origin: string, session_key: string?): (string?, resolution.Reply?)
     return attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
         attempt_id = attempt_id, origin_request_id = origin, operation_key = session_key or "window-session:" .. origin})
 end
@@ -203,7 +204,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
     -- default remains ephemeral and receives no session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
-        local session, attach_error = window_session(plan, thread_id, previous.previous_attempt_id, previous.origin_request_id, session_operation_key)
+        local session, attach_error = window_session(plan, thread_id, nil, previous.origin_request_id, session_operation_key)
         if not session then return nil, attach_error end
         interactive_session = session
     end

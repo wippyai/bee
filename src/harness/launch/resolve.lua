@@ -556,13 +556,14 @@ end
 -- hooks are judged under them until its carrier starts again.
 type SessionAdmission = {definition: string, plan_digest: string, driver_binding_ref: string, provider: string,
     profile_id: string, effective_profile: profiles.Profile?, profile_digest: string?, overrides: profiles.Overrides?,
-    saved_profile_id: string?, saved_profile_revision: integer?, placement_methods: {[string]: string}, trait_ceiling: {string}?, authority: {[string]: string}}
+    saved_profile_id: string?, saved_profile_revision: integer?, placement_methods: {[string]: string}, trait_ceiling: {string}?, authority: authority.Authority}
 function M.session_admission(plan: Plan): SessionAdmission
     return {definition = plan.definition_ref, plan_digest = plan.plan_digest, driver_binding_ref = plan.binding_ref, provider = plan.driver_id,
         profile_id = plan.profile_id, effective_profile = plan.effective_profile, profile_digest = plan.effective_profile_digest,
         overrides = plan.spawn_overrides, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
         placement_methods = plan.placement_methods, trait_ceiling = plan.trait_ceiling,
-        authority = authority.of(plan.binding_ref, plan.choice, plan.effective_profile, plan.definition.credentials)}
+        authority = authority.of({driver = plan.binding_ref, choice = plan.choice, profile = plan.effective_profile,
+            credentials = plan.definition.credentials, conversation = plan.spawn_overrides and plan.spawn_overrides.resume_ref})}
 end
 type Standing = {definition_ref: string, binding_ref: string, profile_id: string, workspace_id: string,
     saved_profile_id: string?, saved_profile_revision: integer?}

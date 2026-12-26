@@ -8,6 +8,7 @@ local exec = require("exec")
 local json = require("json")
 local workdir_preparers = require("workdir_preparers")
 local store = require("store")
+local arrange = require("arrange")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
 local quote = require("quote")
@@ -105,9 +106,7 @@ local function claim_attempt(db, request: types.Spec)
     local intended = store.intend(db, request, assert(spec_codec.digest(request)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
-    local starting = store.transition(db, request.attempt_id, {
-        by = "supervision", expected_execution = "intended",
-        execution = "starting",
+    local starting = arrange.put(db, request.attempt_id, {        execution = "starting",
         fields = {runner_pid = tostring(owner)},
         evidence = {kind = "test.started", detail = "test setup"},
     })
@@ -171,7 +170,7 @@ local function define_tests()
             claim_attempt(db, req)
             local result = service.reconcile_attempt(assert(store.attempt(db, req.attempt_id)))
             local observed = assert(store.attempt(db, req.attempt_id)).execution_state
-            store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+            arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                 evidence = {kind = "child.not_started", detail = "fixture supervision complete"}})
             db:release()
             test.is_true(result.ok)
@@ -198,7 +197,7 @@ local function define_tests()
                     test.not_nil(err)
                     local intents = assert(db:query("SELECT detail FROM " .. LOG .. " WHERE attempt_id = ? AND kind = 'workdir_preparer.state'", {req.attempt_id}))
                     test.eq(#intents, 1)
-                    store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
+                    arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
                     local attempt = assert(store.attempt(db, req.attempt_id))
                     db:release()
                     test.is_true(workdir_preparers.cleanup(attempt))
@@ -222,7 +221,7 @@ local function define_tests()
                     claim_attempt(db, req)
                     test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
                     if outcome ~= "failed" then
-                        test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+                        test.is_true(arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                             evidence = {kind = "child.not_started", detail = "fixture setup ended"}}).ok)
                     end
                     local attempt = assert(store.attempt(db, req.attempt_id))
@@ -316,7 +315,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-fail"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
+                arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"}, evidence = {kind = "test.exited", detail = "fixture exit"}})
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
                 local result = service.cleanup_attempt(attempt)
@@ -416,8 +415,7 @@ local function define_tests()
             test.eq(#rows, 1)
 
             -- Transition attempt to exited so cleanup can proceed
-            store.transition(db, attempt_id, {
-                by = "supervision", execution = "exited",
+            arrange.put(db, attempt_id, {execution = "exited",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"},
             })
@@ -455,7 +453,7 @@ local function define_tests()
             local work_dir, _, prep_err = workdir_preparers.setup(db, req, attempt_id, repo, {base})
             if not work_dir then error(tostring(prep_err)) end
             test.is_true(#work_dir * 3 > store.MAX_DETAIL_BYTES)
-            store.transition(db, attempt_id, {by = "supervision", execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
+            arrange.put(db, attempt_id, {execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"}})
             local att = assert(store.attempt(db, attempt_id))
             db:release()
@@ -498,8 +496,7 @@ local function define_tests()
             -- Introduce uncommitted change in workdir
             run_cmd({"sh", "-c", "echo dirty > " .. work_dir .. "/dirty.txt"})
 
-            store.transition(db, attempt_id, {
-                by = "supervision", execution = "exited",
+            arrange.put(db, attempt_id, {execution = "exited",
                 fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "child.exited", detail = "exit code 0"},
             })
@@ -574,7 +571,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-holder-ends"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -629,7 +626,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-one-process"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -667,7 +664,7 @@ local function define_tests()
             local db = assert(store.open())
             local req = make_request(fresh("cleanup-release"))
             claim_attempt(db, req)
-            test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+            test.is_true(arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                 evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
             local attempt = assert(store.attempt(db, req.attempt_id))
             db:release()
@@ -694,7 +691,7 @@ local function define_tests()
                 local req = make_request(fresh("cleanup-sweeper-down"))
                 claim_attempt(db, req)
                 test.not_nil((workdir_preparers.setup(db, req, req.attempt_id, root, {root})))
-                test.is_true(store.transition(db, req.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
+                test.is_true(arrange.put(db, req.attempt_id, {execution = "exited", fields = {exit_source = "runner"},
                     evidence = {kind = "test.exited", detail = "fixture exit"}}).ok)
                 local attempt = assert(store.attempt(db, req.attempt_id))
                 db:release()
@@ -740,10 +737,10 @@ return {run = function(options)
     for _, id in ipairs(attempts) do
         local current = assert(store.attempt(db, id))
         if current.execution_state == "starting" or current.execution_state == "running" or current.execution_state == "uncertain" then
-            assert(store.transition(db, id, {by = "supervision", execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
+            assert(arrange.put(db, id, {execution = "exited", fields = {exit_code = 0, exit_source = "runner"},
                 evidence = {kind = "test.fixture_retired", detail = "preparation fixture never creates an OS child"}}).ok)
         end
-        assert(store.transition(db, id, {cleanup = "complete", evidence = {kind = "workdir_preparers.settled", detail = "fixture roots removed after assertions"}}).ok)
+        assert(arrange.put(db, id, {cleanup = "complete", evidence = {kind = "workdir_preparers.settled", detail = "fixture roots removed after assertions"}}).ok)
     end
     db:release()
     release_sweeper_name(sweeper)

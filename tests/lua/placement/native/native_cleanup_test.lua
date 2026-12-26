@@ -10,6 +10,7 @@ local hostprocess = require("hostprocess")
 local events = require("events")
 local service = require("service")
 local store = require("store")
+local arrange = require("arrange")
 local protocol = require("protocol")
 local quote = require("quote")
 local native_fixture = require("native_fixture")
@@ -198,7 +199,7 @@ local function cleanup_tests()
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
-                test.is_true(store.transition(db, prepared.attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
+                test.is_true(arrange.put(db, prepared.attempt_id, {execution = "starting",
                     fields = {runner_pid = owner, is_window = 1}, evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
                 assert(db:execute("UPDATE bee_attempts SET execution_state = 'running', spawn = 'seen', pid = ?, pgid = ? WHERE attempt_id = ?", {leader, leader, prepared.attempt_id}))
                 db:release()
@@ -234,7 +235,7 @@ local function cleanup_tests()
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
                 local leader = assert(math.tointeger(tonumber((native_fixture.shell("setsid sh -c 'echo $$'"):gsub("%s", "")))))
                 local db = assert(store.open())
-                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "starting", fields = {runner_pid = owner, is_window = 1},
+                test.is_true(arrange.put(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner, is_window = 1},
                     evidence = {kind = "window.started", detail = "previous runtime window"}}).ok)
                 assert(db:execute("UPDATE bee_attempts SET execution_state = 'running', spawn = 'seen', pid = ?, pgid = ? WHERE attempt_id = ?", {leader, leader, attempt.attempt_id}))
                 db:release()
@@ -266,9 +267,9 @@ local function cleanup_tests()
                 -- does, was refused the detach, and ended without acknowledging it.
                 local owner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff1}")
                 local db = assert(store.open())
-                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "starting", fields = {runner_pid = owner, is_window = 1},
+                test.is_true(arrange.put(db, attempt.attempt_id, {execution = "starting", fields = {runner_pid = owner, is_window = 1},
                     evidence = {kind = "window.started", detail = "managed window owner " .. owner}}).ok)
-                test.is_true(store.transition(db, attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "terminal", exit_code = 3},
+                test.is_true(arrange.put(db, attempt.attempt_id, {execution = "exited", fields = {exit_source = "terminal", exit_code = 3},
                     evidence = {kind = "child.exited", detail = "terminal process completed; exit code 3"}}).ok)
                 db:release()
                 test.is_true(service.pending())

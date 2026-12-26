@@ -138,7 +138,7 @@ function M.prepare(_db: sql.DB, request: types.Spec, prepared: materialization.P
     if gateway_host then prepared.environment[spec_codec.HOOK_GATEWAY] = gateway_host end
     return executor, argv, {work_dir = workdir, env = prepared.environment, mounts = mounts, stdin_materialized = stdin_materialized}, nil
 end
-function M.identity(request: types.Spec): ({[string]: unknown}?, string?)
+function M.identity(request: types.Spec): ({identity_json: string}?, string?)
     local loaded, load_error = service.load({attempt_id = request.attempt_id})
     if not loaded then return nil, load_error end
     local found, find_error = service.find(loaded)

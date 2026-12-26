@@ -6,7 +6,6 @@ local security = require("security")
 local registry = require("registry")
 local funcs = require("funcs")
 local json = require("json")
-local sql = require("sql")
 local bounds = require("bounds")
 local profiles = require("profiles")
 local spec_codec = require("spec")
@@ -61,13 +60,13 @@ function M.ensure_image(spec: spec_codec.Spec): (boolean, string?)
     if inspected and not inspect_error then return true, nil end
     if inspect_error then return false, inspect_error end
     if not spec.image:find("@sha256:", 1, true) then return false, "local runtime image is missing; build it with make docker-runtime-image" end
-    local fetching = M.change(spec.attempt_id, {evidence = {kind = "docker.image_fetching", detail = "fetching the admitted digest-pinned runtime image"}})
+    local fetching = M.change(spec.attempt_id, {change = "note", evidence = {kind = "docker.image_fetching", detail = "fetching the admitted digest-pinned runtime image"}})
     if not fetching.ok then return false, "image fetch intent could not be recorded" end
     local _, pull_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "pull", spec.image})
     if pull_error then return false, "images/create: " .. tostring(pull_error) end
     local pulled, verify_error = daemon.inspect("image", spec.image)
     if not pulled or verify_error then return false, "images/inspect: " .. tostring(verify_error or "fetch did not produce the admitted digest") end
-    local fetched = M.change(spec.attempt_id, {evidence = {kind = "docker.image_ready", detail = "admitted runtime image is available"}})
+    local fetched = M.change(spec.attempt_id, {change = "note", evidence = {kind = "docker.image_ready", detail = "admitted runtime image is available"}})
     return fetched.ok, fetched.error and fetched.error.message or nil
 end
 local function provider_home(loaded: Loaded): (string?, string?)
@@ -130,7 +129,7 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     if not found then return nil, nil, true end
     if not known then
         local identity_json = json.encode(found)
-        local recorded = M.change(loaded.attempt.attempt_id, {fields = {identity_json = identity_json},
+        local recorded = M.change(loaded.attempt.attempt_id, {change = "identify", facts = {identity_json = identity_json},
             evidence = {kind = "docker.identified", detail = "container " .. found.backend_ref .. " matches attempt environment, provider home and image digest"}})
         if not recorded.ok then return nil, "container identity could not be recorded" end
         local row: store.Row = loaded.row
@@ -216,37 +215,35 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
     local found, find_error, absent = M.find(loaded)
     if find_error then
         if loaded.attempt.execution_state == "exited" then return fail("UNAVAILABLE", find_error) end
-        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "docker.unobserved", detail = find_error}})
+        return M.change(loaded.attempt.attempt_id, {change = "lose", evidence = {kind = "docker.unobserved", detail = find_error}})
     end
     if absent then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
         -- Creation intent is not absence proof after a lost dispatch.
-        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
+        return M.change(loaded.attempt.attempt_id, {change = "lose", evidence = {kind = "docker.missing", detail = "attempt container is absent; terminal outcome is unknown"}})
     end
     if not found then return fail("UNAVAILABLE", "Docker observation is missing") end
-    local fields: {[string]: unknown} = {identity_json = json.encode(found)}
+    local identity_json = json.encode(found)
     if found.state == "exited" or found.state == "stopped" then
         if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
         local_attempts.retire_gateway(loaded.attempt, "container exit observed")
-        fields.exit_source = "reconcile"
-        fields.exit_code = found.exit_code
-        return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "exited", fields = fields,
+        return M.change(loaded.attempt.attempt_id, {change = "prove", facts = {identity_json = identity_json, exit_code = found.exit_code},
             evidence = {kind = "docker.exited", detail = "container " .. found.backend_ref .. " is " .. found.state .. "; exit result may be unknown"}})
     end
     local refused, subject = local_attempts.check_grants(loaded.row, loaded.request)
     if refused or environment.revoked() then
-        local noted = M.change(loaded.attempt.attempt_id, {evidence = {kind = tostring(subject) .. ".revoked", detail = "recorded authorization no longer holds; stopping container"}})
+        local noted = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".revoked", detail = "recorded authorization no longer holds; stopping container"}})
         if not noted.ok then return noted end
         return M.stop_loaded(loaded, {mode = "forced"})
     end
     local unrenewed, next_renewal = local_attempts.renew_leases(loaded.row, loaded.request)
     if unrenewed then
-        local noted = M.change(loaded.attempt.attempt_id, {evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
+        local noted = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
         if not noted.ok then return noted end
         return noted, nil, true
     end
     -- A live realization is retained after owner restart; it is never invoked again.
-    return M.change(loaded.attempt.attempt_id, {fields = fields, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}}), next_renewal, false
+    return M.change(loaded.attempt.attempt_id, {change = "identify", facts = {identity_json = identity_json}, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}}), next_renewal, false
 end
 function M.status(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply
@@ -269,14 +266,13 @@ function M.stop(value: unknown): Reply
 end
 function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     if loaded.attempt.execution_state == "intended" then
-        return M.change(loaded.attempt.attempt_id, {by = "owner", expected_execution = "intended", execution = "exited", cleanup = "complete",
+        return M.change(loaded.attempt.attempt_id, {change = "withdraw",
             evidence = {kind = "stop.before_start", detail = "explicit stop before Docker runner claim; no container dispatched"}})
     end
     if loaded.attempt.execution_state == "exited" then return succeed(loaded.attempt) end
     if loaded.attempt.execution_state == "starting" then return local_attempts.stop_attempt(loaded.attempt, "cooperative") end
-    local stopping: types.ExecutionState? = nil
-    if loaded.attempt.execution_state ~= "start_failed" and loaded.attempt.execution_state ~= "uncertain" then stopping = "stopping" end
-    local requested = M.change(loaded.attempt.attempt_id, {by = "owner", execution = stopping, evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
+    local settled = loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "uncertain"
+    local requested = M.change(loaded.attempt.attempt_id, {change = settled and "note" or "stop", evidence = {kind = "docker.stop_requested", detail = "stop exact attempt container"}})
     if not requested.ok then
         local current, current_error = M.load({attempt_id = loaded.attempt.attempt_id}, true)
         if current and current.attempt.execution_state == "exited" then return succeed(current.attempt) end
@@ -296,7 +292,10 @@ function M.stop_loaded(loaded: Loaded, value: unknown): Reply
     local stopped, verify_error = M.find(loaded)
     if not stopped or stopped.state ~= "exited" then return fail("UNAVAILABLE", verify_error or "Docker stop is unproven") end
     local_attempts.retire_gateway(loaded.attempt, "container stopped")
-    return M.change(loaded.attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "reconcile", exit_code = stopped.exit_code, identity_json = json.encode(stopped)},
+    -- Supervision may have recorded the exit it observed first.
+    local now = M.load({attempt_id = loaded.attempt.attempt_id}, true)
+    local recorded = now ~= nil and now.attempt.execution_state == "exited"
+    return M.change(loaded.attempt.attempt_id, {change = recorded and "identify" or "prove", facts = {exit_code = stopped.exit_code, identity_json = json.encode(stopped)},
         evidence = {kind = "docker.stopped", detail = "container " .. stopped.backend_ref .. " is proven stopped"}})
 end
 function M.cleanup_preparers(value: unknown): Reply
@@ -309,7 +308,7 @@ function M.cleanup_preparers_loaded(loaded: Loaded): Reply
     if not absent and (not found or (found.state ~= "stopped" and found.state ~= "exited")) then return fail("CONFLICT", "container remains live") end
     local cleaned, cleanup_error = workdir_preparers.cleanup(loaded.attempt)
     if not cleaned then return fail("UNAVAILABLE", cleanup_error or "workdir cleanup failed") end
-    return M.change(loaded.attempt.attempt_id, {evidence = {kind = "workdir_preparers.settled", detail = "all planned preparers cleaned or retained after container exit"}})
+    return M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "workdir_preparers.settled", detail = "all planned preparers cleaned or retained after container exit"}})
 end
 function M.cleanup(value: unknown): Reply
     local loaded, load_error = M.load(value)
@@ -322,7 +321,7 @@ function M.cleanup(value: unknown): Reply
     if not changes then return fail("UNAVAILABLE", tostring(subscribe_error)) end
     local called, result = pcall(function(): Reply
         local source = assert(changes:channel())
-        local requested = M.change(loaded.attempt.attempt_id, {fields = {cleanup_requested = 1, cleanup_error = sql.NULL},
+        local requested = M.change(loaded.attempt.attempt_id, {change = "request_cleanup",
             evidence = {kind = "docker.cleanup_requested", detail = "authorized cleanup"}})
         if not requested.ok then return requested end
         local wake_db = assert(store.open())
@@ -356,14 +355,14 @@ function M.cleanup_loaded(loaded: Loaded): Reply
     if find_error then return fail("UNAVAILABLE", find_error) end
     if found then
         if found.state ~= "stopped" and found.state ~= "exited" then return fail("CONFLICT", "owned container is still live") end
-        local verified = M.change(loaded.attempt.attempt_id, {fields = {exit_source = "reconcile", exit_code = found.exit_code},
+        local verified = M.change(loaded.attempt.attempt_id, {change = "identify", facts = {exit_source = "reconcile", exit_code = found.exit_code},
             evidence = {kind = "docker.exit_verified", detail = "exact container " .. found.backend_ref .. " is stopped before removal"}})
         if not verified.ok then return verified end
         local removed, remove_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "rm", found.backend_ref})
         if not removed then return fail("UNAVAILABLE", remove_error or "Docker removal returned no result") end
         local _, verify_error, missing = M.find(loaded)
         if verify_error or not missing then return fail("UNAVAILABLE", verify_error or "container removal is unproven") end
-        local recorded = M.change(loaded.attempt.attempt_id, {evidence = {kind = "docker.removed", detail = "removed container " .. found.backend_ref .. " after exit evidence"}})
+        local recorded = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "docker.removed", detail = "removed container " .. found.backend_ref .. " after exit evidence"}})
         if not recorded.ok then return recorded end
     elseif not absent then return fail("UNAVAILABLE", "container absence is unproven") end
     local preparers = M.cleanup_preparers_loaded(loaded)
@@ -373,7 +372,7 @@ function M.cleanup_loaded(loaded: Loaded): Reply
         local home_error = homes.remove_attempt(home_key)
         if home_error then return fail("UNAVAILABLE", home_error) end
     end
-    return M.change(loaded.attempt.attempt_id, {cleanup = "complete", evidence = {kind = "cleanup.complete", detail = "container absent; attempt scratch removed; provider session home retained"}})
+    return M.change(loaded.attempt.attempt_id, {change = "clean", evidence = {kind = "cleanup.complete", detail = "container absent; attempt scratch removed; provider session home retained"}})
 end
 function M.pending(): boolean
     local db, problem = store.open()
@@ -387,34 +386,34 @@ end
 -- has grants nobody can verify: supervision records the decode failure,
 -- moves the attempt to stopping and stops its recorded container, whose
 -- runner then records the exit. The reason is recorded once.
+local UNREADABLE = "request.unreadable"
 function M.stop_unreadable(attempt_id: string, reason: string): Reply
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "receipt store unavailable") end
     local row, row_error = store.row(db, attempt_id)
     local attempt, attempt_error = store.attempt(db, attempt_id)
-    local log = store.evidence(db, attempt_id, 0, store.MAX_LOG)
     db:release()
     if not row or not attempt then return fail("STORAGE", row_error or attempt_error or "attempt is not recorded") end
-    if not log then return fail("STORAGE", "attempt log unavailable") end
-    for _, line in ipairs(log.evidence) do if line.kind == "request.unreadable" then return succeed(attempt) end end
+    if tostring(row.stop_reason):sub(1, #UNREADABLE) == UNREADABLE then return succeed(attempt) end
     logger:error("Docker attempt request is unreadable; stopping the attempt", {attempt_id = attempt_id, cause = reason})
-    local evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}
+    local noted = M.change(attempt_id, {change = "unreadable", evidence = {kind = UNREADABLE, detail = reason .. "; grants cannot be verified, stopping"}})
+    if not noted.ok then return noted end
     if attempt.execution_state ~= "starting" and attempt.execution_state ~= "running" and attempt.execution_state ~= "stopping" then
-        return M.change(attempt_id, {evidence = evidence})
+        return noted
     end
-    local requested = M.change(attempt_id, {by = "supervision", expected_execution = attempt.execution_state, execution = "stopping", evidence = evidence})
+    local requested = M.change(attempt_id, {change = "stop", evidence = {kind = "docker.stop_requested", detail = "stop the recorded container"}})
     if not requested.ok then return requested end
     local identity = type(row.identity_json) == "string" and bounds.object(json.decode(row.identity_json)) or nil
     local container = identity and spec_codec.container_id(identity.backend_ref) or nil
     if not container then
-        return M.change(attempt_id, {evidence = {kind = "docker.stop_unproven", detail = "no container identity is recorded"}})
+        return M.change(attempt_id, {change = "note", evidence = {kind = "docker.stop_unproven", detail = "no container identity is recorded"}})
     end
     local stopped, stop_error = daemon.command({"docker", "--host", "unix:///var/run/docker.sock", "stop", "--time", "0", container})
     if not stopped then
-        return M.change(attempt_id, {evidence = {kind = "docker.stop_unproven", detail = "container " .. container .. ": " .. tostring(stop_error)}})
+        return M.change(attempt_id, {change = "note", evidence = {kind = "docker.stop_unproven", detail = "container " .. container .. ": " .. tostring(stop_error)}})
     end
     local_attempts.retire_gateway(attempt, "attempt request unreadable")
-    return M.change(attempt_id, {evidence = {kind = "docker.stop_requested", detail = "container " .. container .. " stopped; its runner records the exit"}})
+    return M.change(attempt_id, {change = "note", evidence = {kind = "docker.stop_requested", detail = "container " .. container .. " stopped; its runner records the exit"}})
 end
 function M.sweep(): Reply
     local db, open_error = store.open()
@@ -454,7 +453,7 @@ function M.sweep(): Reply
             end
             if not result.ok then
                 local cause = assert(result.error)
-                local recorded = M.change(loaded.attempt.attempt_id, {fields = {cleanup_error = cause.code .. ": " .. cause.message},
+                local recorded = M.change(loaded.attempt.attempt_id, {change = "refuse_cleanup", facts = {cleanup_error = cause.code .. ": " .. cause.message},
                     evidence = {kind = "docker.cleanup_failed", detail = cause.code .. ": " .. cause.message}})
                 if not recorded.ok then return recorded end
                 seam.hold("bee.placement.docker.binding.methods.cleanup_failure_recorded")

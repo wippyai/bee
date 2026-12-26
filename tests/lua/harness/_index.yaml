@@ -2969,6 +2969,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
   imports:
+    arrange: bee.tests.placement:arrange
     test: wippy.test:test
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     principals: bee.tests.support.principals:bound

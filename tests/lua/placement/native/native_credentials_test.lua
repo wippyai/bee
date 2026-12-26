@@ -13,6 +13,7 @@ local service = require("service")
 local grok_configuration = require("grok_configuration")
 local hash = require("hash")
 local store = require("store")
+local arrange = require("arrange")
 local resources = require("resources")
 local protocol = require("protocol")
 local homes = require("homes")
@@ -376,7 +377,7 @@ local function credentials_tests()
                 end
             end
             local function retire(db, attempt_id: string)
-                local retired = store.transition(db, attempt_id, {by = "supervision", execution = "exited",
+                local retired = arrange.put(db, attempt_id, {execution = "exited",
                     fields = {runner_pid = sql.NULL, exit_source = "runner"},
                     evidence = {kind = "child.not_started", detail = "composition acceptance did not create a child"}})
                 if not retired.ok then error(tostring(retired.message or "retire Grok composition attempt")) end

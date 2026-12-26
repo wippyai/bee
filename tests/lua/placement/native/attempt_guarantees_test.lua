@@ -15,6 +15,7 @@ local security = require("security")
 local time = require("time")
 local protocol = require("protocol")
 local store = require("store")
+local arrange = require("arrange")
 local native_fixture = require("native_fixture")
 local OWNER = native_fixture.OWNER
 
@@ -41,9 +42,9 @@ end
 local function lost(attempt_id: string): string
     local runner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
     local db = assert(store.open())
-    assert(store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting", fields = {runner_pid = runner},
+    assert(arrange.put(db, attempt_id, {execution = "starting", fields = {runner_pid = runner},
         evidence = {kind = "runner.started", detail = "claimed"}}).ok)
-    assert(store.transition(db, attempt_id, {expected_execution = "starting", spawn = "intended", evidence = {kind = "child.creating", detail = "executor process start"}}).ok)
+    assert(arrange.put(db, attempt_id, {spawn = "intended", evidence = {kind = "child.creating", detail = "executor process start"}}).ok)
     db:release()
     return runner
 end
@@ -137,7 +138,7 @@ local function define_tests()
         test.it("records the boot an attempt starts in before its child exists", function()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
             local db = assert(store.open())
-            test.is_true(store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
+            test.is_true(arrange.put(db, attempt_id, {execution = "starting",
                 fields = {runner_pid = tostring(process.pid())}, evidence = {kind = "runner.started", detail = "claimed"}}).ok)
             local row = assert(store.row(db, attempt_id))
             db:release()
@@ -227,15 +228,56 @@ local function define_tests()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
             local runner = lost(attempt_id)
             local db = assert(store.open())
-            local claimed = store.transition(db, attempt_id, {by = "runner", execution = "running", evidence = {kind = "child.started", detail = "said by another process"}})
+            local claimed = store.transition(db, attempt_id, {change = "started", evidence = {kind = "child.started", detail = "said by another process"}})
             test.is_false(claimed.ok)
             test.eq(claimed.code, "CONFLICT")
-            local unnamed = store.transition(db, attempt_id, {execution = "running", evidence = {kind = "child.started", detail = "said by nobody"}})
-            test.is_false(unnamed.ok)
             local row = assert(store.row(db, attempt_id))
             db:release()
             test.eq(row.execution_state, "starting")
             test.eq(row.runner_pid, runner)
+        end)
+
+        test.it("writes only what a named change of the attempt may write, once", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local db = assert(store.open())
+            local before = assert(store.row(db, attempt_id))
+            for _, forged in ipairs({{change = "note", facts = {spec_json = "{}"}}, {change = "note", facts = {owner_id = "someone"}}, {change = "supervise", facts = {control_token = "known"}},
+                {change = "anything"}, {change = "clean"}}) do
+                forged.evidence = {kind = "test.forged", detail = "forged"}
+                local refused = store.transition(db, attempt_id, forged :: store.Update)
+                test.eq(refused.code, "CONFLICT", forged.change)
+            end
+            local after = assert(store.row(db, attempt_id))
+            for _, column in ipairs({"spec_json", "owner_id", "control_token", "evidence_count"}) do test.eq(after[column], before[column], column) end
+            local evidence = {kind = "test.claimed", detail = "claimed"}
+            test.is_true(store.transition(db, attempt_id, {change = "supervise", evidence = evidence}).ok)
+            test.eq(store.transition(db, attempt_id, {change = "supervise", evidence = evidence}).code, "CONFLICT", "a second claim")
+            db:release()
+        end)
+
+        test.it("says an attempt never started only when no child can exist", function()
+            for _, asked in ipairs({"none", "intended"}) do
+                local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+                local db = assert(store.open())
+                assert(arrange.put(db, attempt_id, {execution = "starting", spawn = asked, fields = {runner_pid = process.pid()}, evidence = {kind = "runner.started", detail = "claimed"}}).ok)
+                assert(store.fail_start(db, attempt_id, "terminal startup failed").ok)
+                local failed = assert(store.attempt(db, attempt_id))
+                db:release()
+                test.eq(failed.execution_state, asked == "none" and "start_failed" or "uncertain")
+                test.is_nil(failed.start_cancelled)
+            end
+        end)
+
+        test.it("asks for no child once an attempt whose starter died was ended", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local db = assert(store.open())
+            assert(arrange.put(db, attempt_id, {execution = "starting", fields = {supervisor_pid = (tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}"))},
+                evidence = {kind = "runner.start_accepted", detail = "its supervisor died before it named a runner"}}).ok)
+            test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "exited")
+            assert(arrange.put(db, attempt_id, {fields = {runner_pid = process.pid()}, evidence = {kind = "test.late", detail = "its runner lives on"}}).ok)
+            local late = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "late"}})
+            db:release()
+            test.eq(late.code, "CONFLICT")
         end)
 
         test.it("takes what an agent runs from its row alone, and only for the process that carries it", function()

@@ -129,7 +129,7 @@ points["bee.placement.native.persist.store.transition_committed"] = function(pay
     local evidence = bounds.object(point.evidence)
     if evidence and evidence.kind == "test.transition_snapshot" then
         local transition = point.transition :: ((unknown) -> {ok: boolean})
-        assert(transition({cleanup = "complete",
+        assert(transition({change = "clean",
             evidence = {kind = "test.transition_advanced", detail = "subsequent committed transition"}}).ok)
     end
     return nil

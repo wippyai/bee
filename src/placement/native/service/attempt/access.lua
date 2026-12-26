@@ -8,10 +8,6 @@ type Reply = part_preparation.Reply
 local fail = part_preparation.fail
 local actor = part_preparation.actor
 local M = {}
--- The right to run an attempt: to attach to it, start it, open its window and
--- end its input. Only the processes that carry an agent hold it; the owner
--- alone may read, stop and clean what it started.
-M.RUN = "bee.placement.attempt.run"
 local function owned(attempt: types.Attempt): Reply?
     local caller = actor()
     if not caller then return fail("UNAUTHENTICATED", "no actor") end

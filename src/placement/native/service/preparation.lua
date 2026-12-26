@@ -166,7 +166,7 @@ end
 function M.authorize_materialization(attempt: types.Attempt, row: store.Row, request: types.Spec, gateway_binding: string?): (string?, Reply?)
     local refused, subject = M.check_grants(row, request)
     if refused then
-        transition(attempt.attempt_id, {evidence = {kind = tostring(subject) .. ".refused", detail = "at start: " .. tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message)}})
+        transition(attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".refused", detail = "at start: " .. tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message)}})
         return nil, refused
     end
     -- Materialization is authorized here, for this start, with a one-time
@@ -181,12 +181,12 @@ function M.authorize_materialization(attempt: types.Attempt, row: store.Row, req
         local reply_error = reply and bounds.object(reply.error)
         local fault_code = reply_error and type(reply_error.code) == "string" and reply_error.code or "UNAVAILABLE"
         local fault_message = reply_error and type(reply_error.message) == "string" and reply_error.message or tostring(call_error or "no answer")
-        transition(attempt.attempt_id, {evidence = {kind = "gateway.refused", detail = "materialization authorization: " .. fault_code .. ": " .. fault_message}})
+        transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.refused", detail = "materialization authorization: " .. fault_code .. ": " .. fault_message}})
         return nil, fail(fault_code, "gateway materialization authorization: " .. fault_message)
     end
     local materialization_key = bounds.id((bounds.object(reply.value) or {}).materialization_key)
     if not materialization_key then
-        transition(attempt.attempt_id, {evidence = {kind = "gateway.refused", detail = "materialization authorization returned no key"}})
+        transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.refused", detail = "materialization authorization returned no key"}})
         return nil, fail("UNAVAILABLE", "gateway materialization authorization returned no key")
     end
     return materialization_key, nil

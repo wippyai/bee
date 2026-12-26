@@ -9,7 +9,7 @@ type Backend = {
     guest_home: string,
     binding: string,
     prepare: (sql.DB, types.Spec, materialization.Prepared) -> (exec.Executor?, {string}?, Options?, string?),
-    identity: (types.Spec) -> ({[string]: unknown}?, string?),
+    identity: (types.Spec) -> ({identity_json: string}?, string?),
     cleanup: (types.Attempt, boolean?) -> (boolean, string?),
     absent: (types.Spec) -> (boolean, string?),
     stop: ((types.Attempt) -> (boolean, string?))?,

@@ -5,6 +5,7 @@ local sql = require("sql")
 local json = require("json")
 local uuid = require("uuid")
 local process = require("process")
+local security = require("security")
 local time = require("time")
 local env = require("env")
 local node_database = require("node_database")
@@ -21,21 +22,26 @@ M.MAX_EVIDENCE_PAGE = 64
 M.MAX_LOG = 64
 M.MAX_DETAIL_BYTES = 2048
 M.MAX_PREPARER_STATE_BYTES = 65536
+-- The right to run an attempt: to attach to it, start it, open its window and
+-- end its input. Only the processes that carry an agent hold it; the owner
+-- alone may read, stop and clean what it started.
+M.RUN = "bee.placement.attempt.run"
+-- The right to record what placement observed; placement's own code holds it.
+M.SUPERVISE = "bee.placement.attempt.supervise"
+-- The person's word that an agent is gone.
+M.CLEAR = "bee.placement.attempt.clear"
 type Row = {[string]: unknown}
 -- One planned preparer of an attempt and what became of it.
 type Preparer = {binding_id: string, plan: string, setup: string, cleanup: string, state: unknown,
     outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
--- Whether a child of this attempt can exist: none was asked for, one was, or
--- one was seen.
-type Spawn = "none" | "intended" | "seen"
+-- The facts a change may carry; the state machine names which of them.
+type Facts = {runner_pid: string?, home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
+    identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, cleanup_error: string?}
+-- Update names one change of the state machine, its facts and its log line.
 type Update = {
-    by: transitions.Role?,
-    expected_execution: types.ExecutionState?,
-    execution: types.ExecutionState?,
-    cleanup: types.CleanupState?,
-    spawn: Spawn?,
+    change: string,
+    facts: Facts?,
     preparers: (({Preparer}, integer) -> string?)?,
-    fields: {[string]: unknown}?,
     evidence: {kind: string, detail: string},
 }
 type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
@@ -101,7 +107,7 @@ local function project(row: Row): (types.Attempt?, string?)
         failure = bounds.text(row.start_failure, 4096)
         if not failure then return nil, "attempt start failure is corrupt" end
     end
-    local cancelled = execution == "exited" and not failure and row.spawn == "none" and integer(row.stop_requested) == 1
+    local cancelled = execution == "exited" and not failure and row.spawn == "none" and row.stop_reason ~= nil
     return {
         attempt_id = attempt_id, action_id = action_id, owner_id = owner_id,
         owner_incarnation = owner_incarnation, request_digest = text(row.request_digest) or "",
@@ -261,85 +267,102 @@ function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: Placed):
     if insert_error then return {ok = false, code = "STORAGE", message = "record attempt: " .. tostring(insert_error)} end
     return {ok = false, code = "CONFLICT", message = "retained session is still held until predecessor cleanup is complete"}
 end
--- transition is the only change: the state machine decides whether this role
--- may make it, and the state, its facts and its log line are one write.
-function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
-    local tx, begin_err = db:begin()
-    if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
-    local function refuse(code: string, message: string): Result
-        tx:rollback()
-        return {ok = false, code = code, message = message}
-    end
+-- holds is whether the caller has one of the roles that may make a change.
+local function holds(row: Row, roles: {transitions.Role}?): boolean
+    if not roles then return true end
+    local id, pid = tostring(row.attempt_id), process.pid()
+    local actor = security.actor()
+    local owner = actor ~= nil and actor:id() == row.owner_id
+    local held: {[transitions.Role]: boolean} = {owner = owner, carrier = owner and security.can(M.RUN, id), runner = row.runner_pid == pid, supervisor = row.supervisor_pid == pid,
+        supervision = security.can(M.SUPERVISE, "placement"), person = security.can(M.CLEAR, id)}
+    for _, role in ipairs(roles) do if held[role] then return true end end
+    return false
+end
+-- change makes one named change in the caller's transaction: the state
+-- machine decides whether this caller may make it now and what it writes,
+-- and the row is written only as it was read.
+function M.change(tx: sql.Transaction, attempt_id: string, update: Update): Result
+    local function refuse(code: string, message: string): Result return {ok = false, code = code, message = message} end
     local row, read_err = M.row(tx, attempt_id)
     if read_err then return refuse("STORAGE", read_err) end
     if not row then return refuse("NOT_FOUND", "attempt is not recorded") end
     local execution = placement_decode.execution(row.execution_state)
     local cleanup = placement_decode.cleanup(row.cleanup_state)
-    if not execution or not cleanup then return refuse("STORAGE", "attempt state is corrupt") end
-    local before = execution
+    local spawn = row.spawn
+    if not execution or not cleanup or (spawn ~= "none" and spawn ~= "intended" and spawn ~= "seen") then return refuse("STORAGE", "attempt state is corrupt") end
     local fields: {[string]: unknown} = {}
-    for name, value in pairs(update.fields or {}) do fields[name] = value end
-    if update.expected_execution and execution ~= update.expected_execution then
-        return refuse("CONFLICT", "execution " .. execution .. " is not the expected " .. update.expected_execution)
-    end
-    if update.execution and update.execution ~= execution then
-        local by = update.by
-        if not by or not transitions.execution(execution, update.execution, by) then
-            return refuse("CONFLICT", "execution " .. execution .. " does not move to " .. update.execution .. " by " .. tostring(by))
-        end
-        -- A runner is the process the attempt names, not one that says so.
-        local runner = fields.runner_pid
-        if before ~= "intended" or type(runner) ~= "string" then runner = row.runner_pid end
-        if by == "runner" and runner ~= process.pid() then return refuse("CONFLICT", "attempt belongs to another runner") end
-        execution = update.execution
-    end
-    if update.cleanup and update.cleanup ~= cleanup then
-        if not transitions.cleanup(cleanup, update.cleanup) then
-            return refuse("CONFLICT", "cleanup " .. cleanup .. " does not move to " .. update.cleanup)
-        end
-        cleanup = update.cleanup
-    end
-    if execution == "exited" or execution == "start_failed" or cleanup == "complete" then
-        local trust_error = trust_lifetime.finish(tx, attempt_id)
-        if trust_error then return refuse("STORAGE", trust_error) end
-    end
-    if execution ~= before then
-        -- The claim of a native attempt names the boot it starts in, before any
-        -- child exists: a later boot then proves that whatever ran has ended.
-        if execution == "starting" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL
-        elseif execution == "running" then fields.spawn = "seen"
-        elseif execution == "start_failed" then fields.start_failure = update.evidence.detail
-        elseif execution == "stopping" or before == "intended" then fields.stop_requested = 1 end
-    end
-    if update.spawn then fields.spawn = update.spawn end
+    for name, value in pairs(update.facts or {}) do fields[name] = value end
     if update.preparers then
         local list, list_error = preparers(row)
         local change_error = list and update.preparers(list, (integer(row.evidence_count) or 0) + 1) or list_error
         if not list or change_error then return refuse("STORAGE", change_error or "attempt preparers are corrupt") end
         fields.prepared_json = json.encode(list)
     end
+    local plan, plan_error = transitions.plan(update.change, execution, cleanup, spawn, fields)
+    if not plan then return refuse("CONFLICT", plan_error or "the attempt does not allow this change") end
+    if not holds(row, plan.by) then return refuse("CONFLICT", "this caller may not " .. update.change .. " the attempt; it belongs to another " .. table.concat(plan.by or {}, " or ")) end
+    for name, value in pairs(plan.sets or {}) do fields[name] = value end
+    for _, name in ipairs(plan.clears or {}) do fields[name] = sql.NULL end
+    if plan.own then fields[plan.own] = process.pid() end
+    if plan.reason and row.stop_reason == nil then fields.stop_reason = (update.evidence.kind .. ": " .. update.evidence.detail):sub(1, M.MAX_DETAIL_BYTES) end
+    local after, cleaned = plan.to or execution, plan.cleanup or cleanup
+    if after == "exited" or after == "start_failed" or cleaned == "complete" then
+        local trust_error = trust_lifetime.finish(tx, attempt_id)
+        if trust_error then return refuse("STORAGE", trust_error) end
+    end
+    -- The claim of a native attempt names the boot it starts in, before any
+    -- child exists: a later boot then proves that whatever ran has ended.
+    if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
+    if after == "start_failed" and execution ~= after then fields.start_failure = update.evidence.detail end
     local at = M.now()
     local sequence, log_error = log(row, update.evidence.kind, update.evidence.detail, at)
     if not sequence then return refuse("STORAGE", log_error or "append log") end
-    fields.execution_state, fields.cleanup_state, fields.evidence_count = execution, cleanup, sequence
+    fields.execution_state, fields.cleanup_state, fields.spawn, fields.evidence_count = after, cleaned, plan.spawn or spawn, sequence
     fields.log_json, fields.updated_at = row.log_json, at
     local assignments: {string} = {}
     local values: {unknown} = {}
     for name, value in pairs(fields) do
-        if not name:match("^[a-z_]+$") then return refuse("STORAGE", "invalid field") end
         assignments[#assignments + 1] = name .. " = ?"
         values[#values + 1] = value
     end
-    values[#values + 1] = attempt_id
-    local _, update_err = tx:execute("UPDATE bee_attempts SET " .. table.concat(assignments, ", ") .. " WHERE attempt_id = ?", values)
-    if update_err then return refuse("STORAGE", "update attempt: " .. tostring(update_err)) end
+    for _, value in ipairs({attempt_id, execution, cleanup, spawn, sequence - 1}) do values[#values + 1] = value end
+    local written, update_err = tx:execute("UPDATE bee_attempts SET " .. table.concat(assignments, ", ")
+        .. " WHERE attempt_id = ? AND execution_state = ? AND cleanup_state = ? AND spawn = ? AND evidence_count = ?", values)
+    if update_err or not written then return refuse("STORAGE", "update attempt: " .. tostring(update_err)) end
+    if integer(written.rows_affected) ~= 1 then return refuse("CONFLICT", "the attempt changed meanwhile") end
     local attempt, attempt_error = M.attempt(tx, attempt_id)
-    if attempt_error or not attempt then return refuse("STORAGE", attempt_error or "read transitioned attempt") end
+    if not attempt then return refuse("STORAGE", attempt_error or "read changed attempt") end
+    return {ok = true, attempt = attempt}
+end
+-- transition commits one named change by itself.
+function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
+    local tx = db:begin()
+    if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
+    local changed = M.change(tx, attempt_id, update)
+    if not changed.ok then tx:rollback(); return changed end
     local committed, commit_err = tx:commit()
-    if commit_err or committed ~= true then return refuse("STORAGE", "commit transition") end
+    if commit_err or committed ~= true then tx:rollback(); return {ok = false, code = "STORAGE", message = "commit transition"} end
     seam.call("bee.placement.native.persist.store.transition_committed", {attempt_id = attempt_id, evidence = update.evidence,
         transition = function(next: Update): Result return M.transition(db, attempt_id, next) end})
-    return {ok = true, attempt = attempt}
+    return changed
+end
+-- fail_start ends a start that made no child. One that asked for a child
+-- without a definite refusal may have one, so only a later proof ends it. The
+-- inventory of a container runtime is such a proof.
+function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
+    local row, row_error = M.row(db, attempt_id)
+    if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
+    if row.execution_state == "start_failed" then return {ok = true, attempt = M.attempt(db, attempt_id)} end
+    local stopping = row.execution_state == "stopping"
+    if row.placement_kind ~= "docker" and row.spawn ~= "none" then
+        return M.transition(db, attempt_id, {change = "lose", evidence = {kind = "child.unproven", detail = reason .. "; a child may exist"}})
+    end
+    if stopping then return M.transition(db, attempt_id, {change = "not_started", evidence = {kind = "child.not_started", detail = reason}}) end
+    if row.placement_kind ~= "docker" then
+        local absent = M.transition(db, attempt_id, {change = "note", evidence = {kind = "child.not_started", detail = reason}})
+        if not absent.ok then return absent end
+    end
+    return M.transition(db, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
 end
 -- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)

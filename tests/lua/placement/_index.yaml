@@ -17,6 +17,14 @@ entries:
     resolution: bee.harness.launch:resolve
     placement_profiles: bee.placement.profiles:profiles
     effective_schema: bee.drivers.descriptor:effective
+- name: arrange
+  kind: library.lua
+  meta:
+    test_support: true
+  source: file://arrange.lua
+  modules: [sql]
+  imports:
+    store: bee.placement.native.persist:store
 - name: record
   kind: function.lua
   meta:

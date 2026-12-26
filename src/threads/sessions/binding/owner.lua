@@ -235,8 +235,7 @@ function M.attach(raw_request: unknown): Reply
         local existing, read_error = journal.invoke("session_describe", {session = receipt and receipt.session})
         local stored = object(existing)
         local route = stored and object(stored.route)
-        if read_error or not stored or stored.thread_ref ~= thread or not route or route.definition ~= definition
-            or route.driver_binding_ref ~= admitted.driver_binding_ref or route.profile_id ~= admitted.profile_id then
+        if read_error or not stored or stored.thread_ref ~= thread or not route or route.definition ~= definition then
             return fail("CONFLICT", "interactive key belongs to another admitted window", operation_key)
         end
     else
@@ -246,6 +245,8 @@ function M.attach(raw_request: unknown): Reply
             title = title, route = route})
         if err or not created then return unavailable(err or "interactive session is unavailable", operation_key) end
     end
+    -- Without an attempt the caller only learns which session its key names.
+    if request.attempt_id == nil then return succeed(created) end
     local receipt = object(created)
     local existing, existing_error = journal.invoke("session_describe", {session = receipt and receipt.session})
     local current = object(existing)

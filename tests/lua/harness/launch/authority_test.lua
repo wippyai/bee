@@ -40,6 +40,32 @@ local function define_tests()
             end
             test.eq(#more, 6, text)
         end)
+        test.it("counts every choice a start is frozen from, and more of a limit but not less", function()
+            local approved = held()
+            local changes: {[string]: (resolution.Plan) -> ()} = {
+                ["use the account work"] = function(plan) plan.effective_profile.account = "work" end,
+                ["work in a worktree dedicated"] = function(plan) plan.effective_profile.worktree = "dedicated" end,
+                ["use the standing approval lease"] = function(plan) plan.effective_profile.bee.approval_leases = {"lease"} end,
+                ["report the event PreCompact"] = function(plan) plan.choice.hooks[#plan.choice.hooks + 1] = "PreCompact" end,
+                ["continue the conversation other"] = function(plan) plan.spawn_overrides = {resume_ref = "other"} end,
+                ["use the driver bee.test:driver"] = function(plan) plan.binding_ref = "bee.test:driver" end,
+            }
+            for power, change in pairs(changes) do test.eq(table.concat(authority.wider(approved, held(change)), "\n"), power) end
+            local function docker(memory: integer, image: string, user: string): authority.Authority
+                return held(function(plan)
+                    plan.choice.placement_binding.placement_kind = "docker"
+                    plan.choice.placement_profile = {ref = "bee.test:docker", digest = image, profile = {placement_binding = "bee.placement.docker.binding:binding", image_ref = image,
+                        user = user, network = "none", limits = {memory = memory, cpu = 1, pids = 10}, mounts = {}}}
+                end)
+            end
+            local contained = docker(100, "image-a", "1:1")
+            test.eq(#authority.wider(contained, docker(50, "image-a", "1:1")), 0)
+            test.eq(table.concat(authority.wider(contained, docker(200, "image-b", "2:2")), "\n"), "limits memory 200\nrun as the user 2:2\nrun the image image-b")
+        end)
+        test.it("asks again when a start is no longer kept from a tool", function()
+            local kept = held(function(plan) plan.effective_profile.provider.tool_deny = {"Bash"} end)
+            test.eq(table.concat(authority.wider(kept, held()), "\n"), "use the tool Bash")
+        end)
         test.it("asks about everything when the session records no approved start", function()
             test.is_true(#authority.wider(nil, held()) > 0)
         end)

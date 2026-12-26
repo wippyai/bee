@@ -1,39 +1,72 @@
--- MIT. The attempt state machine as a table: which execution transitions
--- exist and who may make each, which cleanup transitions exist, and when
--- cleanup may run. Pure.
+-- MIT. The attempt state machine as a table. Each named change says from
+-- which states it is made, who makes it and the only facts it may write, so
+-- no caller chooses a column, a state or a role. Pure.
 local types = require("types")
 local M = {}
--- owner: the principal that started the attempt, by asking placement to stop
--- it. runner: the process the attempt names as its runner. supervision:
--- placement itself, on proof it observed. person: whoever looked for an agent
--- whose end nobody can prove.
-type Role = "owner" | "runner" | "supervision" | "person"
-local EXECUTION: {[string]: {[string]: {Role}}} = {
-    intended = {starting = {"runner", "supervision"}, exited = {"owner", "supervision"}},
-    starting = {running = {"runner"}, stopping = {"owner", "supervision"}, exited = {"runner", "supervision"},
-        start_failed = {"runner", "supervision"}, uncertain = {"supervision"}},
-    running = {stopping = {"owner", "runner", "supervision"}, exited = {"runner", "supervision"}, uncertain = {"supervision"}},
-    stopping = {exited = {"runner", "supervision"}, start_failed = {"runner", "supervision"}, uncertain = {"supervision"}},
-    start_failed = {exited = {"supervision"}},
-    exited = {},
-    uncertain = {exited = {"supervision", "person"}},
-}
-local CLEANUP: {[string]: {string}} = {
-    pending = {"complete", "uncertain"},
-    uncertain = {"complete"},
-    complete = {},
-}
-local function member(list: {string}?, wanted: string): boolean
-    for _, candidate in ipairs(list or {}) do
-        if candidate == wanted then return true end
-    end
+-- owner: the principal that started the attempt. carrier: a process the owner
+-- runs that holds the right to run the attempt. supervisor and runner: the
+-- processes the attempt names as such. supervision: placement itself.
+-- person: whoever looked for an agent whose end nobody can prove.
+type Role = "owner" | "carrier" | "supervisor" | "runner" | "supervision" | "person"
+-- Whether a child of the attempt can exist: none was asked for, one was, or
+-- one was seen.
+type Spawn = "none" | "intended" | "seen"
+-- own names the column that receives the process making the change; reason
+-- keeps the first reason the attempt was asked to stop for.
+type Change = {from: {types.ExecutionState}, to: types.ExecutionState?, by: {Role}?, writes: {string}, sets: {[string]: string | integer}?,
+    clears: {string}?, own: string?, cleanup: types.CleanupState?, spawn_from: Spawn?, spawn: Spawn?, reason: boolean?}
+local ANY: {types.ExecutionState} = {"intended", "starting", "running", "stopping", "exited", "start_failed", "uncertain"}
+local LIVE: {types.ExecutionState} = {"starting", "running", "stopping"}
+local ENDED: {types.ExecutionState} = {"exited", "start_failed"}
+local IDENTITY = {"pid", "pgid", "identity_json"}
+local CHANGES: {[string]: Change} = {}
+-- note only appends to the log.
+CHANGES.note = {from = ANY, writes = {}}
+CHANGES.supervise = {from = {"intended"}, to = "starting", by = {"supervision"}, own = "supervisor_pid", writes = {}}
+CHANGES.open_window = {from = {"intended"}, to = "starting", by = {"carrier"}, own = "runner_pid", sets = {is_window = 1}, writes = {}}
+CHANGES.name_runner = {from = {"starting", "stopping"}, by = {"supervisor"}, writes = {"runner_pid"}}
+CHANGES.run = {from = {"starting"}, by = {"runner"}, writes = {}}
+CHANGES.home = {from = {"starting"}, by = {"runner"}, writes = {"home_key"}}
+CHANGES.prepare = {from = ANY, by = {"runner", "supervision"}, writes = {"prepared_json"}}
+CHANGES.attach = {from = {"intended", "starting", "running", "stopping", "exited"}, by = {"carrier"}, writes = {"attachment_generation", "recipient"}}
+CHANGES.ask_child = {from = {"starting"}, by = {"runner"}, spawn_from = "none", spawn = "intended", writes = {}}
+-- The executor itself answered that no child exists.
+CHANGES.child_refused = {from = {"starting", "stopping"}, by = {"runner"}, spawn_from = "intended", spawn = "none", writes = {}}
+CHANGES.started = {from = {"starting"}, to = "running", by = {"runner"}, spawn = "seen", writes = IDENTITY}
+CHANGES.started_stopping = {from = {"stopping"}, by = {"runner"}, spawn = "seen", writes = IDENTITY}
+CHANGES.finish = {from = LIVE, to = "exited", by = {"runner"}, spawn = "seen", writes = {"pid", "pgid", "identity_json", "exit_code", "exit_signal", "exit_source"}}
+CHANGES.fail_start = {from = {"starting"}, to = "start_failed", by = {"runner", "supervisor"}, writes = {}}
+CHANGES.not_started = {from = {"stopping"}, to = "exited", by = {"runner"}, clears = {"runner_pid"}, writes = {}}
+CHANGES.release = {from = ANY, by = {"runner", "supervisor"}, clears = {"runner_pid"}, writes = {}}
+CHANGES.withdraw = {from = {"intended"}, to = "exited", cleanup = "complete", by = {"owner"}, reason = true, writes = {}}
+CHANGES.stop = {from = LIVE, to = "stopping", by = {"owner", "supervision", "runner"}, reason = true, writes = {}}
+CHANGES.unreadable = {from = ANY, by = {"supervision"}, reason = true, writes = {}}
+CHANGES.identify = {from = {"starting", "running", "stopping", "exited", "start_failed", "uncertain"}, by = {"supervision"}, writes = {"identity_json", "exit_code", "exit_source"}}
+CHANGES.lose = {from = LIVE, to = "uncertain", by = {"runner", "supervisor", "supervision"}, writes = {}}
+-- What placement itself observed proves the end.
+CHANGES.prove = {from = {"starting", "running", "stopping", "uncertain"}, to = "exited", by = {"supervision"}, sets = {exit_source = "reconcile"}, writes = {"exit_code", "identity_json"}}
+CHANGES.clear = {from = {"uncertain"}, to = "exited", by = {"person"}, sets = {exit_source = "person"}, writes = {}}
+CHANGES.report_exit = {from = ANY, by = {"supervision"}, sets = {exit_reported = 1}, writes = {}}
+CHANGES.request_cleanup = {from = ENDED, by = {"owner"}, sets = {cleanup_requested = 1}, clears = {"cleanup_error"}, writes = {}}
+CHANGES.refuse_cleanup = {from = ENDED, by = {"supervision"}, writes = {"cleanup_error"}}
+CHANGES.doubt_cleanup = {from = ENDED, by = {"supervision"}, cleanup = "uncertain", writes = {}}
+CHANGES.clean = {from = ENDED, by = {"supervision"}, cleanup = "complete", writes = {}}
+local function member(list: {string}, wanted: string): boolean
+    for _, candidate in ipairs(list) do if candidate == wanted then return true end end
     return false
 end
-function M.execution(from: types.ExecutionState, to: types.ExecutionState, by: Role): boolean
-    return member(EXECUTION[from][to], by)
-end
-function M.cleanup(from: types.CleanupState, to: types.CleanupState): boolean
-    return member(CLEANUP[from], to)
+-- plan answers with the change to make from a recorded state, or why the
+-- state machine has none.
+function M.plan(name: string, execution: types.ExecutionState, cleanup: types.CleanupState, spawn: Spawn, facts: {[string]: unknown}): (Change?, string?)
+    local change = CHANGES[name]
+    if not change then return nil, "there is no change " .. name end
+    if not member(change.from, execution) then return nil, "execution " .. execution .. " does not allow " .. name end
+    if change.spawn_from and change.spawn_from ~= spawn then return nil, "a child " .. spawn .. " does not allow " .. name end
+    if change.cleanup and cleanup == "complete" then return nil, "cleanup is complete" end
+    for column in pairs(facts) do
+        if not member(change.writes, column) then return nil, name .. " does not write " .. column end
+    end
+    return change, nil
 end
 -- Cleanup removes an attempt home only when the process is proven gone:
 -- exited, never uncertain, never while anything may still run.
@@ -41,6 +74,6 @@ function M.may_clean(execution: types.ExecutionState): boolean
     return execution == "exited"
 end
 function M.live(execution: types.ExecutionState): boolean
-    return execution == "starting" or execution == "running" or execution == "stopping"
+    return member(LIVE, execution)
 end
 return M

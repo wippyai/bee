@@ -104,6 +104,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -145,6 +146,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -187,6 +189,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -230,6 +233,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -337,6 +341,7 @@ entries:
   - security
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -371,6 +376,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
@@ -472,6 +478,7 @@ entries:
   - channel
   - cdc
   imports:
+    arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test

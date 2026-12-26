@@ -47,18 +47,19 @@ local function io(): harness_types.IO
         key = function(): string return tostring(assert(uuid.v7())) end,
     }
 end
--- record freezes what admission obtained into the attempt's row.
-function M.record(caller: harness_types.IO, request: harness_types.Request, digest: string, prompt: string?, progress: string?): (Spec?, Reply?)
+-- record freezes what admission obtained into the attempt's row, which two
+-- starts under one key share.
+function M.record(caller: harness_types.IO, request: harness_types.Request, digest: string, prompt: string?, progress: string?): Reply?
     local spec, plan_error = planning.plan(caller, request, prompt)
-    if not spec then return nil, fail("UNAVAILABLE", plan_error or "the launch could not be planned") end
+    if not spec then return fail("UNAVAILABLE", plan_error or "the launch could not be planned") end
     local recorded: native.Reply
     if spec.placement_binding.placement_kind == "docker" then recorded = docker.record(spec, digest, progress)
     else recorded = native.record(spec, digest) end
     if not recorded.ok then
         local fault = recorded.error
-        return nil, fail(fault and fault.code or "UNAVAILABLE", fault and fault.message or "the attempt was not recorded")
+        return fail(fault and fault.code or "UNAVAILABLE", fault and fault.message or "the attempt was not recorded")
     end
-    return spec, nil
+    return nil
 end
 -- waiting is the message a window's agent starts with, when one waits.
 local function waiting(session: string?): (string?, Reply?)
@@ -67,17 +68,30 @@ local function waiting(session: string?): (string?, Reply?)
     if not value then return nil, refused end
     return bounds.text(value.prompt, 65536), nil
 end
-local function create(request: Request, digest: string): (Spec?, Reply?)
+local function create(request: Request, digest: string): Reply?
     local plan, plan_refused = admission.resolve(request)
-    if not plan then return nil, plan_refused end
+    if not plan then return plan_refused end
     local admitted, refused = admission.admit(request, plan, request.session_key)
-    if not admitted then return nil, refused end
+    if not admitted then return refused or fail("UNAVAILABLE", "launch admission did not return a result") end
     local prompt: string? = nil
     if plan.mode == "window" then
         prompt, refused = waiting(admitted.session_ref)
-        if refused then return nil, refused end
+        if refused then return refused end
     end
     return M.record(io(), admitted.request, digest, prompt, request.progress_recipient)
+end
+-- recorded reads what a key already started for this requester.
+local function recorded(requester: string, request: Request, digest: string): (Spec?, Reply?)
+    local db, open_error = store.open()
+    if not db then return nil, fail("STORAGE", open_error or "open placement store") end
+    local row, row_error = store.by_key(db, requester, request.request_id)
+    db:release()
+    if row_error then return nil, fail("STORAGE", row_error) end
+    if not row then return nil, nil end
+    if row.request_digest ~= digest then return nil, fail("CONFLICT", "request " .. request.request_id .. " was already used to start something else") end
+    local stored, stored_error = store.spec(row)
+    if not stored then return nil, fail("STORAGE", stored_error or "attempt spec unreadable") end
+    return stored, nil
 end
 local function carrier_host(): (string?, Reply?)
     local linked = registry.get(M.CARRIER_HOST_REF)
@@ -90,12 +104,14 @@ local function carrier_host(): (string?, Reply?)
 end
 -- carry starts the carrier of an agent that has no window. It outlives this
 -- call; whoever routes the launch monitors it.
-local function carry(started: Started, host: string): Reply
+local function carry(started: Started): Reply
     local stored = call(admission.THREADS .. ":checkpoint", {thread_id = started.thread_id, attempt_id = started.attempt_id})
     started.mode = "open"
     if stored and stored.attempt_state == "ended" then started.mode = "settled"
     elseif stored and stored.checkpoint ~= nil then started.mode = "resume" end
     if started.mode ~= "settled" then
+        local host, host_refused = carrier_host()
+        if not host then return host_refused or fail("UNAVAILABLE", "carrier process host is unavailable") end
         local pid, spawn_error = process.with_context({}):spawn(M.CARRIER, host, started.attempt_id, started.mode, process.pid())
         if not pid then return fail("UNAVAILABLE", "spawn carrier: " .. tostring(spawn_error)) end
         started.carrier = tostring(pid)
@@ -114,29 +130,22 @@ function M.start(value: unknown): Reply
     if not request then return fail("INVALID", decode_error or "invalid request") end
     local requester = identity.actor()
     if not requester then return fail("UNAUTHENTICATED", "no actor") end
-    if not security.can("bee.harness.launch", request.definition_ref) then return fail("FORBIDDEN", "starting " .. request.definition_ref .. " requires a host grant") end
-    local host, host_refused = carrier_host()
-    if not host then return host_refused or fail("UNAVAILABLE", "carrier process host is unavailable") end
     local digest, digest_error = M.digest(request)
     if not digest then return fail("INVALID", digest_error or "request is not measurable") end
-    local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "open placement store") end
-    local row, row_error = store.by_key(db, requester, request.request_id)
-    db:release()
-    if row_error then return fail("STORAGE", row_error) end
-    local spec: Spec? = nil
-    if row then
-        if row.request_digest ~= digest then return fail("CONFLICT", "request " .. request.request_id .. " was already used to start something else") end
-        local stored, stored_error = store.spec(row)
-        if not stored then return fail("STORAGE", stored_error or "attempt spec unreadable") end
-        spec = stored
-    else
-        local created, refused = create(request, digest)
-        if not created then return refused or fail("UNAVAILABLE", "launch admission did not return a result") end
-        spec = created
+    local spec, refused = recorded(requester, request, digest)
+    if refused then return refused end
+    if not spec then
+        if not security.can("bee.harness.launch", request.definition_ref) then return fail("FORBIDDEN", "starting " .. request.definition_ref .. " requires a host grant") end
+        local host, host_refused = carrier_host()
+        if not host then return host_refused or fail("UNAVAILABLE", "carrier process host is unavailable") end
+        refused = create(request, digest)
+        if refused then return refused end
+        -- The row answers, whichever of two starts under one key wrote it.
+        spec, refused = recorded(requester, request, digest)
+        if not spec then return refused or fail("STORAGE", "the recorded attempt is missing") end
     end
     local started: Started = {thread_id = spec.thread_id, action_id = spec.action_id, attempt_id = spec.attempt_id, session_ref = spec.session_ref}
     if spec.mode == "window" then return {ok = true, error = nil, value = started} end
-    return carry(started, host)
+    return carry(started)
 end
 return M

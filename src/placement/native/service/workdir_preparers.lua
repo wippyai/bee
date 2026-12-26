@@ -65,7 +65,7 @@ function M.authorized_preparers(): ({Preparer}?, string?)
 end
 
 local function record(db: sql.DB, id: string, kind: string, detail: string): string?
-    local result = store.transition(db, id, {evidence = {kind = kind, detail = detail}})
+    local result = store.transition(db, id, {change = "note", evidence = {kind = kind, detail = detail}})
     return not result.ok and (result.message or "record preparer evidence") or nil
 end
 
@@ -114,7 +114,7 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
             local encoded, encode_error = json.encode(planned.state)
             if not encoded then return failed(tostring(encode_error)) end
             if #encoded > store.MAX_PREPARER_STATE_BYTES then return failed("preparer state exceeds " .. tostring(store.MAX_PREPARER_STATE_BYTES) .. " bytes") end
-            local intended = store.transition(db, attempt_id, {evidence = {kind = "workdir_preparer.state", detail = preparer.binding_id},
+            local intended = store.transition(db, attempt_id, {change = "prepare", evidence = {kind = "workdir_preparer.state", detail = preparer.binding_id},
                 preparers = function(list: {store.Preparer}, _at: integer): string?
                     list[#list + 1] = {binding_id = preparer.binding_id, plan = preparer.plan, setup = preparer.setup, cleanup = preparer.cleanup,
                         state = planned.state, outcome = "planned"}
@@ -278,7 +278,7 @@ function M.execute_cleanup(attempt: types.Attempt, after: integer?): (boolean, s
     local function note(binding: string, outcome: "planned" | "cleaned" | "retained", kind: string, detail: string): string?
         local recorder, recorder_error = store.open()
         if not recorder then return recorder_error or "open placement store" end
-        local noted = store.transition(recorder, attempt.attempt_id, {evidence = {kind = kind, detail = detail},
+        local noted = store.transition(recorder, attempt.attempt_id, {change = "prepare", evidence = {kind = kind, detail = detail},
             preparers = function(list: {store.Preparer}, at: integer): string?
                 for _, item in ipairs(list) do
                     if item.binding_id == binding then

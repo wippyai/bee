@@ -236,18 +236,21 @@ local function define_tests()
             test.is_true(types.observes("independent", "eof_gated"))
             test.is_true(types.observes("eof_gated", "eof_gated"))
             test.is_false(types.observes("eof_gated", "independent"))
-            test.is_true(transitions.execution("intended", "starting", "supervision"))
-            test.is_true(transitions.execution("starting", "running", "runner"))
-            test.is_true(transitions.execution("running", "stopping", "owner"))
-            test.is_false(transitions.execution("exited", "running", "runner"))
-            test.is_false(transitions.execution("intended", "running", "runner"))
-            test.is_true(transitions.execution("uncertain", "exited", "supervision"))
-            test.is_true(transitions.execution("uncertain", "exited", "person"))
-            for _, state in ipairs({"intended", "starting", "running", "stopping"}) do test.is_false(transitions.execution(state, "exited", "person"), state) end
-            for _, state in ipairs({"starting", "running", "stopping", "uncertain"}) do test.is_false(transitions.execution(state, "exited", "owner"), state) end
-            for _, by in ipairs({"owner", "supervision", "person"}) do test.is_false(transitions.execution("starting", "running", by), by) end
-            test.is_true(transitions.cleanup("pending", "complete"))
-            test.is_false(transitions.cleanup("complete", "pending"))
+            local function allowed(change: string, state: types.ExecutionState, spawn: transitions.Spawn, cleanup: types.CleanupState?): boolean
+                return transitions.plan(change, state, cleanup or "pending", spawn, {}) ~= nil
+            end
+            test.is_true(allowed("supervise", "intended", "none"))
+            test.is_true(allowed("started", "starting", "intended"))
+            test.is_true(allowed("stop", "running", "seen"))
+            test.is_false(allowed("started", "exited", "seen"))
+            test.is_false(allowed("started", "intended", "none"))
+            test.is_false(allowed("ask_child", "starting", "intended"))
+            for _, state in ipairs({"intended", "starting", "running", "stopping"}) do test.is_false(allowed("clear", state :: types.ExecutionState, "none"), state) end
+            for _, state in ipairs({"starting", "running", "stopping", "uncertain"}) do test.is_false(allowed("withdraw", state :: types.ExecutionState, "none"), state) end
+            test.is_true(allowed("prove", "uncertain", "seen"))
+            test.is_true(allowed("clear", "uncertain", "seen"))
+            test.is_true(allowed("clean", "exited", "seen"))
+            test.is_false(allowed("clean", "exited", "seen", "complete"))
             test.is_true(transitions.may_clean("exited"))
             test.is_false(transitions.may_clean("uncertain"))
             test.is_true(transitions.live("stopping"))

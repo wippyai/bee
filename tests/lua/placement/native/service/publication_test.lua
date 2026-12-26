@@ -4,6 +4,7 @@ local time = require("time")
 local json = require("json")
 local sql = require("sql")
 local store = require("store")
+local arrange = require("arrange")
 local spec_codec = require("spec")
 local spec_fixture = require("spec_fixture")
 local types = require("types")
@@ -127,7 +128,7 @@ local function define_tests()
                 local runner = claim(db, value, foreign and "foreign-runner" or nil)
                 local id = runner.attempt_id
                 if not foreign then
-                    local changed = store.transition(db, id, {by = "supervision", execution = "uncertain", evidence = {kind = "test.retired", detail = "retired before publication"}})
+                    local changed = arrange.put(db, id, {execution = "uncertain", evidence = {kind = "test.retired", detail = "retired before publication"}})
                     if not changed.ok then db:release(); error(changed.message or "retire") end
                 end
                 local before = own_evidence(db, id)

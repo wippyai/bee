@@ -78,15 +78,12 @@ function M.exit_proof(row: store.Row?): (string?, string?, string?)
 end
 -- The identity a native child is recorded under: its pid, and its group when
 -- it leads one. Its claim recorded the boot.
-function M.child_identity(pid: integer, group: boolean): {[string]: unknown}
-    local fields: {[string]: unknown} = {pid = pid}
-    if group then fields.pgid = pid end
-    return fields
+function M.child_identity(pid: integer, group: boolean): store.Facts
+    return {pid = pid, pgid = group and pid or nil}
 end
 local function proven_exit(attempt: types.Attempt, kind: string, detail: string): Reply
     M.retire_gateway(attempt, detail)
-    return transition(attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "reconcile"},
-        evidence = {kind = kind, detail = detail}})
+    return transition(attempt.attempt_id, {change = "prove", evidence = {kind = kind, detail = detail}})
 end
 local function unproven_detail(detail: string, unobservable: string?): string
     if unobservable then return detail .. "; " .. unobservable end
@@ -108,10 +105,10 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
     if call_error or not reply or not reply.ok then
         local refused = reply and not reply.ok and reply.error.code or nil
         detail = detail .. " not revoked: " .. tostring(call_error or refused or "invalid reply")
-        transition(attempt.attempt_id, {evidence = {kind = "gateway.revoke_failed", detail = detail}})
+        transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.revoke_failed", detail = detail}})
         return
     end
-    transition(attempt.attempt_id, {evidence = {kind = "gateway.revoked", detail = detail}})
+    transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = detail}})
 end
 -- renew_leases extends the leases a live attempt holds: its resource grants,
 -- credential projections and gateway binding, each renewed by its authority
@@ -154,7 +151,7 @@ function M.start_local(value: unknown, runner_ref: string?): Reply
         gateway_binding = bounds.id(object.gateway_binding)
         if not gateway_binding then return fail("INVALID", "gateway_binding is not an identifier") end
     end
-    local attempt, denied, row = attempt_access.load(object.attempt_id, attempt_access.RUN)
+    local attempt, denied, row = attempt_access.load(object.attempt_id, store.RUN)
     if not attempt or not row then return assert(denied) end
     if attempt.execution_state ~= "intended" then return succeed(attempt) end
     local host, host_error = resources.runner_host()
@@ -225,8 +222,7 @@ function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
         -- Both runners must claim starting before materializing files or
         -- creating a child. Winning that same claim proves there is nothing
         -- to signal or remove and releases the retained session atomically.
-        local stopped = transition(attempt.attempt_id, {expected_execution = "intended",
-            by = "owner", execution = "exited", cleanup = "complete", evidence = {
+        local stopped = transition(attempt.attempt_id, {change = "withdraw", evidence = {
                 kind = "stop.before_start", detail = "stopped before runner claim; no child or attempt home was created"}})
         if stopped.ok or not stopped.error or stopped.error.code ~= "CONFLICT" then return stopped end
         -- Startup may have won. Use its recorded identity and normal stop
@@ -243,14 +239,14 @@ function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
     if attempt.execution_state == "starting" and (not row or row.pid == nil) and (runner == nil or runner == "") then
         -- The supervisor may still be installing its child monitor. Record
         -- stop intent; the runner checks it before materialization is released.
-        return transition(attempt.attempt_id, {by = "owner", expected_execution = "starting", execution = "stopping",
+        return transition(attempt.attempt_id, {change = "stop",
             evidence = {kind = "stop.requested", detail = mode .. " before runner monitor installation"}})
     end
     if row and type(runner) == "string" and runner ~= "" then
         -- The intent is recorded before the runner acts on it: a runner that
         -- observes the exit at once records exited next, and stopping is the
         -- only state that exit follows from here.
-        local requested = transition(attempt.attempt_id, {by = "owner", execution = "stopping", evidence = {kind = "stop.requested", detail = mode .. " through the runner, grace " .. tostring(grace) .. " ms"}})
+        local requested = transition(attempt.attempt_id, {change = "stop", evidence = {kind = "stop.requested", detail = mode .. " through the runner, grace " .. tostring(grace) .. " ms"}})
         if not requested.ok then
             local current = load(attempt.attempt_id)
             if current and not transitions.live(current.execution_state) then return succeed(current) end
@@ -260,12 +256,12 @@ function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
         if sent then return requested end
         if attempt.execution_state == "starting" and (not row or row.pid == nil) then
             -- The durable stop is also checked by the runner before launch.
-            return transition(attempt.attempt_id, {evidence = {kind = "stop.delivery_failed", detail = tostring(send_error) .. "; durable stop remains requested during startup"}})
+            return transition(attempt.attempt_id, {change = "note", evidence = {kind = "stop.delivery_failed", detail = tostring(send_error) .. "; durable stop remains requested during startup"}})
         end
     end
     local proof, detail, unobservable = M.exit_proof(row)
     if proof and detail then return proven_exit(attempt, proof, detail) end
-    return transition(attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "stop.unproven",
+    return transition(attempt.attempt_id, {change = "lose", evidence = {kind = "stop.unproven",
         detail = unproven_detail("runtime process owner unavailable; no recoverable native handle", unobservable)}})
 
 end
@@ -334,31 +330,29 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
         if present == false then present = M.runner_present(row) end
         if present == false and row.spawn == "none" then
             M.retire_gateway(attempt, "runtime owner ended before child creation")
-            return transition(attempt.attempt_id, {by = "supervision", execution = "exited", fields = {exit_source = "runner"},
-                evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
+            return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
         end
         if present then
             local enforcement = M.supervise_grants(attempt)
             if enforcement then return enforcement end
-            return transition(attempt.attempt_id, {evidence = {kind = "reconcile.supervised", detail = "startup outcome belongs to the runtime runner monitor"}})
+            return transition(attempt.attempt_id, {change = "note", evidence = {kind = "reconcile.supervised", detail = "startup outcome belongs to the runtime runner monitor"}})
         end
     end
     local execution, detail = runner_status(row, attempt)
     if execution then
         local enforcement = M.supervise_grants(attempt)
         if enforcement then return enforcement end
-        return transition(attempt.attempt_id, {evidence = {kind = "reconcile.supervised", detail = detail or "runtime owner responds"}})
+        return transition(attempt.attempt_id, {change = "note", evidence = {kind = "reconcile.supervised", detail = detail or "runtime owner responds"}})
     end
     local proof, proven, unobservable = M.exit_proof(row)
     if proof and proven then return proven_exit(attempt, proof, proven) end
     M.retire_gateway(attempt, "runtime owner unavailable")
-    return transition(attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "reconcile.unobserved",
+    return transition(attempt.attempt_id, {change = "lose", evidence = {kind = "reconcile.unobserved",
         detail = unproven_detail("runtime owner unavailable; native handle recovery is unsupported", unobservable)}})
 end
 -- clear ends an attempt whose end nobody can prove, on the word of the person
 -- who looked for its agent. It is refused while a runner answers or the
 -- recorded process group still has members.
-M.CLEAR = "bee.placement.attempt.clear"
 function M.clear(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
@@ -366,7 +360,7 @@ function M.clear(value: unknown): Reply
     if not attempt then return assert(denied) end
     local owned = recorded_row(id)
     if not owned or owned.placement_kind == "docker" then return fail("INVALID", "only a native agent is cleared by the person") end
-    if not security.can(M.CLEAR, id) then return fail("FORBIDDEN", "only the person clears an agent whose end is unproven") end
+    if not security.can(store.CLEAR, id) then return fail("FORBIDDEN", "only the person clears an agent whose end is unproven") end
     local settled = M.reconcile_attempt(attempt)
     local current = settled.ok and load(id) or nil
     if not current then return settled end
@@ -378,8 +372,7 @@ function M.clear(value: unknown): Reply
     local pgid = row and bounds.integer(row.pgid) or nil
     if pgid and hostprocess.group_present(pgid) == true then return fail("CONFLICT", "process group " .. tostring(pgid) .. " of this agent still has members; end it first") end
     M.retire_gateway(current, "cleared by the person")
-    return transition(id, {by = "person", expected_execution = "uncertain", execution = "exited", fields = {exit_source = "person"},
-        evidence = {kind = "person.cleared", detail = tostring(M.actor()) .. " says the agent no longer runs"}})
+    return transition(id, {change = "clear", evidence = {kind = "person.cleared", detail = tostring(M.actor()) .. " says the agent no longer runs"}})
 end
 function M.reconcile(value: unknown): Reply
     local id, invalid = named(value)
@@ -408,7 +401,7 @@ function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): bool
         woke, problem = demand.wake(owner)
     end
     if not woke then
-        store.transition(db, attempt_id, {evidence = {kind = "supervision.wake_deferred",
+        store.transition(db, attempt_id, {change = "note", evidence = {kind = "supervision.wake_deferred",
             detail = owner .. " wake deferred to its startup backlog read: " .. tostring(problem)}})
     end
     return woke
@@ -425,7 +418,7 @@ function M.pending(): boolean
 end
 
 function M.acknowledge_window_exit(attempt_id: string): Reply
-    return transition(attempt_id, {fields = {exit_reported = 1}, evidence = {kind = "session.exit_reported", detail = "reported managed window exit to Sessions"}})
+    return transition(attempt_id, {change = "report_exit", evidence = {kind = "session.exit_reported", detail = "reported managed window exit to Sessions"}})
 end
 
 -- A sweep can outlive the terminal owner or find its exit already recorded.
@@ -518,7 +511,7 @@ function M.sweep(): Reply
             end
         else
             local enforcement, renew_at, failed = M.supervise_grants(attempt)
-            result = enforcement or transition(attempt.attempt_id, {
+            result = enforcement or transition(attempt.attempt_id, {change = "note",
                 evidence = {kind = "reconcile.supervised", detail = "resource grants checked; child lifecycle belongs to its runtime owner"}})
             if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
             renewal_failed = renewal_failed or failed
@@ -554,7 +547,7 @@ function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     if not request then
         local reason = tostring(request_error)
         logger:error("Placement attempt request is unreadable; stopping the attempt", {attempt_id = attempt.attempt_id, cause = reason})
-        local noted = transition(attempt.attempt_id, {evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}})
+        local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}})
         if not noted.ok then return noted, nil, false end
         return M.stop_attempt(attempt, "cooperative"), nil, false
     end
@@ -562,13 +555,13 @@ function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
     if not refused then
         local unrenewed, next_renewal = M.renew_leases(row, request)
         if unrenewed then
-            local noted = transition(attempt.attempt_id, {evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
+            local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
             if not noted.ok then return noted, nil, true end
             return nil, nil, true
         end
         return nil, next_renewal, false
     end
-    local noted = transition(attempt.attempt_id, {evidence = {kind = tostring(subject) .. ".revoked", detail = tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"}})
+    local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".revoked", detail = tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"}})
     if not noted.ok then return noted, nil, false end
     return M.stop_attempt(attempt, "cooperative"), nil, false
 end
@@ -619,25 +612,25 @@ function M.cleanup_attempt(attempt: types.Attempt, preparers_only: boolean?): Re
         -- A refusal is durable evidence: a continuation that waits on this
         -- cleanup reads its reason from the previous attempt's ledger.
         local message = "cleanup requires runtime completion: " .. why
-        local noted = transition(attempt.attempt_id, {evidence = {kind = "cleanup.refused", detail = message}})
+        local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "cleanup.refused", detail = message}})
         if not noted.ok then return noted end
         return fail("CONFLICT", message)
     end
     local preparers_ok, preparers_err = workdir_preparers.cleanup(attempt)
     if preparers_only then
         if not preparers_ok then return fail("UNAVAILABLE", preparers_err or "workdir cleanup failed") end
-        return transition(attempt.attempt_id, {evidence = {kind = "workdir_preparers.settled", detail = "all planned preparers cleaned or retained"}})
+        return transition(attempt.attempt_id, {change = "note", evidence = {kind = "workdir_preparers.settled", detail = "all planned preparers cleaned or retained"}})
     end
     local home_key = row.home_key
     local remove_error: string? = nil
     if type(home_key) == "string" and home_key ~= "" then remove_error = homes.remove_attempt(home_key) end
     if not preparers_ok or remove_error then
         local message = preparers_err and remove_error and (preparers_err .. "; " .. remove_error) or preparers_err or remove_error or "workdir cleanup failed"
-        local noted = transition(attempt.attempt_id, {cleanup = "uncertain", evidence = {kind = "cleanup.failed", detail = message}})
+        local noted = transition(attempt.attempt_id, {change = "doubt_cleanup", evidence = {kind = "cleanup.failed", detail = message}})
         if not noted.ok then return noted end
         return fail("UNAVAILABLE", message)
     end
-    return transition(attempt.attempt_id, {cleanup = "complete", evidence = {kind = "cleanup.complete", detail = (home_key and "attempt home removed" or "no attempt home was created") .. "; " .. why}})
+    return transition(attempt.attempt_id, {change = "clean", evidence = {kind = "cleanup.complete", detail = (home_key and "attempt home removed" or "no attempt home was created") .. "; " .. why}})
 end
 -- What this placement is: its measured capability, its interim authority
 -- limits and its bounds. Roots are host policy, grants are correlation

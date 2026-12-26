@@ -19,7 +19,9 @@ entries:
     - system.read
     - security.scope.create
     - funcs.security
+    - bee.placement.attempt.supervise
     resources:
+    - placement
     - bee.gov:driver_bindings
     - bee:db
     - bee:changes

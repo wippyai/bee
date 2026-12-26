@@ -125,9 +125,9 @@ local function record(raw: {[string]: unknown}): {[string]: unknown}
     if row then return {ok = true, value = {}} end
     local ok, asked = pcall(request, raw)
     if not ok then return {ok = false, error = {code = "UNAVAILABLE", message = tostring(asked)}} end
-    local spec, refused = starting.record(io(), asked, assert(starting.digest(assert(part_request.decode_request(raw.start or {request_id = raw.attempt_id,
+    local refused = starting.record(io(), asked, assert(starting.digest(assert(part_request.decode_request(raw.start or {request_id = raw.attempt_id,
         definition_ref = "bee.test:definition", workspace_id = "workspace", brief = ""})))))
-    if not spec then return {ok = false, error = refused and refused.error} end
+    if refused then return {ok = false, error = refused.error} end
     return {ok = true, value = {}}
 end
 return {main = main, request = request, attempt = attempt, record = record}

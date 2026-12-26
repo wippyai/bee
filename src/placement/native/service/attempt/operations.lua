@@ -49,7 +49,7 @@ end
 function M.spec(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
-    local attempt, denied, row = load(id, attempt_access.RUN)
+    local attempt, denied, row = load(id, store.RUN)
     if not attempt or not row then return assert(denied) end
     local spec, spec_error = store.spec(row)
     if not spec then return fail("STORAGE", spec_error or "attempt spec unreadable") end
@@ -119,7 +119,7 @@ function M.close_stdin(value: unknown): Reply
     if not object then return fail("INVALID", "close_stdin request must be an object") end
     local unknown_field = bounds.fields(object, {"attempt_id"})
     if unknown_field then return fail("INVALID", unknown_field) end
-    local attempt, denied, row = load(object.attempt_id, attempt_access.RUN)
+    local attempt, denied, row = load(object.attempt_id, store.RUN)
     if not attempt or not row then return assert(denied) end
     if attempt.execution_state == "exited" then
         return succeed({attempt = attempt, closed = false, reason = "the child has exited"})
@@ -201,7 +201,7 @@ function M.attach(value: unknown): Reply
     if not recipient or recipient == "" then return fail("INVALID", "recipient must be a process address") end
     local generation = bounds.integer(object.generation)
     if not generation or generation < 1 then return fail("INVALID", "generation must be a positive integer") end
-    local attempt, denied, row = load(object.attempt_id, attempt_access.RUN)
+    local attempt, denied, row = load(object.attempt_id, store.RUN)
     if not attempt or not row then return assert(denied) end
     -- A runner outlives an exited child while it holds unacknowledged
     -- output or an unanswered write, so an exited attempt is attachable
@@ -249,7 +249,7 @@ function M.attach(value: unknown): Reply
         if generation <= current.attachment_generation then return fail("CONFLICT", "attachment generation changed during startup") end
         attempt = current
     end
-    local result = transition(attempt.attempt_id, {fields = {attachment_generation = generation, recipient = recipient}, evidence = {kind = "attach", detail = "generation " .. tostring(generation)}})
+    local result = transition(attempt.attempt_id, {change = "attach", facts = {attachment_generation = generation, recipient = recipient}, evidence = {kind = "attach", detail = "generation " .. tostring(generation)}})
     if not result.ok then return result end
     if type(runner) == "string" and runner ~= "" then
         -- Success requires the runner's fence reply after its installation
@@ -279,17 +279,17 @@ function M.attach(value: unknown): Reply
         end
         process.unlisten(fences)
         if refused then
-            local restored = transition(attempt.attempt_id, {fields = {attachment_generation = attempt.attachment_generation, recipient = previous_recipient},
+            local restored = transition(attempt.attempt_id, {change = "attach", facts = {attachment_generation = attempt.attachment_generation, recipient = previous_recipient},
                 evidence = {kind = "attach.refused", detail = "runner refused generation " .. tostring(generation) .. ": " .. (refusal_reason or "recipient is not monitorable")}})
             if not restored.ok then return restored end
             return fail("CONFLICT", "runner refused attachment: " .. (refusal_reason or "recipient is not monitorable"))
         end
         if not fenced then
             if exited then
-                transition(attempt.attempt_id, {evidence = {kind = "attach.unanswered", detail = "runner gone after exit; generation " .. tostring(generation) .. " has nothing to attach to"}})
+                transition(attempt.attempt_id, {change = "note", evidence = {kind = "attach.unanswered", detail = "runner gone after exit; generation " .. tostring(generation) .. " has nothing to attach to"}})
                 return fail("CONFLICT", "the attempt has exited and its runner is gone")
             end
-            local uncertain = transition(attempt.attempt_id, {by = "supervision", execution = "uncertain", evidence = {kind = "attach.unfenced", detail = "runner did not acknowledge generation " .. tostring(generation) .. " within " .. tostring(protocol.FENCE_TIMEOUT_MS) .. " ms"}})
+            local uncertain = transition(attempt.attempt_id, {change = "lose", evidence = {kind = "attach.unfenced", detail = "runner did not acknowledge generation " .. tostring(generation) .. " within " .. tostring(protocol.FENCE_TIMEOUT_MS) .. " ms"}})
             if not uncertain.ok then return uncertain end
             return fail("UNAVAILABLE", "runner did not acknowledge attachment generation " .. tostring(generation))
         end

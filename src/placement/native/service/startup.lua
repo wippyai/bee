@@ -2,7 +2,6 @@
 -- The attempt supervisor owns the runner monitor for the runner's lifetime.
 local process = require("process")
 local channel = require("channel")
-local sql = require("sql")
 local store = require("store")
 local bounds = require("bounds")
 local service = require("service")
@@ -46,8 +45,7 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         return
     end
     local db = assert(store.open())
-    local starting = store.transition(db, attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
-        fields = {supervisor_pid = process.pid()}, evidence = {kind = "runner.start_accepted", detail = "supervisor " .. process.pid()}})
+    local starting = store.transition(db, attempt_id, {change = "supervise", evidence = {kind = "runner.start_accepted", detail = "supervisor " .. process.pid()}})
     if not starting.ok then
         if starting.code ~= "CONFLICT" then
             assert(process.send(caller, reply_topic, {ok = false, error = {code = starting.code, message = starting.message}}))
@@ -65,13 +63,12 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         gateway_binding, materialization_key, materialization_epoch)
     if not runner then
         local reason = "spawn runner: " .. tostring(spawn_error)
-        assert(store.transition(db, attempt_id, {evidence = {kind = "child.not_started", detail = reason}}).ok)
-        assert(store.transition(db, attempt_id, {by = "supervision", execution = "start_failed", evidence = {kind = "child.start_failed", detail = reason}}).ok)
+        assert(store.fail_start(db, attempt_id, reason).ok)
         assert(process.send(caller, reply_topic, {ok = false, error = {code = "UNAVAILABLE", message = reason}}))
         db:release()
         return
     end
-    assert(store.transition(db, attempt_id, {fields = {runner_pid = tostring(runner)},
+    assert(store.transition(db, attempt_id, {change = "name_runner", facts = {runner_pid = tostring(runner)},
         evidence = {kind = "runner.monitored", detail = "runner " .. tostring(runner) .. " by " .. process.pid()}}).ok)
     local monitored_row = assert(store.row(db, attempt_id))
     service.wake_supervision(db, attempt_id, monitored_row.placement_kind)
@@ -87,7 +84,7 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
             local sent, send_error = process.send(recipient, protocol.TOPIC_STARTED,
                 {attempt_id = attempt_id, generation = bounds.count(row.attachment_generation)})
             if not sent then
-                assert(store.transition(db, attempt_id, {evidence = {kind = "runner.state_delivery_failed", detail = tostring(send_error)}}).ok)
+                assert(store.transition(db, attempt_id, {change = "note", evidence = {kind = "runner.state_delivery_failed", detail = tostring(send_error)}}).ok)
             end
         end
     end
@@ -103,17 +100,16 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
         if not value.started and not bounds.text(value.reason, 4096) then error("runner refusal has no cause") end
         local current = assert(store.attempt(db, attempt_id))
         if not value.started and not current.start_failure and current.execution_state == "starting" then
-            local failed = store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "start_failed",
-                evidence = {kind = "child.start_failed", detail = assert(bounds.text(value.reason, 4096))}})
+            local failed = store.fail_start(db, attempt_id, assert(bounds.text(value.reason, 4096)))
             assert(failed.ok, failed.message)
             current = assert(failed.attempt)
         end
         local row = assert(store.row(db, attempt_id))
         if value.started and (current.execution_state == "stopping" or row.spawn ~= "seen") then
-            assert(store.transition(db, attempt_id, {evidence = {kind = "runner.ack_late", detail = "acknowledgement after " .. current.execution_state}}).ok)
+            assert(store.transition(db, attempt_id, {change = "note", evidence = {kind = "runner.ack_late", detail = "acknowledgement after " .. current.execution_state}}).ok)
         else
             acknowledged = true
-            assert(store.transition(db, attempt_id, {evidence = {kind = "runner.ack_received", detail = "runner " .. tostring(runner)}}).ok)
+            assert(store.transition(db, attempt_id, {change = "note", evidence = {kind = "runner.ack_received", detail = "runner " .. tostring(runner)}}).ok)
         end
         notify()
     end
@@ -138,11 +134,12 @@ local function main(attempt_id: string, caller: string, reply_topic: string, run
                 if not acknowledged and not current.start_failure and current.execution_state == "starting" then
                     local result = bounds.object(event.result)
                     local reason = "runner exited before acknowledging startup: " .. tostring(result and result.error or event.kind)
-                    assert(store.transition(db, attempt_id, {by = "supervision", expected_execution = "starting", execution = "start_failed",
-                        fields = {runner_pid = sql.NULL}, evidence = {kind = "child.start_failed", detail = reason}}).ok)
+                    assert(store.fail_start(db, attempt_id, reason).ok)
+                    assert(store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = reason}}).ok)
                 elseif current.execution_state == "running" or current.execution_state == "stopping" then
-                    assert(store.transition(db, attempt_id, {by = "supervision", execution = "uncertain", fields = {runner_pid = sql.NULL},
-                        evidence = {kind = "runner.exited", detail = "runtime owner exited without publishing its native child result"}}).ok)
+                    local reason = "runtime owner exited without publishing its native child result"
+                    assert(store.transition(db, attempt_id, {change = "lose", evidence = {kind = "runner.exited", detail = reason}}).ok)
+                    assert(store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.released", detail = reason}}).ok)
                 end
                 notify()
                 break

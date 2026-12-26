@@ -30,21 +30,7 @@ local profile_grants = require("profile_grants")
 local M = {}
 local launch_checks = require("launch_checks")
 local launch_environment = require("launch_environment")
-function M.fail_start(db: sql.DB, attempt_id: string, reason: string, docker: boolean, stopped_during_materialization: boolean?): store.Result
-    local fields: {[string]: unknown} = {}
-    if stopped_during_materialization then
-        fields.runner_pid = sql.NULL
-        return store.transition(db, attempt_id, {by = "runner", expected_execution = "stopping",
-            execution = "exited", spawn = "none", fields = fields,
-            evidence = {kind = "child.not_started", detail = reason}})
-    end
-    if not docker then
-        local absent = store.transition(db, attempt_id, {spawn = "none", evidence = {kind = "child.not_started", detail = reason}})
-        if not absent.ok then return absent end
-    end
-    return store.transition(db, attempt_id, {by = "runner", execution = "start_failed",
-        evidence = {kind = "child.start_failed", detail = reason}})
-end
+local STOPPED: {[string]: string} = {docker = "containers/create: cancelled during materialization before child creation", native = "stopped during materialization before child creation"}
 type WriteBack = {projection_id: string, generation: integer, source_digest: string, path: string}
 type WriteBackResult = {projection_id: string, ok: boolean, code: string?, message: string?, written: boolean?}
 type Prepared = {environment: {[string]: string}, working_directory: string, arguments: {string}, home_path: string, writebacks: {WriteBack}}
@@ -106,29 +92,20 @@ function M.write_back(home_path: string, writebacks: {WriteBack}, owner_id: stri
     end
     return results
 end
-local function evidence(db: sql.DB, attempt_id: string, kind: string, detail: string, fields: {[string]: unknown}?): (boolean, string?)
-    local result = store.transition(db, attempt_id, {fields = fields, evidence = {kind = kind, detail = detail}})
+local function evidence(db: sql.DB, attempt_id: string, kind: string, detail: string): (boolean, string?)
+    local result = store.transition(db, attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
     if not result.ok then return false, result.message end
     return true, nil
 end
 function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generation: integer, expected_binding: string?, materialization_key: string?, guest_home: string?): (Prepared?, string?, string?)
     local gateway_binding: string? = nil
     local writebacks: {WriteBack} = {}
-    local function finish_stopped_without_child(): boolean
-        local current = store.row(db, attempt_id)
-        if not current or current.execution_state ~= "stopping" or current.runner_pid ~= process.pid() then return false end
-        local docker = current.placement_kind == "docker"
-        local reason = docker and "containers/create: cancelled during materialization before child creation" or "stopped during materialization before child creation"
-        local finished = M.fail_start(db, attempt_id, reason, docker, true)
-        return finished.ok
-    end
     local function refused(reason: string): (Prepared?, string?, string?)
-        if not finish_stopped_without_child() then
-            local current = store.row(db, attempt_id)
-            if current and current.execution_state == "starting" and current.runner_pid == process.pid() then
-                local failed = M.fail_start(db, attempt_id, reason, current.placement_kind == "docker")
-                if not failed.ok then return nil, reason .. "; record failed start: " .. tostring(failed.message), gateway_binding end
-            end
+        local current = store.row(db, attempt_id)
+        if current and current.runner_pid == process.pid() and (current.execution_state == "starting" or current.execution_state == "stopping") then
+            local stopped = current.execution_state == "stopping"
+            local failed = store.fail_start(db, attempt_id, stopped and STOPPED[current.placement_kind == "docker" and "docker" or "native"] or reason)
+            if not failed.ok then return nil, reason .. "; record failed start: " .. tostring(failed.message), gateway_binding end
         end
         return nil, reason, gateway_binding
     end
@@ -158,7 +135,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         evidence(db, attempt_id, "home.failed", home_error or "home")
         return refused(home_error or "attempt home")
     end
-    evidence(db, attempt_id, "home.created", "attempt home under derived key", {home_key = home_key})
+    store.transition(db, attempt_id, {change = "home", facts = {home_key = home_key}, evidence = {kind = "home.created", detail = "attempt home under derived key"}})
     -- A retained session is an explicit writable session resource. Select its
     -- private /home before any provider, gateway, hook or trust file is
     -- materialized; the attempt directory remains separate for evidence and

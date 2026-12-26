@@ -7,6 +7,7 @@ local channel = require("channel")
 local security = require("security")
 local time = require("time")
 local store = require("store")
+local arrange = require("arrange")
 local materialization = require("materialization")
 local observe = require("observe")
 local types = require("types")
@@ -38,7 +39,7 @@ function M.main(job: Job)
     local events = assert(process.events())
     local go = assert(process.listen(GO, {message = true}))
     local db = assert(store.open())
-    local claimed = store.transition(db, job.attempt_id, {by = "supervision", expected_execution = "intended", execution = "starting",
+    local claimed = arrange.put(db, job.attempt_id, {execution = "starting",
         fields = {runner_pid = job.claim_as or process.pid()}, evidence = {kind = "test.claimed", detail = "hosted materialization runner"}})
     process.send(job.reply_to, CLAIMED, {attempt_id = job.attempt_id, ok = claimed.ok, message = claimed.message})
     if not claimed.ok then db:release(); stay(events); return end

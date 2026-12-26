@@ -11,6 +11,7 @@ entries:
   - json
   - uuid
   - process
+  - security
   imports:
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds

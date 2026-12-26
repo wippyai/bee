@@ -10,7 +10,6 @@ local transaction = require("transaction")
 local demand = require("demand")
 local artifact = require("artifact")
 local admission = require("admission")
-local materialize = require("materialize")
 local migrate = require("migrate")
 local store = require("store")
 local approval = require("approval")
@@ -131,9 +130,7 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
 
     if choice.operation == "remove" then
         local lock_opts: store.SlotOptions = {lease = cfg.lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
-        local clear_fn = cfg.clear_overlay or materialize.clear
         local out, err = store.with_slot_lock(slot, "remove", lock_opts, function(lease: store.SlotLease): (Outcome?, Refusal?)
-            local fence_opts: store.SlotOptions = {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms}
             local current, gerr = store.get_install(slot)
             if gerr then return nil, gerr end
             if not current then return nil, admission.refusal("NOT_FOUND", slot.name, "slot is not installed") end
@@ -144,38 +141,20 @@ function M.choose(choice: Choice, opts: InstallOptions?): (Outcome?, Refusal?)
             local owner = admission.resolve_owner(slot, current.applied_review, current.review)
             if not owner then return nil, admission.refusal("INVALID", slot.name, "slot overlay owner is invalid") end
             local prev_approval = current.approval_id
-            -- G5: record removal intent first, clear overlay while fenced, retain tombstone/previous/databases.
+            -- G5: record the removal, then reconcile clears the overlay; the
+            -- previous version and the databases stay.
             local intent, cas_err = store.cas_install(slot, exp_gen, {
                 wanted_digest = nil, set_wanted = true,
                 approval_id = nil, set_approval = true,
                 review = nil, set_review = true,
                 problem = nil, set_problem = true,
-            }, fence_opts)
+            }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms})
             if not intent then return nil, cas_err end
             if prev_approval then
                 approval.cancel(prev_approval, "removed", cfg.executor)
             end
-            if cfg.before_effect then cfg.before_effect("clear", lease) end
-            local ok_clear, clear_err = store.run_slot_effect(lease, {
-                generation = intent.generation, check_wanted = true, wanted_digest = nil,
-            }, fence_opts, function(): (boolean, Refusal?)
-                return clear_fn(owner)
-            end)
-            if not ok_clear then
-                local refusal = clear_err or admission.refusal("APPLY_FAILED", owner, "failed to clear overlay on remove")
-                store.cas_install(slot, intent.generation, {
-                    problem = refusal, set_problem = true, bump_generation = false,
-                }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
-                return nil, refusal
-            end
-            local updated, final_err = store.cas_install(slot, intent.generation, {
-                applied_digest = nil, set_applied = true,
-                applied_review = nil, set_applied_review = true,
-                problem = nil, set_problem = true,
-                bump_generation = false,
-            }, {lease = lease, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms, check_wanted = true, expected_wanted = nil})
-            if not updated then return nil, final_err end
-            return {install = updated, phase = "removed"}, nil
+            return reconcile.reconcile(slot, {lease = lease, expected_generation = intent.generation, now_ms = cfg.now_ms, ttl_ms = cfg.ttl_ms,
+                before_effect = cfg.before_effect, clear_overlay = cfg.clear_overlay})
         end)
         return out :: Outcome?, err
     end

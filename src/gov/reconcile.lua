@@ -88,6 +88,8 @@ function M.reconcile(slot: admission.Slot, opts: ReconcileOptions?): (Outcome?, 
         if cfg.expected_generation ~= nil and cur_gen ~= cfg.expected_generation then
             return nil, admission.refusal("CONFLICT", slot.name, "install generation changed before reconcile")
         end
+        local settled, settle_err = store.settle_migrations(slot)
+        if not settled then return nil, settle_err end
 
         -- Absent or removed slot: prove fence before clearing, fail closed on clear error.
         if not row or not row.wanted_digest then

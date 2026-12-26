@@ -543,32 +543,73 @@ function M.save_databases(slot_raw: Slot, databases: {DatabaseRow}, resource: st
     return err == nil, err
 end
 
--- record_migrations writes the body a migration runs with, or false to forget
--- one that did not run.
-function M.record_migrations(slot_raw: Slot, bodies: {[string]: string | false}, resource: string?): (boolean, Refusal?)
+-- record_migrations replaces the slot's records of the bodies its migrations run with.
+function M.record_migrations(slot_raw: Slot, bodies: {[string]: string}, resource: string?): (boolean, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot then return false, refuse("INVALID", "slot identifier is invalid") end
     local _, err = in_write_tx(resource, slot.name, function(tx: sql.Transaction): transaction.Result
+        local _, ierr = tx:execute("DELETE FROM gov_applied_migration WHERE workspace = ? AND slot = ?", {slot.workspace, slot.name})
         for id, checksum in pairs(bodies) do
-            local _, ierr = tx:execute("DELETE FROM gov_applied_migration WHERE workspace = ? AND slot = ? AND id = ?", {slot.workspace, slot.name, id})
-            if checksum and not ierr then
+            if not ierr then
                 _, ierr = tx:execute("INSERT INTO gov_applied_migration(workspace, slot, id, checksum) VALUES (?, ?, ?, ?)", {slot.workspace, slot.name, id, checksum})
             end
-            if ierr then return transaction.sql_failure(ierr, "record migrations") end
         end
+        if ierr then return transaction.sql_failure(ierr, "record migrations") end
         return transaction.success(true, false)
     end)
     return err == nil, err
 end
 
-function M.applied_migrations(slot_raw: Slot, resource: string?): ({[string]: string}?, Refusal?)
+-- applied_ids lists what the ledger of an application's own database names.
+function M.applied_ids(database_id: string): ({string}?, Refusal?)
+    local db, open_err = sql.get(database_id)
+    if not db then return nil, refuse("UNAVAILABLE", "cannot open app database: " .. tostring(open_err), database_id) end
+    local tables, terr = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_migrations'")
+    local rows, qerr = {}, terr
+    if tables and #tables > 0 then rows, qerr = db:query("SELECT id FROM _migrations WHERE id != 'bee.persist:state_writer' ORDER BY id ASC") end
+    db:release()
+    if qerr or not rows then return nil, refuse("UNAVAILABLE", tostring(qerr), database_id) end
+    local out: {string} = {}
+    for _, r in ipairs(rows) do
+        if type(r.id) == "string" then out[#out + 1] = r.id :: string end
+    end
+    return out, nil
+end
+
+-- applied_migrations returns the body each migration of the slot ran with. The
+-- ledger in the application's database decides what ran and the record holds
+-- its body, so a record the ledger does not name counts for nothing; `stale`
+-- reports one. While a database is not provided its ledger cannot be read and
+-- the records stand.
+function M.applied_migrations(slot_raw: Slot, resource: string?): ({[string]: string}?, Refusal?, boolean?)
     local slot = valid_slot(slot_raw)
     if not slot then return nil, refuse("INVALID", "slot identifier is invalid") end
     local rows, err = query_rows(resource, "SELECT id, checksum FROM gov_applied_migration WHERE workspace = ? AND slot = ?", {slot.workspace, slot.name}, slot.name)
     if not rows then return nil, err end
-    local out: {[string]: string} = {}
-    for _, r in ipairs(rows) do out[tostring(r.id)] = tostring(r.checksum) end
-    return out, nil
+    if #rows == 0 then return {}, nil, false end
+    local databases, db_err = M.get_databases(slot, resource)
+    if db_err then return nil, db_err end
+    local ran: {[string]: boolean}, readable = {}, true
+    for _, item in ipairs(databases) do
+        local ids = M.applied_ids(item.id)
+        readable = readable and ids ~= nil
+        for _, id in ipairs(ids or {}) do ran[id] = true end
+    end
+    local out: {[string]: string}, stale = {}, false
+    for _, r in ipairs(rows) do
+        local id = tostring(r.id)
+        if ran[id] or not readable then out[id] = tostring(r.checksum) else stale = true end
+    end
+    return out, nil, stale
+end
+
+-- settle_migrations drops the records of migrations that did not run, before
+-- the application's database stops being provided.
+function M.settle_migrations(slot: Slot, resource: string?): (boolean, Refusal?)
+    local ran, err, stale = M.applied_migrations(slot, resource)
+    if not ran then return false, err end
+    if not stale then return true, nil end
+    return M.record_migrations(slot, ran, resource)
 end
 
 function M.get_databases(slot_raw: Slot, resource: string?): ({DatabaseRow}, Refusal?)

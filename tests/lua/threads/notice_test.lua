@@ -42,8 +42,8 @@ local function define_tests()
             local target = harness.thread(alice, "Target session")
             harness.value(alice:call("admit_action", {thread_id = watcher, idempotency_key = harness.key(), action_id = "watcher-action", admitted = admitted_for("alice")}))
             harness.value(alice:call("admit_action", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", admitted = admitted_for("alice")}))
-            harness.value(alice:call("prepare_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = "target-attempt", prepared = harness.prepared()}))
-            harness.value(alice:call("start_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = "target-attempt",
+            harness.value(alice:call("prepare_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = harness.attempt(target, "target-attempt"), prepared = harness.prepared()}))
+            harness.value(alice:call("start_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = harness.attempt(target, "target-attempt"),
                 started = {execution_kind = "process", execution_ref = "pid-1", owner_epoch = 1}}))
             return watcher, target
         end
@@ -55,17 +55,17 @@ local function define_tests()
         end
         local function notify_attempt(watcher: string, target: string, key: string)
             return alice:call("notify", {thread_id = watcher, idempotency_key = key, target_thread_id = target,
-                target_attempt_id = "child-attempt", watcher_action_id = "watcher-action"})
+                target_attempt_id = harness.attempt(target, "child-attempt"), watcher_action_id = "watcher-action"})
         end
         local function bind_attempt(target: string)
             harness.value(alice:call("admit_action", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", admitted = admitted_for("alice")}))
-            harness.value(alice:call("prepare_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = "child-attempt", prepared = harness.prepared()}))
-            harness.value(alice:call("start_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = "child-attempt",
+            harness.value(alice:call("prepare_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = harness.attempt(target, "child-attempt"), prepared = harness.prepared()}))
+            harness.value(alice:call("start_attempt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = harness.attempt(target, "child-attempt"),
                 started = {execution_kind = "process", execution_ref = "pid-child", owner_epoch = 1}}))
         end
         local function observe(target: string, key: string, phase: string): Object
             return assert(bounds.object(harness.value(alice:call("record", {thread_id = target, idempotency_key = harness.key(), kind = "observation", source = "stream",
-                body = turn_signal(key, phase), context = {action_id = "target-action", attempt_id = "target-attempt"}}))))
+                body = turn_signal(key, phase), context = {action_id = "target-action", attempt_id = harness.attempt(target, "target-attempt")}}))))
         end
         local function notify(watcher: string, target: string, key: string, watcher_action: string?)
             local request: Object = {thread_id = watcher, idempotency_key = key, target_thread_id = target, target_action_id = "target-action"}
@@ -161,7 +161,7 @@ local function define_tests()
             local watcher, target = sessions()
             harness.value(notify(watcher, target, harness.key(), nil))
             local feed = harness.committed(target)
-            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = "target-attempt",
+            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = harness.attempt(target, "target-attempt"),
                 receipt = {scope = "attempt", outcome = "uncertain", evidence_refs = {}, error = {code = "lost", message = "lost", retryable = false}}}))
             feed:reach(math.floor(tonumber(receipt.sequence) or 0))
             feed:close()
@@ -175,7 +175,7 @@ local function define_tests()
         end)
         test.it("tells at once when the watched action has no live attempt", function()
             local watcher, target = sessions()
-            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = "target-attempt",
+            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "target-action", attempt_id = harness.attempt(target, "target-attempt"),
                 receipt = {scope = "attempt", outcome = "succeeded", evidence_refs = {}}}))
             local registered = harness.value(notify(watcher, target, harness.key(), "watcher-action"))
             test.eq(registered.state, "fired")
@@ -188,13 +188,13 @@ local function define_tests()
             local watcher, target = pending_session()
             local registered = harness.value(notify_attempt(watcher, target, harness.key()))
             test.eq(registered.state, "pending")
-            test.eq(registered.target_attempt_id, "child-attempt")
+            test.eq(registered.target_attempt_id, harness.attempt(target, "child-attempt"))
             test.is_nil(registered.target_action_id)
             local db = harness.open()
             local rows = harness.query(db, "SELECT target_action_id, target_attempt_id, state FROM bee_thread_notices WHERE notice_id = ?", {registered.notice_id})
             db:release()
             test.eq(rows[1].target_action_id, nil)
-            test.eq(rows[1].target_attempt_id, "child-attempt")
+            test.eq(rows[1].target_attempt_id, harness.attempt(target, "child-attempt"))
             test.eq(rows[1].state, "pending")
         end)
         test.it("binds a pending attempt notice and delivers on the child's next turn end", function()
@@ -209,7 +209,7 @@ local function define_tests()
             test.eq(rows[1].target_action_id, "child-action")
             test.eq(rows[1].state, "pending")
             local ended = harness.value(alice:call("record", {thread_id = target, idempotency_key = harness.key(), kind = "observation", source = "stream",
-                body = turn_signal("child-turn-end", "ended"), context = {action_id = "child-action", attempt_id = "child-attempt"}}))
+                body = turn_signal("child-turn-end", "ended"), context = {action_id = "child-action", attempt_id = harness.attempt(target, "child-attempt")}}))
             feed:reach(math.floor(tonumber(ended.sequence) or 0))
             feed:close()
             local told = notices(watcher)
@@ -226,7 +226,7 @@ local function define_tests()
             harness.value(notify_attempt(watcher, target, harness.key()))
             local feed = harness.committed(target)
             bind_attempt(target)
-            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = "child-attempt",
+            local receipt = harness.value(alice:call("receipt", {thread_id = target, idempotency_key = harness.key(), action_id = "child-action", attempt_id = harness.attempt(target, "child-attempt"),
                 receipt = {scope = "attempt", outcome = "failed", evidence_refs = {}, error = {code = "fixture", message = "fixture exit", retryable = false}}}))
             feed:reach(math.floor(tonumber(receipt.sequence) or 0))
             feed:close()
@@ -239,7 +239,7 @@ local function define_tests()
             local _, target = pending_session()
             local foreign = harness.thread(bob, "Bob's session")
             test.eq(harness.code(bob:call("notify", {thread_id = foreign, idempotency_key = harness.key(), target_thread_id = target,
-                target_attempt_id = "child-attempt"})), "DENIED")
+                target_attempt_id = harness.attempt(target, "child-attempt")})), "DENIED")
             local db = harness.open()
             local rows = harness.query(db, "SELECT COUNT(*) AS count FROM bee_thread_notices WHERE target_thread_id = ?", {target})
             db:release()

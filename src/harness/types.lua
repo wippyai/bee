@@ -114,10 +114,4 @@ type Offer = {
     offer_count: integer,
 }
 
-function M.admitted_action(spec: placement_types.Spec, input_text: string): record_types.Admitted
-    local grant_refs: {string} = {}
-    for index, grant in ipairs(spec.resources) do grant_refs[index] = grant.grant_ref end
-    return {request_id = "launch:" .. spec.attempt_id, principal_id = spec.owner_id, binding_ref = spec.binding_ref, binding_digest = spec.binding_digest,
-        grant_refs = grant_refs, budget_ref = spec.rules.policy_ref, input = {text = input_text}, parent_action_id = spec.parent_action_id}
-end
 return M

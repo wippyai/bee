@@ -81,7 +81,6 @@ type CheckpointView = {
     open_turn_id: string?,
     placement_binding: string?,
     placement_binding_digest: string?,
-    placement_attempt_id: string?,
 }
 type CommittedRecord = {record_id: string, sequence: integer, replayed: boolean}
 

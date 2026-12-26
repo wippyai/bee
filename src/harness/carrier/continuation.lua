@@ -23,8 +23,8 @@ local function value(call: Call, target: string, request: unknown): ({[string]: 
     local raw, err = call(target, request)
     return reply_value(target, raw, err)
 end
--- A previous attempt the thread never recorded was admitted but never
--- started: it has no process to recover and no conversation to resume.
+-- A window whose agent was never needed recorded no attempt: it has no
+-- process to recover and no conversation to resume.
 M.NEVER_RECORDED = "previous attempt was never recorded"
 -- The reason a person reads when an earlier process may still run.
 M.MAY_RUN = "its earlier agent process may still be running on this machine"

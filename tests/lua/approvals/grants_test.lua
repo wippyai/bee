@@ -165,7 +165,7 @@ local function define_tests()
             local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
             local now, workspace = clock.milliseconds(),assert(uuid.v4())
             local binding_id = "binding-" .. assert(uuid.v4())
-            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,expires_at TEXT,revoked_at TEXT,sealed_at TEXT)"))
+            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,attempt_id TEXT,expires_at TEXT,revoked_at TEXT,sealed_at TEXT)"))
             assert(db:execute("INSERT INTO bee_gateway_bindings(binding_id,expires_at,revoked_at,sealed_at) VALUES (?,'2099-01-01T00:00:00.000Z',NULL,?)",{binding_id,clock.stamp(now)}))
             local grant = record(workspace,"gateway_access",now)
             grant.terms = {kind = "binding",time_basis = "absolute"}

@@ -76,7 +76,7 @@ local function open_fenced(): (gateway.Binding, string, string, string, string)
     value(executor:call("bee.threads.binding:admit_action", {thread_id = identity, action_id = identity, idempotency_key = identity .. ".admit",
         admitted = {request_id = identity, principal_id = subject, binding_ref = "bee.gateway.binding:external", binding_digest = profile.digest,
             grant_refs = {}, budget_ref = profile.id, input = {text = "Listener guard"}}}))
-    value(executor:call("bee.threads.binding:prepare_attempt", {thread_id = identity, action_id = identity, attempt_id = identity,
+    value(executor:call("bee.tests.threads:prepare_attempt", {thread_id = identity, action_id = identity, attempt_id = identity,
         idempotency_key = identity .. ".prepare", prepared = {binding_ref = "bee.gateway.binding:external", binding_digest = profile.digest,
             profile_id = profile.id, profile_digest = profile.digest, placement_binding = "bee.gateway.service:external",
             placement_attempt_id = identity, plan_digest = profile.digest}}))
@@ -147,6 +147,22 @@ local function define_tests()
                 test.eq(error_code(gateway.select_surface(binding, before.revision, {}, {})), "DENIED")
                 test.eq(assert((gateway.surface(binding))).revision, before.revision)
                 test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-epoch", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DENIED")
+            end)
+        end)
+        test.it("lives as long as its attempt and names no expiry", function()
+            with_clean_listener(function()
+                local binding, token, action_id, host = open_fenced()
+                test.is_nil(binding.expires_at)
+                test.is_true(value(gateway.check({binding_id = binding.binding_id})).valid == true)
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'exited' WHERE attempt_id = ?", {binding.attempt_id}))
+                db:release()
+                local checked = value(gateway.check({binding_id = binding.binding_id}))
+                test.eq(checked.valid, false)
+                test.eq(checked.reason, "the attempt of this binding ended")
+                local refused = select(2, gateway.authenticate(token, action_id, "tool"))
+                test.eq(error_code(refused), "UNAUTHENTICATED")
+                test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-end", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DENIED")
             end)
         end)
         test.it("admits within drain grace and refuses at the deadline after transport auth", function()

@@ -25,21 +25,13 @@ local function placement_attempt(): {[string]: unknown}
         exit_observation = "eof_gated", attachment_generation = 0, evidence_count = 0,
         created_at = "2025-01-01T00:00:00.000Z", updated_at = "2025-01-01T00:00:00.000Z"}
 end
-local function thread_record(kind: string, sequence: integer, record_id: string, action_id: string,
-    body: {[string]: unknown}, attempt_id: string?): {[string]: unknown}
-    local record: {[string]: unknown} = {schema_revision = "bee.thread-record@1", record_id = record_id, thread_id = "thread",
-        sequence = sequence, recorded_at = "2025-01-01T00:00:00.000Z", producer_id = "test", source = "bee",
-        action_id = action_id, kind = kind, body = body}
-    if attempt_id then record.attempt_id = attempt_id end
-    return record
-end
 local function plan(mode: string, protocol: string): machine.Spec
     local methods: {[string]: string} = {}
     for _, name in ipairs({"start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}) do
         methods[name] = "bee.placement.native.binding:" .. name
     end
     local launch: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached"}
-    return spec_fixture.spec({idempotency_key = "key", owner_id = "actor", action_id = "action", attempt_id = "attempt", binding_ref = "binding", profile_id = "window",
+    return spec_fixture.spec({idempotency_key = "key", owner_id = "actor", thread_id = "thread", action_id = "action", attempt_id = "attempt", binding_ref = "binding", profile_id = "window",
         launch = launch, required_exit_observation = "eof_gated", mode = mode, protocol = protocol, driver_id = "codex", driver_title = "Codex", normalize_target = "normalize",
         placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = string.rep("a", 64), placement_kind = "native", methods = methods}})
 end
@@ -346,11 +338,11 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare_attempt(io, plan("window", "pty"))
+            local prepared, err = part_launch.prepare(io, plan("window", "pty"))
             if not prepared then error(tostring(err)) end
             test.eq(prepared.epoch, 7)
             test.is_nil(prepared.gateway_binding)
-            test.eq(table.concat(calls, ","), "bee.threads.binding:admit_action,bee.threads.binding:prepare_attempt,bee.threads.binding:claim")
+            test.eq(table.concat(calls, ","), "bee.threads.binding:claim")
         end)
         test.it("ends the recorded attempt through its own placement when the thread refuses it", function()
             local selected = plan("window", "pty")
@@ -358,7 +350,7 @@ local function define_tests()
             local stopped: unknown = nil
             local io: machine.IO = {
                 call = function(target: string, value: unknown): (unknown, string?)
-                    if target == "bee.threads.binding:prepare_attempt" then return {ok = false, error = {code = "CONFLICT", message = "another attempt runs"}}, nil end
+                    if target == "bee.threads.binding:claim" then return {ok = false, error = {code = "INVALID_STATE", message = "attempt has ended"}}, nil end
                     if target == "example.placement:stop" then stopped = assert(bounds.object(value)).attempt_id end
                     return {ok = true, value = {}}, nil
                 end,
@@ -367,58 +359,10 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare_attempt(io, selected)
+            local prepared, err = part_launch.prepare(io, selected)
             test.is_nil(prepared)
-            test.eq(err, "bee.threads.binding:prepare_attempt: CONFLICT: another attempt runs")
+            test.eq(err, "bee.threads.binding:claim: INVALID_STATE: attempt has ended")
             test.eq(stopped, "attempt")
-        end)
-        test.it("attaches a fresh sequential attempt to its own admitted action and chains the settled attempt", function()
-            local selected = plan("session", "stream-json")
-            local prepared_body: {[string]: unknown}? = nil
-            local io: machine.IO = {
-                call = function(target: string, value: unknown): (unknown, string?)
-                    if target == "bee.threads.binding:admit_action" then return {ok = false, error = {code = "CONFLICT", message = "action already exists"}}, nil end
-                    if target == "bee.threads.binding:read_after" then
-                        return {ok = true, value = {records = {
-                            thread_record("action.admitted", 2, "admitted-record", "action", {request_id = "request", principal_id = "actor",
-                                binding_ref = "binding", binding_digest = string.rep("a", 64), grant_refs = {}, budget_ref = "budget", input = {text = "request"}}),
-                            thread_record("receipt", 9, "receipt-record", "action", {scope = "attempt", outcome = "succeeded", evidence_refs = {}}, "attempt-1"),
-                        }, has_more = false, scanned_through = 9}}, nil
-                    end
-                    if target == "bee.threads.binding:prepare_attempt" then
-                        prepared_body = assert(bounds.object(value))
-                        return {ok = true, value = {}}, nil
-                    end
-                    if target == "bee.threads.binding:claim" then return claim_reply(2), nil end
-                    return {ok = true, value = {}}, nil
-                end,
-                send = function(target: string, topic: string, value: unknown) error("unexpected send") end,
-                self_pid = function(): string return "test" end,
-                now_ms = function(): integer return 0 end,
-                key = function(): string return "key" end,
-            }
-            local prepared, err = part_launch.prepare_attempt(io, selected)
-            if not prepared then error(tostring(err)) end
-            test.eq(prepared_body and prepared_body.expected_previous_attempt_id, "attempt-1")
-            local foreign: machine.IO = {
-                call = function(target: string, value: unknown): (unknown, string?)
-                    if target == "bee.threads.binding:admit_action" then return {ok = false, error = {code = "CONFLICT", message = "action already exists"}}, nil end
-                    if target == "bee.threads.binding:read_after" then
-                        return {ok = true, value = {records = {
-                            thread_record("action.admitted", 2, "foreign-admitted-record", "action", {request_id = "request", principal_id = "someone-else",
-                                binding_ref = "binding", binding_digest = string.rep("a", 64), grant_refs = {}, budget_ref = "budget", input = {text = "request"}}),
-                        }, has_more = false, scanned_through = 2}}, nil
-                    end
-                    return {ok = true, value = {}}, nil
-                end,
-                send = function(target: string, topic: string, value: unknown) error("unexpected send") end,
-                self_pid = function(): string return "test" end,
-                now_ms = function(): integer return 0 end,
-                key = function(): string return "key" end,
-            }
-            local refused, refuse_error = part_launch.prepare_attempt(foreign, selected)
-            test.is_nil(refused)
-            test.eq(refuse_error, "bee.threads.binding:admit_action: CONFLICT: action already exists")
         end)
         test.it("refuses window and nonstructured profiles before opening or claiming an attempt", function()
             local calls = 0

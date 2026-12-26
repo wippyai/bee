@@ -182,11 +182,12 @@ function M.admit(value: unknown): Reply
         admitted_hooks = declared
     end
     if #tools == 0 and #admitted_hooks == 0 then return fail("INVALID", "binding needs tools or hooks") end
-    local ttl = part_model.DEFAULT_TTL_MS
+    -- A binding of an attempt lives as long as it; only one that belongs to no
+    -- attempt names how long it lasts.
+    local ttl: integer? = nil
     if object.ttl_ms ~= nil then
-        local declared = bounds.integer(object.ttl_ms)
-        if not declared or declared < 1 or declared > part_model.MAX_TTL_MS then return fail("INVALID", "ttl_ms must be between 1 and " .. tostring(part_model.MAX_TTL_MS)) end
-        ttl = declared
+        ttl = bounds.integer(object.ttl_ms)
+        if not ttl or ttl < 1 or ttl > part_model.MAX_TTL_MS then return fail("INVALID", "ttl_ms must be between 1 and " .. tostring(part_model.MAX_TTL_MS)) end
     end
     local idempotency_key: string? = nil
     if object.idempotency_key ~= nil then
@@ -236,6 +237,7 @@ function M.admit(value: unknown): Reply
     local binding_id, id_error = uuid.v7()
     if id_error or not binding_id then db:release(); return fail("STORAGE", "binding id") end
     local created = now_ms()
+    local expires_at = ttl and stamp(created + ttl) or nil
     -- Exactly one live binding per attempt and carrier epoch: the same
     -- admission replays it, a different one at the same epoch conflicts,
     -- and only a strictly newer carrier epoch supersedes what earlier
@@ -277,7 +279,7 @@ function M.admit(value: unknown): Reply
     local origin_json = origin_view and json.encode(origin_view) or ""
     if origin_view and not origin_json then return abort("INVALID", "origin_view is not JSON") end
     local _, insert_error = binding_store.insert(tx, binding_id, subject, action_id, attempt_id, thread_id, incarnation, carrier_epoch,
-        json.encode(tools), json.encode(admitted_hooks), binding_epoch, stamp(created + ttl), ttl, idempotency_key, request_digest, stamp(created),
+        json.encode(tools), json.encode(admitted_hooks), binding_epoch, expires_at, idempotency_key, request_digest, stamp(created),
         policy_ref or "", workspace_id or "", workspace_name, origin_json)
     if insert_error then return abort("STORAGE", "record binding") end
     local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,resolved_surface,policy_ref)
@@ -295,10 +297,10 @@ function M.admit(value: unknown): Reply
     local initialized, initialize_error = surface_store.initialize(tx, binding_id, surface_json, json.encode(initial.active) or "[]", "{}")
     if not initialized then return abort("STORAGE", initialize_error and initialize_error.message or "record binding surface") end
     local _, commit_error = tx:commit()
+    if commit_error then db:release(); return fail("STORAGE", "commit admission") end
+    local binding, unread = binding_by_id(db, binding_id)
     db:release()
-    if commit_error then return fail("STORAGE", "commit admission") end
-    local binding: Binding = {binding_id = binding_id, subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation,
-        carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, epoch = epoch, credential_generation = 0, expires_at = stamp(created + ttl), revoked = false, sealed = false, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view}
+    if not binding then return unread or fail("STORAGE", "read admitted binding") end
     return admission_reply(binding, resolved_surface, false)
 end
 return M

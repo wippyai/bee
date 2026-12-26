@@ -48,7 +48,7 @@ local function settle_unstarted(raw_call: RawCall, request: continuation.Request
     local epoch = bounds.integer(claimed.carrier_epoch)
     if claimed.attempt_id ~= request.previous_attempt_id or not epoch or epoch < 1 then return false, "carrier claim belongs to another attempt" end
     local inspection = prestart.inspect(raw_call, placement_target(request, "status"), placement_target(request, "stop"),
-        bounds.id(stored.placement_attempt_id) or request.previous_attempt_id, "failed", "the window closed before its process started")
+        request.previous_attempt_id, "failed", "the window closed before its process started")
     if inspection.outcome ~= "failed" then return false, continuation.MAY_RUN end
     local failure = {code = "launch_failed", message = inspection.reason, retryable = false}
     local turn_id = bounds.id(stored.open_turn_id)
@@ -93,13 +93,8 @@ function M.recover(request: continuation.Request, call_override: RawCall?, resum
         if err then return nil, tostring(err) end
         return raw, nil
     end, request, false)
-    -- A start that ended before its thread recorded the attempt left its row
-    -- holding the session; nothing was started under it.
-    if invalid == continuation.NEVER_RECORDED then
-        local stop_target = placement_target(request, "stop")
-        if stop_target then raw_call(stop_target, {attempt_id = request.previous_attempt_id}) end
-        return true, nil
-    end
+    -- A window that was opened but never needed its agent has nothing to end.
+    if invalid == continuation.NEVER_RECORDED then return true, nil end
     if not previous then return false, invalid end
     if previous.stored.attempt_state == "ended" then return true, nil end
     -- Reconciliation observes the recorded native identity; a dead presenter

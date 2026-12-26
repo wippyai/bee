@@ -15,7 +15,7 @@ selects a different resource.
 | `bee.placement.native` | `protocol`: the runner/service wire protocol |
 | `bee.placement.native.binding` | The contract binding, one function per contract method plus `stop_revoked`, and `process_backend` |
 | `bee.placement.native.service` | `service` (operations), `runner`, `startup` supervision, `window`, `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
-| `bee.placement.native.persist` | `store`: `bee_attempts`, its transitions and its log |
+| `bee.placement.native.persist` | `store`: `bee_attempts` with `bee_attempt_texts`, its transitions and its log |
 | `bee.placement.native.migrations` | Schema migrations (`attempt_row`, `executable_measurements`) |
 | `bee.placement.native.env` | Root, executor, host files and preparer entries; `resources` and `configuration` libraries |
 | `bee.placement.native.security` | Permission policies (`placement_store_policy`, `placement_exec_policy`, `placement_service_policy`, `placement_sweeper_policy`, `placement_runner_policy`) |

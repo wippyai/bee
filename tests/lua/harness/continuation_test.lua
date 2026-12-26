@@ -333,12 +333,11 @@ local function define_tests()
             rows = {observation(1028, "provider-session", "old-binding", false, "previous")}
             test.is_nil(continuation.resolve_window(call, request))
         end)
-        test.it("starts afresh after a previous attempt the thread never recorded, and ends the row it left", function()
+        test.it("starts afresh after a window whose agent was never needed", function()
             local calls: {string} = {}
             local function never_recorded(target: string, input: unknown): (unknown, string?)
                 calls[#calls + 1] = target
                 if target == "bee.threads.binding:checkpoint" then return {ok = false, error = {code = "NOT_FOUND", message = "attempt does not exist"}}, nil end
-                if target == PLACEMENT_METHODS.stop then return {ok = true, value = {}}, nil end
                 return nil, "unexpected target " .. target
             end
             local request: continuation.Request = {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice",
@@ -350,9 +349,7 @@ local function define_tests()
             test.eq(resume_error, continuation.NEVER_RECORDED)
             local recovered, recover_error = interrupted.recover(request, never_recorded)
             test.is_true(recovered, tostring(recover_error))
-            local stops = 0
-            for _, target in ipairs(calls) do if target == PLACEMENT_METHODS.stop then stops = stops + 1 else test.eq(target, "bee.threads.binding:checkpoint") end end
-            test.eq(stops, 1)
+            for _, target in ipairs(calls) do test.eq(target, "bee.threads.binding:checkpoint") end
             local function denied(target: string, input: unknown): (unknown, string?)
                 return {ok = false, error = {code = "DENIED", message = "caller is not a member of the thread"}}, nil
             end

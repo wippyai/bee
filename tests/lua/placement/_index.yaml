@@ -24,6 +24,10 @@ entries:
   source: file://arrange.lua
   modules: [sql]
   imports:
+    lifecycle: bee.threads.service:lifecycle
+    preparation: bee.placement.native.service:preparation
+    threads: bee.threads.persist:reader
+    threads_transaction: bee.threads.persist:transaction
     types: bee.placement:types
     attempt_grants: bee.placement.native.persist:attempt_grants
     spec: bee.placement:spec
@@ -35,6 +39,7 @@ entries:
   source: file://record.lua
   method: handle
   imports:
+    arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
     spec: bee.placement:spec

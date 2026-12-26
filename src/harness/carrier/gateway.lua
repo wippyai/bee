@@ -51,7 +51,7 @@ function M.admit(io: IO, spec: Spec, epoch: integer): (string?, string?)
         surface_value = composed
     end
     local admitted, admit_error = must(io, M.GATEWAY .. ":admit", {subject = spec.session_ref and spec.session_ref:match("^bs:") and spec.session_ref or spec.owner_id, action_id = spec.action_id, attempt_id = spec.attempt_id, thread_id = spec.thread_id,
-        owner_incarnation = spec.owner_incarnation, carrier_epoch = epoch, tools = gateway.tools, hooks = gateway.hooks, ttl_ms = spec.gateway_ttl_ms, surface = surface_value,
+        owner_incarnation = spec.owner_incarnation, carrier_epoch = epoch, tools = gateway.tools, hooks = gateway.hooks, surface = surface_value,
         policy_ref = spec.rules.policy_ref, workspace_id = spec.workspace_id, origin_view = spec.origin_view})
     if admit_error then return nil, "gateway admit: " .. admit_error end
     local binding, binding_error = gateway_protocol.admitted_binding(admitted)

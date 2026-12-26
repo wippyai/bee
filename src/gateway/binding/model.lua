@@ -10,7 +10,6 @@ M.INSTALLATION_WORK = "bee.gateway.installation_work"
 M.LISTENER_SERVICE = "bee.gateway.env:listener_ref"
 M.ENDPOINT = configuration.ENDPOINT
 M.MAX_TTL_MS = 86400000
-M.DEFAULT_TTL_MS = 3600000
 M.MAX_DRAIN_MS = 600000
 M.DEFAULT_DRAIN_MS = 30000
 M.TOKEN_BYTES = 32
@@ -26,7 +25,7 @@ type Row = {[string]: unknown}
 type Object = {[string]: unknown}
 type OriginView = {view_id: string, instance_id: string}
 type Binding = {agent_traits: {string}?, agent_profile_write: boolean?, binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, owner_incarnation: integer, carrier_epoch: integer,
-    approving_grant_id: string?, tools: {string}, hooks: {string}, epoch: integer, credential_generation: integer, expires_at: string, revoked: boolean, sealed: boolean, policy_ref: string?, workspace_id: string?, workspace_name: string, origin_view: OriginView?}
+    approving_grant_id: string?, tools: {string}, hooks: {string}, epoch: integer, credential_generation: integer, expires_at: string?, attempt_state: string?, revoked: boolean, sealed: boolean, policy_ref: string?, workspace_id: string?, workspace_name: string, origin_view: OriginView?}
 type Generation = {epoch: integer, restarts: integer}
 type BoundSurface = {configuration: surface.Surface, selection: surface.Selection, revision: integer, digest: string,
     tools: {surface.Tool}?, context: Object?, declaration: Object?}

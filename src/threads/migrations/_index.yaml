@@ -71,16 +71,6 @@ entries:
   method: run
   imports:
     migration: wippy.migration:migration
-- name: cancel_intent_index
-  kind: function.lua
-  meta:
-    type: migration
-    target_db: bee:db
-    timestamp: '2026-10-06T00:07:00Z'
-  source: file://cancel_intent_index.lua
-  method: run
-  imports:
-    migration: wippy.migration:migration
 - name: sessions_complete
   kind: function.lua
   meta:
@@ -141,14 +131,6 @@ entries:
   source: file://driver_bindings.lua
   method: run
   meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-24T00:05:00Z'}
-  imports:
-    migration: wippy.migration:migration
-    rewrites: bee.persist:rewrites
-- name: driver_binding_checkpoints
-  kind: function.lua
-  source: file://driver_binding_checkpoints.lua
-  method: run
-  meta: {type: migration, target_db: 'bee:db', timestamp: '2026-10-31T00:01:00Z'}
   imports:
     migration: wippy.migration:migration
     rewrites: bee.persist:rewrites

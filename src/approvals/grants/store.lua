@@ -104,11 +104,16 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
         return nil
     end
     if grant.terms.kind ~= "binding" then return nil end
-    local rows, err = tx:query("SELECT expires_at,revoked_at,sealed_at FROM bee_gateway_bindings WHERE binding_id = ?",{grant.metadata.binding_id or sql.NULL})
+    local rows, err = tx:query("SELECT b.expires_at,b.revoked_at,b.sealed_at,a.execution_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE b.binding_id = ?",{grant.metadata.binding_id or sql.NULL})
     if not rows or err then return "read grant connection: " .. tostring(err) end
-    if #rows ~= 1 or rows[1].revoked_at ~= nil or rows[1].sealed_at ~= nil then grant.state = "revoked" end
-    if #rows ~= 1 then return nil end
-    local instant = clock.parse(rows[1].expires_at)
+    local held = rows[1]
+    if not held or held.revoked_at ~= nil or held.sealed_at ~= nil then grant.state = "revoked"; return nil end
+    -- A connection of an attempt names no expiry: it lives as long as it.
+    if held.expires_at == nil then
+        if held.execution_state == nil or held.execution_state == "exited" or held.execution_state == "start_failed" then grant.state = "revoked" end
+        return nil
+    end
+    local instant = clock.parse(held.expires_at)
     if not instant then return "grant connection expiry is invalid" end
     local deadline = math.floor(instant:unix_nano() / 1000000)
     if not grant.until_ms or deadline < grant.until_ms then grant.until_ms = deadline end

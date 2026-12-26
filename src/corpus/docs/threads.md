@@ -109,9 +109,12 @@ is one bounded text or artifact reference. Extension payloads are validated JSON
 and carry no authority. Recording an approval projection never settles an
 operation.
 
-Lifecycle methods are `admit_action`, `prepare_attempt`, `start_attempt`,
-`request_turn`, `end_turn` and `receipt`. Starting requires the prepared state;
-carrier and expected revision or epoch fences reject stale attempts.
+Lifecycle methods are `admit_action`, `start_attempt`, `request_turn`,
+`end_turn` and `receipt`. An attempt is a process Bee runs: its start records it,
+with its action and its `attempt.prepared` record, in one transaction. What the
+thread says of it follows from its records: a receipt ends it, a recorded start
+runs it. An external MCP client has an action and no attempt. Carrier and
+expected revision or epoch fences reject stale attempts.
 
 ## Retry and transaction rules
 
@@ -246,8 +249,7 @@ signal a `Stop` hook reports; raw hook events stay `bee` control records.
 Provenance revision is `bee.carrier.provenance@1`; checkpoint revision is
 `bee.carrier.checkpoint@1` and its state is at most 64 KiB. Replayed stream
 positions are idempotent, different content at the same position is `CONFLICT`,
-and a stale carrier cannot commit after replacement. `cancel_intent` records a
-durable idempotent cancel of an attempt and `cancel_status` reads it.
+and a stale carrier cannot commit after replacement.
 
 Recap and status are rebuildable projections of immutable records and never
 settle work. Recap keeps at most eight summary lines of 120 bytes. A fold reads a

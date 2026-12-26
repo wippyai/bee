@@ -37,8 +37,6 @@ type Policy = {
     -- agent_delegates lists the framework agent references a run under this
     -- policy may delegate to. Empty means the run may delegate to nothing.
     agent_delegates: {string},
-    -- gateway_ttl_ms bounds a gateway binding's life from admission.
-    gateway_ttl_ms: integer,
     -- gateway_hooks names the hook events the launch reports to the gateway.
     gateway_hooks: {string},
     hook_command_ref: string?,

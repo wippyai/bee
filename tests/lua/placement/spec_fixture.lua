@@ -18,8 +18,8 @@ local SELECTION = {"policy_ref", "preferences", "placement_profile_ref"}
 function M.spec(fields: Object): types.Spec
     local value: Object = {owner_incarnation = 1, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
         placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = DIGEST, placement_kind = "native", methods = {}},
-        thread_id = "thread", title = "Fixture", mode = fields.profile_id == "window" and "window" or "batch", protocol = "stream-json", brief = "", driver_id = "fixture",
-        driver_title = "Fixture", normalize_target = "bee.tests.placement.native:fixture_agent_normalize", prepare_options = {}, profile_grants = {}, gateway_ttl_ms = 60000,
+        thread_id = "thread." .. tostring(fields.attempt_id), title = "Fixture", mode = fields.profile_id == "window" and "window" or "batch", protocol = "stream-json", brief = "", driver_id = "fixture",
+        driver_title = "Fixture", normalize_target = "bee.tests.placement.native:fixture_agent_normalize", prepare_options = {}, profile_grants = {},
         selection = {binding_ref = "bee.test:binding", profile_id = "batch", policy_ref = "bee.test:policy"}, plan_digest = DIGEST, resources = {}, environment = {}, environment_refs = {}, secrets = {},
         required_cleanup = "direct_process", required_exit_observation = "independent"}
     for key, item in pairs(fields) do if not bounds.member(key, SELECTION) then value[key] = item end end

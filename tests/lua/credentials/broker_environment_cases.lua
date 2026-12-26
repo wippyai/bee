@@ -157,7 +157,7 @@ function M.define(workspace: string, shipped_sources: registry.Entry)
         end
         local db = assert(store.open())
         local definitions = assert(db:query("SELECT * FROM bee_secret_sources WHERE workspace_id = ?", {ws}))
-        local given = assert(db:query("SELECT * FROM bee_attempts WHERE attempt_id = ?", {attempt}))
+        local given = assert(db:query("SELECT * FROM bee_attempts a JOIN bee_attempt_texts t ON t.attempt_id = a.attempt_id WHERE a.attempt_id = ?", {attempt}))
         db:release()
         test.is_true(not assert(json.encode({definitions, given})):find(secret, 1, true))
     end)

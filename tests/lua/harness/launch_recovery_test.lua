@@ -86,7 +86,7 @@ local function define_tests()
             local spawner = process.with_context({}):with_actor(principals.actor(REQUESTER, workspace)):with_scope(scope())
             carrier_request.start = {request_id = request_id, definition_ref = DEFINITION, workspace_id = workspace, brief = "ping"}
             value(call("bee.tests.harness:record_attempt", carrier_request))
-            local crashed_pid, spawn_error = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", admitted.attempt_id, "open", process.pid(), "prepared")
+            local crashed_pid, spawn_error = spawner:spawn_monitored("bee.tests.harness:carrier_faulted", "bee:workers", admitted.attempt_id, "open", process.pid(), "claimed")
             if not crashed_pid then error("spawn faulted carrier: " .. tostring(spawn_error)) end
             local events = assert(process.events())
             local deadline = time.after("30s")
@@ -97,7 +97,7 @@ local function define_tests()
                 local event = selected.value
                 if event.kind == process.event.EXIT and tostring(event.from) == tostring(crashed_pid) then
                     crashed = true
-                    if not tostring(event.result and event.result.error):find("crash after prepared", 1, true) then error("unexpected end: " .. tostring(event.result and event.result.error)) end
+                    if not tostring(event.result and event.result.error):find("crash after claimed", 1, true) then error("unexpected end: " .. tostring(event.result and event.result.error)) end
                 end
             end
             local before = kinds("thread:" .. request_id)

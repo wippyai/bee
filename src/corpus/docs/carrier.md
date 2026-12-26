@@ -77,18 +77,18 @@ protocol outcome even when output is incomplete; without one the turn is
 
 The owner uses this order:
 
-1. `bee.harness.launch:start` records the attempt and its spec. The carrier is
-   given the attempt id and reads the rest.
-2. `admit_action` records the action, and `prepare_attempt` records
-   `attempt.prepared` with binding/profile measurements, placement binding and
-   placement attempt ID. An attempt the thread refuses is stopped.
-3. The carrier claims its epoch and admits the gateway binding.
-4. `request_turn` records `turn.request` on the prepared attempt before the
+1. `bee.harness.launch:start` records the attempt and its spec and, in the same
+   transaction, its action and `attempt.prepared` with binding and profile
+   measurements and the placement binding. The carrier is given the attempt id
+   and reads the rest.
+2. The carrier claims its epoch and admits the gateway binding, which lives as
+   long as the attempt. An attempt it cannot claim is stopped.
+3. `request_turn` records `turn.request` on the prepared attempt before the
    initial prompt, including a prompt supplied as a launch argument.
-5. Placement starts the runner.
-6. `start_attempt` records `attempt.started` from placement's execution
+4. Placement starts the runner.
+5. `start_attempt` records `attempt.started` from placement's execution
    identity and changes the attempt to `running`.
-7. Buffered output is committed through checkpointed carrier transactions.
+6. Buffered output is committed through checkpointed carrier transactions.
 
 Starting an attempt that is not `prepared` is `INVALID_STATE`. If placement
 starts and a thread commit fails, recovery reconciles that same attempt; it

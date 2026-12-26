@@ -551,7 +551,7 @@ entries:
     - bee.threads.lifecycle
     resources: '*'
     expression: (action == "funcs.call" && (resource == "bee.threads.binding:create"
-      || resource == "bee.threads.binding:admit_action" || resource == "bee.threads.binding:prepare_attempt"))
+      || resource == "bee.threads.binding:admit_action"))
       || ((action == "bee.threads.create" || action == "bee.threads.lifecycle") &&
       resource matches "^mcp[.]")
     effect: allow
@@ -586,7 +586,7 @@ entries:
       && (resource == "bee.gateway.security:external_principal_policy" || resource
       == "bee.gateway.security:external_withdraw_policy")) || (action == "funcs.call"
       && (resource == "bee.threads.binding:create" || resource == "bee.threads.binding:admit_action"
-      || resource == "bee.threads.binding:prepare_attempt" || resource == "bee.approvals.binding:read" || resource == "bee.approvals.binding:withdraw"))
+      || resource == "bee.approvals.binding:read" || resource == "bee.approvals.binding:withdraw"))
       || (action == "cdc.subscribe" && resource == "bee:changes") || (action == "events.subscribe" && resource == "bee.attention") || (action == "process.registry.register"
       && resource == "bee.gateway.external") || (action == "process.registry.lookup"
       && resource == "bee.hive.supervisor") || (action == "system.read" && resource

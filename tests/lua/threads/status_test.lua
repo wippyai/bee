@@ -38,8 +38,8 @@ local function define_tests()
             test.eq(#alice_view.status.waiting_message_ids, 0)
             -- A started attempt is recorded activity, not liveness.
             harness.value(alice:call("admit_action", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", admitted = harness.admitted()}))
-            harness.value(alice:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = "att", prepared = harness.prepared()}))
-            harness.value(alice:call("start_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = "att", started = started(1)}))
+            harness.value(alice:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = harness.attempt(thread_id, "att"), prepared = harness.prepared()}))
+            harness.value(alice:call("start_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "act", attempt_id = harness.attempt(thread_id, "att"), started = started(1)}))
             local folded = harness.value(alice:call("status_update", {thread_id = thread_id}))
             local running = harness.value(alice:call("status_read", {thread_id = thread_id}))
             test.eq(running.status.activity, "running")
@@ -96,11 +96,11 @@ local function define_tests()
             local thread_id = harness.thread(alice, "Two actions")
             local function run(action: string, epoch: integer)
                 harness.value(alice:call("admit_action", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, admitted = harness.admitted()}))
-                harness.value(alice:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = action .. "-att", prepared = harness.prepared()}))
-                harness.value(alice:call("start_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = action .. "-att", started = started(epoch)}))
+                harness.value(alice:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = harness.attempt(thread_id, action .. "-att"), prepared = harness.prepared()}))
+                harness.value(alice:call("start_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = harness.attempt(thread_id, action .. "-att"), started = started(epoch)}))
             end
             local function settle(action: string, outcome: string, err: {[string]: unknown}?)
-                harness.value(alice:call("receipt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = action .. "-att",
+                harness.value(alice:call("receipt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action, attempt_id = harness.attempt(thread_id, action .. "-att"),
                     receipt = {scope = "attempt", outcome = outcome, evidence_refs = {}, error = err}}))
                 harness.value(alice:call("receipt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = action,
                     receipt = {scope = "action", outcome = outcome, evidence_refs = {}, error = err}}))

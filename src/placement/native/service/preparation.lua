@@ -20,6 +20,9 @@ local credential_protocol = require("credential_protocol")
 local attempt_grants = require("attempt_grants")
 local identity = require("identity")
 local demand = require("demand")
+local lifecycle = require("lifecycle")
+local sql = require("sql")
+local transaction = require("transaction")
 local M = {}
 -- A local placement renders its delivery with its own home directory and, when
 -- the host selects a hook command, with that command as it exists inside the
@@ -163,10 +166,24 @@ function M.render_input(request: types.Spec, home_directory: string, context: Lo
         instruction_builder = fixed.instruction_builder, provider_ref = fixed.provider_ref, provider = fixed.provider, fixture = fixed.fixture, gateway = gateway,
         private_home = context ~= nil or (provider_home ~= nil and provider_home.private == true), home_directory = home_directory, attempt_id = request.attempt_id}, nil
 end
+-- entry is what the thread keeps of the attempt: the action it works on and
+-- the plan it runs. Opening a window is an action even with no first message.
+local function entry(spec: types.Spec): lifecycle.Entry
+    local grants: {string} = {}
+    for index, folder in ipairs(spec.resources) do grants[index] = folder.grant_ref end
+    local text = spec.brief == "" and spec.mode == "window" and "Open " .. spec.driver_title .. " window" or spec.brief
+    return {thread_id = spec.thread_id, action_id = spec.action_id, attempt_id = spec.attempt_id, previous = spec.previous_attempt_id,
+        admitted = {request_id = "launch:" .. spec.attempt_id, principal_id = spec.owner_id, binding_ref = spec.binding_ref, binding_digest = spec.binding_digest,
+            grant_refs = grants, budget_ref = spec.rules.policy_ref, input = {text = text}, parent_action_id = spec.parent_action_id},
+        prepared = {binding_ref = spec.binding_ref, binding_digest = spec.binding_digest, profile_id = spec.profile_id, profile_digest = spec.profile_digest,
+            placement_binding = spec.placement_binding.binding_id, placement_binding_digest = spec.placement_binding.binding_digest,
+            placement_attempt_id = spec.attempt_id, plan_digest = spec.plan_digest}}
+end
 -- record writes the attempt of one spec, after refusing what its grants or
 -- this runtime cannot support. The same key and digest answer with the
 -- recorded attempt. One that waits for a window is watched from here on, so
--- it ends when that window goes without starting it.
+-- it ends when that window goes without starting it. The thread records the
+-- attempt in the same transaction.
 function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, starter: string?): Reply
     if spec.placement_binding.binding_id ~= (context and context.binding or placement_resolver.DEFAULT) then
         return fail("DENIED", "native placement cannot prepare a non-native placement binding")
@@ -211,19 +228,29 @@ function M.record(spec: types.Spec, digest: string, context: LocalPreparation?, 
     spec.delivery = delivery
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
-    local tx = db:begin()
-    if not tx then db:release(); return fail("STORAGE", "begin attempt") end
-    local result = store.intend(tx, spec, digest, {kind = context and "docker" or "native", capability = measured.capability,
-        exit_observation = measured.exit_observation, host_json = context and context.host_json or nil, starter = spec.mode == "window" and starter or nil})
-    local code, refusal = result.code, result.message
-    if result.ok and not result.replayed then code, refusal = attempt_grants.write(tx, spec) end
-    local committed = not code and tx:commit() == true
-    if not committed then tx:rollback() end
-    db:release()
-    if code or not committed then return fail(code or "STORAGE", refusal or "record attempt") end
+    local placed: store.Placed = {kind = context and "docker" or "native", capability = measured.capability, exit_observation = measured.exit_observation,
+        host_json = context and context.host_json or nil, starter = spec.mode == "window" and starter or nil}
+    local recorded = transaction.release(db, "placement", transaction.write(db, "attempt", function(tx: sql.Transaction): transaction.Result
+        -- Another start under the same key may have won since the caller looked.
+        local existing, existing_error = store.by_key(tx, spec.owner_id, spec.idempotency_key)
+        if existing_error then return transaction.failure("STORAGE", existing_error) end
+        if existing then
+            if existing.request_digest ~= digest then return transaction.failure("CONFLICT", "idempotency key reused with a different request") end
+            return transaction.success(store.attempt(tx, tostring(existing.attempt_id)), true)
+        end
+        local prepared, refused = lifecycle.enter(tx, spec.owner_id, entry(spec))
+        if not prepared then return refused or transaction.failure("STORAGE", "record the attempt on its thread") end
+        local intended = store.intend(tx, spec, digest, placed, prepared.record_id)
+        if not intended.ok then return transaction.failure(intended.code or "STORAGE", intended.message or "record attempt") end
+        local code, refusal = attempt_grants.write(tx, spec)
+        if code then return transaction.failure(code, refusal or "a folder was not granted") end
+        return transaction.success(intended.attempt, false)
+    end))
+    if not recorded.ok then return fail(recorded.code or "STORAGE", recorded.message or "record attempt") end
     if starter and spec.mode == "window" then demand.wake(resources.SWEEPER) end
-    return succeed(result.attempt)
+    return succeed(recorded.value)
 end
+M.entry = entry
 M.fail = fail
 M.succeed = succeed
 M.decode_reply = decode_reply

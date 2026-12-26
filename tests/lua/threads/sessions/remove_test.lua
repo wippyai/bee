@@ -49,7 +49,7 @@ local function kept_rows(session: string): integer
         "SELECT COUNT(*) AS count FROM bee_session_hook_invocations WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_hook_originals WHERE session_ref = ?",
         "SELECT COUNT(*) AS count FROM bee_session_operations WHERE target_ref = ? AND operation <> 'session_remove'",
-        "SELECT COUNT(*) AS count FROM bee_thread_carriers WHERE json_extract(checkpoint_json, '$.retained_session_ref') = ?",
+        "SELECT COUNT(*) AS count FROM bee_attempt_texts t JOIN bee_attempts a ON a.attempt_id = t.attempt_id WHERE t.part = 'checkpoint' AND a.session_ref = ?",
     }) do total = total + count(statement, {session}) end
     return total
 end
@@ -67,13 +67,15 @@ local function seed_session_state(session: string, thread: string)
     harness.execute(db, "INSERT INTO bee_session_hook_originals(record_ref, invocation_id, session_ref, trait_id, grant_id, original_json) VALUES (?, ?, ?, 'trait', 'grant', '{}')",
         {"record-" .. harness.key(), invocation, session})
     db:release()
-    -- A carrier checkpoint belongs to a thread attempt the lifecycle admits;
-    -- the checkpoint row alone is what removal must forget.
+    -- A carrier checkpoint belongs to an attempt the lifecycle admits; the
+    -- checkpoint alone is what removal must forget.
     db = harness.open()
     local attempt = "attempt-" .. harness.key()
     harness.execute(db, "PRAGMA foreign_keys = OFF")
-    harness.execute(db, "INSERT INTO bee_thread_carriers(thread_id, attempt_id, carrier_epoch, checkpoint_revision, checkpoint_json, updated_at) VALUES (?, ?, 1, 1, ?, '2026-10-31T00:00:00Z')",
-        {thread, attempt, '{"retained_session_ref":"' .. session .. '"}'})
+    harness.execute(db, "INSERT INTO bee_attempts(attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, session_ref, request_key, request_digest, placement_kind, execution_state, cleanup_state, capability, required_cleanup, exit_observation, control_token, created_at, updated_at) " ..
+        "VALUES (?1, 'sessions-owner', 1, ?2, ?1, ?1, ?3, ?1, 'digest', 'native', 'exited', 'complete', 'direct_process', 'direct_process', 'independent', ?1, '2026-10-31T00:00:00Z', '2026-10-31T00:00:00Z')",
+        {attempt, thread, session})
+    harness.execute(db, "INSERT INTO bee_attempt_texts(attempt_id, part, body) VALUES (?, 'checkpoint', '{}')", {attempt})
     harness.execute(db, "PRAGMA foreign_keys = ON")
     db:release()
 end

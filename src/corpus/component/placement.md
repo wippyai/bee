@@ -36,13 +36,16 @@ Failures are recorded as placement evidence.
 
 ## Rules
 
-- One attempt is one row of `bee_attempts`, written once by
-  `bee.harness.launch:start` with the `Spec` (`placement/types.lua`) it runs:
+- One attempt is one row of `bee_attempts`, which holds its state: execution,
+  cleanup, the carrier epoch and the thread records it started from. What it
+  runs and its carrier's checkpoint are rows of `bee_attempt_texts`, so a change
+  of state stays small. `bee.harness.launch:start` writes it once with the `Spec` (`placement/types.lua`) it runs:
   the owner, action and attempt, the driver launch with its host-bound
   executable, the granted folders, environment, credentials by name,
   gateway, timeouts, required cleanup and what its carrier works with. The
   entry resolves it from one registry snapshot; its caller receives ids and
-  needs `bee.harness.launch` on the definition.
+  needs `bee.harness.launch` on the definition. The thread records the action
+  and `attempt.prepared` in the same transaction.
 - Every later step takes the attempt id and reads the row. None accepts a
   spec, a plan or a request. `spec`, `attach`, `start`, `close_stdin` and
   opening a window need the owner and the right `bee.placement.attempt.run`,

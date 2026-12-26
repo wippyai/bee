@@ -70,7 +70,7 @@ function M.define(workspace: string)
         local db, derr = store.open()
         if not db then error("open db: " .. tostring(derr)) end
 
-        local tables = {"bee_secret_sources", "bee_secret_values", "bee_attempts", "_migrations"}
+        local tables = {"bee_secret_sources", "bee_secret_values", "bee_attempts", "bee_attempt_texts", "_migrations"}
         for _, tbl in ipairs(tables) do
             local found, qerr = db:query("SELECT * FROM " .. tbl)
             if not found then error("query " .. tbl .. ": " .. tostring(qerr)) end

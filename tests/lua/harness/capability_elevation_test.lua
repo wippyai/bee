@@ -90,7 +90,7 @@ local function attempt_binding(workspace: string, tools: {string}): Bound
     call(AGENT, workspace, "bee.threads.binding:admit_action", {thread_id = thread, action_id = action,
         idempotency_key = fresh("admit"), admitted = {request_id = fresh("req"), principal_id = AGENT, binding_ref = "test-binding",
             binding_digest = "test-digest", grant_refs = {}, budget_ref = "test-budget", input = {text = "elevate"}}})
-    call(AGENT, workspace, "bee.threads.binding:prepare_attempt", {thread_id = thread, action_id = action,
+    call(AGENT, workspace, "bee.tests.threads:prepare_attempt", {thread_id = thread, action_id = action,
         attempt_id = attempt, idempotency_key = fresh("prepare"), prepared = {binding_ref = "test-binding", binding_digest = "test-digest",
             profile_id = "test-profile", profile_digest = "test-profile-digest", placement_binding = "test-placement",
             placement_attempt_id = attempt, plan_digest = "test-plan"}})

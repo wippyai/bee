@@ -34,28 +34,6 @@ entries:
   security:
     policies:
     - bee.threads.security:store
-- name: cancel_intent
-  kind: function.lua
-  source: file://cancel_intent_method.lua
-  method: handle
-  imports:
-    boundary: bee.threads.service:boundary
-    carrier: bee.threads.carrier:carrier
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
-- name: cancel_status
-  kind: function.lua
-  source: file://cancel_status_method.lua
-  method: handle
-  imports:
-    boundary: bee.threads.service:boundary
-    carrier: bee.threads.carrier:carrier
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
 - name: delivery_claim
   kind: function.lua
   source: file://delivery_claim_method.lua
@@ -415,17 +393,6 @@ entries:
   security:
     policies:
     - bee.threads.security:store
-- name: prepare_attempt
-  kind: function.lua
-  source: file://prepare_attempt_method.lua
-  method: handle
-  imports:
-    boundary: bee.threads.service:boundary
-    lifecycle: bee.threads.service:lifecycle
-    types: bee.threads:types
-  security:
-    policies:
-    - bee.threads.security:store
 - name: start_attempt
   kind: function.lua
   source: file://start_attempt_method.lua
@@ -558,8 +525,6 @@ entries:
       claim: bee.threads.binding:claim
       commit: bee.threads.binding:commit
       checkpoint: bee.threads.binding:checkpoint
-      cancel_intent: bee.threads.binding:cancel_intent
-      cancel_status: bee.threads.binding:cancel_status
 - name: lifecycle_local
   kind: contract.binding
   contracts:
@@ -567,7 +532,6 @@ entries:
     default: true
     methods:
       admit_action: bee.threads.binding:admit_action
-      prepare_attempt: bee.threads.binding:prepare_attempt
       start_attempt: bee.threads.binding:start_attempt
       request_turn: bee.threads.binding:request_turn
       end_turn: bee.threads.binding:end_turn

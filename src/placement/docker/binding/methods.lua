@@ -206,11 +206,9 @@ function M.start(value: unknown): Reply
     return with_loaded(value, function(_loaded: Loaded): Reply return local_attempts.start_local(value, "bee.placement.docker.service:runner") end)
 end
 function M.reconcile(value: unknown): Reply
-    return with_loaded(value, function(loaded: Loaded): Reply return (M.reconcile_loaded(loaded)) end)
+    return with_loaded(value, function(loaded: Loaded): Reply return M.reconcile_loaded(loaded) end)
 end
--- The reconciled attempt, the instant its leases next need renewing, and
--- whether a renewal failed and must be tried again.
-function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
+function M.reconcile_loaded(loaded: Loaded): Reply
     if loaded.attempt.execution_state == "start_failed" or loaded.attempt.execution_state == "intended" or loaded.attempt.execution_state == "starting" then return succeed(loaded.attempt) end
     local found, find_error, absent = M.find(loaded)
     if find_error then
@@ -241,14 +239,8 @@ function M.reconcile_loaded(loaded: Loaded): (Reply, integer?, boolean?)
         if not noted.ok then return noted end
         return M.stop_loaded(loaded, {mode = "forced"})
     end
-    local unrenewed, next_renewal = local_attempts.renew_lease(loaded.row, loaded.request)
-    if unrenewed then
-        local noted = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
-        if not noted.ok then return noted end
-        return noted, nil, true
-    end
     -- A live realization is retained after owner restart; it is never invoked again.
-    return M.change(loaded.attempt.attempt_id, {change = "identify", facts = {identity_json = identity_json}, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}}), next_renewal, false
+    return M.change(loaded.attempt.attempt_id, {change = "identify", facts = {identity_json = identity_json}, evidence = {kind = "docker.alive", detail = "container " .. found.backend_ref .. " remains " .. found.state}})
 end
 function M.status(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply
@@ -427,8 +419,6 @@ function M.sweep(): Reply
     if not rows or read_error then return fail("STORAGE", "read Docker attempts") end
     local count = 0
     local failure: Reply? = nil
-    local next_renewal: integer? = nil
-    local renewal_failed = false
     for _, row in ipairs(rows) do
         local loaded, load_error = M.load({attempt_id = row.attempt_id}, true)
         local result: Reply? = nil
@@ -439,11 +429,7 @@ function M.sweep(): Reply
             if not result.ok then failure = failure or result end
         end
         if loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
-            local renew_at: integer? = nil
-            local failed: boolean? = nil
-            result, renew_at, failed = M.reconcile_loaded(loaded)
-            if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
-            renewal_failed = renewal_failed or failed == true
+            result = M.reconcile_loaded(loaded)
             -- An exit this pass proves is settled in this pass: no later
             -- container event announces an exit that already happened.
             if result.ok then loaded = M.load({attempt_id = row.attempt_id}, true) end
@@ -467,7 +453,7 @@ function M.sweep(): Reply
         if result and result.ok then count = count + 1 end
     end
     seam.hold("bee.placement.docker.binding.methods.swept")
-    return failure or succeed({reconciled = count, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
+    return failure or succeed({reconciled = count})
 end
 function M.attach(value: unknown): Reply
     return with_loaded(value, function(_loaded: Loaded): Reply return operations.attach(value) end)

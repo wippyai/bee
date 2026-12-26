@@ -75,7 +75,7 @@ function M.open(workspace: string, label: string, restore: Restore?, selectable:
         idempotency_key = label .. "-admit", action_id = action_id, admitted = {request_id = label .. "-request",
             principal_id = subject, binding_ref = "bee.drivers.claude.binding:binding", binding_digest = "stock", grant_refs = {},
             budget_ref = "stock", input = {text = "work in the workspace"}}})
-    gateway_call(subject, workspace, "bee.threads.binding:prepare_attempt", {thread_id = thread.thread_id,
+    gateway_call(subject, workspace, "bee.tests.threads:prepare_attempt", {thread_id = thread.thread_id,
         idempotency_key = label .. "-prepare", action_id = action_id, attempt_id = attempt_id,
         prepared = {binding_ref = "bee.drivers.claude.binding:binding", binding_digest = "stock", profile_id = "window",
             profile_digest = "stock", placement_binding = "bee.placement.native.binding:binding",

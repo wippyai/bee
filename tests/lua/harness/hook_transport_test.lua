@@ -60,7 +60,7 @@ local function define_tests()
             local attempt_id = fresh("attempt")
             local action_id = "action-" .. attempt_id
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, tools = {"thread_read"}, hooks = {"PostToolUse"}})
+                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PostToolUse"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
             local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
             local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,
@@ -111,7 +111,7 @@ local function define_tests()
             local attempt_id = fresh("attempt")
             local action_id = "action-" .. attempt_id
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, tools = {"thread_read"},
+                thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"},
                 hooks = {"PostToolUse", "PreToolUse", "UserPromptSubmit", "Stop"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
             local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
@@ -162,7 +162,7 @@ local function define_tests()
                 local attempt_id = fresh("attempt")
                 local action_id = "action-" .. attempt_id
                 local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
-                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, tools = {"thread_read"}, hooks = {"PreToolUse"}})
+                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PreToolUse"}})
                 local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
                 local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
                 local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,

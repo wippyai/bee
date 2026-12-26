@@ -82,7 +82,11 @@ function M.child_identity(pid: integer, group: boolean): store.Facts
 end
 local function proven_exit(attempt: types.Attempt, kind: string, detail: string): Reply
     M.retire_gateway(attempt, detail)
-    return transition(attempt.attempt_id, {change = "prove", evidence = {kind = kind, detail = detail}})
+    local proven = transition(attempt.attempt_id, {change = "prove", evidence = {kind = kind, detail = detail}})
+    if proven.ok then return proven end
+    -- Supervision may have settled the attempt meanwhile; its row says so.
+    local current = load(attempt.attempt_id)
+    return current and current.execution_state == "exited" and succeed(current) or proven
 end
 local function unproven_detail(detail: string, unobservable: string?): string
     if unobservable then return detail .. "; " .. unobservable end
@@ -108,20 +112,6 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
         return
     end
     transition(attempt.attempt_id, {change = "note", evidence = {kind = "gateway.revoked", detail = detail}})
-end
--- renew_lease extends the gateway binding a live attempt holds for the term it
--- was issued with. It returns a refusal, or the delay after which the binding
--- next needs renewing.
-function M.renew_lease(row: store.Row, request: types.Spec): (Reply?, integer?)
-    local carrier_epoch = bounds.count(row.attachment_generation)
-    if not request.gateway or not carrier_epoch or carrier_epoch == 0 then return nil, nil end
-    local raw, call_error = funcs.call(resources.GATEWAY_RENEW, {attempt_id = request.attempt_id, carrier_epoch = carrier_epoch})
-    if call_error then return fail("UNAVAILABLE", "the gateway did not answer: " .. tostring(call_error)), nil end
-    local reply, reply_error = decode_reply(raw)
-    if not reply then return fail("UNAVAILABLE", "the gateway returned an invalid reply: " .. tostring(reply_error)), nil end
-    if reply.ok == false then return fail(reply.error.code, "gateway binding: " .. reply.error.message), nil end
-    local value = bounds.object(reply.value)
-    return nil, value and bounds.count(value.renew_in_ms) or nil
 end
 -- Start admission ends when a durable attempt is monitored, before execution.
 function M.start_local(value: unknown, runner_ref: string?): Reply
@@ -462,8 +452,6 @@ function M.sweep(): Reply
     db:release()
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
     local watched: {string} = {}
-    local next_renewal: integer? = nil
-    local renewal_failed = false
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = window_owners[attempt.attempt_id]
@@ -495,16 +483,15 @@ function M.sweep(): Reply
                 end
             end
         else
-            local enforcement, renew_at, failed = M.supervise_grants(attempt)
+            local enforcement = M.supervise_grants(attempt)
+            if enforcement and enforcement.error and enforcement.error.code == "STORAGE" then return enforcement end
             result = enforcement or transition(attempt.attempt_id, {change = "note",
                 evidence = {kind = "reconcile.supervised", detail = "resource grants checked; child lifecycle belongs to its runtime owner"}})
-            if renew_at and (not next_renewal or renew_at < next_renewal) then next_renewal = renew_at end
-            renewal_failed = renewal_failed or failed
             if owner then watched[#watched + 1] = owner end
         end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
-    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched, renew_in_ms = next_renewal, renewal_failed = renewal_failed})
+    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched})
 end
 
 local function completion_observed(attempt: types.Attempt, row: store.Row): (boolean, string)
@@ -524,42 +511,31 @@ function M.deliver_stop(attempt: types.Attempt, row: store.Row)
     process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = "cooperative",
         grace_ms = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS})
 end
--- A live attempt keeps the authority it still holds: its lease is renewed.
--- One whose grant does not resolve, or whose recorded request cannot be
--- decoded so its grants cannot be verified, is stopped; enforcement stays
--- pending until the exit is proven. Besides the enforcement, it reports the
--- instant the attempt's leases next need renewing, and whether a renewal
--- failed and must be tried again.
-function M.supervise_grants(attempt: types.Attempt): (Reply?, integer?, boolean)
+-- A live attempt whose grant does not resolve, or whose recorded request
+-- cannot be decoded so its grants cannot be verified, is stopped; enforcement
+-- stays pending until the exit is proven.
+function M.supervise_grants(attempt: types.Attempt): Reply?
     local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "open placement store"), nil, true end
+    if not db then return fail("STORAGE", open_error or "open placement store") end
     local row = store.row(db, attempt.attempt_id)
     db:release()
-    if not row then return fail("STORAGE", "live attempt " .. attempt.attempt_id .. " has no recorded row"), nil, true end
+    if not row then return fail("STORAGE", "live attempt " .. attempt.attempt_id .. " has no recorded row") end
     -- A stop was already recorded, by whoever asked or by a revoked grant:
     -- what remains is to tell the process that owns the child.
-    if attempt.execution_state == "stopping" then M.deliver_stop(attempt, row); return nil, nil, false end
+    if attempt.execution_state == "stopping" then M.deliver_stop(attempt, row); return nil end
+    local kind, detail: string? = "request.unreadable", nil
     local request, request_error = store.spec(row)
-    if not request then
-        local reason = tostring(request_error)
-        logger:error("Placement attempt request is unreadable; stopping the attempt", {attempt_id = attempt.attempt_id, cause = reason})
-        local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "request.unreadable", detail = reason .. "; grants cannot be verified, stopping"}})
-        if not noted.ok then return noted, nil, false end
-        return M.stop_attempt(attempt, "cooperative"), nil, false
+    if request then
+        local refused, subject = M.check_grants(row, request)
+        if not refused then return nil end
+        kind, detail = tostring(subject) .. ".revoked", tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"
+    else
+        logger:error("Placement attempt request is unreadable; stopping the attempt", {attempt_id = attempt.attempt_id, cause = tostring(request_error)})
+        detail = tostring(request_error) .. "; grants cannot be verified, stopping"
     end
-    local refused, subject = M.check_grants(row, request)
-    if not refused then
-        local unrenewed, next_renewal = M.renew_lease(row, request)
-        if unrenewed then
-            local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = "lease.unrenewed", detail = tostring(unrenewed.error and unrenewed.error.code) .. ": " .. tostring(unrenewed.error and unrenewed.error.message)}})
-            if not noted.ok then return noted, nil, true end
-            return nil, nil, true
-        end
-        return nil, next_renewal, false
-    end
-    local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = tostring(subject) .. ".revoked", detail = tostring(refused.error and refused.error.code) .. ": " .. tostring(refused.error and refused.error.message) .. "; stopping, enforcement pending"}})
-    if not noted.ok then return noted, nil, false end
-    return M.stop_attempt(attempt, "cooperative"), nil, false
+    local noted = transition(attempt.attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
+    if not noted.ok then return noted end
+    return M.stop_attempt(attempt, "cooperative")
 end
 -- Cleanup follows the runtime owner's completion record.
 function M.cleanup(value: unknown): Reply

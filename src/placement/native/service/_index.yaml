@@ -367,9 +367,10 @@ entries:
 - name: preparation
   kind: library.lua
   source: file://preparation.lua
-  modules:
-  - funcs
+  modules: [funcs, sql]
   imports:
+    lifecycle: bee.threads.service:lifecycle
+    transaction: bee.persist:transaction
     demand: bee.process:demand
     attempt_grants: bee.placement.native.persist:attempt_grants
     configuration_types: bee.drivers:configuration_types

@@ -475,7 +475,6 @@ entries:
     gateway_tools:
     - thread_read
     - capabilities
-    gateway_ttl_ms: 2500
 - name: claude_gateway_policy
   kind: registry.entry
   meta:
@@ -593,7 +592,6 @@ entries:
     resources:
     - bee.gateway.binding:open
     - bee.gateway.binding:check
-    - bee.gateway.binding:renew_attempt
     - bee.gateway.binding:revoke
     - bee.gateway.binding:drain
     - bee.gateway.binding:ready

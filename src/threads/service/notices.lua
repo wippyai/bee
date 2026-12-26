@@ -228,7 +228,7 @@ function M.notify(db: sql.DB, actor: string, request: unknown): Result
         if target_attempt_id then
             should_settle = attempt ~= nil and attempt.state == "ended"
         elseif target_action_id then
-            local live, live_err = reader.running_attempt(tx, target_thread_id, target_action_id)
+            local live, live_err = reader.live_attempt(tx, target_thread_id, target_action_id)
             if live_err then return storage(live_err) end
             should_settle = live == nil
         end

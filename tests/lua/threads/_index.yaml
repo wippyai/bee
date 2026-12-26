@@ -28,6 +28,27 @@ entries:
     lifecycle: bee.drivers.records:lifecycle
     delivery: bee.drivers.records:delivery
     bounds: bee.drivers.values:bounds
+- name: prepare_attempt
+  kind: function.lua
+  meta:
+    type: test_support
+  source: file://prepare_attempt.lua
+  method: handle
+  modules: [sql]
+  imports:
+    bounds: bee.drivers.values:bounds
+    decoders: bee.drivers.records:lifecycle
+    record: bee.drivers.records:record
+    boundary: bee.threads.service:boundary
+    reader: bee.threads.persist:reader
+    transaction: bee.threads.persist:transaction
+    lifecycle: bee.threads.service:lifecycle
+    attempts: bee.placement.native.persist:store
+    placement_types: bee.placement:types
+    service_types: bee.threads:types
+  security:
+    policies:
+    - bee.threads.security:store
 - name: client_policy
   kind: security.policy
   meta:
@@ -51,7 +72,7 @@ entries:
     - bee.threads.binding:send_status
     - bee.threads.binding:notify
     - bee.threads.binding:admit_action
-    - bee.threads.binding:prepare_attempt
+    - bee.tests.threads:prepare_attempt
     - bee.threads.binding:start_attempt
     - bee.threads.binding:request_turn
     - bee.threads.binding:end_turn

@@ -77,7 +77,7 @@ local function define_tests()
             local id = runner.attempt_id
             local stored = json.decode(assert(json.encode(value)))
             stored.delivery.files[1].digest = string.rep("d", 64)
-            local _, corrupt_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id})
+            local _, corrupt_error = db:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'spec'", {assert(json.encode(stored)), id})
             if corrupt_error then db:release(); error(tostring(corrupt_error)) end
             test.is_true(service.sweep().ok)
             local attempt = assert(store.attempt(db, id))

@@ -30,8 +30,9 @@ use the selected Host address and port; localhost is accepted only for the same
 127.0.0.1 endpoint. Browser origins are refused.
 
 Every admitted attempt has one revocable binding for its subject, action,
-attempt, thread, host-assigned workspace name, owner incarnation, carrier epoch,
-expiry and exact tool set. Names must be unique among live actions in one
+attempt, thread, host-assigned workspace name, owner incarnation, carrier epoch
+and exact tool set. It lives as long as its attempt; only the binding of an
+external MCP client, which has no attempt, names an expiry. Names must be unique among live actions in one
 workspace; an omitted name is the action ID.
 The binding is created after durable launch preparation and before placement
 starts. It is not created by a plan, and the carrier cannot choose its subject
@@ -44,7 +45,7 @@ exchange that key for the current credential generation. The gateway stores
 credential hashes and presentation metadata. Tokens are delivered only in the
 selected child environment, never in URLs, command arguments, records, evidence
 or logs. Reissue is compare-and-set and invalidates the prior generation.
-Revocation, expiry, listener replacement and failed startup refuse later use.
+Revocation, the end of the attempt, expiry, listener replacement and failed startup refuse later use.
 
 Readiness makes a loopback request with a fresh nonce and verifies the current
 listener generation. A drain rejects new admissions and stops the listener at

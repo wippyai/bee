@@ -67,6 +67,9 @@ entries:
     transaction: bee.threads.persist:transaction
     authority: bee.threads.service:authority
     record_bounds: bee.drivers.records:bounds
+    record: bee.drivers.records:record
+    record_types: bee.drivers.records:record_types
+    types: bee.threads:types
 - name: sends
   kind: library.lua
   source: file://send.lua

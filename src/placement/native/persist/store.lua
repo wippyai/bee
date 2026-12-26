@@ -42,7 +42,7 @@ type Update = {
     preparers: (({Preparer}, integer) -> string?)?,
     evidence: {kind: string, detail: string},
 }
-type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?, replayed: boolean?}
+type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
 -- What a placement adds to the spec it records: the driver configuration it
 -- rendered, what it can promise, the container a Docker attempt runs in, and
 -- the process that is to start it, when one waits to.
@@ -117,22 +117,29 @@ local function project(row: Row): (types.Attempt?, string?)
         created_at = created_at, updated_at = updated_at,
     }, nil
 end
--- The full row, for the runner and the service; never returned to callers.
-function M.row(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
-    local rows, err = db:query("SELECT * FROM bee_attempts WHERE attempt_id = ?", {attempt_id})
+local STATE = "SELECT a.* FROM bee_attempts a WHERE "
+local FULL = "SELECT a.*, spec.body AS spec_json, host.body AS host_json FROM bee_attempts a LEFT JOIN bee_attempt_texts spec ON spec.attempt_id = a.attempt_id AND spec.part = 'spec' "
+    .. "LEFT JOIN bee_attempt_texts host ON host.attempt_id = a.attempt_id AND host.part = 'host' WHERE "
+local function read(db: sql.DB | sql.Transaction, statement: string, args: {unknown}): (Row?, string?)
+    local rows, err = db:query(statement, args)
     if err or not rows then return nil, "read attempt: " .. tostring(err or "query returned no rows") end
     return rows[1], nil
 end
-function M.attempt(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, string?)
-    local row, err = M.row(db, attempt_id)
-    if not row then return nil, err end
-    return project(row)
+-- The row with what it runs, for the runner and the service; never returned
+-- to callers.
+function M.row(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
+    return read(db, FULL .. "a.attempt_id = ?", {attempt_id})
 end
 function M.by_key(db: sql.DB | sql.Transaction, owner_id: string, key: string): (Row?, string?)
-    local rows, err = db:query("SELECT * FROM bee_attempts WHERE owner_id = ? AND request_key = ?", {owner_id, key})
-    if err or not rows then return nil, "read attempt by key" end
-    if #rows == 0 then return nil, nil end
-    return rows[1], nil
+    return read(db, FULL .. "a.owner_id = ? AND a.request_key = ?", {owner_id, key})
+end
+local function state(db: sql.DB | sql.Transaction, attempt_id: string): (Row?, string?)
+    return read(db, STATE .. "a.attempt_id = ?", {attempt_id})
+end
+function M.attempt(db: sql.DB | sql.Transaction, attempt_id: string): (types.Attempt?, string?)
+    local row, err = state(db, attempt_id)
+    if not row then return nil, err end
+    return project(row)
 end
 -- Immutable composition-base identity is stored outside the provider-writable
 -- retained HOME. A later attempt reuses this digest instead of adopting current
@@ -225,11 +232,11 @@ local function preparers(row: Row): ({Preparer}?, string?)
     if not list then return nil, "attempt preparers are corrupt" end
     return list :: {Preparer}, nil
 end
--- intend is the only insert: the attempt exists, with everything it runs,
--- before anything external does. The session home is writable state with one
+-- intend is the only insert: the attempt exists, with everything it runs and
+-- the record its thread keeps of it, before anything external does. The session home is writable state with one
 -- unfinished holder, released only by a completed cleanup, so the same
 -- statement refuses a second holder.
-function M.intend(db: sql.DB | sql.Transaction, spec: types.Spec, digest: string, placed: Placed): Result
+function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed: Placed, prepared_record_id: string): Result
     local encoded, encode_error = spec_codec.encode(spec)
     if not encoded then return {ok = false, code = "INVALID", message = encode_error} end
     local token, token_error = uuid.v4()
@@ -237,8 +244,8 @@ function M.intend(db: sql.DB | sql.Transaction, spec: types.Spec, digest: string
     local at = M.now()
     local first: Row = {evidence_count = 0, log_json = "[]"}
     log(first, "intent.recorded", "capability " .. placed.capability .. " (" .. placed.exit_observation .. "), required " .. spec.required_cleanup .. " (" .. spec.required_exit_observation .. ")", at)
-    local inserted, insert_error = db:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, action_id, request_key,
-        request_digest, spec_json, placement_kind, host_json, capability, required_cleanup, exit_observation, session_ref, control_token,
+    local inserted, insert_error = tx:execute([[INSERT INTO bee_attempts (attempt_id, owner_id, owner_incarnation, thread_id, action_id, prepared_record_id, request_key,
+        request_digest, placement_kind, capability, required_cleanup, exit_observation, session_ref, control_token,
         starter_pid, log_json, created_at, updated_at)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         WHERE ? IS NULL OR NOT EXISTS (
@@ -246,22 +253,17 @@ function M.intend(db: sql.DB | sql.Transaction, spec: types.Spec, digest: string
             WHERE session_ref = ? AND owner_id = ?
               AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
         )]],
-        {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.action_id, spec.idempotency_key, digest, encoded, placed.kind, placed.host_json,
+        {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.thread_id, spec.action_id, prepared_record_id, spec.idempotency_key, digest, placed.kind,
             placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, placed.starter, first.log_json, at, at,
             spec.session_ref, spec.session_ref, spec.owner_id})
-    if inserted and not insert_error and integer(inserted.rows_affected) == 1 then return {ok = true, attempt = M.attempt(db, spec.attempt_id)} end
-    -- Another start under the same key may have won since the caller looked.
-    local existing, existing_error = M.by_key(db, spec.owner_id, spec.idempotency_key)
-    if existing_error then return {ok = false, code = "STORAGE", message = existing_error} end
-    if existing then
-        if existing.request_digest == digest then return {ok = true, replayed = true, attempt = project(existing)} end
-        return {ok = false, code = "CONFLICT", message = "idempotency key reused with a different request"}
+    if inserted and not insert_error and integer(inserted.rows_affected) == 1 then
+        for part, body in pairs({spec = encoded, host = placed.host_json}) do
+            local _, text_error = tx:execute("INSERT INTO bee_attempt_texts (attempt_id, part, body) VALUES (?, ?, ?)", {spec.attempt_id, part, body})
+            if text_error then return {ok = false, code = "STORAGE", message = "record attempt " .. part .. ": " .. tostring(text_error)} end
+        end
+        return {ok = true, attempt = M.attempt(tx, spec.attempt_id)}
     end
-    local recorded, recorded_error = M.row(db, spec.attempt_id)
-    if recorded_error then return {ok = false, code = "STORAGE", message = recorded_error} end
-    if recorded then
-        return {ok = false, code = "CONFLICT", message = "attempt " .. spec.attempt_id .. " is already recorded by owner " .. tostring(recorded.owner_id) .. "; a new run needs a new request identity"}
-    end
+    if state(tx, spec.attempt_id) then return {ok = false, code = "CONFLICT", message = "attempt " .. spec.attempt_id .. " is already recorded; a new run needs a new request identity"} end
     if insert_error then return {ok = false, code = "STORAGE", message = "record attempt: " .. tostring(insert_error)} end
     return {ok = false, code = "CONFLICT", message = "retained session is still held until predecessor cleanup is complete"}
 end
@@ -281,7 +283,7 @@ end
 -- and the row is written only as it was read.
 function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Update): Result
     local function refuse(code: string, message: string): Result return {ok = false, code = code, message = message} end
-    local row, read_err = M.row(tx, attempt_id)
+    local row, read_err = state(tx, attempt_id)
     if read_err then return refuse("STORAGE", read_err) end
     if not row then return refuse("NOT_FOUND", "attempt is not recorded") end
     local execution = placement_decode.execution(row.execution_state)
@@ -342,7 +344,7 @@ end
 -- without a definite refusal may have one, so only a later proof ends it. The
 -- inventory of a container runtime is such a proof.
 function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
-    local row, row_error = M.row(db, attempt_id)
+    local row, row_error = state(db, attempt_id)
     if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
     if row.execution_state == "start_failed" then return {ok = true, attempt = M.attempt(db, attempt_id)} end
     local stopping = row.execution_state == "stopping"
@@ -358,14 +360,14 @@ function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
 end
 -- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)
-    local row, err = M.row(db, attempt_id)
+    local row, err = state(db, attempt_id)
     if not row then return nil, err or "attempt is not recorded" end
     return preparers(row)
 end
 function M.evidence(db: sql.DB, attempt_id: string, after: integer, limit: integer): (types.EvidencePage?, string?)
     local page = math.floor(limit)
     if page < 1 or page > M.MAX_EVIDENCE_PAGE then page = M.MAX_EVIDENCE_PAGE end
-    local row, err = M.row(db, attempt_id)
+    local row, err = state(db, attempt_id)
     local lines = row and bounds.array((json.decode(tostring(row.log_json))))
     if not lines then return nil, err or "attempt log is corrupt" end
     local list: {types.Evidence} = {}

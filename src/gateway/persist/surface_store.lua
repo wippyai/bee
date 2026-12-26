@@ -15,6 +15,7 @@ local trait_access = require("trait_access")
 local surface = require("surface")
 local access = require("access")
 local hash = require("hash")
+local binding_store = require("binding_store")
 local M = {}
 type State = {surface_json: string, active_json: string, context_json: string, revision: integer}
 type Fault = {code: string, message: string}
@@ -232,7 +233,7 @@ type ActiveReceipt = {row: {[string]: unknown}, grant: authority.Grant, traits: 
 local function active_receipts(tx: sql.Transaction, binding_id: string, now: integer?,
     read_message: string, invalid_message: string): ({ActiveReceipt}?, Fault?)
     local timestamp = now or clock.milliseconds()
-    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? ORDER BY a.approval_id ASC",
+    local rows, err = tx:query("SELECT a.approval_id,a.proposal_digest,a.traits_json,a.grant_id FROM bee_gateway_access_receipts a JOIN bee_gateway_bindings b ON b.binding_id = a.binding_id WHERE a.binding_id = ? AND " .. binding_store.LIVE .. " ORDER BY a.approval_id ASC",
         {binding_id, clock.stamp(timestamp)})
     if not rows or err then return nil, fault("STORAGE", read_message) end
     if #rows > 64 then return nil, fault("STORAGE", "MCP access receipt capacity exceeded") end
@@ -385,7 +386,7 @@ end
 function M.access_rows(tx: sql.Transaction): access.AccessRows
     return {
         current = function(binding_id: string, subject: string): (string?, string?)
-            local rows, err = tx:query("SELECT s.surface_json FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id WHERE b.binding_id = ? AND b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND b.expires_at > ? AND (b.epoch = 0 OR b.epoch = (SELECT epoch FROM bee_gateway_listener WHERE singleton = 1))",
+            local rows, err = tx:query("SELECT s.surface_json FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id WHERE b.binding_id = ? AND b.subject = ? AND " .. binding_store.LIVE .. " AND (b.epoch = 0 OR b.epoch = (SELECT epoch FROM bee_gateway_listener WHERE singleton = 1))",
                 {binding_id, subject, clock.stamp(math.floor(seam.now("bee.gateway.binding.clock"):unix_nano() / 1000000))})
             if not rows or err then return nil, "STORAGE: read agent binding" end
             if #rows ~= 1 then return nil, "DENIED: agent binding is no longer current" end

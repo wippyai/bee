@@ -1,6 +1,5 @@
 -- MIT. Capabilities for the gateway authority.
-local time = require("time")
-local seam = require("seam")
+local part_listener = require("part_listener")
 local bounds = require("bounds")
 local elevation = require("elevation")
 local capability_use = require("capability_use")
@@ -12,7 +11,6 @@ local part_values = require("part_values")
 local M = {}
 type Reply = part_model.Reply
 type Binding = part_model.Binding
-local FORMAT = part_values.FORMAT
 local fail = part_values.fail
 local actor = part_values.actor
 local open = part_values.open
@@ -35,8 +33,8 @@ local function own_binding(value: unknown): (Binding?, Reply?)
     if not binding then return nil, missing end
     if binding.subject ~= caller then return nil, fail("DENIED", "only the bound subject acts for its own attempt") end
     if binding.revoked then return nil, fail("DENIED", "binding is revoked") end
-    local expires = time.parse(FORMAT, binding.expires_at)
-    if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return nil, fail("DENIED", "binding has expired") end
+    local lives, reason = part_listener.lives(binding.expires_at, binding.attempt_state)
+    if not lives then return nil, fail("DENIED", reason) end
     return binding, nil
 end
 local function elevation_policy(binding: Binding): (string?, Reply?)

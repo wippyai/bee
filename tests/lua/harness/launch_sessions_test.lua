@@ -150,7 +150,7 @@ local function define_tests()
             local planned, plan_error = planning.plan(transport, carrier_fixtures.request(first.request))
             if not planned then error(tostring(plan_error)) end
             value(call("bee.tests.harness:record_attempt", first.request))
-            local prepared, prepare_error = part_launch.prepare_attempt(transport, planned)
+            local prepared, prepare_error = part_launch.prepare(transport, planned)
             if not prepared then error(tostring(prepare_error)) end
             local first_plan = assert(bounds.object(first.plan))
             assert(type(first_plan.binding_ref) == "string" and type(first_plan.binding_digest) == "string" and type(first_plan.profile_id) == "string" and type(first_plan.profile_digest) == "string" and type(first_plan.plan_digest) == "string")

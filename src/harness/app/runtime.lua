@@ -111,23 +111,14 @@ end
 -- A PTY only says the native UI completed. It never proves an agent turn
 -- succeeded, so completion becomes an explicit uncertain receipt. An explicit
 -- application close is the one case that truthfully records cancellation.
-local function receipt_request(admitted: Admitted, epoch: integer?, outcome: "cancelled" | "uncertain", reason: string,
-    attempt_receipt: boolean): {[string]: unknown}
+local function receipt_request(admitted: Admitted, epoch: integer, outcome: "cancelled" | "uncertain", reason: string): {[string]: unknown}
     local code = outcome == "cancelled" and "native_window_closed" or "native_window_unobserved"
-    local request: {[string]: unknown} = {thread_id = admitted.thread_id,
-        idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt",
-        action_id = admitted.action_id,
-        receipt = {scope = attempt_receipt and "attempt" or "action", outcome = outcome, evidence_refs = {}, error = {code = code, message = reason, retryable = false}}}
-    if attempt_receipt then
-        request.attempt_id = admitted.attempt_id
-        request.idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt"
-        if epoch then request.carrier_epoch = epoch end
-    end
-    return request
+    return {thread_id = admitted.thread_id, idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt",
+        action_id = admitted.action_id, attempt_id = admitted.attempt_id, carrier_epoch = epoch,
+        receipt = {scope = "attempt", outcome = outcome, evidence_refs = {}, error = {code = code, message = reason, retryable = false}}}
 end
-local function receipt(admitted: Admitted, epoch: integer?, outcome: "cancelled" | "uncertain", reason: string,
-    attempt_receipt: boolean): (boolean, string?)
-    return call(THREADS .. ":receipt", receipt_request(admitted, epoch, outcome, reason, attempt_receipt))
+local function receipt(admitted: Admitted, epoch: integer, outcome: "cancelled" | "uncertain", reason: string): (boolean, string?)
+    return call(THREADS .. ":receipt", receipt_request(admitted, epoch, outcome, reason))
 end
 
 -- exit_report states how the window process ended, from the runtime's
@@ -147,29 +138,22 @@ local function exit_report(result: exec.TerminalResult?): string
     return table.concat(parts, ", ")
 end
 
--- Failure before a native window exists still has durable work to close. A
--- claimed attempt uses an attempt receipt; an earlier failure settles the
--- admitted action when no attempt record was created. Gateway retirement and
--- receipts use the same owner paths as normal window shutdown.
-local function settle_failure(admitted: Admitted, epoch: integer?, reason: string, gateway_binding: string?, attempt_receipt: boolean, placement_attempt: boolean?): string
+-- A claimed attempt that never got its window still has durable work to close:
+-- its placement, its gateway binding and its receipt, through the same owner
+-- paths as a normal window shutdown.
+local function settle_failure(admitted: Admitted, epoch: integer, reason: string, gateway_binding: string?): string
     local details: {string} = {}
-    if placement_attempt then
-        local stop_target = placement_target(admitted, "stop")
-        local stopped = false
-        local stop_error: string? = "selected placement binds no stop"
-        if stop_target then stopped, stop_error = call(stop_target, {attempt_id = admitted.attempt_id}) end
-        if not stopped then details[#details + 1] = "placement stop: " .. tostring(stop_error) end
-        local cleanup_target = placement_target(admitted, "cleanup")
-        local cleaned = false
-        local cleanup_error: string? = "selected placement binds no cleanup"
-        if cleanup_target then cleaned, cleanup_error = call(cleanup_target, {attempt_id = admitted.attempt_id}) end
-        if not cleaned then details[#details + 1] = "placement cleanup: " .. tostring(cleanup_error) end
+    for _, method in ipairs({"stop", "cleanup"}) do
+        local target = placement_target(admitted, method)
+        local done, failed = false, "selected placement binds no " .. method
+        if target then done, failed = call(target, {attempt_id = admitted.attempt_id}) end
+        if not done then details[#details + 1] = "placement " .. method .. ": " .. tostring(failed) end
     end
     if gateway_binding then
         local revoked, revoke_error = call("bee.gateway.binding:revoke", {binding_id = gateway_binding})
         if not revoked then details[#details + 1] = "gateway revoke: " .. tostring(revoke_error) end
     end
-    local settled, settlement_error = receipt(admitted, epoch, "uncertain", reason, attempt_receipt)
+    local settled, settlement_error = receipt(admitted, epoch, "uncertain", reason)
     if not settled then details[#details + 1] = "settlement: " .. tostring(settlement_error) end
     if #details == 0 then return reason end
     return reason .. " (" .. table.concat(details, "; ") .. ")"
@@ -734,25 +718,20 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         return
     end
     phase("Preparing process")
-    local prepared, preparation_error, failed_preparation = part_launch.prepare_attempt(transport, spec)
+    local prepared, preparation_error, claimed = part_launch.prepare(transport, spec)
     if not prepared then
         local reason = "Managed window preparation: " .. tostring(preparation_error)
-        local epoch = failed_preparation and failed_preparation.epoch
-        local binding = failed_preparation and failed_preparation.gateway_binding
-        if failed_preparation then
-            show_failure(reason, function(): string
-                return settle_failure(admitted, epoch, reason, binding, failed_preparation.attempt, true)
-            end)
-        else
-            show_failure(reason)
-        end
+        if claimed then
+            local epoch: integer = claimed
+            show_failure(reason, function(): string return settle_failure(admitted, epoch, reason, nil) end)
+        else show_failure(reason) end
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
     end
     if spec.notice then phase("Waiting for login-screen confirmation") end
     if spec.notice and not show_login(spec.notice) then
         settle_failure(admitted, prepared.epoch, "the login notice was closed before the provider started",
-            prepared.gateway_binding, true, true)
+            prepared.gateway_binding)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
     end
@@ -779,7 +758,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if not checkpointed then
         local reason = "native window checkpoint did not persist: " .. tostring(checkpoint_error)
         show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
+            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
         end)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
@@ -796,7 +775,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if not attached then
         local reason = "native placement attachment was not confirmed: " .. tostring(attachment_error)
         show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
+            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
         end)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
@@ -809,7 +788,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if not terminal then
         local reason = "managed window did not open: " .. tostring(terminal_error)
         show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
+            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
         end)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
@@ -827,7 +806,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         terminal:finish(result)
         local reason = "native window started but thread start was refused: " .. tostring(started_error)
         show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
+            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
         end)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
@@ -844,7 +823,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         local result = terminal:done():receive()
         terminal:finish(result)
         show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding, true, true)
+            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
         end)
         tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
         return
@@ -996,7 +975,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     if state.unresolved then reason = "the managed native window ended with unresolved hook delivery" end
     reason = reason .. " (" .. exit_report(terminal_result) .. ")"
     if not retained then
-        local settled, settlement_error = receipt(admitted, prepared.epoch, outcome, reason, true)
+        local settled, settlement_error = receipt(admitted, prepared.epoch, outcome, reason)
         if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end
     end
     local detach_error: string? = nil
@@ -1019,7 +998,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     -- then raises a refused detach.
     if not retained then return nil end
     if detach_error then reason = reason .. "; session detach refused: " .. detach_error end
-    return window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason, true), detach_error)
+    return window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason), detach_error)
 end
 
 return {main = main}

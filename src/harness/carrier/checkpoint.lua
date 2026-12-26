@@ -58,7 +58,7 @@ end
 function M.decode_checkpoint_view(value: unknown): (vocabulary.CheckpointView?, string?)
     local object = bounds.object(value)
     if not object then return nil, "carrier checkpoint view must be an object" end
-    local unknown_field = bounds.fields(object, {"attempt_id", "action_id", "carrier_epoch", "checkpoint_revision", "checkpoint", "attempt_state", "attempt_outcome", "attempt_error", "open_turn_id", "placement_binding", "placement_binding_digest", "placement_attempt_id", "cancel_intent"})
+    local unknown_field = bounds.fields(object, {"attempt_id", "action_id", "carrier_epoch", "checkpoint_revision", "checkpoint", "attempt_state", "attempt_outcome", "attempt_error", "open_turn_id", "placement_binding", "placement_binding_digest"})
     if unknown_field then return nil, "carrier checkpoint view: " .. unknown_field end
     local attempt_id, action_id = bounds.id(object.attempt_id), bounds.id(object.action_id)
     local carrier_epoch, checkpoint_revision = bounds.count(object.carrier_epoch), bounds.count(object.checkpoint_revision)
@@ -95,35 +95,22 @@ function M.decode_checkpoint_view(value: unknown): (vocabulary.CheckpointView?, 
     end
     local placement_binding: string? = nil
     local placement_binding_digest: string? = nil
-    local placement_attempt_id: string? = nil
-    for _, name in ipairs({"placement_binding", "placement_binding_digest", "placement_attempt_id"}) do
+    for _, name in ipairs({"placement_binding", "placement_binding_digest"}) do
         if object[name] ~= nil then
             local selected = bounds.id(object[name])
             if selected == nil then return nil, "carrier " .. name .. " is malformed" end
             if name == "placement_binding" then placement_binding = selected
-            elseif name == "placement_binding_digest" then placement_binding_digest = selected
-            else placement_attempt_id = selected end
+            else placement_binding_digest = selected end
         end
     end
-    local has_placement_identity = placement_binding ~= nil or placement_binding_digest ~= nil or placement_attempt_id ~= nil
-    if has_placement_identity and (placement_binding == nil or placement_binding_digest == nil or placement_attempt_id == nil) then
+    if (placement_binding == nil) ~= (placement_binding_digest == nil) then
         return nil, "carrier placement identity is incomplete"
-    end
-    if object.cancel_intent ~= nil then
-        local intent = bounds.object(object.cancel_intent)
-        if not intent then return nil, "carrier cancel intent must be an object" end
-        local intent_field = bounds.fields(intent, {"attempt_id", "idempotency_key", "state", "outcome"})
-        local intent_attempt, intent_key = bounds.id(intent.attempt_id), bounds.id(intent.idempotency_key)
-        local intent_state = bounds.member(intent.state, {"cancelling", "ended"})
-        local intent_outcome = intent.outcome == nil and nil or bounds.member(intent.outcome, {"succeeded", "failed", "cancelled", "uncertain"})
-        if intent_field or intent_attempt ~= attempt_id or intent_key == nil or intent_state == nil
-            or (intent.outcome ~= nil and intent_outcome == nil) then return nil, "carrier cancel intent is malformed" end
     end
     if (checkpoint_revision == 0) ~= (object.checkpoint == nil) then return nil, "carrier checkpoint revision and value disagree" end
     return {attempt_id = attempt_id, action_id = action_id, carrier_epoch = carrier_epoch, checkpoint_revision = checkpoint_revision,
         checkpoint = object.checkpoint, attempt_state = attempt_state, attempt_outcome = attempt_outcome, attempt_error = attempt_error,
         open_turn_id = open_turn_id, placement_binding = placement_binding,
-        placement_binding_digest = placement_binding_digest, placement_attempt_id = placement_attempt_id}, nil
+        placement_binding_digest = placement_binding_digest}, nil
 end
 function M.decode_claim(value: unknown): (integer?, string?)
     local view, view_error = M.decode_checkpoint_view(value)

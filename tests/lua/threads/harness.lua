@@ -44,6 +44,8 @@ M.objects = fixtures.objects
 M.RESOURCE = database.RESOURCE
 local SERVICE = "bee.threads.binding:"
 local DELIVERY = {claim = true, dispatch = true, ack = true, release = true, expire = true, reconcile = true, subscribe = true, page = true, ack_page = true, unsubscribe = true, resume = true, close_subscription = true, forget_subscription = true, wait = true, watch = true}
+-- A start records an attempt with its own transaction; no thread method does.
+M.PREPARE = "bee.tests.threads:prepare_attempt"
 local CLIENT_POLICY = "bee.tests.threads:client_policy"
 local function scope_for(grants: {string}): security.Scope
     local policies: {security.Policy} = {}
@@ -66,6 +68,7 @@ function M.principal(id: string, grants: {string}, workspace_id: string?): Clien
         if DELIVERY[operation] then target = "bee.threads.binding:" .. (operation == "claim" and "delivery_claim" or operation) end
         if operation:sub(1, 6) == "recap_" or operation:sub(1, 7) == "status_" then target = "bee.threads.binding:" .. operation end
         if operation:sub(1, 8) == "carrier_" then target = "bee.threads.binding:" .. operation:sub(9) end
+        if operation == "prepare_attempt" then target = M.PREPARE end
         local result, err = funcs.new():with_actor(actor):with_scope(scope):call(target, request)
         if err then error("call " .. operation .. ": " .. tostring(err)) end
         if type(result) ~= "table" then error("call " .. operation .. " returned " .. type(result)) end
@@ -74,6 +77,7 @@ function M.principal(id: string, grants: {string}, workspace_id: string?): Clien
     local function start(self: Client, operation: string, request: {[string]: unknown}): funcs.Future
         local target = SERVICE .. operation
         if DELIVERY[operation] then target = "bee.threads.binding:" .. (operation == "claim" and "delivery_claim" or operation) end
+        if operation == "prepare_attempt" then target = M.PREPARE end
         local future, err = funcs.new():with_actor(actor):with_scope(scope):async(target, request)
         if err or not future then error("async " .. operation .. ": " .. tostring(err)) end
         return future
@@ -136,6 +140,9 @@ function M.thread(owner: Client, title: string): string
     M.value(owner:call("create", {thread_id = thread_id, idempotency_key = M.key(), title = title}))
     return thread_id
 end
+-- attempt names one attempt of a case; attempt ids are the node's, not the
+-- thread's.
+function M.attempt(thread_id: string, name: string): string return name .. "." .. thread_id end
 function M.message(id: string, text: string): {[string]: unknown}
     return {message_id = id, message_kind = "request", recipient_ids = {}, content = {text = text}}
 end

@@ -1,5 +1,6 @@
--- MIT. bee_attempts, where one row is one execution, and the files kept in a
--- retained session home. What an earlier schema stored is dropped with it.
+-- MIT. bee_attempts, where one row is the state of one execution; its large
+-- texts, kept apart so that a change of state stays small; and the files kept
+-- in a retained session home. What an earlier schema stored is dropped with it.
 local RETIRED = {"bee_placement_trust", "bee_placement_session_files", "bee_placement_runner_authorities",
     "bee_placement_preparer_states", "bee_placement_evidence", "bee_placement_attempts"}
 local STATEMENTS = {
@@ -7,13 +8,14 @@ local STATEMENTS = {
   attempt_id TEXT PRIMARY KEY,
   owner_id TEXT NOT NULL,
   owner_incarnation INTEGER NOT NULL CHECK (owner_incarnation > 0),
+  thread_id TEXT NOT NULL,
   action_id TEXT NOT NULL,
+  prepared_record_id TEXT NOT NULL UNIQUE REFERENCES bee_thread_records(record_id),
+  started_record_id TEXT UNIQUE REFERENCES bee_thread_records(record_id),
   session_ref TEXT,
   request_key TEXT NOT NULL,
   request_digest TEXT NOT NULL,
-  spec_json TEXT NOT NULL,
   placement_kind TEXT NOT NULL CHECK (placement_kind IN ('native', 'docker')),
-  host_json TEXT CHECK ((placement_kind = 'docker') = (host_json IS NOT NULL)),
   identity_json TEXT,
   execution_state TEXT NOT NULL DEFAULT 'intended' CHECK (execution_state IN ('intended', 'starting', 'running', 'stopping', 'exited', 'start_failed', 'uncertain')),
   spawn TEXT NOT NULL DEFAULT 'none' CHECK (spawn IN ('none', 'intended', 'seen')),
@@ -28,6 +30,7 @@ local STATEMENTS = {
   capability TEXT NOT NULL CHECK (capability IN ('direct_process', 'process_group', 'contained_tree')),
   required_cleanup TEXT NOT NULL CHECK (required_cleanup IN ('direct_process', 'process_group', 'contained_tree')),
   exit_observation TEXT NOT NULL CHECK (exit_observation IN ('independent', 'eof_gated')),
+  carrier_epoch INTEGER NOT NULL DEFAULT 0 CHECK (carrier_epoch >= 0),
   attachment_generation INTEGER NOT NULL DEFAULT 0 CHECK (attachment_generation >= 0),
   recipient TEXT,
   supervisor_pid TEXT,
@@ -46,7 +49,16 @@ local STATEMENTS = {
   evidence_count INTEGER NOT NULL DEFAULT 1 CHECK (evidence_count >= 0),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE (owner_id, request_key)
+  UNIQUE (owner_id, request_key),
+  UNIQUE (thread_id, action_id, attempt_id),
+  FOREIGN KEY (thread_id, action_id) REFERENCES bee_thread_actions(thread_id, action_id)
+)]],
+    [[CREATE TABLE bee_attempt_texts (
+  attempt_id TEXT NOT NULL REFERENCES bee_attempts(attempt_id) ON DELETE CASCADE,
+  part TEXT NOT NULL CHECK (part IN ('spec', 'host', 'checkpoint')),
+  body TEXT NOT NULL CHECK (part <> 'checkpoint' OR length(CAST(body AS BLOB)) <= 65536),
+  revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+  PRIMARY KEY (attempt_id, part)
 )]],
     [[CREATE INDEX bee_attempts_session ON bee_attempts (owner_id, session_ref)]],
     [[CREATE INDEX bee_attempts_state ON bee_attempts (execution_state, cleanup_state)]],
@@ -67,7 +79,7 @@ return require("migration").define(function()
                 for _, statement in ipairs(STATEMENTS) do assert(db:execute(statement)) end
             end)
             down(function(db)
-                for _, name in ipairs({"bee_placement_session_files", "bee_attempts"}) do
+                for _, name in ipairs({"bee_placement_session_files", "bee_attempt_texts", "bee_attempts"}) do
                     assert(db:execute("DROP TABLE IF EXISTS " .. name))
                 end
             end)

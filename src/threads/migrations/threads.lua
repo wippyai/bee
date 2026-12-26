@@ -62,22 +62,6 @@ local STATEMENTS = {
   state TEXT NOT NULL CHECK(state IN ('admitted','running','ended')),
   PRIMARY KEY(thread_id, action_id)
 )]],
-    [[CREATE TABLE bee_thread_attempts (
-  thread_id TEXT NOT NULL,
-  attempt_id TEXT NOT NULL,
-  action_id TEXT NOT NULL,
-  owner_epoch INTEGER CHECK(owner_epoch > 0),
-  prepared_record_id TEXT UNIQUE REFERENCES bee_thread_records(record_id),
-  started_record_id TEXT UNIQUE REFERENCES bee_thread_records(record_id),
-  state TEXT NOT NULL CHECK(state IN ('prepared','running','ended')),
-  PRIMARY KEY(thread_id, attempt_id),
-  UNIQUE(thread_id, action_id, attempt_id),
-  FOREIGN KEY(thread_id, action_id) REFERENCES bee_thread_actions(thread_id, action_id),
-  CHECK((state = 'prepared' AND started_record_id IS NULL AND owner_epoch IS NULL)
-     OR (state = 'running' AND started_record_id IS NOT NULL AND owner_epoch IS NOT NULL)
-     OR (state = 'ended' AND (started_record_id IS NULL) = (owner_epoch IS NULL)))
-)]],
-    [[CREATE UNIQUE INDEX bee_thread_live_attempt ON bee_thread_attempts(thread_id, action_id) WHERE state IN ('prepared','running')]],
     [[CREATE TABLE bee_thread_turns (
   thread_id TEXT NOT NULL,
   turn_id TEXT NOT NULL,
@@ -86,7 +70,7 @@ local STATEMENTS = {
   request_record_id TEXT NOT NULL UNIQUE REFERENCES bee_thread_records(record_id),
   end_record_id TEXT UNIQUE REFERENCES bee_thread_records(record_id),
   PRIMARY KEY(thread_id, turn_id),
-  FOREIGN KEY(thread_id, action_id, attempt_id) REFERENCES bee_thread_attempts(thread_id, action_id, attempt_id)
+  FOREIGN KEY(thread_id, action_id, attempt_id) REFERENCES bee_attempts(thread_id, action_id, attempt_id)
 )]],
     [[CREATE UNIQUE INDEX bee_thread_live_turn ON bee_thread_turns(thread_id, attempt_id) WHERE end_record_id IS NULL]],
     [[CREATE TABLE bee_thread_settlements (
@@ -98,7 +82,7 @@ local STATEMENTS = {
   record_id TEXT NOT NULL UNIQUE REFERENCES bee_thread_records(record_id),
   CHECK((scope='action' AND attempt_id IS NULL) OR (scope='attempt' AND attempt_id IS NOT NULL)),
   FOREIGN KEY(thread_id, action_id) REFERENCES bee_thread_actions(thread_id, action_id),
-  FOREIGN KEY(thread_id, action_id, attempt_id) REFERENCES bee_thread_attempts(thread_id, action_id, attempt_id)
+  FOREIGN KEY(thread_id, action_id, attempt_id) REFERENCES bee_attempts(thread_id, action_id, attempt_id)
 )]],
     [[CREATE UNIQUE INDEX bee_thread_action_receipt ON bee_thread_settlements(thread_id, action_id) WHERE scope='action']],
     [[CREATE UNIQUE INDEX bee_thread_attempt_receipt ON bee_thread_settlements(thread_id, attempt_id) WHERE scope='attempt']],
@@ -114,7 +98,7 @@ return require("migration").define(function()
                 end
             end)
             down(function(db)
-                for _, name in ipairs({"bee_thread_settlements", "bee_thread_turns", "bee_thread_attempts", "bee_thread_actions", "bee_thread_commands", "bee_thread_records", "bee_thread_members", "bee_thread_heads"}) do
+                for _, name in ipairs({"bee_thread_settlements", "bee_thread_turns", "bee_thread_actions", "bee_thread_commands", "bee_thread_records", "bee_thread_members", "bee_thread_heads"}) do
                     local _, err = db:execute("DROP TABLE IF EXISTS " .. name)
                     if err then error(err) end
                 end

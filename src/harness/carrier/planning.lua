@@ -319,7 +319,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         title = request.title, mode = profile.mode, protocol = profile.protocol, brief = request.brief, driver_id = binding.driver_id, driver_title = binding.title,
         descriptor_ref = binding.descriptor_ref, normalize_target = normalize_target, conversation = resume_ref, selection = choice.selection,
         prepare_options = launch_policy.prepare_options, profile_grants = request.profile_grants or {}, gateway_surface = launch_policy.gateway_surface,
-        gateway_ttl_ms = launch_policy.gateway_ttl_ms, exchange = exchange, plan_digest = ""}
+        exchange = exchange, plan_digest = ""}
     placement_spec.name(spec)
     local plan_digest, digest_error = placement_spec.digest(spec)
     if not plan_digest then return nil, digest_error end

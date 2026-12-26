@@ -130,13 +130,23 @@ function M.generation(db: sql.DB): (Generation?, Reply?)
     return generation, failure
 end
 -- Binding validity requires a live, unrevoked binding issued under the current epoch; epoch 0 marks a binding no listener epoch fences.
-function M.valid(binding: Binding, generation: Generation): (boolean, string)
-    if binding.revoked then return false, "binding is revoked" end
-    if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
-    local expires = time.parse(FORMAT, binding.expires_at)
+-- One that names no expiry lives as long as its attempt.
+local function lives(expires_at: unknown, attempt_state: unknown): (boolean, string)
+    if expires_at == nil then
+        local live = attempt_state ~= nil and attempt_state ~= "exited" and attempt_state ~= "start_failed"
+        return live, live and "" or "the attempt of this binding ended"
+    end
+    local expires = time.parse(FORMAT, tostring(expires_at))
     if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return false, "binding has expired" end
     return true, ""
 end
+function M.valid(binding: Binding, generation: Generation): (boolean, string)
+    if binding.revoked then return false, "binding is revoked" end
+    if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
+    local live, reason = lives(binding.expires_at, binding.attempt_state)
+    return live, reason
+end
+M.lives = lives
 -- check_authority validates a binding authority row and the live listener
 -- epoch and drain deadline inside the caller's transaction with no new DB
 -- opens or external calls. Epoch 0 stays unfenced by listener epoch changes
@@ -148,7 +158,7 @@ function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknow
     local epoch = row and bounds.count(row.epoch)
     local generation = row and bounds.count(row.credential_generation)
     if not row or epoch == nil or generation == nil or row.revoked_at ~= nil or row.sealed_at ~= nil
-        or generation ~= binding.credential_generation or type(row.expires_at) ~= "string" or row.expires_at <= stamp(now) then
+        or generation ~= binding.credential_generation or not lives(row.expires_at, row.attempt_state) then
         return fail("DENIED", denied_message)
     end
     local listener_rows, listener_error = listener_store.state(tx)

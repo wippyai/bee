@@ -398,7 +398,7 @@ function M.thread_shared(tx: sql.Transaction, thread_id: string, session_ref: st
 end
 
 -- remove_thread deletes a thread no one else takes part in, children first:
--- its deliveries, carriers, notices, inbox, work lifecycle, projections,
+-- its deliveries, notices, inbox, work lifecycle, projections,
 -- records, members and head. Its sessions are removed before.
 function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
     for _, statement in ipairs({
@@ -409,14 +409,12 @@ function M.remove_thread(tx: sql.Transaction, thread_id: string): string?
         "DELETE FROM bee_thread_claim_batches WHERE thread_id = ?1",
         "DELETE FROM bee_thread_obligations WHERE thread_id = ?1",
         "DELETE FROM bee_thread_carrier_events WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_carriers WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_cancel_intents WHERE thread_id = ?1",
         "DELETE FROM bee_thread_notices WHERE watcher_thread_id = ?1 OR target_thread_id = ?1",
         "DELETE FROM bee_thread_inbox_items WHERE thread_id = ?1",
         "DELETE FROM bee_thread_inbox_epochs WHERE thread_id = ?1",
         "DELETE FROM bee_thread_settlements WHERE thread_id = ?1",
         "DELETE FROM bee_thread_turns WHERE thread_id = ?1",
-        "DELETE FROM bee_thread_attempts WHERE thread_id = ?1",
+        "DELETE FROM bee_attempts WHERE thread_id = ?1",
         "DELETE FROM bee_thread_actions WHERE thread_id = ?1",
         "DELETE FROM bee_thread_commands WHERE thread_id = ?1",
         "DELETE FROM bee_thread_projections WHERE thread_id = ?1",
@@ -443,7 +441,7 @@ function M.remove_session(tx: sql.Transaction, session_ref: string): string?
         "DELETE FROM bee_session_work_cancellations WHERE work_ref IN (SELECT work_ref FROM bee_session_work WHERE session_ref = ?)",
         "DELETE FROM bee_session_turns WHERE session_ref = ?",
         "DELETE FROM bee_session_work WHERE session_ref = ?",
-        "DELETE FROM bee_thread_carriers WHERE checkpoint_json IS NOT NULL AND json_extract(checkpoint_json, '$.retained_session_ref') = ?",
+        "DELETE FROM bee_attempt_texts WHERE part = 'checkpoint' AND attempt_id IN (SELECT attempt_id FROM bee_attempts WHERE session_ref = ?)",
         "DELETE FROM bee_sessions WHERE session_ref = ?",
     }) do
         local err = execute(tx, statement, {session_ref}, "remove session")

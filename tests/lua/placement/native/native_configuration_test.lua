@@ -137,7 +137,7 @@ local function configuration_tests()
             for index, damaged in ipairs(corruptions) do
                 decoded.delivery = damaged
                 local encoded = assert(json.encode(decoded))
-                local _, write_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
+                local _, write_error = db:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'spec'", {encoded, prepared.attempt_id})
                 if write_error then db:release(); error("corrupt fixture row: " .. tostring(write_error)) end
                 local damaged_row = assert(store.row(db, prepared.attempt_id))
                 local persisted, persisted_error = store.spec(damaged_row)
@@ -148,7 +148,7 @@ local function configuration_tests()
                 test.is_false(homes.attempt_exists(home_key))
                 test.eq(#native_fixture.kinds(prepared.attempt_id), 1)
             end
-            local _, restore_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {original, prepared.attempt_id})
+            local _, restore_error = db:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'spec'", {original, prepared.attempt_id})
             if restore_error then db:release(); error("restore fixture request: " .. tostring(restore_error)) end
             local restored_row = assert(store.row(db, prepared.attempt_id))
             local restored, restored_error = store.spec(restored_row)
@@ -168,7 +168,7 @@ local function configuration_tests()
             local file = (principals.objects(delivery.files))[1]
             file.path = ".bee-retained-login-ready.json"
             local encoded = assert(json.encode(decoded))
-            local _, write_error = db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {encoded, prepared.attempt_id})
+            local _, write_error = db:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'spec'", {encoded, prepared.attempt_id})
             db:release()
             if write_error then error("corrupt overlap fixture: " .. tostring(write_error)) end
 

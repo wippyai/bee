@@ -78,15 +78,12 @@ function M.open(io: IO, spec: Spec): (Session?, string?)
     if spec.mode == "window" or spec.protocol ~= "stream-json" then
         return nil, "structured carrier requires a stream-json session or batch profile"
     end
-    local prepared, preparation_error, failed_preparation = part_launch.prepare_attempt(io, spec)
+    local prepared, preparation_error, claimed = part_launch.prepare(io, spec)
     if not prepared then
-        if failed_preparation and failed_preparation.attempt and failed_preparation.epoch then
-            part_launch.settle_prestart_failure(io, spec, failed_preparation.epoch, failed_preparation.gateway_binding,
-                "launch preparation failed: " .. tostring(preparation_error))
-        end
+        if claimed then part_launch.settle_prestart_failure(io, spec, claimed, nil, "launch preparation failed: " .. tostring(preparation_error)) end
         return nil, preparation_error
     end
-        local epoch, gateway_binding = prepared.epoch, prepared.gateway_binding
+    local epoch, gateway_binding = prepared.epoch, prepared.gateway_binding
     local turn_id = "turn:" .. spec.attempt_id .. ":1"
     local _, turn_error = part_launch.thread_call(io, spec, "request_turn", {action_id = spec.action_id, attempt_id = spec.attempt_id, turn_id = turn_id, carrier_epoch = epoch,
         turn = {input_message_ids = {}, input = {text = spec.brief}, resume_ref = spec.conversation, delivery_ids = {}}}, "turn")

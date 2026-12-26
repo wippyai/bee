@@ -305,7 +305,8 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
     if tool.name == "thread_message" then
         request.kind = "message"
         request.thread_id = binding.thread_id
-        request.context = {action_id = binding.action_id, attempt_id = binding.attempt_id}
+        -- An external client works on its action without an attempt.
+        request.context = {action_id = binding.action_id, attempt_id = binding.attempt_state and binding.attempt_id or nil}
     end
     local reply, call_error = executor:call(tool.operation, request)
     if tool.name == "profile" and request.operation == "put" and not call_error then

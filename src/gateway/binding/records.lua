@@ -60,9 +60,8 @@ local function binding_of(row: Row): (Binding?, string?)
     for _, name in ipairs(hook_names) do
         if not hooks.known(name) then return nil, "binding hooks are corrupt" end
     end
-    local expires_at = bounds.text(row.expires_at, 64)
-    local expires, expires_error = time.parse(FORMAT, expires_at or "")
-    if not expires_at or expires_error or not expires then return nil, "binding expiry is corrupt" end
+    local expires_at, expires_valid = optional_timestamp(row.expires_at)
+    if not expires_valid then return nil, "binding expiry is corrupt" end
     local revoked_at, revoked_valid = optional_timestamp(row.revoked_at)
     local sealed_at, sealed_valid = optional_timestamp(row.sealed_at)
     local policy_ref, policy_valid = optional_text(row.policy_ref, 160)
@@ -79,7 +78,7 @@ local function binding_of(row: Row): (Binding?, string?)
     if origin_error then return nil, origin_error end
     return {binding_id = binding_id, subject = subject, action_id = action_id, attempt_id = attempt_id,
         thread_id = thread_id, owner_incarnation = owner_incarnation, carrier_epoch = carrier_epoch, tools = names, hooks = hook_names,
-        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
+        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, attempt_state = optional_text(row.attempt_state, 40), revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
         policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = stored_name, origin_view = origin}, nil
 end
 local function view(binding: Binding): Object

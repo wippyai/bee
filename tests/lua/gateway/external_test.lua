@@ -96,7 +96,7 @@ local function define_tests()
         end)
         test.it("fences an agent-session binding at the next listener epoch", function()
             local admitted = value(gateway.admit({subject = "bs:fence-probe", action_id = "fence.probe", attempt_id = "fence.probe", thread_id = "fence.probe",
-                owner_incarnation = 1, carrier_epoch = 1, tools = {"docs"}, workspace_id = WORKSPACE, workspace_name = "fence.probe"}))
+                owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"docs"}, workspace_id = WORKSPACE, workspace_name = "fence.probe"}))
             local binding_id = assert(bounds.id(assert(bounds.object(admitted.binding)).binding_id))
             test.is_true(value(gateway.check({binding_id = binding_id})).valid == true)
             value(gateway.open({address = assert(gateway.endpoint())}))

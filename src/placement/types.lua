@@ -134,7 +134,6 @@ type Spec = {
     prepare_options: {[string]: unknown},
     profile_grants: {ProfileGrant},
     gateway_surface: {[string]: unknown}?,
-    gateway_ttl_ms: integer,
     exchange: Exchange?,
     plan_digest: string,
     -- What placement adds when it records the attempt: the rendered

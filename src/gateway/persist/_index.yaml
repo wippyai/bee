@@ -13,6 +13,7 @@ entries:
   - sql
   - json
   imports:
+    binding_store: bee.gateway.persist:binding_store
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
@@ -39,6 +40,7 @@ entries:
   - json
   - hash
   imports:
+    binding_store: bee.gateway.persist:binding_store
     seam: bee.process:seam
     access: bee.gateway.security:access
     bounds: bee.drivers.values:bounds

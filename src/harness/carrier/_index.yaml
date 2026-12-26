@@ -119,15 +119,11 @@ entries:
   modules:
   - json
   imports:
-    harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
-    record_bounds: bee.drivers.records:bounds
     checkpoint: bee.harness.carrier:checkpoint
     prestart: bee.harness.carrier:prestart
     stream_json: bee.drivers.transport:stream_json
     placement_types: bee.placement:types
-    record_types: bee.drivers.records:record_types
-    thread_record: bee.drivers.records:record
     hints: bee.harness.carrier:hints
     checkpoint_types: bee.harness:checkpoint_types
     part_output: bee.harness.carrier:output

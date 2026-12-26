@@ -157,13 +157,11 @@ entries:
     resources:
     - bee.threads.binding:lifecycle_local
     - admit_action
-    - prepare_attempt
     - start_attempt
     - request_turn
     - end_turn
     - receipt
     - bee.threads.binding:admit_action
-    - bee.threads.binding:prepare_attempt
     - bee.threads.binding:start_attempt
     - bee.threads.binding:request_turn
     - bee.threads.binding:end_turn
@@ -249,13 +247,9 @@ entries:
     - claim
     - commit
     - checkpoint
-    - cancel_intent
-    - cancel_status
     - bee.threads.binding:claim
     - bee.threads.binding:commit
     - bee.threads.binding:checkpoint
-    - bee.threads.binding:cancel_intent
-    - bee.threads.binding:cancel_status
     effect: allow
 - name: app_alias
   kind: security.policy

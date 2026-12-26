@@ -5,6 +5,10 @@ local store = require("store")
 local types = require("types")
 local spec_codec = require("spec")
 local attempt_grants = require("attempt_grants")
+local lifecycle = require("lifecycle")
+local preparation = require("preparation")
+local threads = require("threads")
+local threads_transaction = require("threads_transaction")
 local M = {}
 type State = {execution: string?, cleanup: string?, spawn: string?, fields: {[string]: unknown}?, evidence: {kind: string, detail: string}}
 function M.put(db: sql.DB, attempt_id: string, state: State): store.Result
@@ -21,12 +25,21 @@ function M.put(db: sql.DB, attempt_id: string, state: State): store.Result
     if #names > 0 then assert(db:execute("UPDATE bee_attempts SET " .. table.concat(names, ", ") .. " WHERE attempt_id = ?", values)) end
     return store.transition(db, attempt_id, {change = "note", evidence = state.evidence})
 end
+-- thread gives a spec's thread its head, which a start finds there.
+function M.thread(tx: sql.Transaction, spec: types.Spec)
+    if threads.head(tx, spec.thread_id) then return end
+    assert(not threads_transaction.insert_head(tx, {thread_id = spec.thread_id, owner_actor = spec.owner_id, title = spec.title, created_at = threads_transaction.now()}))
+    assert(not threads_transaction.insert_member(tx, spec.thread_id, spec.owner_id, "owner", 1))
+end
 -- intend records an attempt with the folders it holds, as a start does.
 function M.intend(db: sql.DB, spec: types.Spec, digest: string, placed: store.Placed): store.Result
     spec_codec.name(spec)
     local tx = assert(db:begin())
-    local intended = store.intend(tx, spec, digest, placed)
-    if intended.ok and not intended.replayed then
+    M.thread(tx, spec)
+    local entered, thread_refused = lifecycle.enter(tx, spec.owner_id, preparation.entry(spec))
+    if not entered then tx:rollback(); error(tostring(thread_refused and thread_refused.message)) end
+    local intended = store.intend(tx, spec, digest, placed, entered.record_id)
+    if intended.ok then
         local code, refused = attempt_grants.write(tx, spec)
         if code then tx:rollback(); error(code .. ": " .. tostring(refused)) end
     end

@@ -4,12 +4,15 @@
 local sql = require("sql")
 local bounds = require("bounds")
 local record_bounds = require("record_bounds")
+local record = require("record")
+local record_types = require("record_types")
 local values = require("values")
 local decoders = require("lifecycle")
 local access = require("access")
 local reader = require("reader")
 local transaction = require("transaction")
 local authority = require("authority")
+local types = require("types")
 local M = {}
 type Result = transaction.Result
 type Prepared = {mutation: authority.Mutation, object: {[string]: unknown}}
@@ -37,11 +40,10 @@ local function fenced(tx: sql.Transaction, thread_id: string, attempt_id: string
     if object.carrier_epoch == nil then return nil end
     local epoch = bounds.integer(object.carrier_epoch)
     if not epoch or epoch < 1 then return failure("INVALID_ARGUMENT", "carrier_epoch must be a positive integer") end
-    local rows, err = tx:query("SELECT carrier_epoch FROM bee_thread_carriers WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id})
-    if err or not rows then return storage("read carrier epoch") end
-    if #rows == 0 then return failure("CONFLICT", "no carrier has claimed the attempt") end
-    local current = rows[1].carrier_epoch
-    if current ~= epoch then return failure("CONFLICT", "carrier epoch " .. tostring(epoch) .. " is not current") end
+    local attempt, err = reader.attempt(tx, thread_id, attempt_id)
+    if not attempt then return storage(err or "read carrier epoch") end
+    if attempt.carrier_epoch == 0 then return failure("CONFLICT", "no carrier has claimed the attempt") end
+    if attempt.carrier_epoch ~= epoch then return failure("CONFLICT", "carrier epoch " .. tostring(epoch) .. " is not current") end
     return nil
 end
 local function required(object: {[string]: unknown}, name: string): (string?, Result?)
@@ -74,6 +76,17 @@ local function open_thread(tx: sql.Transaction, actor: string, operation: string
     end
     return head, context, nil
 end
+local function admit(tx: sql.Transaction, head: reader.Head, actor: string, action_id: string, admitted: record_types.Admitted, context: authority.Context): (types.Committed?, Result?)
+    local count, count_err = reader.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_actions WHERE thread_id = ?", {head.thread_id}, "actions")
+    if not count then return nil, storage(count_err or "count actions") end
+    if count >= record_bounds.MAX_THREAD_ACTIONS then return nil, failure("LIMIT_EXCEEDED", "thread action limit reached") end
+    context.action_id = action_id
+    local committed, refused = authority.commit_record(tx, head, actor, "bee", {kind = "action.admitted", body = admitted}, context, nil, nil, 1)
+    if not committed then return nil, refused end
+    local index_err = transaction.insert_action(tx, head.thread_id, action_id, committed.record_id)
+    if index_err then return nil, storage(index_err) end
+    return committed, nil
+end
 function M.admit_action(db: sql.DB, actor: string, request: unknown): Result
     local prepared, invalid = prepare(request, {"action_id", "admitted"})
     if not prepared then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
@@ -87,65 +100,51 @@ function M.admit_action(db: sql.DB, actor: string, request: unknown): Result
         local existing, existing_err = reader.action(tx, head.thread_id, action_id)
         if existing_err then return storage(existing_err) end
         if existing then return failure("CONFLICT", "action already exists") end
-        local count, count_err = reader.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_actions WHERE thread_id = ?", {head.thread_id}, "actions")
-        if not count then return storage(count_err or "count actions") end
-        if count >= record_bounds.MAX_THREAD_ACTIONS then return failure("LIMIT_EXCEEDED", "thread action limit reached") end
-        context.action_id = action_id
-        local committed, refused = authority.commit_record(tx, head, actor, "bee", {kind = "action.admitted", body = admitted}, context, nil, nil, 1)
+        local committed, refused = admit(tx, head, actor, action_id, admitted, context)
         if not committed then return refused or failure("INTERNAL", "commit failed") end
-        local index_err = transaction.insert_action(tx, head.thread_id, action_id, committed.record_id)
-        if index_err then return storage(index_err) end
         return authority.remember(tx, actor, "admit_action", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, action_id = action_id, state = "admitted"})
     end)
 end
--- prepare_attempt: the attempt exists with its pinned execution plan before
--- anything external does. One live attempt per action.
-function M.prepare_attempt(db: sql.DB, actor: string, request: unknown): Result
-    local prepared, invalid = prepare(request, {"action_id", "attempt_id", "prepared", "expected_previous_attempt_id"})
-    if not prepared then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
-    local action_id, missing_action = required(prepared.object, "action_id")
-    if not action_id then return missing_action or failure("INVALID_ARGUMENT", "action_id is not an identifier") end
-    local attempt_id, missing_attempt = required(prepared.object, "attempt_id")
-    if not attempt_id then return missing_attempt or failure("INVALID_ARGUMENT", "attempt_id is not an identifier") end
-    local plan, decode_error = decoders.prepared(prepared.object.prepared)
-    if not plan then return failure("INVALID_ARGUMENT", "prepared: " .. tostring(decode_error)) end
-    local previous, valid_previous = bounds.optional_id(prepared.object, "expected_previous_attempt_id")
-    if not valid_previous then return failure("INVALID_ARGUMENT", "expected_previous_attempt_id is not an identifier") end
-    return transaction.write(db, function(tx: sql.Transaction): Result
-        local head, context, stop = open_thread(tx, actor, "prepare_attempt", prepared)
-        if not head or not context then return stop or failure("INTERNAL", "thread unavailable") end
-        local action, action_err = reader.action(tx, head.thread_id, action_id)
-        if action_err then return storage(action_err) end
-        if not action then return failure("NOT_FOUND", "action does not exist") end
-        if action.state == "ended" then return failure("INVALID_STATE", "action has ended") end
-        local existing, existing_err = reader.attempt(tx, head.thread_id, attempt_id)
-        if existing_err then return storage(existing_err) end
-        if existing then return failure("CONFLICT", "attempt already exists") end
-        local intent, intent_err = reader.cancel_intent(tx, head.thread_id, attempt_id)
-        if intent_err then return storage(intent_err) end
-        if intent and intent.state == "ended" then return failure("CONFLICT", "attempt was cancelled before start") end
-        local live, live_err = reader.running_attempt(tx, head.thread_id, action_id)
-        if live_err then return storage(live_err) end
-        if live then return failure("INVALID_STATE", "action already has a live attempt") end
-        if previous then
-            local latest, latest_err = reader.latest_settled_attempt(tx, head.thread_id, action_id)
-            if latest_err then return storage(latest_err) end
-            if latest ~= previous then return failure("CONFLICT", "expected_previous_attempt_id does not match the latest settled attempt") end
-        end
-        local count, count_err = reader.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_attempts WHERE thread_id = ?", {head.thread_id}, "attempts")
-        if not count then return storage(count_err or "count attempts") end
-        if count >= record_bounds.MAX_THREAD_ATTEMPTS then return failure("LIMIT_EXCEEDED", "thread attempt limit reached") end
-        context.action_id = action_id
-        context.attempt_id = attempt_id
-        local committed, refused = authority.commit_record(tx, head, actor, "bee", {kind = "attempt.prepared", body = plan}, context, nil, nil, 2)
-        if not committed then return refused or failure("INTERNAL", "commit failed") end
-        local index_err = transaction.insert_attempt(tx, head.thread_id, attempt_id, action_id, committed.record_id)
-        if index_err then return storage(index_err) end
-        return authority.remember(tx, actor, "prepare_attempt", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, attempt_id = attempt_id})
-    end)
+-- enter records on its thread one attempt that is being started, in the
+-- transaction that records the attempt itself: its action, admitted unless an
+-- earlier attempt did, and the plan it runs. An action has one live attempt.
+type Entry = {thread_id: string, action_id: string, attempt_id: string, previous: string?, admitted: record_types.Admitted, prepared: record_types.Prepared}
+function M.enter(tx: sql.Transaction, actor: string, entry: Entry): (types.Committed?, Result?)
+    if not access.may_direct_lifecycle(entry.thread_id) then return nil, failure("DENIED", "caller holds no lifecycle authority for the thread") end
+    local head, head_err = reader.head(tx, entry.thread_id)
+    if head_err then return nil, storage(head_err) end
+    if not head then return nil, failure("NOT_FOUND", "thread does not exist") end
+    if head.state ~= "open" then return nil, failure("INVALID_STATE", "thread is closed") end
+    local context: authority.Context = {action_id = entry.action_id}
+    local action, action_err = reader.action(tx, head.thread_id, entry.action_id)
+    if action_err then return nil, storage(action_err) end
+    if action then
+        local stored = reader.record(tx, head.thread_id, action.admitted_record_id)
+        local admission = stored and record.decode_json(stored.record_json)
+        if not admission or admission.kind ~= "action.admitted" then return nil, storage("action admission is corrupt") end
+        if admission.body.principal_id ~= entry.admitted.principal_id then return nil, failure("CONFLICT", "action belongs to another principal") end
+        if action.state == "ended" then return nil, failure("INVALID_STATE", "action has ended") end
+        local live, live_err = reader.live_attempt(tx, head.thread_id, entry.action_id)
+        if live_err then return nil, storage(live_err) end
+        if live then return nil, failure("INVALID_STATE", "action already has a live attempt") end
+    elseif entry.previous then return nil, failure("NOT_FOUND", "action does not exist")
+    else
+        local admitted, refused = admit(tx, head, actor, entry.action_id, entry.admitted, context)
+        if not admitted then return nil, refused end
+    end
+    if entry.previous then
+        local latest, latest_err = reader.latest_settled_attempt(tx, head.thread_id, entry.action_id)
+        if latest_err then return nil, storage(latest_err) end
+        if latest ~= entry.previous then return nil, failure("CONFLICT", "the previous attempt is not the latest settled one") end
+    end
+    local count, count_err = reader.count(tx, "SELECT COUNT(*) AS count FROM bee_attempts WHERE thread_id = ?", {head.thread_id}, "attempts")
+    if not count then return nil, storage(count_err or "count attempts") end
+    if count >= record_bounds.MAX_THREAD_ATTEMPTS then return nil, failure("LIMIT_EXCEEDED", "thread attempt limit reached") end
+    context.attempt_id = entry.attempt_id
+    return authority.commit_record(tx, head, actor, "bee", {kind = "attempt.prepared", body = entry.prepared}, context, nil, nil, 2)
 end
--- start_attempt: a prepared attempt becomes running under a new owner
--- epoch, from the placement's recorded execution identity.
+-- start_attempt: a prepared attempt runs, from the placement's recorded
+-- execution identity.
 function M.start_attempt(db: sql.DB, actor: string, request: unknown): Result
     local prepared, invalid = prepare(request, {"action_id", "attempt_id", "started"})
     if not prepared then return invalid or failure("INVALID_ARGUMENT", "invalid request") end
@@ -167,18 +166,15 @@ function M.start_attempt(db: sql.DB, actor: string, request: unknown): Result
         if not attempt then return failure("NOT_FOUND", "attempt does not exist") end
         if attempt.action_id ~= action_id then return failure("INVALID_ARGUMENT", "attempt does not belong to the action") end
         if attempt.state ~= "prepared" then return failure("INVALID_STATE", "attempt is " .. attempt.state .. ", not prepared") end
-        local highest, highest_err = reader.highest_epoch(tx, head.thread_id, action_id)
-        if not highest then return storage(highest_err or "read attempt epochs") end
-        if started.owner_epoch <= highest then return failure("INVALID_STATE", "owner_epoch must exceed every earlier attempt of the action") end
         context.action_id = action_id
         context.attempt_id = attempt_id
         local committed, refused = authority.commit_record(tx, head, actor, "bee", {kind = "attempt.started", body = started}, context, nil, nil, 0)
         if not committed then return refused or failure("INTERNAL", "commit failed") end
-        local index_err = transaction.start_attempt(tx, head.thread_id, attempt_id, started.owner_epoch, committed.record_id)
+        local index_err = transaction.start_attempt(tx, head.thread_id, attempt_id, committed.record_id)
         if index_err then return storage(index_err) end
         local state_err = transaction.set_action_state(tx, head.thread_id, action_id, "running")
         if state_err then return storage(state_err) end
-        return authority.remember(tx, actor, "start_attempt", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, attempt_id = attempt_id, owner_epoch = started.owner_epoch})
+        return authority.remember(tx, actor, "start_attempt", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, attempt_id = attempt_id})
     end)
 end
 local function running_attempt_of(tx: sql.Transaction, thread_id: string, action_id: string, attempt_id: string): (reader.Attempt?, Result?)
@@ -292,16 +288,14 @@ function M.receipt(db: sql.DB, actor: string, request: unknown): Result
             if not committed then return refused or failure("INTERNAL", "commit failed") end
             local settle_err = transaction.insert_settlement(tx, head.thread_id, "attempt", action_id, attempt_id, receipt.outcome, committed.record_id)
             if settle_err then return storage(settle_err) end
-            local attempt_state_err = transaction.set_attempt_state(tx, head.thread_id, attempt_id, "ended")
-            if attempt_state_err then return storage(attempt_state_err) end
             local action_state_err = transaction.set_action_state(tx, head.thread_id, action_id, "admitted")
             if action_state_err then return storage(action_state_err) end
             return authority.remember(tx, actor, "receipt", prepared.mutation, {record_id = committed.record_id, sequence = committed.sequence, scope = "attempt", attempt_id = attempt_id, outcome = receipt.outcome})
         end
         if action.state == "ended" then return failure("CONFLICT", "action already has a receipt") end
-        local live, live_err = reader.running_attempt(tx, head.thread_id, action_id)
+        local live, live_err = reader.live_attempt(tx, head.thread_id, action_id)
         if live_err then return storage(live_err) end
-        if live then return failure("INVALID_STATE", "action has a running attempt") end
+        if live then return failure("INVALID_STATE", "action has a live attempt") end
         local committed, refused = authority.commit_record(tx, head, actor, "bee", {kind = "receipt", body = receipt}, context, nil, nil, -1)
         if not committed then return refused or failure("INTERNAL", "commit failed") end
         local settle_err = transaction.insert_settlement(tx, head.thread_id, "action", action_id, nil, receipt.outcome, committed.record_id)

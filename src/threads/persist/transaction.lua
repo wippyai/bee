@@ -80,16 +80,19 @@ end
 function M.set_action_state(tx: sql.Transaction, thread_id: string, action_id: string, state: string): string?
     return execute(tx, "UPDATE bee_thread_actions SET state = ? WHERE thread_id = ? AND action_id = ?", {state, thread_id, action_id}, "update thread action")
 end
-function M.insert_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string, action_id: string, record_id: string): string?
-    return execute(tx, "INSERT INTO bee_thread_attempts (thread_id, attempt_id, action_id, prepared_record_id, state) VALUES (?, ?, ?, ?, 'prepared')",
-        {thread_id, attempt_id, action_id, record_id}, "index thread attempt")
+function M.start_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string, record_id: string): string?
+    return execute(tx, "UPDATE bee_attempts SET started_record_id = ? WHERE thread_id = ? AND attempt_id = ? AND started_record_id IS NULL",
+        {record_id, thread_id, attempt_id}, "start thread attempt")
 end
-function M.start_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string, owner_epoch: integer, record_id: string): string?
-    return execute(tx, "UPDATE bee_thread_attempts SET owner_epoch = ?, started_record_id = ?, state = 'running' WHERE thread_id = ? AND attempt_id = ? AND state = 'prepared'",
-        {owner_epoch, record_id, thread_id, attempt_id}, "start thread attempt")
+-- A carrier claims the attempt under the next epoch, which fences the last one.
+function M.claim_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string): string?
+    return execute(tx, "UPDATE bee_attempts SET carrier_epoch = carrier_epoch + 1 WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id}, "claim thread attempt")
 end
-function M.set_attempt_state(tx: sql.Transaction, thread_id: string, attempt_id: string, state: string): string?
-    return execute(tx, "UPDATE bee_thread_attempts SET state = ? WHERE thread_id = ? AND attempt_id = ?", {state, thread_id, attempt_id}, "update thread attempt")
+-- The checkpoint is a text of the attempt, so output a carrier commits
+-- changes no attempt row.
+function M.save_checkpoint(tx: sql.Transaction, attempt_id: string, revision: integer, checkpoint_json: string): string?
+    return execute(tx, "INSERT INTO bee_attempt_texts (attempt_id, part, body, revision) VALUES (?, 'checkpoint', ?, ?) ON CONFLICT(attempt_id, part) DO UPDATE SET body = excluded.body, revision = excluded.revision",
+        {attempt_id, checkpoint_json, revision}, "store checkpoint")
 end
 function M.insert_turn(tx: sql.Transaction, thread_id: string, turn_id: string, action_id: string, attempt_id: string, record_id: string): string?
     return execute(tx, "INSERT INTO bee_thread_turns (thread_id, turn_id, action_id, attempt_id, request_record_id) VALUES (?, ?, ?, ?, ?)",

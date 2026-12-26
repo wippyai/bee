@@ -8,7 +8,7 @@ type Member = {actor: string, role: string, revision: integer, active: boolean}
 type Command = {operation: string, request_json: string, reply_json: string}
 type Stored = {record_id: string, sequence: integer, kind: string, record_json: string}
 type Action = {action_id: string, state: string, admitted_record_id: string}
-type Attempt = {attempt_id: string, action_id: string, owner_epoch: integer?, state: string}
+type Attempt = {attempt_id: string, action_id: string, carrier_epoch: integer, state: string, prepared_record_id: string}
 type Turn = {turn_id: string, action_id: string, attempt_id: string, ended: boolean}
 type Subscription = {subscription_id: string, actor: string, consumer_id: string, filter_digest: string, filter: string, durability: string, after_sequence: integer, lease_generation: integer, owner_incarnation: integer, closed: boolean}
 type Page = {page_id: string, lease_generation: integer, from_sequence: integer, scanned_through: integer}
@@ -217,30 +217,22 @@ function M.admissions(tx: sql.Transaction, action_id: string): ({string}?, strin
     end
     return admissions, nil
 end
+-- What the thread says of an attempt follows from its records: a receipt ends
+-- it, a recorded start runs it.
+local ATTEMPT = "SELECT a.attempt_id, a.action_id, a.carrier_epoch, a.prepared_record_id, CASE WHEN s.record_id IS NOT NULL THEN 'ended' WHEN a.started_record_id IS NOT NULL THEN 'running' ELSE 'prepared' END AS state "
+    .. "FROM bee_attempts a LEFT JOIN bee_thread_settlements s ON s.thread_id = a.thread_id AND s.scope = 'attempt' AND s.attempt_id = a.attempt_id WHERE a.thread_id = ? AND "
+local function attempt_row(row: {[string]: unknown}?, err: string?): (Attempt?, string?)
+    if not row then return nil, err end
+    local id, action_id, epoch, state, prepared = text(row.attempt_id), text(row.action_id), integer(row.carrier_epoch), text(row.state), text(row.prepared_record_id)
+    if not id or not action_id or not epoch or not state or not prepared then return nil, "thread attempt row is corrupt" end
+    return {attempt_id = id, action_id = action_id, carrier_epoch = epoch, state = state, prepared_record_id = prepared}, nil
+end
 function M.attempt(tx: sql.Transaction, thread_id: string, attempt_id: string): (Attempt?, string?)
-    local row, err = single(tx, "SELECT attempt_id, action_id, owner_epoch, state FROM bee_thread_attempts WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id}, "thread attempt")
-    if err then return nil, err end
-    if not row then return nil, nil end
-    local id, action_id, epoch, state = text(row.attempt_id), text(row.action_id), integer(row.owner_epoch), text(row.state)
-    if not id or not action_id or not state then return nil, "thread attempt row is corrupt" end
-    if state == "running" and not epoch then return nil, "thread attempt row is corrupt" end
-    return {attempt_id = id, action_id = action_id, owner_epoch = epoch, state = state}, nil
+    return attempt_row(single(tx, ATTEMPT .. "a.attempt_id = ?", {thread_id, attempt_id}, "thread attempt"))
 end
 -- The action's live attempt: prepared or running, at most one.
-function M.running_attempt(tx: sql.Transaction, thread_id: string, action_id: string): (Attempt?, string?)
-    local row, err = single(tx, "SELECT attempt_id, action_id, owner_epoch, state FROM bee_thread_attempts WHERE thread_id = ? AND action_id = ? AND state IN ('prepared', 'running')", {thread_id, action_id}, "live attempt")
-    if err then return nil, err end
-    if not row then return nil, nil end
-    local id, epoch = text(row.attempt_id), integer(row.owner_epoch)
-    if not id then return nil, "thread attempt row is corrupt" end
-    return {attempt_id = id, action_id = action_id, owner_epoch = epoch, state = "running"}, nil
-end
-function M.highest_epoch(tx: sql.Transaction, thread_id: string, action_id: string): (integer?, string?)
-    local rows, query_err = tx:query("SELECT COALESCE(MAX(owner_epoch), 0) AS count FROM bee_thread_attempts WHERE thread_id = ? AND action_id = ?", {thread_id, action_id})
-    if query_err or not rows or #rows ~= 1 then return nil, "read attempt epochs" end
-    local value = integer(rows[1].count)
-    if not value then return nil, "attempt epoch is corrupt" end
-    return value, nil
+function M.live_attempt(tx: sql.Transaction, thread_id: string, action_id: string): (Attempt?, string?)
+    return attempt_row(single(tx, ATTEMPT .. "a.action_id = ? AND s.record_id IS NULL", {thread_id, action_id}, "live attempt"))
 end
 function M.turn(tx: sql.Transaction, thread_id: string, turn_id: string): (Turn?, string?)
     local row, err = single(tx, "SELECT turn_id, action_id, attempt_id, end_record_id FROM bee_thread_turns WHERE thread_id = ? AND turn_id = ?", {thread_id, turn_id}, "thread turn")
@@ -267,18 +259,6 @@ function M.latest_settled_attempt(tx: sql.Transaction, thread_id: string, action
     if not id then return nil, "attempt settlement row is corrupt" end
     return id, nil
 end
-type CancelIntent = {attempt_id: string, idempotency_key: string?, state: string, outcome: string?}
-function M.cancel_intent(tx: sql.Transaction, thread_id: string, attempt_id: string): (CancelIntent?, string?)
-    local row, err = single(tx, "SELECT attempt_id, idempotency_key, state, outcome FROM bee_thread_cancel_intents WHERE thread_id = ? AND attempt_id = ?",
-        {thread_id, attempt_id}, "cancel intent")
-    if err then return nil, err end
-    if not row then return nil, nil end
-    local id, state = text(row.attempt_id), text(row.state)
-    if not id or not state then return nil, "cancel intent row is corrupt" end
-    local key = text(row.idempotency_key)
-    local outcome = text(row.outcome)
-    return {attempt_id = id, idempotency_key = key, state = state, outcome = outcome}, nil
-end
 function M.attempt_outcome(tx: sql.Transaction, thread_id: string, attempt_id: string): (string?, string?)
     local row, err = single(tx, "SELECT outcome FROM bee_thread_settlements WHERE thread_id = ? AND scope = 'attempt' AND attempt_id = ?", {thread_id, attempt_id}, "attempt outcome")
     if err then return nil, err end
@@ -286,16 +266,6 @@ function M.attempt_outcome(tx: sql.Transaction, thread_id: string, attempt_id: s
     local outcome = text(row.outcome)
     if outcome ~= "succeeded" and outcome ~= "failed" and outcome ~= "cancelled" and outcome ~= "uncertain" then return nil, "attempt outcome row is corrupt" end
     return outcome, nil
-end
--- Placement selection belongs to the original prepared record, not to a
--- later carrier checkpoint or the host's current launch policy.
-function M.attempt_prepared(tx: sql.Transaction, thread_id: string, attempt_id: string): (Stored?, string?)
-    local row, err = single(tx, [[SELECT r.record_id, r.sequence, r.kind, r.record_json
-        FROM bee_thread_attempts a JOIN bee_thread_records r ON r.record_id = a.prepared_record_id
-        WHERE a.thread_id = ? AND a.attempt_id = ?]], {thread_id, attempt_id}, "prepared attempt record")
-    if err then return nil, err end
-    if not row then return nil, nil end
-    return stored_row(row)
 end
 function M.settled(tx: sql.Transaction, thread_id: string, scope: string, action_id: string, attempt_id: string?): (Stored?, string?)
     local select = "SELECT r.record_id, r.sequence, r.kind, r.record_json FROM bee_thread_settlements s JOIN bee_thread_records r ON r.record_id = s.record_id "
@@ -391,7 +361,8 @@ end
 function M.obligations(tx: sql.Transaction, thread_id: string): (Obligations?, string?)
     local actions, actions_err = M.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_actions WHERE thread_id = ? AND state <> 'ended'", {thread_id}, "open actions")
     if not actions then return nil, actions_err end
-    local attempts, attempts_err = M.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_attempts WHERE thread_id = ? AND state = 'running'", {thread_id}, "running attempts")
+    local attempts, attempts_err = M.count(tx, "SELECT COUNT(*) AS count FROM bee_attempts a WHERE a.thread_id = ? AND a.started_record_id IS NOT NULL AND NOT EXISTS (" ..
+        "SELECT 1 FROM bee_thread_settlements s WHERE s.thread_id = a.thread_id AND s.scope = 'attempt' AND s.attempt_id = a.attempt_id)", {thread_id}, "running attempts")
     if not attempts then return nil, attempts_err end
     local turns, turns_err = M.count(tx, "SELECT COUNT(*) AS count FROM bee_thread_turns WHERE thread_id = ? AND end_record_id IS NULL", {thread_id}, "open turns")
     if not turns then return nil, turns_err end

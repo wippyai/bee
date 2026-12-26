@@ -56,10 +56,10 @@ and operation receipts commit or roll back together.
 
 Migrations are `function.lua` entries of `bee.threads.migrations` targeting
 `bee:db` (see `component/persist`): `threads` (heads, members, records, commands,
-actions, attempts, turns, settlements), `delivery` (obligations, claim batches,
+actions, turns, settlements), `delivery` (obligations, claim batches,
 deliveries, dispatch intents, subscriptions, pages), `carrier` (projection
-checkpoints, carrier epochs, cancel intents), `notices`, `sessions` (the session
-journal), `action_inbox` (acceptance epochs, rules and ordered items), `app_alias`, `cancel_intent_index`, `sessions_complete`
+checkpoints and the events carriers derived), `notices`, `sessions` (the session
+journal), `action_inbox` (acceptance epochs, rules and ordered items), `app_alias`, `sessions_complete`
 (the complete session journal schema) and `retired` (drops tables no operation
 uses).
 Records are stored as their canonical envelope; extracted columns mirror it.

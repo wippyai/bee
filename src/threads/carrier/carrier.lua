@@ -34,9 +34,9 @@ local function integer(value: unknown): integer?
     return math.floor(value)
 end
 local function stored(tx: sql.Transaction, thread_id: string, attempt_id: string): (Stored?, string?)
-    local rows, err = tx:query("SELECT carrier_epoch, checkpoint_revision, checkpoint_json FROM bee_thread_carriers WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id})
-    if err or not rows then return nil, "read carrier" end
-    if #rows == 0 then return nil, nil end
+    local rows, err = tx:query("SELECT a.carrier_epoch, COALESCE(t.revision, 0) AS checkpoint_revision, t.body AS checkpoint_json FROM bee_attempts a " ..
+        "LEFT JOIN bee_attempt_texts t ON t.attempt_id = a.attempt_id AND t.part = 'checkpoint' WHERE a.thread_id = ? AND a.attempt_id = ?", {thread_id, attempt_id})
+    if err or not rows or #rows ~= 1 then return nil, "read carrier" end
     local row = rows[1]
     local epoch, revision = integer(row.carrier_epoch), integer(row.checkpoint_revision)
     if not epoch or not revision then return nil, "carrier row is corrupt" end
@@ -86,18 +86,7 @@ function M.claim(db: sql.DB, actor: string, request: unknown): Result
         if replayed then return replayed end
         local attempt, stop = live_attempt(tx, head.thread_id, attempt_id)
         if not attempt then return stop or failure("INTERNAL", "attempt unavailable") end
-        local current, current_err = stored(tx, head.thread_id, attempt_id)
-        if current_err then return storage(current_err) end
-        local next_epoch = (current and current.carrier_epoch or 0) + 1
-        local at = transaction.now()
-        local err: string?
-        if current then
-            local _, update_err = tx:execute("UPDATE bee_thread_carriers SET carrier_epoch = ?, updated_at = ? WHERE thread_id = ? AND attempt_id = ?", {next_epoch, at, head.thread_id, attempt_id})
-            if update_err then err = "advance carrier epoch" end
-        else
-            local _, insert_err = tx:execute("INSERT INTO bee_thread_carriers (thread_id, attempt_id, carrier_epoch, checkpoint_revision, checkpoint_json, updated_at) VALUES (?, ?, ?, 0, NULL, ?)", {head.thread_id, attempt_id, next_epoch, at})
-            if insert_err then err = "create carrier" end
-        end
+        local err = transaction.claim_attempt(tx, head.thread_id, attempt_id)
         if err then return storage(err) end
         local latest, latest_err = stored(tx, head.thread_id, attempt_id)
         if not latest then return storage(latest_err or "read carrier") end
@@ -209,8 +198,8 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
         local attempt, stop = live_attempt(tx, head.thread_id, attempt_id)
         if not attempt then return stop or failure("INTERNAL", "attempt unavailable") end
         local current, current_err = stored(tx, head.thread_id, attempt_id)
-        if current_err then return storage(current_err) end
-        if not current then return failure("CONFLICT", "no carrier has claimed the attempt") end
+        if not current then return storage(current_err or "read carrier") end
+        if current.carrier_epoch == 0 then return failure("CONFLICT", "no carrier has claimed the attempt") end
         if current.carrier_epoch ~= epoch then return failure("CONFLICT", "carrier epoch " .. tostring(epoch) .. " is not current; " .. tostring(current.carrier_epoch) .. " holds the attempt") end
         if current.checkpoint_revision ~= expected then return failure("CONFLICT", "checkpoint revision is " .. tostring(current.checkpoint_revision) .. ", not " .. tostring(expected)) end
         local committed: {{record_id: string, sequence: integer, replayed: boolean}} = {}
@@ -237,94 +226,9 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
             committed[index] = {record_id = value.record_id, sequence = value.sequence, replayed = result.replayed}
         end
         local next_revision = current.checkpoint_revision + 1
-        local _, update_err = tx:execute("UPDATE bee_thread_carriers SET checkpoint_revision = ?, checkpoint_json = ?, updated_at = ? WHERE thread_id = ? AND attempt_id = ? AND carrier_epoch = ? AND checkpoint_revision = ?",
-            {next_revision, checkpoint, transaction.now(), head.thread_id, attempt_id, epoch, current.checkpoint_revision})
-        if update_err then return storage("store checkpoint") end
+        local save_err = transaction.save_checkpoint(tx, attempt_id, next_revision, checkpoint)
+        if save_err then return storage(save_err) end
         return authority.remember(tx, actor, "carrier_commit", mutation, {attempt_id = attempt_id, carrier_epoch = epoch, checkpoint_revision = next_revision, records = committed})
-    end)
-end
--- cancel_intent: the durable, idempotent cancel intent for one attempt. The
--- row is keyed by the attempt itself, so every caller recording it replays
--- the same intent and a restart loses nothing. An ended intent settles a
--- never-started attempt as cancelled; otherwise recovery reconciles the
--- intent against the terminal carrier record under the fenced epoch.
-function M.cancel_intent(db: sql.DB, actor: string, request: unknown): Result
-    local object = bounds.object(request)
-    if not object then return failure("INVALID_ARGUMENT", "request must be an object") end
-    local unknown_field = bounds.fields(object, {"thread_id", "attempt_id", "idempotency_key", "state", "outcome"})
-    if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
-    local thread_id = bounds.id(object.thread_id)
-    local attempt_id = bounds.id(object.attempt_id)
-    if not thread_id then return failure("INVALID_ARGUMENT", "thread_id is not an identifier") end
-    if not attempt_id then return failure("INVALID_ARGUMENT", "attempt_id is not an identifier") end
-    local state = bounds.member(object.state, {"cancelling", "ended"})
-    if not state then return failure("INVALID_ARGUMENT", "state is not cancelling or ended") end
-    local key: string? = nil
-    if object.idempotency_key ~= nil then
-        key = bounds.id(object.idempotency_key)
-        if not key then return failure("INVALID_ARGUMENT", "idempotency_key is not an identifier") end
-    end
-    local outcome: string? = nil
-    if state == "ended" then
-        outcome = bounds.member(object.outcome, {"cancelled"})
-        if not outcome then return failure("INVALID_ARGUMENT", "an ended cancel intent carries outcome cancelled") end
-    elseif object.outcome ~= nil then
-        return failure("INVALID_ARGUMENT", "a cancelling intent carries no outcome")
-    end
-    return transaction.write(db, function(tx: sql.Transaction): Result
-        local head, member, denied = authority.membership(tx, thread_id, actor)
-        if not head or not member then return denied or failure("DENIED", "caller is not a member of the thread") end
-        local current, current_err = reader.cancel_intent(tx, head.thread_id, attempt_id)
-        if current_err then return storage(current_err) end
-        if current and current.state == "ended" then
-            return transaction.success({thread_id = head.thread_id, attempt_id = attempt_id,
-                idempotency_key = current.idempotency_key, state = current.state, outcome = current.outcome}, false)
-        end
-        local at = transaction.now()
-        local err: string?
-        if current then
-            if state == "ended" then
-                local _, update_err = tx:execute("UPDATE bee_thread_cancel_intents SET state = ?, outcome = ?, updated_at = ? WHERE thread_id = ? AND attempt_id = ?",
-                    {state, outcome, at, head.thread_id, attempt_id})
-                if update_err then err = "advance cancel intent" end
-            end
-            if key ~= nil and current.idempotency_key == nil then
-                local _, key_err = tx:execute("UPDATE bee_thread_cancel_intents SET idempotency_key = ? WHERE thread_id = ? AND attempt_id = ?",
-                    {key, head.thread_id, attempt_id})
-                if key_err then err = "record cancel key" end
-            end
-        else
-            local _, insert_err = tx:execute("INSERT INTO bee_thread_cancel_intents (thread_id, attempt_id, idempotency_key, state, outcome, recorded_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                {head.thread_id, attempt_id, key or sql.NULL, state, outcome or sql.NULL, at, at})
-            if insert_err then err = "record cancel intent" end
-        end
-        if err then return storage(err) end
-        local stored, stored_err = reader.cancel_intent(tx, head.thread_id, attempt_id)
-        if not stored then return storage(stored_err or "read cancel intent") end
-        return transaction.success({thread_id = head.thread_id, attempt_id = stored.attempt_id,
-            idempotency_key = stored.idempotency_key, state = stored.state, outcome = stored.outcome}, false)
-    end)
-end
--- cancel_status: the durable cancel intent of one attempt, for a caller
--- reconciling a cancel across restart. Membership-checked like the
--- checkpoint; NOT_FOUND when no intent was recorded.
-function M.cancel_status(db: sql.DB, actor: string, request: unknown): Result
-    local object = bounds.object(request)
-    if not object then return failure("INVALID_ARGUMENT", "request must be an object") end
-    local unknown_field = bounds.fields(object, {"thread_id", "attempt_id"})
-    if unknown_field then return failure("INVALID_ARGUMENT", unknown_field) end
-    local thread_id = bounds.id(object.thread_id)
-    local attempt_id = bounds.id(object.attempt_id)
-    if not thread_id then return failure("INVALID_ARGUMENT", "thread_id is not an identifier") end
-    if not attempt_id then return failure("INVALID_ARGUMENT", "attempt_id is not an identifier") end
-    return transaction.read(db, function(tx: sql.Transaction): Result
-        local head, member, denied = authority.membership(tx, thread_id, actor)
-        if not head or not member then return denied or failure("DENIED", "caller is not a member of the thread") end
-        local intent, intent_err = reader.cancel_intent(tx, head.thread_id, attempt_id)
-        if intent_err then return storage(intent_err) end
-        if not intent then return failure("NOT_FOUND", "no cancel intent for the attempt") end
-        return transaction.success({thread_id = head.thread_id, attempt_id = intent.attempt_id,
-            idempotency_key = intent.idempotency_key, state = intent.state, outcome = intent.outcome}, false)
     end)
 end
 -- checkpoint: what the last commit stored, for a carrier resuming.
@@ -340,8 +244,8 @@ function M.checkpoint(db: sql.DB, actor: string, request: unknown): Result
         if err then return storage(err) end
         if not attempt then return failure("NOT_FOUND", "attempt does not exist") end
         local current, current_err = stored(tx, head.thread_id, attempt_id)
-        if current_err then return storage(current_err) end
-        local value: {[string]: unknown} = current and view(current) or {carrier_epoch = 0, checkpoint_revision = 0, checkpoint = nil}
+        if not current then return storage(current_err or "read carrier") end
+        local value = view(current)
         value.attempt_id = attempt_id
         value.action_id = attempt.action_id
         value.attempt_state = attempt.state
@@ -361,29 +265,14 @@ function M.checkpoint(db: sql.DB, actor: string, request: unknown): Result
             local receipt_body = bounds.object(receipt.body)
             if receipt_body and receipt_body.error ~= nil then value.attempt_error = receipt_body.error end
         end
-        local prepared, prepared_error = reader.attempt_prepared(tx, head.thread_id, attempt_id)
-        if prepared_error then return storage(prepared_error) end
-        if prepared then
-            local decoded, decode_error = record.decode_json(prepared.record_json)
-            if not decoded or decode_error or decoded.kind ~= "attempt.prepared"
-                or decoded.thread_id ~= head.thread_id or decoded.attempt_id ~= attempt_id
-                or decoded.action_id ~= attempt.action_id or decoded.record_id ~= prepared.record_id then
-                return storage("prepared attempt record is corrupt")
-            end
-            local plan = decoded.body
-            value.placement_binding = plan.placement_binding
-            value.placement_binding_digest = plan.placement_binding_digest
-            value.placement_attempt_id = plan.placement_attempt_id
-        end
+        local prepared, prepared_error = reader.record(tx, head.thread_id, attempt.prepared_record_id)
+        local plan = prepared and record.decode_json(prepared.record_json)
+        if not plan or plan.kind ~= "attempt.prepared" then return storage(prepared_error or "prepared attempt record is corrupt") end
+        value.placement_binding = plan.body.placement_binding
+        value.placement_binding_digest = plan.body.placement_binding_digest
         local open, open_err = reader.open_turn(tx, head.thread_id, attempt_id)
         if open_err then return storage(open_err) end
         value.open_turn_id = open and open.turn_id or nil
-        local intent, intent_err = reader.cancel_intent(tx, head.thread_id, attempt_id)
-        if intent_err then return storage(intent_err) end
-        if intent then
-            value.cancel_intent = {attempt_id = intent.attempt_id, idempotency_key = intent.idempotency_key,
-                state = intent.state, outcome = intent.outcome}
-        end
         return transaction.success(value, false)
     end)
 end

@@ -189,7 +189,7 @@ local function issue(client: Principal, workspace: string, name: string, attempt
     local given: {credential_protocol.Secret} = {secret}
     for _, item in ipairs(spec.secrets) do if item.name ~= name then given[#given + 1] = item end end
     spec.secrets = given
-    assert(db:execute("UPDATE bee_attempts SET spec_json = ? WHERE attempt_id = ?", {assert(json.encode(spec)), attempt}))
+    assert(db:execute("UPDATE bee_attempt_texts SET body = ? WHERE attempt_id = ? AND part = 'spec'", {assert(json.encode(spec)), attempt}))
     db:release()
     return selected
 end

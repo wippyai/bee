@@ -10,8 +10,9 @@ type Store = sql.Transaction | sql.DB
 local LIVE = "SELECT attempt_id, execution_state FROM bee_attempts WHERE execution_state IN ('intended', 'starting', 'running') AND "
 local RESTING = LIVE .. [[(json_extract(trust_json, '$.grant_id') = ? OR json_extract(trust_json, '$.parent_grant_id') = ?
     OR attempt_id IN (SELECT requester_id FROM bee_approval_grants WHERE domain = 'attempt' AND (grant_id = ? OR json_extract(provenance_json, '$.approving_grant_id') = ?)))]]
-local GIVEN = LIVE .. "EXISTS (SELECT 1 FROM json_each(spec_json, '$.secrets') WHERE json_extract(value, '$.workspace_id') = ? AND json_extract(value, '$.name') = ?)"
-local HOLDING = LIVE .. "EXISTS (SELECT 1 FROM json_each(spec_json, '$.secrets') WHERE json_extract(value, '$.source_ref') = ?)"
+local SECRET = LIVE .. "EXISTS (SELECT 1 FROM bee_attempt_texts t, json_each(t.body, '$.secrets') WHERE t.attempt_id = bee_attempts.attempt_id AND t.part = 'spec' AND "
+local GIVEN = SECRET .. "json_extract(value, '$.workspace_id') = ? AND json_extract(value, '$.name') = ?)"
+local HOLDING = SECRET .. "json_extract(value, '$.source_ref') = ?)"
 local function finish(tx: Store, statement: string, args: {unknown}, kind: string, detail: string): string?
     local rows, read_error = tx:query(statement, args)
     if not rows then return "read the attempts to end: " .. tostring(read_error) end

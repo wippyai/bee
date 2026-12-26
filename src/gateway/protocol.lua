@@ -16,7 +16,8 @@ type Binding = {
     hooks: {string},
     epoch: integer,
     credential_generation: integer,
-    expires_at: string,
+    -- A binding of an attempt names no expiry: it lives as long as it.
+    expires_at: string?,
     revoked: boolean,
     sealed: boolean,
     policy_ref: string?,
@@ -82,7 +83,7 @@ local function decode_binding(value: unknown, checked: boolean): (Binding?, stri
     if credential_generation == nil then return nil, "binding credential generation is malformed" end
     if tools == nil then return nil, "binding tools are malformed" end
     if hooks == nil then return nil, "binding hooks are malformed" end
-    if expires_at == nil then return nil, "binding expiry is malformed" end
+    if object.expires_at ~= nil and expires_at == nil then return nil, "binding expiry is malformed" end
     if workspace_name == nil or workspace_name:match("^%s*$") then return nil, "binding workspace name is malformed" end
     local revoked, sealed = object.revoked, object.sealed
     if type(revoked) ~= "boolean" or type(sealed) ~= "boolean" then return nil, "binding flags are malformed" end

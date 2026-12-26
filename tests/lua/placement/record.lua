@@ -6,6 +6,7 @@ local spec_codec = require("spec")
 local native = require("native")
 local docker = require("docker")
 local store = require("store")
+local arrange = require("arrange")
 local function handle(value: unknown): native.Reply
     local asked = assert(bounds.object(value))
     local spec = assert(bounds.object(asked.spec)) :: types.Spec
@@ -14,6 +15,11 @@ local function handle(value: unknown): native.Reply
     local db = assert(store.open())
     local row = store.by_key(db, spec.owner_id, spec.idempotency_key)
     local attempt = row and row.request_digest == digest and store.attempt(db, tostring(row.attempt_id)) or nil
+    if not attempt then
+        local tx = assert(db:begin())
+        arrange.thread(tx, spec)
+        assert(tx:commit())
+    end
     db:release()
     if attempt then return {ok = true, error = nil, value = attempt} end
     if spec.placement_binding.placement_kind == "docker" then return docker.record(spec, digest) end

@@ -49,12 +49,6 @@ function M.request(value: unknown): Reply
             principal_id = subject, binding_ref = "bee.gateway.binding:external", binding_digest = configured.digest,
             grant_refs = {}, budget_ref = configured.id, input = {text = "Pair " .. name}}})
     if not admitted_action.ok then return admitted_action end
-    local prepared = subject_call.call(attributed, {"bee.gateway.security:external_principal_policy"}, "bee.threads.binding:prepare_attempt",
-        {thread_id = identity, action_id = identity, attempt_id = identity, idempotency_key = identity .. ".prepare",
-            prepared = {binding_ref = "bee.gateway.binding:external", binding_digest = configured.digest,
-                profile_id = configured.id, profile_digest = configured.digest, placement_binding = "bee.gateway.service:external",
-                placement_attempt_id = identity, plan_digest = configured.digest}})
-    if not prepared.ok then return prepared end
     local admitted = gateway.admit({subject = subject, action_id = identity, attempt_id = identity, thread_id = identity,
         owner_incarnation = 1, carrier_epoch = 1, listener_fenced = false, workspace_id = workspace, workspace_name = identity,
         tools = configured.tools, surface = configured.surface, ttl_ms = gateway.MAX_TTL_MS, idempotency_key = identity})

@@ -7,7 +7,6 @@ local funcs = require("funcs")
 local channel = require("channel")
 local sql = require("sql")
 local uuid = require("uuid")
-local env = require("env")
 local bounds = require("bounds")
 local trust_lifetime = require("trust_lifetime")
 local canonical = require("canonical")
@@ -43,17 +42,11 @@ M.configured_home = part_preparation.configured_home
 M.check_grants = part_preparation.check_grants
 M.authorize_materialization = part_preparation.authorize_materialization
 M.prepare = part_preparation.prepare
+M.may_prepare = part_preparation.may_prepare
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
 M.SWEEPER_NAME = "bee.placement.sweeper"
--- The machine's current boot, as the host names it; absent where the
--- platform names none.
-M.HOST_BOOT = "bee.placement.native.env:host_boot_id"
-function M.host_boot(): string?
-    local value = env.get(M.HOST_BOOT)
-    if type(value) ~= "string" or value == "" then return nil end
-    return value
-end
+M.host_boot = store.host_boot
 -- No process outlives its boot: a child recorded under an earlier boot ended
 -- when the machine restarted, whether or not its runtime owner saw the exit.
 function M.host_restart(row: store.Row?): string?
@@ -85,10 +78,10 @@ function M.exit_proof(row: store.Row?): (string?, string?, string?)
     if ended then return "group.ended", ended, nil end
     return nil, nil, unobservable
 end
--- The identity a native child is recorded under: its pid, its group when it
--- leads one, and the boot it runs in.
+-- The identity a native child is recorded under: its pid, and its group when
+-- it leads one. Its claim recorded the boot.
 function M.child_identity(pid: integer, group: boolean): {[string]: unknown}
-    local fields: {[string]: unknown} = {pid = pid, boot_id = M.host_boot()}
+    local fields: {[string]: unknown} = {pid = pid}
     if group then fields.pgid = pid end
     return fields
 end
@@ -390,6 +383,32 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
     return transition(attempt.attempt_id, {execution = "uncertain", evidence = {kind = "reconcile.unobserved",
         detail = unproven_detail("runtime owner unavailable; native handle recovery is unsupported", unobservable)}})
 end
+-- clear ends an attempt whose end nobody can prove, on the word of the person
+-- who looked for its agent. It is refused while a runner answers or the
+-- recorded process group still has members.
+M.CLEAR = "bee.placement.attempt.clear"
+function M.clear(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied = load(id)
+    if not attempt then return assert(denied) end
+    local owned = recorded_row(id)
+    if not owned or owned.placement_kind == "docker" then return fail("INVALID", "only a native agent is cleared by the person") end
+    if not security.can(M.CLEAR, id) then return fail("FORBIDDEN", "only the person clears an agent whose end is unproven") end
+    local settled = M.reconcile_attempt(attempt)
+    local current = settled.ok and load(id) or nil
+    if not current then return settled end
+    if current.execution_state ~= "uncertain" then
+        if transitions.live(current.execution_state) then return fail("CONFLICT", "the agent still runs; stop it first") end
+        return succeed(current)
+    end
+    local row = recorded_row(id)
+    local pgid = row and bounds.integer(row.pgid) or nil
+    if pgid and hostprocess.group_present(pgid) == true then return fail("CONFLICT", "process group " .. tostring(pgid) .. " of this agent still has members; end it first") end
+    M.retire_gateway(current, "cleared by the person")
+    return transition(id, {expected_execution = "uncertain", execution = "exited", fields = {exit_source = "person"},
+        evidence = {kind = "person.cleared", detail = tostring(M.actor()) .. " says the agent no longer runs"}})
+end
 function M.reconcile(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end
@@ -546,6 +565,7 @@ local function completion_observed(attempt: types.Attempt, row: store.Row): (boo
     if attempt.exit_source == "runner" or attempt.exit_source == "terminal" then
         return true, "exit observed by the runtime handle"
     end
+    if attempt.exit_source == "person" then return true, "the person cleared it" end
     local proof, detail, unobservable = M.exit_proof(row)
     if proof and detail then return true, detail end
     return false, unproven_detail("runtime exit not observed", unobservable)

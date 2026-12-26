@@ -177,7 +177,7 @@ end
 local function carrier_io(workspace_id: string): machine.IO
     return {
         call = function(target: string, input: unknown): (unknown, string?)
-            return funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope()):call(target, input)
+            return funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope({"bee.harness.security:attempt_prepare_policy"})):call(target, input)
         end,
         send = function(target: string, topic: string, input: unknown) end,
         self_pid = function(): string return process.pid() end,

@@ -17,6 +17,7 @@ local protocol = require("protocol")
 local quote = require("quote")
 local types = require("types")
 local materialization = require("materialization")
+local launch_environment = require("launch_environment")
 local output_buffer = require("output_buffer")
 local service = require("service")
 local process_backend = require("process_backend")
@@ -196,6 +197,8 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     end
     local stdout = not backend and proc:stdout_stream() or nil
     local stderr = not backend and proc:stderr_stream() or nil
+    local replaced = launch_environment.folders_changed(request)
+    if replaced then executor:release(); return refuse(replaced) end
     local creating = store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "executor process start"}})
     if not creating.ok then executor:release(); return refuse(creating.message or "attempt stopped before start") end
     seam.hold("bee.placement.native.service.runner.starting", {attempt_id = attempt_id, environment = request.environment, recipient = recipient})
@@ -634,6 +637,10 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                     reply.reason = "the child has exited"
                 elseif request.launch.stdin_eof == true or stdin_closed then
                     reply.reason = "stdin is closed after its input"
+                elseif (store.row(db, attempt_id) or {}).execution_state ~= "running" then
+                    -- A requested stop is committed before its control message
+                    -- arrives; from then on nothing more is written.
+                    reply.reason = "the attempt is stopping"
                 else
                     local written, write_error = proc:write_stdin(data.data)
                     if written then

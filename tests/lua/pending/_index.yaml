@@ -10,10 +10,6 @@ entries:
     step: 3
     comment: What the attempt row guarantees and today's placement does not. The step that brings the row moves each case into the regular suite; until then the runner does not select this entry.
     timeout: 120s
-  modules:
-  - channel
-  - process
-  - time
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -27,11 +23,7 @@ entries:
     - bee.credentials.security:credential_materialize_policy
   imports:
     test: wippy.test:test
-    bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
-    protocol: bee.placement.native:protocol
-    store: bee.placement.native.persist:store
-    service: bee.placement.native.service:service
     accounts: bee.placement.native.service:accounts
     native_fixture: bee.tests.placement.native:native_fixture
 - name: start_key_specification

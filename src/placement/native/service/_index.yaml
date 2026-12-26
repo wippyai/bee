@@ -85,7 +85,6 @@ entries:
   source: file://service.lua
   modules:
   - channel
-  - env
   - funcs
   - hostprocess
   - logger
@@ -157,6 +156,7 @@ entries:
     bounds: bee.drivers.values:bounds
     service: bee.placement.native.service:service
     materialization: bee.placement.native.service:materialization
+    launch_environment: bee.placement.native.service.launch:environment
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
     resources: bee.placement.native.env:resources
@@ -190,6 +190,7 @@ entries:
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     materialization: bee.placement.native.service:materialization
+    launch_environment: bee.placement.native.service.launch:environment
     executable: bee.placement.native.service:executable
     quote: bee.drivers.binding:quote
     service: bee.placement.native.service:service
@@ -303,6 +304,7 @@ entries:
   imports:
     service: bee.placement.native.service:service
     materialization: bee.placement.native.service:materialization
+    launch_environment: bee.placement.native.service.launch:environment
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
     resources: bee.placement.native.env:resources
@@ -378,6 +380,7 @@ entries:
   source: file://preparation.lua
   modules:
   - funcs
+  - security
   - json
   imports:
     configuration_types: bee.drivers:configuration_types
@@ -391,6 +394,7 @@ entries:
     capability: bee.placement.native.service:capability
     homes: bee.placement.native.service:homes
     launch_checks: bee.placement.native.service.launch:checks
+    launch_environment: bee.placement.native.service.launch:environment
     gateway_protocol: bee.gateway:protocol
     service_reply: bee.drivers.values:reply
     credential_protocol: bee.credentials:protocol

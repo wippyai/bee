@@ -16,6 +16,17 @@ entries:
     test: wippy.test:test
     point_count: bee.tests.support:point_count
     setup: bee.harness.launch:configuration_setup
+- name: authority_test
+  kind: function.lua
+  source: file://authority_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy, bee.harness.security:carrier_environment_policy]
+  imports:
+    test: wippy.test:test
+    authority: bee.harness.launch:authority
+    resolution: bee.harness.launch:resolve
 - name: locate_test
   kind: function.lua
   source: file://locate_test.lua

@@ -36,6 +36,22 @@ function M.resolve(path: string, executor_ref: string): (string?, string?)
     return physical, nil
 end
 
+type Identity = {path: string, dev: string?, ino: string?}
+-- identity names the directory a path leads to: its physical path and, where
+-- the system's stat reports them, its device and inode.
+function M.identity(path: string, executor_ref: string): (Identity?, string?)
+    if not absolute(path) then return nil, "invalid absolute directory" end
+    local output = run([[
+set -eu
+CDPATH= cd -P -- "$1"
+identity=$({ stat -c '%d %i' . || stat -f '%d %i' . || :; } 2>/dev/null)
+printf '%s\n%s\n' "$identity" "$(pwd -P)"]], {path}, executor_ref)
+    local measured, physical = (output or ""):match("^([^\n]*)\n(/[^%c]*)\n$")
+    if not measured or not physical then return nil, "cannot resolve directory " .. path end
+    local dev, ino = measured:match("^(%d+) (%d+)$")
+    return {path = physical, dev = dev, ino = ino}, nil
+end
+
 -- regular_file reports why path is not a regular file physically below root:
 -- the file itself is no link and no directory on its way leaves root.
 function M.regular_file(root: string, path: string, executor_ref: string): string?

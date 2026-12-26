@@ -23,7 +23,9 @@ type PreparationProgress = {version: integer, profile_ref: string, detail: strin
 -- One admitted resource: an fs.directory root the host admits, a subpath
 -- inside it, and the access the owner granted. grant_ref is the owner's
 -- reference for that decision; placement records it, never interprets it.
-type ResourceGrant = {name: string, grant_ref: string, root_ref: string, subpath: string, access: Access, purpose: Purpose}
+-- folder is the directory it named when the attempt was recorded.
+type FolderIdentity = {path: string, dev: string?, ino: string?}
+type ResourceGrant = {name: string, grant_ref: string, root_ref: string, subpath: string, access: Access, purpose: Purpose, folder: FolderIdentity?}
 -- drain_ms bounds how long a runner keeps reading after an independently
 -- observed exit while descendants hold the pipes open; expiry closes the
 -- streams and is recorded as output.drain_elapsed. retain_ms bounds how

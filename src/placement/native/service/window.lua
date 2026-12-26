@@ -14,6 +14,7 @@ local bounds = require("bounds")
 local store = require("store")
 local resources = require("resources")
 local materialization = require("materialization")
+local launch_environment = require("launch_environment")
 local executable = require("executable")
 local quote = require("quote")
 local funcs = require("funcs")
@@ -286,6 +287,14 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     -- executor:terminal() consumes the broker-installed terminal grant of this
     -- actor and returns only after the child has started, so the handle
     -- carries the host process identity from its first use.
+    local replaced = launch_environment.folders_changed(request)
+    if replaced then
+        finished = true
+        process.unlisten(controls)
+        stop_observer()
+        executor:release()
+        return fail(db, backend, replaced, gateway_binding, attempt_id)
+    end
     local creating = store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "native terminal start"}})
     if not creating.ok then
         process.unlisten(controls)

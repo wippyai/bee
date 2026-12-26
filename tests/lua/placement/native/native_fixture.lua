@@ -58,13 +58,14 @@ local function fresh(prefix: string): string
     return prefix .. "-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
 end
 -- A caller is bound to the workspace it acts in, as host-issued principals are.
-local function caller(actor: string, workspace_id: unknown)
+local function caller(actor: string, workspace_id: unknown, extra: {string}?)
     local policies: {security.Policy} = {}
-    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
+    for index, name in ipairs({"bee.tests.placement.native:client_test_policy", "bee.harness.security:attempt_prepare_policy", "bee.resources.security:resource_manage_policy", "bee.resources.security:resource_grant_policy", "bee.credentials.security:credential_manage_policy", "bee.credentials.security:credential_issue_policy"}) do
         local policy, err = security.policy(name)
         if err or not policy then error("policy " .. name .. ": " .. tostring(err)) end
         policies[index] = policy
     end
+    for _, name in ipairs(extra or {}) do policies[#policies + 1] = assert(security.policy(name)) end
     return funcs.new():with_actor(principals.actor(actor, workspace_id)):with_scope(security.new_scope(policies))
 end
 local SENTINEL = "placement-sentinel-4e5f6a"

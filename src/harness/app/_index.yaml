@@ -106,6 +106,8 @@ entries:
     - bee.harness.security:waiting_policy
     - bee.harness.security:waiting_attention_policy
     - bee.harness.security:carrier_policy
+    - bee.harness.security:attempt_prepare_policy
+    - bee.harness.security:attempt_clear_policy
     - bee.harness.security:launch_spawn_policy
     - bee.harness.security:interactive_session_policy
     - bee.harness.security:presentation_viewer_policy

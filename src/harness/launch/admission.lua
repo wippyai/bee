@@ -15,10 +15,17 @@ local placement_types = require("placement_types")
 local continuation = require("continuation")
 local interrupted = require("interrupted")
 local identity = require("identity")
+local ask = require("ask")
 local M = {}
 local resolution = require("resolution")
 local part_request = require("part_request")
 M.MAX_BRIEF_BYTES = part_request.MAX_BRIEF_BYTES
+-- The refusal of a continuation while its earlier agent may still run; the
+-- person can end it by saying the agent is gone.
+M.HELD = "HELD"
+local function recovery_code(reason: string?): string
+    return reason == continuation.MAY_RUN and M.HELD or "CONFLICT"
+end
 type OriginView = part_request.OriginView
 type Continuation = part_request.Continuation
 type Request = part_request.Request
@@ -68,6 +75,29 @@ local function resource_grant(value: {[string]: unknown}, workspace_id: string, 
         return nil, "resource grant returned the wrong scope"
     end
     return {name = returned_name, grant_ref = grant_id, root_ref = root_ref, subpath = subpath, access = "write", purpose = purpose}, nil
+end
+local function invoke(target: string, input: {[string]: unknown}): (unknown, unknown) return funcs.call(target, input) end
+-- attach_session gives a window its session. A start that may do more than
+-- the session's last approved one waits here for the person.
+local function attach_session(input: {[string]: unknown}): (string?, resolution.Reply?)
+    local attached, refused = call("bee.threads.sessions.binding:attach", input)
+    local approval = attached and bounds.id(attached.approval_id)
+    if approval then
+        local changes, changes_error = ask.changes()
+        if not changes then return nil, resolution.fail("UNAVAILABLE", tostring(changes_error)) end
+        local view, wait_error = ask.await(invoke, changes, approval)
+        changes.close()
+        if not view then return nil, resolution.fail("UNAVAILABLE", tostring(wait_error)) end
+        if view.decision ~= "approved" then
+            return nil, resolution.fail("DENIED", "This session's settings now allow more than you approved for it, and the restart was not approved.")
+        end
+        input.approval_id = approval
+        attached, refused = call("bee.threads.sessions.binding:attach", input)
+    end
+    if not attached then return nil, refused end
+    local session = bounds.id(attached.session)
+    if not session then return nil, resolution.fail("UNAVAILABLE", "interactive session owner omitted its ref") end
+    return session, nil
 end
 function M.identities(request_id: string): {action_id: string, attempt_id: string}
     return {action_id = "action:" .. request_id, attempt_id = "attempt:" .. request_id}
@@ -168,12 +198,11 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
     -- default remains ephemeral and receives no session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
-        local attached, attach_error = call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
+        local session, attach_error = attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
             attempt_id = previous.previous_attempt_id, origin_request_id = previous.origin_request_id,
             operation_key = session_operation_key or "window-session:" .. previous.origin_request_id})
-        if not attached then return nil, attach_error end
-        interactive_session = bounds.id(attached.session)
-        if not interactive_session then return nil, resolution.fail("UNAVAILABLE", "interactive session owner omitted its ref") end
+        if not session then return nil, attach_error end
+        interactive_session = session
     end
     local resources: {placement_types.ResourceGrant} = {}
     local session_ref: string? = nil
@@ -196,7 +225,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
                 placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.choice.placement_binding.binding_digest,
                 placement_methods = plan.placement_methods}
             local recovered, recovery_error = interrupted.recover(recovery_request)
-            if not recovered then return nil, resolution.fail("CONFLICT", "cannot recover saved window: " .. tostring(recovery_error)) end
+            if not recovered then return nil, resolution.fail(recovery_code(recovery_error), "cannot recover saved window: " .. tostring(recovery_error)) end
             local resume, resume_error = continuation.resolve_window(function(target: string, input: unknown): (unknown, string?)
                 local reply, err = funcs.call(target, input)
                 if err then return nil, tostring(err) end
@@ -204,7 +233,7 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
             end, recovery_request)
             first_start = resume_error == continuation.NEVER_RECORDED
             if not resume and resume_error ~= continuation.NO_CONVERSATION and not first_start then
-                return nil, resolution.fail("CONFLICT", "cannot resume saved window: " .. tostring(resume_error))
+                return nil, resolution.fail(recovery_code(resume_error), "cannot resume saved window: " .. tostring(resume_error))
             end
         end
         local granted, grant_refused = call(M.RESOURCES .. ":grant", {workspace_id = request.workspace_id, name = session_resource, access = "write", purpose = "session",
@@ -224,12 +253,11 @@ function M.admit(request: Request, plan: resolution.Plan, session_operation_key:
         thread_id = tostring(created.thread_id)
     end
     if plan.mode == "window" then
-        local attached, attach_error = call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
+        local session, attach_error = attach_session({admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
             attempt_id = ids.attempt_id, origin_request_id = previous and previous.origin_request_id or request.request_id,
             operation_key = session_operation_key or "window-session:" .. (previous and previous.origin_request_id or request.request_id)})
-        if not attached then return nil, attach_error end
-        interactive_session = bounds.id(attached.session)
-        if not interactive_session then return nil, resolution.fail("UNAVAILABLE", "interactive session owner omitted its ref") end
+        if not session then return nil, attach_error end
+        interactive_session = session
         session_ref = interactive_session
     end
     local working: string? = nil

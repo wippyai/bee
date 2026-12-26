@@ -203,6 +203,11 @@ match exactly. The launch owner derives the session identity; callers cannot
 choose a session grant or provider resume ID. Provider conversation recovery
 and public Agent checkpoint/restore are separate application boundaries.
 
+A session that starts again is resolved under the current policy, saved
+profile and driver. When it may then do more than the start the person last
+approved for it, the restart waits for their answer in Needs you, which names
+each added right. Doing less, or the same under changed measurements, does not ask.
+
 Provider-specific configuration remains behind the driver boundary. Claude adds
 admitted MCP and hook settings without replacing unrelated settings. Codex
 copies its admitted user configuration baseline, then composes additive profile

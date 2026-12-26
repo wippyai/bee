@@ -42,6 +42,7 @@ entries:
     session_tools: bee.gateway.catalog:session_tools
     protocol: bee.threads.sessions.types:protocol
     fixture: bee.tests.threads.sessions:interactive_fixture
+    approval_effect: bee.tests.support:approval_effect
 - name: send_delivery_probe
   kind: function.lua
   source: file://send_delivery_test.lua

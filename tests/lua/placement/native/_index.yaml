@@ -94,6 +94,7 @@ entries:
     - bee.placement.native.binding:cleanup
     - bee.placement.native.binding:evidence
     - bee.placement.native.binding:attach
+    - bee.placement.native.binding:clear
     - bee.resources.binding:associate
     - bee.resources.binding:grant
     - bee.resources.binding:revoke
@@ -103,6 +104,15 @@ entries:
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
     - bee.tests.placement.native:fixture_read_attempt
+    effect: allow
+- name: any_function_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: The wide right to call functions an agent's session holds
+  policy:
+    actions: [funcs.call]
+    resources: '*'
     effect: allow
 - name: fixture_stop_materialization_policy
   kind: security.policy
@@ -586,7 +596,12 @@ entries:
     suite: bee
     timeout: 120s
   modules:
+  - channel
+  - funcs
+  - process
+  - security
   - sql
+  - time
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -604,6 +619,8 @@ entries:
     clock: bee.drivers.values:clock
     principals: bee.tests.support.principals:bound
     service: bee.placement.native.service:service
+    store: bee.placement.native.persist:store
+    protocol: bee.placement.native:protocol
     homes: bee.placement.native.service:homes
     native_fixture: bee.tests.placement.native:native_fixture
 - name: native_execution_test

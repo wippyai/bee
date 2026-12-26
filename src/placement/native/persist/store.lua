@@ -4,6 +4,7 @@
 -- proof.
 local sql = require("sql")
 local time = require("time")
+local env = require("env")
 local node_database = require("node_database")
 local trust_lifetime = require("trust_lifetime")
 local types = require("types")
@@ -29,6 +30,14 @@ type Measured = {capability: types.Capability, exit_observation: types.ExitObser
 type Placement = {kind: string, spec_json: string?, identity_json: string?}
 function M.now(): string
     return time.now():utc():format("2006-01-02T15:04:05.000Z07:00")
+end
+-- The machine's current boot, as the host names it; absent where the
+-- platform names none.
+M.HOST_BOOT = "bee.placement.native.env:host_boot_id"
+function M.host_boot(): string?
+    local value = env.get(M.HOST_BOOT)
+    if type(value) ~= "string" or value == "" then return nil end
+    return value
 end
 function M.open(): (sql.DB?, string?)
     return node_database.open()
@@ -358,6 +367,12 @@ function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
     end
     local assignments: {string} = {"execution_state = ?", "cleanup_state = ?", "evidence_count = ?", "updated_at = ?"}
     local values: {unknown} = {execution, cleanup, sequence, at}
+    -- The claim of a native attempt names the boot it starts in, before any
+    -- child exists: a later boot then proves that whatever ran has ended.
+    if update.execution == "starting" and row.execution_state ~= "starting" and row.placement_kind ~= "docker" then
+        assignments[#assignments + 1] = "boot_id = ?"
+        values[#values + 1] = M.host_boot() or sql.NULL
+    end
     for name, value in pairs(update.fields or {}) do
         if not name:match("^[a-z_]+$") then
             rollback(tx)

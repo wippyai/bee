@@ -127,6 +127,14 @@ entries:
     service: bee.placement.native.service:service
   security:
     policies: *id001
+- name: clear
+  kind: function.lua
+  source: file://clear_method.lua
+  method: handle
+  imports:
+    service: bee.placement.native.service:service
+  security:
+    policies: *id001
 - name: cleanup
   kind: function.lua
   source: file://cleanup_method.lua

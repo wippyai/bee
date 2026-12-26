@@ -31,6 +31,7 @@ entries:
     identity: bee.security.identity:identity
     resolution: bee.harness.launch:resolve
     part_request: bee.harness.launch:request
+    ask: bee.approvals.binding:ask
 - name: resolve
   kind: library.lua
   source: file://resolve.lua
@@ -62,6 +63,15 @@ entries:
     placement_profiles: bee.placement.profiles:profiles
     policy_types: bee.harness:policy_types
     titles: bee.app:titles
+    authority: bee.harness.launch:authority
+- name: authority
+  kind: library.lua
+  source: file://authority.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    profiles: bee.harness.profiles:protocol
+    harness_types: bee.harness:types
 - name: agent_resolver
   kind: library.lua
   source: file://agent_resolver.lua

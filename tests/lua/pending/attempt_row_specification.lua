@@ -3,14 +3,7 @@
 -- attempt in separate authorities; the plan is os-design/part3-contract.md,
 -- step 3.
 local test = require("test")
-local channel = require("channel")
-local process = require("process")
-local time = require("time")
-local bounds = require("bounds")
 local principals = require("principals")
-local protocol = require("protocol")
-local store = require("store")
-local service = require("service")
 local accounts = require("accounts")
 local native_fixture = require("native_fixture")
 local OWNER = native_fixture.OWNER
@@ -46,16 +39,6 @@ end
 
 local function define_tests()
     test.describe("Attempt row", function()
-        test.it("L2 records the boot an attempt starts in before its child exists", function()
-            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
-            local db = assert(store.open())
-            test.is_true(store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting",
-                fields = {runner_pid = tostring(process.pid())}, evidence = {kind = "runner.started", detail = "claimed"}}).ok)
-            local row = assert(store.row(db, attempt_id))
-            db:release()
-            test.eq(row.boot_id, service.host_boot())
-        end)
-
         test.it("L2 keeps a process-group attempt open while its group has members after the child it started exits", function()
             local holders = native_fixture.holder_watch()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec 9>'" .. holders.path .. "'; sleep 6 >/dev/null 2>&1 </dev/null & exit 0"}, "process_group"))
@@ -83,20 +66,6 @@ local function define_tests()
             test.is_true(after == "stopping" or after == "exited", after)
         end)
 
-        test.it("L4 refuses a work folder replaced before the child starts", function()
-            local project = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/placement-project"
-            for _, replace in ipairs({'mv "$folder" "$folder-kept"; mkdir "$folder"', 'rmdir "$folder"; mkdir "$folder-other"; ln -s "$folder-other" "$folder"'}) do
-                local name = native_fixture.fresh("folder")
-                native_fixture.shell("mkdir '" .. project .. "/" .. name .. "'")
-                local request = native_fixture.launch({"sh", "-c", "echo ran > ran"}, "process_group")
-                assert(principals.objects(request.resources)[1]).subpath = name
-                local attempt_id = prepare(request)
-                native_fixture.shell("folder='" .. project .. "/" .. name .. "'; " .. replace)
-                test.eq(start(attempt_id), "start_failed", replace)
-                test.eq(native_fixture.shell("find '" .. project .. "' -path '*" .. name .. "*' -name ran"), "", replace)
-            end
-        end)
-
         test.it("L5 ends an attempt that has not started when its folder is revoked", function()
             granted(function(_workspace, request)
                 local wanted, grant_id = request("true")
@@ -121,26 +90,6 @@ local function define_tests()
             test.eq(native_fixture.shell("cat '" .. homes[2] .. "/" .. accounts.AGY_CLI_DIR .. "/settings.json' 2>/dev/null || true"), "")
         end)
 
-        test.it("L9 writes no input to an attempt whose stop was requested", function()
-            local got = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("answers")
-            local request = native_fixture.launch({"sh", "-c", "trap '' TERM INT HUP; while IFS= read -r line; do echo \"$line\" >> '" .. got .. "'; done"}, "process_group")
-            request.timeouts = {stop_grace_ms = 3000, retain_ms = 1000}
-            local attempt_id = prepare(request)
-            native_fixture.attempt_of(native_fixture.call(OWNER, "attach", {attempt_id = attempt_id, recipient = process.pid(), generation = 1}))
-            test.eq(start(attempt_id), "running")
-            local db = assert(store.open())
-            local runner = tostring(assert(store.row(db, attempt_id)).runner_pid)
-            db:release()
-            local answers = assert(process.listen(protocol.TOPIC_ACK, {message = true}))
-            native_fixture.attempt_of(native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "cooperative"}))
-            assert(process.send(runner, protocol.TOPIC_INPUT, {write_id = "late", generation = 1, data = "late answer\n"}))
-            local selected = channel.select({answers:case_receive(), time.after("5s"):case_receive()})
-            process.unlisten(answers)
-            assert(selected.ok and selected.channel == answers, "the runner did not answer the write")
-            test.is_false(assert(bounds.object(selected.value:payload():data())).accepted == true)
-            native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "forced"})
-            test.eq(native_fixture.shell("cat '" .. got .. "' 2>/dev/null || true"), "")
-        end)
     end)
 end
 return {run = native_fixture.suite(define_tests)}

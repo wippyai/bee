@@ -32,6 +32,47 @@ local function resolve_environment(request: types.Spec, home: string): ({[string
     end
     return values, nil
 end
+local function folder_of(grant: types.ResourceGrant, executor: string): (types.FolderIdentity?, string?)
+    local root, root_error = resources.directory(grant.root_ref)
+    if not root then return nil, root_error or "granted root unavailable" end
+    return paths.identity(grant.subpath == "" and root or root .. "/" .. grant.subpath, executor)
+end
+-- project_folders are the granted folders that hold a person's work; the
+-- others are Bee's own.
+local function project_folders(request: types.Spec): {types.ResourceGrant}
+    local found: {types.ResourceGrant} = {}
+    for _, grant in ipairs(request.resources) do if grant.purpose == "project" then found[#found + 1] = grant end end
+    return found
+end
+-- record_folders fixes which directories a spec's grants name.
+function M.record_folders(request: types.Spec): string?
+    local folders = project_folders(request)
+    if #folders == 0 then return nil end
+    local executor, executor_error = resources.executor()
+    if not executor then return executor_error or "placement executor unavailable" end
+    for _, grant in ipairs(folders) do
+        local folder, folder_error = folder_of(grant, executor)
+        if not folder then return "folder " .. grant.name .. ": " .. tostring(folder_error) end
+        grant.folder = folder
+    end
+    return nil
+end
+-- folders_changed is why a child may not start in the folders its spec
+-- records. It runs directly before the child exists; a swap after it is not
+-- observed.
+function M.folders_changed(request: types.Spec): string?
+    local folders = project_folders(request)
+    if #folders == 0 then return nil end
+    local executor, executor_error = resources.executor()
+    if not executor then return executor_error or "placement executor unavailable" end
+    for _, grant in ipairs(folders) do
+        local recorded, current = grant.folder, folder_of(grant, executor)
+        if not recorded or not current or recorded.path ~= current.path or recorded.dev ~= current.dev or recorded.ino ~= current.ino then
+            return "folder " .. grant.name .. " was replaced after this launch was admitted; start again to use the folder that is there now"
+        end
+    end
+    return nil
+end
 local function resolve_work_dir(request: types.Spec, home: string): (string?, string?)
     local ref = request.launch.working_directory_ref
     if not ref then return home, nil end

@@ -3,6 +3,7 @@ local test = require("test")
 local bounds = require("bounds")
 local principals = require("principals")
 local funcs = require("funcs")
+local fs = require("fs")
 local security = require("security")
 local process = require("process")
 local registry = require("registry")
@@ -196,14 +197,22 @@ local function define_tests()
         test.it("revokes a projected token when the child never starts", function()
             local thread_id = thread()
             local attempt_id = fresh("attempt")
-            -- The working directory is a subpath the project root does not
-            -- hold, so the executor refuses the start after the token was
-            -- materialized into the environment.
-            local outcome = run_carrier(request(thread_id, attempt_id, {}, "absent-directory"), "open", nil)
+            -- The working folder goes away before the start, so the runner
+            -- refuses after the token was materialized into the environment.
+            local project = assert(fs.get("bee.tests.harness:project_fixture"))
+            local folder = "vanishing-" .. attempt_id:gsub("[^%w%-]", "-")
+            assert(project:mkdir("/" .. folder))
+            local paused = assert(process.listen("bee.carrier.paused", {message = true}))
+            local pid = spawn_carrier(request(thread_id, attempt_id, {}, folder), "open", nil, "gateway_ready")
+            await_paused(paused, pid, "gateway_ready", false)
+            process.unlisten(paused)
+            assert(project:remove("/" .. folder))
+            continue_carrier(pid)
+            local outcome = await_exit(pid, "carrier without its folder")
             test.is_nil(outcome.error)
             local settled = assert(bounds.object(assert(outcome.value).settlement))
             test.eq(settled.outcome, "failed")
-            test.is_true(assert(bounds.text(settled.reason, 4096)):find("absent-directory", 1, true) ~= nil)
+            test.is_true(assert(bounds.text(settled.reason, 4096)):find(folder, 1, true) ~= nil)
             -- The runner held the materialization key and the token when it
             -- refused; neither reaches the carrier's error nor the records.
             no_secret_in(tostring(settled.reason), "carrier failure")

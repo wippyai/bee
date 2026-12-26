@@ -8,6 +8,13 @@ local principals = require("principals")
 local service = require("service")
 local homes = require("homes")
 local clock = require("clock")
+local channel = require("channel")
+local funcs = require("funcs")
+local process = require("process")
+local security = require("security")
+local time = require("time")
+local protocol = require("protocol")
+local store = require("store")
 local native_fixture = require("native_fixture")
 local OWNER = native_fixture.OWNER
 
@@ -19,6 +26,26 @@ local function ended(attempt_id: string)
     if not native_fixture.wait_for(function() return state_of(attempt_id) == "exited" end, 15000) then
         error("attempt " .. attempt_id .. " did not exit: " .. state_of(attempt_id))
     end
+end
+
+local function prepare(request: {[string]: unknown}): string
+    return native_fixture.attempt_of(native_fixture.call(OWNER, "prepare", request)).attempt_id
+end
+
+local function start(attempt_id: string): string
+    return native_fixture.attempt_of(native_fixture.call(OWNER, "start", {attempt_id = attempt_id})).execution_state
+end
+
+-- lost leaves an attempt as a Bee that died between creating the child and
+-- recording it does: claimed by a runner that is gone, with no identity.
+local function lost(attempt_id: string): string
+    local runner = tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}")
+    local db = assert(store.open())
+    assert(store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting", fields = {runner_pid = runner},
+        evidence = {kind = "runner.started", detail = "claimed"}}).ok)
+    assert(store.transition(db, attempt_id, {expected_execution = "starting", evidence = {kind = "child.creating", detail = "executor process start"}}).ok)
+    db:release()
+    return runner
 end
 
 local function define_tests()
@@ -105,6 +132,107 @@ local function define_tests()
             native_fixture.shell("test -f '" .. home .. "/.codex/auth.json' && rm '" .. home .. "/.codex/auth.json'")
             run("signed-out")
             test.eq(native_fixture.shell("cat '" .. home .. "/marker'; test -e '" .. home .. "/.codex/auth.json' && echo restored || true"):find("restored", 1, true), nil)
+        end)
+
+        test.it("records the boot an attempt starts in before its child exists", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local db = assert(store.open())
+            test.is_true(store.transition(db, attempt_id, {expected_execution = "intended", execution = "starting",
+                fields = {runner_pid = tostring(process.pid())}, evidence = {kind = "runner.started", detail = "claimed"}}).ok)
+            local row = assert(store.row(db, attempt_id))
+            db:release()
+            test.eq(row.boot_id, service.host_boot())
+        end)
+
+        test.it("refuses a work folder replaced before the child starts", function()
+            local project = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/placement-project"
+            for _, replace in ipairs({'mv "$folder" "$folder-kept"; mkdir "$folder"', 'rmdir "$folder"; mkdir "$folder-other"; ln -s "$folder-other" "$folder"'}) do
+                local name = native_fixture.fresh("folder")
+                native_fixture.shell("mkdir '" .. project .. "/" .. name .. "'")
+                local request = native_fixture.launch({"sh", "-c", "echo ran > ran"}, "process_group")
+                assert(principals.objects(request.resources)[1]).subpath = name
+                local attempt_id = prepare(request)
+                native_fixture.shell("folder='" .. project .. "/" .. name .. "'; " .. replace)
+                test.eq(start(attempt_id), "start_failed", replace)
+                test.eq(native_fixture.shell("find '" .. project .. "' -path '*" .. name .. "*' -name ran"), "", replace)
+            end
+        end)
+
+        test.it("writes no input to an attempt whose stop was requested", function()
+            local got = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("answers")
+            local request = native_fixture.launch({"sh", "-c", "trap '' TERM INT HUP; while IFS= read -r line; do echo \"$line\" >> '" .. got .. "'; done"}, "process_group")
+            request.timeouts = {stop_grace_ms = 3000, retain_ms = 1000}
+            local attempt_id = prepare(request)
+            native_fixture.attempt_of(native_fixture.call(OWNER, "attach", {attempt_id = attempt_id, recipient = process.pid(), generation = 1}))
+            test.eq(start(attempt_id), "running")
+            local db = assert(store.open())
+            local runner = tostring(assert(store.row(db, attempt_id)).runner_pid)
+            db:release()
+            local answers = assert(process.listen(protocol.TOPIC_ACK, {message = true}))
+            native_fixture.attempt_of(native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "cooperative"}))
+            assert(process.send(runner, protocol.TOPIC_INPUT, {write_id = "late", generation = 1, data = "late answer\n"}))
+            local selected = channel.select({answers:case_receive(), time.after("5s"):case_receive()})
+            process.unlisten(answers)
+            assert(selected.ok and selected.channel == answers, "the runner did not answer the write")
+            test.is_false(assert(bounds.object(selected.value:payload():data())).accepted == true)
+            native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "forced"})
+            test.eq(native_fixture.shell("cat '" .. got .. "' 2>/dev/null || true"), "")
+        end)
+
+        test.it("ends an attempt whose Bee died before it recorded a child once the machine restarts, and never before", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local gone = lost(attempt_id)
+            test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "uncertain", gone)
+            local db = assert(store.open())
+            assert(db:execute("UPDATE bee_placement_attempts SET boot_id = 'an-earlier-boot' WHERE attempt_id = ?", {attempt_id}))
+            db:release()
+            local settled = native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id}))
+            test.eq(settled.execution_state, "exited")
+            test.is_true(native_fixture.has(native_fixture.kinds(attempt_id), "host.restarted"))
+        end)
+
+        test.it("holds a session whose agent may still run until the person says it is gone", function()
+            local session_ref = native_fixture.fresh("held-session")
+            local first = native_fixture.retained_launch(OWNER, session_ref, "first")
+            local attempt_id = prepare(first)
+            lost(attempt_id)
+            native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})
+            local blocked = native_fixture.call(OWNER, "prepare", native_fixture.retained_launch(OWNER, session_ref, "second"))
+            test.eq(blocked.error and blocked.error.code, "CONFLICT")
+            local agent = native_fixture.call(OWNER, "clear", {attempt_id = attempt_id})
+            test.eq(agent.error and agent.error.code, "FORBIDDEN", "a caller that is not the person")
+            local person, call_error = native_fixture.caller(OWNER, nil, {"bee.harness.security:attempt_clear_policy"})
+                :call("bee.placement.native.binding:clear", {attempt_id = attempt_id})
+            test.is_nil(call_error)
+            local cleared = native_fixture.attempt_of(principals.reply(person))
+            test.eq(cleared.execution_state, "exited")
+            test.eq(cleared.exit_source, "person")
+            test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "cleanup", {attempt_id = attempt_id})).cleanup_state, "complete")
+            prepare(native_fixture.retained_launch(OWNER, session_ref, "second"))
+        end)
+
+        test.it("clears no agent that still runs", function()
+            local attempt_id = prepare(native_fixture.launch({"sh", "-c", "exec tail -f /dev/null"}, "process_group"))
+            start(attempt_id)
+            local person = native_fixture.caller(OWNER, nil, {"bee.harness.security:attempt_clear_policy"})
+                :call("bee.placement.native.binding:clear", {attempt_id = attempt_id})
+            local refused = principals.reply(person)
+            test.eq(refused.error and refused.error.code, "CONFLICT")
+            test.eq(state_of(attempt_id), "running")
+            native_fixture.call(OWNER, "stop", {attempt_id = attempt_id, mode = "forced"})
+            ended(attempt_id)
+        end)
+
+        test.it("records no spec a caller made itself, whatever functions it may call", function()
+            local spec = native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
+            local client = funcs.new():with_actor(principals.actor(OWNER, nil))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:any_function_policy"))}))
+            for _, target in ipairs({"bee.placement.native.binding:prepare", "bee.placement.docker.binding:prepare"}) do
+                local raw, call_error = client:call(target, {spec = spec})
+                test.is_nil(call_error)
+                local refused = principals.reply(raw)
+                test.eq(refused.error and refused.error.code, "FORBIDDEN", target)
+            end
         end)
     end)
 end

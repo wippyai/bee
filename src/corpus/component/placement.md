@@ -45,6 +45,17 @@ Failures are recorded as placement evidence.
   host fixed. The harness builds it once from one registry snapshot;
   placement looks up again only its grants, credential projections, gateway
   binding and the driver's window observer.
+- Only the processes that resolve a launch call `prepare`: it needs the right
+  `bee.placement.attempt.prepare`, which an agent's session does not hold.
+- `prepare` records the physical path, device and inode of each work folder.
+  Directly before the child starts they are compared again, and a folder that
+  was replaced refuses the start. A replacement after that check is not seen.
+- A native claim records the machine's boot before any child exists. A later
+  boot proves the attempt ended. On the same boot, a child whose identity was
+  never recorded leaves the attempt `uncertain` and its session held until the
+  person, who looked for the agent, calls `clear`
+  (`bee.placement.attempt.clear`); `clear` refuses while the agent is seen.
+- Once a stop is requested the runner writes no more input to the child.
 - `prepare` renders the driver configuration with this attempt's own home and
   records it with the spec. The caller cannot supply `delivery`; a retry with
   the same key and digest answers with the recorded attempt, and another

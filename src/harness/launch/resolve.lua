@@ -29,6 +29,7 @@ local descriptors = require("descriptors")
 local policy_types = require("policy_types")
 local policy = require("policy")
 local harness_types = require("harness_types")
+local authority = require("authority")
 local M = {}
 local MAX_AGENT_INSTRUCTIONS_BYTES = 4096
 type Object = {[string]: unknown}
@@ -516,7 +517,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
         provider = choice.provider, mode = chosen, saved_profile = selected, spawn_overrides = next(requested) ~= nil and requested or nil,
         agent = agent and agent.closure.digest or nil, agent_model = agent and agent.checked.model or nil, declined_tuning = agent and agent.checked.declined or nil})
     if not plan_digest then return nil, M.fail("INVALID", digest_error or "plan") end
-    local view, view_error = effective_view(launch, selected, requested, preferences, choice, private_default)
+    local view, view_error = effective_view(launch, selected, requested, preferences, choice, private_home)
     if not view then return nil, M.fail("INVALID", view_error or "launch profile") end
     local saved_name = saved and saved.profile.name or nil
     return {trait_ceiling = parent, spawn_overrides = next(requested) ~= nil and requested or nil, effective_profile = view, effective_profile_digest = canonical.digest(view),
@@ -555,12 +556,13 @@ end
 -- hooks are judged under them until its carrier starts again.
 type SessionAdmission = {definition: string, plan_digest: string, driver_binding_ref: string, provider: string,
     profile_id: string, effective_profile: profiles.Profile?, profile_digest: string?, overrides: profiles.Overrides?,
-    saved_profile_id: string?, saved_profile_revision: integer?, placement_methods: {[string]: string}, trait_ceiling: {string}?}
+    saved_profile_id: string?, saved_profile_revision: integer?, placement_methods: {[string]: string}, trait_ceiling: {string}?, authority: {[string]: string}}
 function M.session_admission(plan: Plan): SessionAdmission
     return {definition = plan.definition_ref, plan_digest = plan.plan_digest, driver_binding_ref = plan.binding_ref, provider = plan.driver_id,
         profile_id = plan.profile_id, effective_profile = plan.effective_profile, profile_digest = plan.effective_profile_digest,
         overrides = plan.spawn_overrides, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
-        placement_methods = plan.placement_methods, trait_ceiling = plan.trait_ceiling}
+        placement_methods = plan.placement_methods, trait_ceiling = plan.trait_ceiling,
+        authority = authority.of(plan.binding_ref, plan.choice, plan.effective_profile, plan.definition.credentials)}
 end
 type Standing = {definition_ref: string, binding_ref: string, profile_id: string, workspace_id: string,
     saved_profile_id: string?, saved_profile_revision: integer?}

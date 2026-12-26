@@ -40,6 +40,7 @@ local waiting = require("waiting")
 local placement_decode = require("placement_decode")
 
 local THREADS = "bee.threads.binding"
+local CLEAR = "bee.placement.native.binding:clear"
 type Fault = {code: string, message: string}
 local function placement_target(admitted: admission.Admitted, method: string): string?
     return admitted.plan.placement_methods[method]
@@ -504,11 +505,11 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         type Completion = {choice: admission.Admitted?, refused: resolution.Reply?}
         local completed = channel.new(1)
         local completion: Completion? = nil
-        local ended = false
+        local ended, held = false, false
 
         local function render()
             if not dirty then return end
-            local frame = ended and restore_view.refused(width, height, preferences, status)
+            local frame = ended and restore_view.refused(width, height, preferences, status, held)
                 or restore_view.draw(width, height, preferences, status)
             frame_ui.render(frame, menu, preferences)
             assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
@@ -521,22 +522,29 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         render()
         client.ready(launch, {negotiate_close = true})
         ready_announced = true
-        coroutine.spawn(function()
-            local choice: admission.Admitted? = nil
-            local refused: resolution.Reply? = nil
-            local ok, unexpected = pcall(function()
-                local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
-                if reason then refused = resolution.fail("DENIED", reason)
-                else choice, refused = direct_launch.restore(request, session_operation_key) end
+        local function attempt_restore(cleared: boolean)
+            coroutine.spawn(function()
+                local choice: admission.Admitted? = nil
+                local refused: resolution.Reply? = nil
+                local ok, unexpected = pcall(function()
+                    if cleared then
+                        local gone, clear_error = call(CLEAR, {attempt_id = restored.previous_attempt_id})
+                        if not gone then refused = resolution.fail("CONFLICT", tostring(clear_error)); return end
+                    end
+                    local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
+                    if reason then refused = resolution.fail("DENIED", reason)
+                    else choice, refused = direct_launch.restore(request, session_operation_key) end
+                end)
+                if not ok then refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
+                -- A cancelled continuation may finish reconciliation after the UI
+                -- has gone away. It never hands an admitted request to the native
+                -- preparation path in that case.
+                if cancelled then return end
+                completion = {choice = choice, refused = refused}
+                completed:send(true)
             end)
-            if not ok then refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
-            -- A cancelled continuation may finish reconciliation after the UI
-            -- has gone away. It never hands an admitted request to the native
-            -- preparation path in that case.
-            if cancelled then return end
-            completion = {choice = choice, refused = refused}
-            completed:send(true)
-        end)
+        end
+        attempt_restore(false)
 
         while not admitted and not cancelled do
             render()
@@ -569,6 +577,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     -- stays in the log.
                     local fault = result.refused and result.refused.error
                     status, ended, dirty = fault and fault.message or "launch admission did not return a result", true, true
+                    held = fault ~= nil and fault.code == admission.HELD
                     logger:warn("Agent terminal cannot resume", {reason = status, code = fault and fault.code, definition = request.definition_ref})
                 end
             else
@@ -587,6 +596,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     elseif data.type == "key" and data.action == "press" then
                         if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then
                             cancel_restore()
+                        elseif held and (data.key == "c" or data.key == "C") then
+                            status, ended, held, dirty = "Restoring Agent…", false, false, true
+                            attempt_restore(true)
                         end
                     end
                 end

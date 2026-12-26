@@ -19,8 +19,14 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc or Ctrl+Q cancels recovery")
 end
 
--- A refused restore names its reason and the way to a new session.
-function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string): frame.View
+-- A refused restore names its reason and the way to a new session. While an
+-- earlier agent may still run, the person can look for it and say it is gone.
+function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string, held: boolean?): frame.View
+    if held then
+        return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Bee cannot tell whether this agent still runs."},
+            {y = 6, text = "Look for it on this machine and end it if it runs."}, {y = 7, text = "Press C once it is gone to continue this session.", role = "accent"}},
+            "C it is gone · Esc or Ctrl+Q closes")
+    end
     return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Recovery admission refused: " .. reason},
         {y = 7, text = "Close this session in Agents to start a new one.", role = "muted"}}, "Esc or Ctrl+Q closes")
 end

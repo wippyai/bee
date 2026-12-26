@@ -18,7 +18,7 @@ local STATEMENTS = {
   capability TEXT NOT NULL CHECK (capability IN ('direct_process', 'process_group', 'contained_tree')),
   required_cleanup TEXT NOT NULL CHECK (required_cleanup IN ('direct_process', 'process_group', 'contained_tree')),
   exit_observation TEXT NOT NULL CHECK (exit_observation IN ('independent', 'eof_gated')),
-  exit_source TEXT CHECK (exit_source IN ('runner', 'reconcile', 'terminal')),
+  exit_source TEXT CHECK (exit_source IN ('runner', 'reconcile', 'terminal', 'person')),
   attachment_generation INTEGER NOT NULL DEFAULT 0 CHECK (attachment_generation >= 0),
   recipient TEXT,
   supervisor_pid TEXT,

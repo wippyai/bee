@@ -290,6 +290,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
+    - bee.harness.security:attempt_prepare_policy
   imports:
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     placement_profiles: bee.placement.profiles:profiles
@@ -817,6 +818,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
+    - bee.harness.security:attempt_prepare_policy
     - bee.threads.security:waits
     - bee.harness.security:carrier_hook_signals
 - name: carrier_test
@@ -2273,6 +2275,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
+    - bee.harness.security:attempt_prepare_policy
   modules:
   - channel
   - time
@@ -3048,6 +3051,7 @@ entries:
     type: test_support
   source: file://gateway_carrier_flow_cases.lua
   modules:
+  - fs
   - funcs
   - json
   - process

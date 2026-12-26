@@ -51,6 +51,24 @@ entries:
     - custom
     - security
     effect: allow
+- name: attempt_prepare_policy
+  kind: security.policy
+  meta:
+    comment: Only the processes that resolve a launch record its attempt - the Agents app, the owner of a session's window and the carrier
+  policy:
+    actions:
+    - bee.placement.attempt.prepare
+    resources: '*'
+    effect: allow
+- name: attempt_clear_policy
+  kind: security.policy
+  meta:
+    comment: The windows a person reads say that an agent whose end nobody can prove no longer runs
+  policy:
+    actions:
+    - bee.placement.attempt.clear
+    resources: '*'
+    effect: allow
 - name: carrier_hook_signals
   kind: security.policy
   meta:

@@ -3,6 +3,7 @@
 -- configuration rendered for its home.
 local configuration_types = require("configuration_types")
 local funcs = require("funcs")
+local security = require("security")
 local json = require("json")
 local bounds = require("bounds")
 local types = require("types")
@@ -14,6 +15,7 @@ local homes = require("homes")
 local placement_resolver = require("placement_resolver")
 local configuration_protocol = require("configuration")
 local launch_checks = require("launch_checks")
+local launch_environment = require("launch_environment")
 local gateway_protocol = require("gateway_protocol")
 local service_reply = require("service_reply")
 local credential_protocol = require("credential_protocol")
@@ -226,6 +228,17 @@ function M.render_input(request: types.Spec, home_directory: string, context: Lo
         instruction_builder = fixed.instruction_builder, provider_ref = fixed.provider_ref, provider = fixed.provider, fixture = fixed.fixture, gateway = gateway,
         private_home = context ~= nil or (provider_home ~= nil and provider_home.private == true), home_directory = home_directory, attempt_id = request.attempt_id}, nil
 end
+-- A spec says everything the child may do, so only the launch owner, which
+-- resolved it under the host's policy, may record one; holding the right to
+-- call this method is not enough.
+M.PREPARE = "bee.placement.attempt.prepare"
+function M.may_prepare(request: types.Spec): Reply?
+    local caller = actor()
+    if not caller then return fail("UNAUTHENTICATED", "no actor") end
+    if caller ~= request.owner_id then return fail("FORBIDDEN", "owner_id is not the caller") end
+    if not security.can(M.PREPARE, request.placement_binding_ref) then return fail("FORBIDDEN", "only a launch prepares an attempt") end
+    return nil
+end
 -- prepare records the intent of one spec for its authenticated owner, after
 -- refusing what its grants or this runtime cannot support. The same key and
 -- digest answer with the recorded attempt.
@@ -233,9 +246,8 @@ function M.prepare(request: types.Spec, context: LocalPreparation?): Reply
     if request.placement_binding_ref ~= (context and context.binding or placement_resolver.DEFAULT) then
         return fail("DENIED", "native placement cannot prepare a non-native placement binding")
     end
-    local caller = actor()
-    if not caller then return fail("UNAUTHENTICATED", "no actor") end
-    if caller ~= request.owner_id then return fail("FORBIDDEN", "owner_id is not the caller") end
+    local denied = M.may_prepare(request)
+    if denied then return denied end
     local environment_conflict = launch_checks.environment_conflict(request)
     if environment_conflict then return fail("INVALID", environment_conflict) end
     -- A declared host file is available only from the inherited user home.
@@ -294,6 +306,8 @@ function M.prepare(request: types.Spec, context: LocalPreparation?): Reply
         attempt.notice = login_notice
         return succeed(attempt)
     end
+    local folder_error = launch_environment.record_folders(request)
+    if folder_error then db:release(); return fail("DENIED", folder_error) end
     local input, input_error = M.render_input(request, home_directory, context)
     if not input then db:release(); return fail("DENIED", input_error or "configuration inputs unavailable") end
     local delivery, delivery_error = configuration_protocol.call(request.binding_ref, request.configuration.target, input)

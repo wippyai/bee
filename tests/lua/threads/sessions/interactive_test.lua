@@ -11,6 +11,7 @@ local json = require("json")
 local session_tools = require("session_tools")
 local protocol = require("protocol")
 local fixture = require("fixture")
+local approval_effect = require("approval_effect")
 local WORKSPACE = fixture.WORKSPACE
 local owner_text = fixture.owner_text
 local reserved_turn = fixture.reserved_turn
@@ -213,6 +214,38 @@ local function define_tests()
             test.eq(active.turn, reserved.turn)
             test.eq(active.phase, "reserved")
             test.is_nil(harness.value(journal:call("work_describe", {work = work.work})).uncertainty)
+        end)
+        test.it("restarts a session that may do more only with the person's approval of exactly that", function()
+            local plan = assert((resolution.resolve("bee.driver.claude.profiles:default_window", "window", WORKSPACE)))
+            local thread = harness.thread(harness.principal("sessions-owner", harness.ALL, WORKSPACE), "wider restart")
+            local actor = assert(security.new_actor("sessions-owner", {workspace_id = WORKSPACE}))
+            local caller = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.threads.security:sessions_owner")),
+                assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
+            local open_key = harness.key()
+            local function attach(attempt: string, approval: string?): {[string]: unknown}
+                local raw, err = caller:call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title,
+                    thread_id = thread, attempt_id = attempt, origin_request_id = "origin-wider", operation_key = open_key, approval_id = approval})
+                if err then error(tostring(err)) end
+                return assert(bounds.object(raw))
+            end
+            local session = assert(bounds.object(attach("attempt:wider-1").value)).session
+            plan.choice.policy.gateway_tools[#plan.choice.policy.gateway_tools + 1] = "workspace_remove"
+            local journal = harness.session_owner(WORKSPACE)
+            local function attached(): unknown
+                return assert(bounds.object(harness.value(journal:call("session_describe", {session = session})).route)).native_attempt_id
+            end
+            local approval = bounds.id(assert(bounds.object(attach("attempt:wider-2").value)).approval_id)
+            test.not_nil(approval, "the restart waits for the person")
+            test.eq(attached(), "attempt:wider-1")
+            local early = attach("attempt:wider-2", approval)
+            test.eq(early.ok, false, "an undecided request approves nothing")
+            approval_effect.decide(funcs.new():with_actor(assert(security.new_actor("bee.application:" .. WORKSPACE .. ":needs-you",
+                {workspace_id = WORKSPACE, definition_id = "bee.approvals.inbox.app:app"}))), approval, "approved")
+            local other = attach("attempt:wider-3", approval)
+            test.eq(other.ok, false, "an approval belongs to one attempt")
+            test.eq(attach("attempt:wider-2", approval).ok, true)
+            test.eq(attached(), "attempt:wider-2")
+            test.is_nil(assert(bounds.object(attach("attempt:wider-4").value)).approval_id, "the approved start is the new measure")
         end)
         test.it("lists sessions in pages that fit one reply value, each session exactly once", function()
             local workspace = string.rep("c", 32)

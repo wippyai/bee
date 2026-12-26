@@ -30,7 +30,8 @@ local POLICY = "bee.tests.placement.native:test_launch_policy_without_provider"
 local ROOT = "bee.tests.placement.native:project_fixture"
 local function call(method: string, value: unknown, owner: string?, context: {[string]: unknown}?): service.Reply
     local grant = assert(security.policy("bee.tests.placement.docker:client_policy"))
-    local client = assert(funcs.new():with_actor(principals.actor(owner or OWNER, "workspace-1")):with_scope(security.new_scope({grant})))
+    local launches = assert(security.policy("bee.harness.security:attempt_prepare_policy"))
+    local client = assert(funcs.new():with_actor(principals.actor(owner or OWNER, "workspace-1")):with_scope(security.new_scope({grant, launches})))
     if context then client = client:with_context(context) end
     local reply, err = client:call("bee.placement.docker.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end

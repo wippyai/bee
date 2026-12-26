@@ -140,7 +140,8 @@ end
 function M.prepare(input: types.Preparation): Reply
     local request = input.spec
     if environment.revoked() then return fail("DENIED", "Docker network and gateway admission was revoked") end
-    if request.owner_id ~= actor() then return fail("DENIED", "Docker request belongs to another actor") end
+    local denied = local_attempts.may_prepare(request)
+    if denied then return denied end
     local profile = request.placement_profile
     if not profile then return fail("DENIED", "Docker launch requires a host-admitted placement profile") end
     local admission_error = spec_codec.admit(profile, request)

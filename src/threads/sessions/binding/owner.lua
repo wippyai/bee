@@ -17,6 +17,7 @@ local part_observation = require("part_observation")
 local replies = require("replies")
 local delivery = require("delivery")
 local resume_proposal = require("resume_proposal")
+local authority = require("authority")
 type Object = replies.Object
 type Reply = replies.Reply
 local object = replies.object
@@ -215,12 +216,13 @@ function M.attach(raw_request: unknown): Reply
     local origin, title = bounds.id(request.origin_request_id), bounds.text(request.title, 512)
     if not operation_key or not admitted or not definition or not thread or not origin or not title or not bounds.id(admitted.plan_digest)
         or not ref(admitted.driver_binding_ref) or not ref(admitted.profile_id) or not object(admitted.placement_methods)
-        or bounds.fields(request, {"operation_key", "admission", "title", "thread_id", "attempt_id", "origin_request_id"}) then
+        or not object(admitted.authority) or (request.approval_id ~= nil and not bounds.id(request.approval_id))
+        or bounds.fields(request, {"operation_key", "admission", "title", "thread_id", "attempt_id", "origin_request_id", "approval_id"}) then
         return fail("INVALID", "interactive attach identities are incomplete", operation_key)
     end
     if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "interactive attach requires a host grant", operation_key) end
-    local _, workspace = identity()
-    if not workspace then return fail("DENIED", "interactive attach has no workspace", operation_key) end
+    local requester, workspace = identity()
+    if not workspace or not requester then return fail("DENIED", "interactive attach has no workspace", operation_key) end
     local prior_raw, lookup_error = journal.invoke("operation_lookup", {operation_key = operation_key})
     local prior = object(prior_raw)
     if lookup_error or not prior then return unavailable(lookup_error or "interactive operation lookup unavailable", operation_key) end
@@ -269,6 +271,25 @@ function M.attach(raw_request: unknown): Reply
                 local ended = end_window_attempt(tostring(receipt.session), exited, operation_key)
                 if not ended.ok then return ended end
             end
+        end
+    end
+    -- A later start is resolved under today's policy, profile and driver. One
+    -- that may do more than the start the session last ran under needs the
+    -- person; the answer holds for this attempt alone.
+    local attempt, last_attempt = bounds.id(request.attempt_id), previous and bounds.id(previous.native_attempt_id)
+    local session = receipt and ref(receipt.session)
+    if attempt and last_attempt and session and attempt ~= last_attempt then
+        local more = authority.wider(previous and previous.authority, admitted.authority :: authority.Authority)
+        if #more > 0 then
+            local target = {workspace_id = workspace, requester = requester, session = session, attempt_id = attempt, title = title, more = more}
+            local approval = bounds.id(request.approval_id)
+            if not approval then
+                local asked, code, ask_error = resume_proposal.propose_wider(target)
+                if not asked then return fail(code or "UNAVAILABLE", ask_error or "restart approval request unavailable", operation_key) end
+                return succeed({session = session, approval_id = asked})
+            end
+            local approved, code, refusal = resume_proposal.consume_wider(target, approval, attach_key)
+            if not approved then return fail(code or "DENIED", refusal or "the person did not approve this restart", operation_key) end
         end
     end
     local attached, attach_error = journal.invoke("session_attach", {session = receipt and receipt.session, attempt_id = request.attempt_id,

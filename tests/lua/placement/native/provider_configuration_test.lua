@@ -1,6 +1,7 @@
 -- MIT. Native placement acceptance for a provider configured through a third
 -- driver binding. The denied paths must leave no durable placement intent.
 local test = require("test")
+local spec_fixture = require("spec_fixture")
 local bounds = require("bounds")
 local principals = require("principals")
 local funcs = require("funcs")
@@ -47,6 +48,11 @@ local function caller(actor: string, workspace_id: unknown)
 end
 
 local function call(actor: string, method: string, value: unknown): service.Reply
+    if method == "prepare" then
+        local spec, fault = spec_fixture.choose(assert(bounds.object(value)))
+        if not spec then return {ok = false, error = assert(fault), value = nil} end
+        value = {spec = spec}
+    end
     local reply, err = caller(actor, principals.workspace(value)):call("bee.placement.native.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     return principals.reply(reply)
@@ -130,13 +136,6 @@ local function provider_configuration(): {[string]: string}
     local digest = assert(hash.sha256(content))
     return {revision = "bee.fixture-agent-config@1", path = ".fixture-agent/provider.json", content = content, digest = digest, provider_ref = PROVIDER}
 end
-local function provider_configuration_digest(): string
-    local provider = registry.get(PROVIDER)
-    if not provider then error("provider entry") end
-    local digest, digest_error = configuration_protocol.digest(nil, {placement = assert(placement_profiles.placement(nil)), provider_ref = PROVIDER, provider = provider, fixture = true}, "bee.tests.placement.native:fixture_agent_configure")
-    if not digest then error(tostring(digest_error)) end
-    return digest
-end
 local function assert_provider_argument_isolated()
     local provider = registry.get(PROVIDER)
     if not provider then error("provider entry") end
@@ -155,14 +154,14 @@ local function launch(attempt_id: string): {[string]: unknown}
     return {idempotency_key = fresh("key"), owner_id = OWNER, owner_incarnation = 1, action_id = fresh("action"), attempt_id = attempt_id,
         binding_ref = BINDING, policy_ref = POLICY, profile_id = "batch", binding_digest = DIGEST, profile_digest = DIGEST,
         launch = {executable = "sh", argv = {"-c", "test -s \"$HOME/.fixture-agent/provider.json\""}, environment = {}, working_directory_ref = "project", readiness = "none"},
-        configuration_digest = provider_configuration_digest(), resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
+        resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated", timeouts = {stop_grace_ms = 500}}
 end
 
 local function denied_without_intent(request: {[string]: unknown}, expected: string)
     local refused = call(OWNER, "prepare", request)
     test.is_false(refused.ok)
-    test.eq(refused.error and refused.error.code, "DENIED")
+    test.eq(refused.error and refused.error.code, "FORBIDDEN")
     if expected ~= "" then test.is_true(tostring(refused.error and refused.error.message):find(expected, 1, true) ~= nil) end
     local db, open_error = store.open()
     if not db then error(open_error or "placement store") end
@@ -216,7 +215,7 @@ local function define_tests()
                 unadmitted_preferences.preferences = {options = {model = "unadmitted"}, mcp_tools = {}, instructions = ""}
                 local refused_preferences = call(OWNER, "prepare", unadmitted_preferences)
                 test.is_false(refused_preferences.ok)
-                test.eq(refused_preferences.error and refused_preferences.error.code, "DENIED")
+                test.eq(refused_preferences.error and refused_preferences.error.code, "POLICY")
                 local profile_db, profile_db_error = store.open()
                 if not profile_db then error(tostring(profile_db_error)) end
                 if type(unadmitted_preferences.attempt_id) ~= "string" then error("invalid fixture unadmitted_preferences.attempt_id") end
@@ -224,51 +223,6 @@ local function define_tests()
                 profile_db:release()
                 test.is_nil(profile_intent_error)
                 test.is_nil(profile_intent)
-                -- A profile edit after planning must be refused before creating
-                -- an intent, even when the driver/provider are unchanged.
-                local stale = launch(fresh("instructions"))
-                local host_policy = registry.get(POLICY)
-                if not host_policy then error("fixture launch policy") end
-                local saved_policy = clone_object(host_policy.data)
-                local edited_policy = clone_object(saved_policy)
-                edited_policy.instructions = "Review all changes before finishing."
-                host_policy.data = edited_policy
-                local edits = registry.snapshot():changes()
-                edits:update(host_policy)
-                local applied, apply_error = edits:apply()
-                if not applied then error(tostring(apply_error)) end
-                local checked, check_error = pcall(function()
-                    local reply = call(OWNER, "prepare", stale)
-                    test.is_false(reply.ok)
-                    test.eq(reply.error and reply.error.code, "CONFLICT")
-                    local db, db_error = store.open()
-                    if not db then error(tostring(db_error)) end
-                    if type(stale.attempt_id) ~= "string" then error("invalid fixture stale.attempt_id") end
-                    local recorded, record_error = store.attempt(db, stale.attempt_id)
-                    db:release()
-                    if record_error then error(record_error) end
-                    test.is_nil(recorded)
-                end)
-                host_policy.data = saved_policy
-                local restore = registry.snapshot():changes()
-                restore:update(host_policy)
-                local restored, restore_error = restore:apply()
-                if not restored then error(tostring(restore_error)) end
-                if not checked then error(tostring(check_error)) end
-                local forged = launch(fresh("attempt"))
-                forged.delivery = {arguments = {}, files = {}}
-                local forged_refused = call(OWNER, "prepare", forged)
-                test.is_false(forged_refused.ok)
-                test.eq(forged_refused.error and forged_refused.error.code, "INVALID")
-                test.is_true(tostring(forged_refused.error and forged_refused.error.message):find("delivery", 1, true) ~= nil)
-                local forged_db, forged_open_error = store.open()
-                if not forged_db then error(forged_open_error or "placement store") end
-                if type(forged.attempt_id) ~= "string" then error("invalid fixture forged.attempt_id") end
-                local forged_attempt, forged_read_error = store.attempt(forged_db, forged.attempt_id)
-                forged_db:release()
-                if forged_read_error then error(forged_read_error) end
-                test.is_nil(forged_attempt)
-
                 set_activation(false)
                 local inactive = launch(fresh("attempt"))
                 denied_without_intent(inactive, "not activated")

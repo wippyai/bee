@@ -207,14 +207,20 @@ function M.decode_isolation(value: unknown): (Isolation?, string?)
     end
     return {kind = kind, credentials = credentials, mounted_roots = mounted, network = network, option_ceilings = ceilings}, nil
 end
--- placement is the bee/drivers placement of a placement profile, the default
--- profile when ref is nil: its isolation with the per-option ceilings that
--- bound each driver's options, named by ref in refusals.
+-- driver_placement is the bee/drivers placement of a placement profile: its
+-- isolation with the per-option ceilings that bound each driver's options,
+-- named by ref in refusals.
+function M.driver_placement(isolation: Isolation?, ref: string?): (driver_placement.Placement?, string?)
+    if not isolation then return nil, "Placement isolation is unavailable" end
+    return driver_placement.decode({kind = isolation.kind, mounts = isolation.mounted_roots, network = isolation.network,
+        option_ceilings = isolation.option_ceilings, credentials = isolation.credentials, ref = ref})
+end
+-- placement reads the driver placement of a profile, the default one when
+-- ref is nil, for a caller that holds no registry snapshot.
 function M.placement(ref: string?): (driver_placement.Placement?, string?)
     local isolation, err = M.context(ref)
     if not isolation then return nil, err end
-    return driver_placement.decode({kind = isolation.kind, mounts = isolation.mounted_roots, network = isolation.network,
-        option_ceilings = isolation.option_ceilings, credentials = isolation.credentials, ref = ref})
+    return M.driver_placement(isolation, ref)
 end
 
 function M.context(ref: string?): (Isolation?, string?)

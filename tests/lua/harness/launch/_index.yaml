@@ -4,11 +4,15 @@ entries:
 - name: configuration_preview_test
   kind: function.lua
   source: file://configuration_preview_test.lua
+  modules:
+  - registry
   method: run
   meta: {type: test, suite: bee}
   security:
-    policies: [bee.tests.threads.sessions:probe_policy]
+    policies: [bee.tests.threads.sessions:probe_policy, bee.harness.security:carrier_environment_policy]
   imports:
+    catalog: bee.harness.catalog:catalog
+    resolution: bee.harness.launch:resolve
     test: wippy.test:test
     point_count: bee.tests.support:point_count
     setup: bee.harness.launch:configuration_setup
@@ -37,7 +41,7 @@ entries:
   source: file://resolve_method.lua
   method: handle
   imports:
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
     profiles: bee.harness.profiles:protocol
 - name: admit
@@ -46,14 +50,14 @@ entries:
   method: handle
   imports:
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
 - name: start
   kind: function.lua
   source: file://start_method.lua
   method: handle
   imports:
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
   security:
     policies:
     - bee.harness.security:launch_spawn_policy

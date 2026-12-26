@@ -10,6 +10,7 @@ local shared_authority = require("shared_authority")
 local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local bounds = require("bounds")
 local funcs = require("funcs")
 local security = require("security")
@@ -164,7 +165,7 @@ local function request(thread_id: string, attempt_id: string, projections: {stri
 end
 local function spawn_carrier(request_value: Object): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", request_value, "open", process.pid())
+    local pid, err = spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", carrier_fixtures.request(request_value), "open", process.pid())
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end

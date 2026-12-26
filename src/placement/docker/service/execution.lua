@@ -47,7 +47,7 @@ function M.route(spec: spec_codec.Spec): (string?, string?)
     for key in pairs(tmpfs) do if key ~= "/tmp" then return nil, "interactive executor has an unadmitted tmpfs" end end
     return ref, nil
 end
-function M.prepare(_db: sql.DB, request: types.LaunchRequest, prepared: materialization.Prepared): (exec.Executor?, {string}?, process_backend.Options?, string?)
+function M.prepare(_db: sql.DB, request: types.Spec, prepared: materialization.Prepared): (exec.Executor?, {string}?, process_backend.Options?, string?)
     local loaded, load_error = service.load({attempt_id = request.attempt_id})
     if not loaded then return nil, nil, nil, load_error end
     local ref, route_error = M.route(loaded.spec)
@@ -138,7 +138,7 @@ function M.prepare(_db: sql.DB, request: types.LaunchRequest, prepared: material
     if gateway_host then prepared.environment[spec_codec.HOOK_GATEWAY] = gateway_host end
     return executor, argv, {work_dir = workdir, env = prepared.environment, mounts = mounts, stdin_materialized = stdin_materialized}, nil
 end
-function M.identity(request: types.LaunchRequest): ({[string]: unknown}?, string?)
+function M.identity(request: types.Spec): ({[string]: unknown}?, string?)
     local loaded, load_error = service.load({attempt_id = request.attempt_id})
     if not loaded then return nil, load_error end
     local found, find_error = service.find(loaded)
@@ -147,7 +147,7 @@ function M.identity(request: types.LaunchRequest): ({[string]: unknown}?, string
     if not encoded then return nil, tostring(encode_error) end
     return {placement_identity_json = encoded}, nil
 end
-function M.absent(request: types.LaunchRequest): (boolean, string?)
+function M.absent(request: types.Spec): (boolean, string?)
     local loaded, load_error = service.load({attempt_id = request.attempt_id})
     if not loaded then return false, load_error end
     local found, find_error, absent = service.find(loaded)

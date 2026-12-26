@@ -4,11 +4,10 @@ local direct = require("direct")
 local admission = require("admission")
 local resolution = require("resolution")
 local WORKSPACE = "0123456789abcdef0123456789abcdef"
-local DIGEST = string.rep("a", 64)
 local function request(): admission.Request
     return {request_id = "resume-1", definition_ref = "bee.driver.claude.profiles:default_window", workspace_id = WORKSPACE,
-        brief = "", mode = "window", saved_profile_id = "saved", saved_profile_revision = 2, overrides = {model = "fixture"},
-        expected_plan_digest = DIGEST, continuation = {origin_request_id = "origin", previous_attempt_id = "attempt:origin", thread_id = "thread:origin"}}
+        brief = "", mode = "window", saved_profile_id = "saved", overrides = {model = "fixture"},
+        continuation = {origin_request_id = "origin", previous_attempt_id = "attempt:origin", thread_id = "thread:origin"}}
 end
 return test.run_cases(function()
     test.describe("Agent window restore", function()
@@ -19,9 +18,9 @@ return test.run_cases(function()
             local function call(target: string, input: unknown): (unknown, string?)
                 order[#order + 1] = target
                 setup_request = bounds.object(input)
-                return {ok = true, resources = {"session"}, credentials = {}}, nil
+                return {ok = true, plan = {mode = "window"}, resources = {"session"}, credentials = {}}, nil
             end
-            local function admit(candidate: admission.Request, operation_key: string?): (admission.Admitted?, resolution.Reply?)
+            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
                 order[#order + 1] = "admit"
                 admitted_key = operation_key
                 test.eq(candidate.request_id, "resume-1")
@@ -35,9 +34,8 @@ return test.run_cases(function()
             local sent = assert(setup_request)
             test.eq(sent.workspace_id, WORKSPACE)
             test.eq(sent.definition_ref, "bee.driver.claude.profiles:default_window")
-            test.eq(sent.expected_plan_digest, DIGEST)
+            test.eq(sent.mode, "window")
             test.eq(sent.saved_profile_id, "saved")
-            test.eq(sent.saved_profile_revision, 2)
             test.eq((assert(bounds.object(sent.overrides))).model, "fixture")
         end)
         test.it("refuses the continuation with the setup's reason and admits nothing", function()
@@ -45,7 +43,7 @@ return test.run_cases(function()
             local function call(target: string, input: unknown): (unknown, string?)
                 return {ok = false, error = "host setup has no root for session"}, nil
             end
-            local function admit(candidate: admission.Request, operation_key: string?): (admission.Admitted?, resolution.Reply?)
+            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
                 admitted = true
                 return nil, nil
             end
@@ -57,9 +55,9 @@ return test.run_cases(function()
         test.it("forwards a prepared workdir override into the resumed admission request and rejects invalid workdir ids", function()
             local forwarded: admission.Request? = nil
             local function call_with_workdir(target: string, input: unknown): (unknown, string?)
-                return {ok = true, resources = {"project", "session"}, credentials = {}, workdir = "folder-0123456789abcdef"}, nil
+                return {ok = true, plan = {mode = "window"}, resources = {"project", "session"}, credentials = {}, workdir = "folder-0123456789abcdef"}, nil
             end
-            local function admit(candidate: admission.Request, operation_key: string?): (admission.Admitted?, resolution.Reply?)
+            local function admit(candidate: admission.Request, plan: resolution.Plan, operation_key: string?): (admission.Admitted?, resolution.Reply?)
                 forwarded = candidate
                 return nil, {ok = false, error = {code = "CONFLICT", message = "stop after check"}, value = nil}
             end
@@ -69,7 +67,7 @@ return test.run_cases(function()
 
             local bad_admitted = false
             local function call_with_abs(target: string, input: unknown): (unknown, string?)
-                return {ok = true, resources = {"project"}, credentials = {}, workdir = "/etc/passwd"}, nil
+                return {ok = true, plan = {mode = "window"}, resources = {"project"}, credentials = {}, workdir = "/etc/passwd"}, nil
             end
             local _, bad_refused = direct.restore(request(), nil, call_with_abs, function(): (admission.Admitted?, resolution.Reply?)
                 bad_admitted = true

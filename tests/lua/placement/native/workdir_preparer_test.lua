@@ -8,7 +8,8 @@ local exec = require("exec")
 local json = require("json")
 local workdir_preparers = require("workdir_preparers")
 local store = require("store")
-local request_codec = require("request_codec")
+local spec_codec = require("spec")
+local spec_fixture = require("spec_fixture")
 local quote = require("quote")
 local types = require("types")
 local env = require("env")
@@ -61,10 +62,10 @@ local function init_repo(dir: string)
     run_cmd({"git", "-C", dir, "commit", "-m", "initial commit"})
 end
 
-local function make_request(attempt_id: string, options: types.WorkdirOptions?): types.LaunchRequest
+local function make_request(attempt_id: string, options: types.WorkdirOptions?): types.Spec
     local env_names: {string} = {}
     local argv_list: {string} = {"worker"}
-    local req: types.LaunchRequest = {
+    local req = spec_fixture.spec({
         idempotency_key = fresh("key"),
         owner_id = "bee.test.owner",
         owner_incarnation = 1,
@@ -90,19 +91,15 @@ local function make_request(attempt_id: string, options: types.WorkdirOptions?):
         required_exit_observation = "eof_gated",
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},
         delivery = {arguments = {}, files = {}},
-    }
+    })
     return req
 end
 
-local function claim_attempt(db, request: types.LaunchRequest)
+local function claim_attempt(db, request: types.Spec)
     attempts[#attempts + 1] = request.attempt_id
     local owner = assert(process.spawn("bee.tests.placement.native:preparer_owner", "bee:workers"))
     owners[#owners + 1] = tostring(owner)
-    local digest, digest_error = request_codec.digest(request)
-    if not digest then error(tostring(digest_error)) end
-    local encoded, encode_error = json.encode(request)
-    if not encoded then error(tostring(encode_error)) end
-    local intended = store.intend(db, request, digest, encoded,
+    local intended = store.intend(db, request, assert(spec_codec.digest(request)),
         {capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
     local starting = store.transition(db, request.attempt_id, {

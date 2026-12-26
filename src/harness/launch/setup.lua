@@ -5,16 +5,19 @@ local bounds = require("bounds")
 local resolution = require("resolution")
 local folder_consent = require("folder_consent")
 local M = {}
+type Object = {[string]: unknown}
+-- The host setup of one plan: its folder and credentials, and the person's
+-- consent to trust the folder.
 function M.run(plan: resolution.Plan, workspace: string, workdir: unknown): {[string]: unknown}
     if not security.can("bee.harness.setup", workspace) then return {ok = false, error = "setup is not authorized"} end
     -- A folder under an admitted root becomes the working directory only
     -- where the definition and its launch policy both allow the override: the
     -- request's folder, otherwise the saved profile's.
-    local backend_request: {[string]: unknown} = {workspace_id = workspace, definition_ref = plan.definition_ref, expected_definition_digest = plan.definition_digest, placement_kind = plan.placement_kind}
-    local selected_placement = plan.effective_profile and plan.effective_profile.placement
+    local backend_request: {[string]: unknown} = {workspace_id = workspace, definition_ref = plan.definition_ref, expected_definition_digest = plan.definition.digest, placement_kind = plan.placement_kind}
+    local selected_placement = plan.effective_profile.placement
     backend_request.private_home = selected_placement ~= nil and selected_placement.kind == "native" and selected_placement.home == "private"
     local folder: unknown = workdir
-    if folder == nil and plan.effective_profile then folder = plan.effective_profile.workdir end
+    if folder == nil then folder = plan.effective_profile.workdir end
     if folder ~= nil then
         if not resolution.overrides(plan, "workdir") then return {ok = false, error = "the launch does not allow a workdir override"} end
         backend_request.workdir = folder

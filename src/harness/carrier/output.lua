@@ -16,12 +16,14 @@ local observation_decode = require("observation_decode")
 local carrier_types = require("carrier_types")
 local permission_exchange = require("permission_exchange")
 local part_planning = require("part_planning")
+local resolution = require("resolution")
+local catalog = require("catalog")
 local M = {}
-type Object = part_planning.Object
-type IO = part_planning.IO
-type Plan = part_planning.Plan
+type Object = {[string]: unknown}
+type IO = carrier_types.IO
+type Plan = carrier_types.Plan
 local must = part_planning.must
-local digest_of = part_planning.digest_of
+local digest_of = canonical.digest
 M.plan = part_planning.plan
 M.CARRIER_OPS = "bee.threads.binding"
 M.MAX_RECORDS_PER_COMMIT = 64
@@ -188,13 +190,16 @@ local function revalidate_permission(io: IO, session: Session): string?
     if not exchange then return "permission exchange no longer enabled" end
     if session.terminal or session.settled or not session.runner then return "attempt no longer waiting" end
     -- The carrier answers under the exchange it was admitted with. The host
-    -- must still admit its request: a removed driver, policy or permission
-    -- transport refuses, while changed measurements of them apply when the
-    -- carrier next starts.
-    local fresh, plan_error = M.plan(io, session.plan.request)
-    if not fresh then return "This session's launch plan is no longer admitted: " .. tostring(plan_error) .. "; restart this session." end
-    if fresh.exchange_refusal then return fresh.exchange_refusal end
+    -- must still admit the same choice: a removed driver, policy or
+    -- permission transport refuses, while changed measurements of them apply
+    -- when the carrier next starts.
+    local pinned, pin_error = catalog.pin()
+    if not pinned then return pin_error or "pin the registry" end
+    local fresh, fault = resolution.choose(pinned, session.plan.request.choice.selection)
+    if not fresh then return "This session's launch plan is no longer admitted: " .. tostring(fault and fault.message) .. "; restart this session." end
     if not fresh.exchange then return "permission exchange no longer enabled" end
+    local _, exchange_refusal, measure_error = part_planning.measure_executable(io, fresh, session.plan.launch.executable)
+    if exchange_refusal or measure_error then return exchange_refusal or measure_error end
     for _, state in ipairs(session.checkpoint.permissions) do
         local found: permission_types.Request = {permission_request_id = state.permission_request_id, correlation_id = state.correlation_id,
             acknowledgment_id = state.acknowledgment_id or state.correlation_id, tool_name = state.tool_name,
@@ -213,7 +218,9 @@ local function revalidate_permission(io: IO, session: Session): string?
     return nil
 end
 local function permission_context(io: IO, session: Session): permission_exchange.Context
-    return {state = {binding_id = session.checkpoint.gateway_binding, request = session.plan.request, plan_digest = session.plan.plan_digest, exchange = session.plan.exchange,
+    return {state = {binding_id = session.checkpoint.gateway_binding, request = {owner_id = session.plan.request.owner_id, attempt_id = session.plan.request.attempt_id, action_id = session.plan.request.action_id,
+                thread_id = session.plan.request.thread_id, workspace_id = session.plan.request.workspace_id, session_ref = session.plan.request.session_ref,
+                preferences = session.plan.request.choice.selection.preferences}, plan_digest = session.plan.plan_digest, exchange = session.plan.exchange,
             permissions = session.checkpoint.permissions, epoch = session.epoch, turn_id = session.turn_open and session.turn_id or nil},
         now_ms = io.now_ms, approvals = M.APPROVALS,
         commit = function(records: {Object}): (boolean, string?) return M.commit(io, session, records) end,
@@ -478,16 +485,8 @@ end
 M.must = must
 M.digest_of = digest_of
 M.step = step
-M.mark_output = mark_output
-M.feed_stdout = feed_stdout
-M.snapshot_object = snapshot_object
-M.snapshot_state = snapshot_state
-M.snapshot_terminal = snapshot_terminal
-M.decode_normalized = decode_normalized
 M.normalize = normalize
 M.from_runner = from_runner
-M.acknowledged_through = acknowledged_through
-M.revalidate_permission = revalidate_permission
 M.permission_context = permission_context
 M.control_record = control_record
 M.forget_write = forget_write

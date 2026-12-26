@@ -58,7 +58,6 @@ local function credentials_tests()
                 local request = native_fixture.launch({"sh", "-c", "exit 0"}, "direct_process")
                 request.attempt_id, request.projections = attempt, {projection.projection_id}
                 request.binding_ref, request.policy_ref = "bee.drivers.codex.binding:binding", native_fixture.NO_PROVIDER_POLICY
-                request.configuration_digest = native_fixture.provider_configuration_digest(native_fixture.NO_PROVIDER_POLICY)
                 local launch = assert(bounds.object(request.launch))
                 launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {
                     {source_path = ".codex/auth.json", path = ".codex/auth.json", kind = "login", optional = true, write_back = true},
@@ -384,7 +383,7 @@ local function credentials_tests()
             end
             -- A hosted runner claims and prepares; a sweep inside its window
             -- finds it present and leaves the attempt starting.
-            local function prepare(request: types.LaunchRequest, binding_failure: string?): (PreparedConfiguration?, string?, sql.DB)
+            local function prepare(request: types.Spec, binding_failure: string?): (PreparedConfiguration?, string?, sql.DB)
                 local db, db_error = store.open()
                 if not db then error(tostring(db_error or "open placement store")) end
                 native_fixture.intend_materialization(db, request)

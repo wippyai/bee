@@ -4,6 +4,7 @@
 -- the private home's host-approved configuration and the environment
 -- destination, and revocation on child exit, failed startup, carrier
 -- loss, listener change, drain and revocation during use.
+local carrier_fixtures = require("carrier_fixtures")
 local shared_authority = require("shared_authority")
 local shared_executables = require("shared_executables")
 local shared_fixtures = require("shared_fixtures")
@@ -129,7 +130,7 @@ end
 type Outcome = {value: Object?, error: string?}
 local function spawn_carrier(request_value: Object, mode: string, crash_after: string?, pause_after: string?, fence_controller: string?): string
     local spawner = process.with_context({["bee.test.attach.controller"] = fence_controller, ["bee.test.carrier.wakes"] = true}):with_actor(principals.actor(ACTOR, request_value.workspace_id)):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(CARRIER, "bee:workers", request_value, mode, process.pid(), crash_after, nil, pause_after)
+    local pid, err = spawner:spawn_monitored(CARRIER, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, nil, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end

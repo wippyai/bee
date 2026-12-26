@@ -1,6 +1,7 @@
 -- MIT. Continuation comes from a successful owner receipt and native session.
 local checkpoint_types = require("checkpoint_types")
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local configuration = require("configuration")
 local placement_profiles = require("placement_profiles")
 local bounds = require("bounds")
@@ -178,15 +179,11 @@ local function define_tests()
             test.is_nil(initial_error)
             test.eq(initial_private_home, true)
             test.eq(reads, 2)
-            -- Reviewing a new implementation never rewrites historical pins.
-            -- Automatic restore still refuses that same changed preparation.
-            stored.placement_binding_digest = nil
-            test.is_nil(continuation.resolve_window(call, request))
-            request.reauthorize = true
-            test.eq(continuation.resolve_window(call, request), "provider-session")
-            test.is_nil(stored.placement_binding_digest)
+            -- A window resumes under today's implementation of the same driver,
+            -- profile and placement; the historical record keeps its own pins.
             stored.placement_binding_digest = string.rep("a", 64)
             test.eq(continuation.resolve_window(call, request), "provider-session")
+            test.eq(stored.placement_binding_digest, string.rep("a", 64))
             stored.placement_binding = "other:placement"
             test.is_nil(continuation.resolve_window(call, request))
             stored.placement_binding = PLACEMENT.binding_id
@@ -201,9 +198,6 @@ local function define_tests()
             attempt.session_ref = "session"
             request.profile_digest = "other-profile"
             test.eq(continuation.resolve_window(call, request), "provider-session")
-            request.reauthorize = false
-            test.is_nil(continuation.resolve_window(call, request))
-            request.reauthorize = true
             request.profile_id = "other-window"
             test.is_nil(continuation.resolve_window(call, request))
             request.profile_id = "window"
@@ -214,11 +208,10 @@ local function define_tests()
             request.binding_ref = "driver:binding"
             request.binding_digest = "binding-digest"
             request.profile_digest = "profile-digest"
-            request.reauthorize = false
             stored.placement_binding_digest = PLACEMENT.binding_digest
             test.eq(stored.attempt_outcome, "cancelled")
             test.is_nil(point.terminal)
-            test.is_nil(continuation.resolve(call, request))
+            test.is_nil((continuation.resolve(call, request)))
             stored.attempt_outcome = "uncertain"
             test.eq(continuation.resolve_window(call, request), "provider-session")
             test.eq(stored.attempt_outcome, "uncertain")
@@ -311,9 +304,9 @@ local function define_tests()
             attempt.owner_id = "foreign"
             test.is_nil(continuation.resolve_window(call, request))
             attempt.owner_id = "alice"
-            point.profile_digest = "changed"
+            point.profile_id = "changed"
             test.is_nil(continuation.resolve_window(call, request))
-            point.profile_digest = "profile-digest"
+            point.profile_id = "window"
             point.retained_session_ref = "foreign-session"
             test.is_nil(continuation.resolve_window(call, request))
             point.retained_session_ref = "session"
@@ -528,7 +521,7 @@ local function define_tests()
                     owner_id = "alice", previous_attempt_id = "previous", session_ref = "session", binding_ref = "driver:binding",
                     binding_digest = "current-binding", profile_id = "window", profile_digest = "current-profile",
                     placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
-                    placement_methods = PLACEMENT_METHODS, reauthorize = true}, fake_call, fake_resume)
+                    placement_methods = PLACEMENT_METHODS}, fake_call, fake_resume)
             if not recovered then error(tostring(recover_error)) end
             if not captured then error("hooks.resume was not called") end
             attempt.execution_state = "uncertain"
@@ -536,7 +529,7 @@ local function define_tests()
                     owner_id = "alice", previous_attempt_id = "previous", session_ref = "session", binding_ref = "driver:binding",
                     binding_digest = "current-binding", profile_id = "window", profile_digest = "current-profile",
                     placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
-                    placement_methods = PLACEMENT_METHODS, reauthorize = true}, fake_call, fake_resume)
+                    placement_methods = PLACEMENT_METHODS}, fake_call, fake_resume)
             test.is_false(unproven)
             test.eq(unproven_error, "its earlier agent process may still be running on this machine")
             attempt.execution_state = "exited"
@@ -579,14 +572,13 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local planned = assert(machine.plan(io, {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+            local planned = assert(machine.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                 binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:fixture_policy",
                 placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
                 resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
-                environment = {}, previous_attempt_id = "previous", session_ref = "session"}))
-            test.eq(planned.placement_request.configuration_context, "resume")
-            test.eq(planned.placement_request.configuration_digest, assert(configuration.digest(planned.binding.binding_id,
-                {placement = assert(placement_profiles.placement(nil)), option_values = planned.policy.prepare_options, context = "resume", fixture = true}, assert(planned.binding.methods.configure))))
+                environment = {}, previous_attempt_id = "previous", session_ref = "session"})))
+            test.eq(planned.spec.configuration.request.context, "resume")
+            test.eq(planned.spec.configuration.target, planned.binding.methods.configure)
         end)
         test.it("pins the executable content in the plan digest and carries the file identity only to placement", function()
             local snapshot = assert(catalog.snapshot())
@@ -622,17 +614,17 @@ local function define_tests()
                     now_ms = function(): integer return 0 end,
                     key = function(): string return "key" end,
                 }
-                return assert(machine.plan(io, {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+                return assert(machine.plan(io, carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                     binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", brief = "Next turn", policy_ref = "bee.tests.harness:selection_policy",
                     placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest,
                     resources = {{name = "session", grant_ref = "session", root_ref = "fixture:session", subpath = "", access = "write", purpose = "session"}},
-                    environment = {}, previous_attempt_id = "previous", session_ref = "session"}))
+                    environment = {}, previous_attempt_id = "previous", session_ref = "session"})))
             end
             local hashed = plan_with(nil)
             local identified = plan_with({dev = "2049", ino = "77", size = 4096, ctime_ns = "1700000000000000000", mtime_ns = "1700000000000000000"})
             test.eq(identified.plan_digest, hashed.plan_digest)
-            test.is_nil((assert(hashed.placement_request.executable)).identity)
-            local carried = assert((assert(identified.placement_request.executable)).identity)
+            test.is_nil((assert(hashed.spec.executable)).identity)
+            local carried = assert((assert(identified.spec.executable)).identity)
             test.eq(carried.ino, "77")
             test.eq(carried.ctime_ns, "1700000000000000000")
         end)
@@ -694,10 +686,10 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local request: machine.Request = {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
+            local request: machine.Request = carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice", owner_incarnation = 1,
                 binding_ref = "bee.drivers.claude.binding:binding", profile_id = "window", brief = "", policy_ref = "bee.tests.harness:fixture_policy",
                 placement_binding_ref = PLACEMENT.binding_id, placement_binding_digest = PLACEMENT.binding_digest, placement_methods = PLACEMENT_METHODS,
-                resources = {}, environment = {}, previous_attempt_id = "previous", session_ref = "session"}
+                resources = {}, environment = {}, previous_attempt_id = "previous", session_ref = "session"})
             local planned, err = machine.plan(io, request)
             test.is_nil(planned)
             test.is_true(err ~= nil and err:find("dispatch reached", 1, true) ~= nil)

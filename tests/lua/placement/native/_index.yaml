@@ -103,7 +103,6 @@ entries:
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
     - bee.tests.placement.native:fixture_read_attempt
-    - bee.tests.placement.native:fixture_prepare_decoded
     effect: allow
 - name: fixture_stop_materialization_policy
   kind: security.policy
@@ -132,9 +131,9 @@ entries:
     - bee.tests.placement.native:fixture_stop_materialization_policy
   imports:
     bounds: bee.drivers.values:bounds
-- name: request_test
+- name: spec_test
   kind: function.lua
-  source: file://request_test.lua
+  source: file://spec_test.lua
   method: run
   meta:
     type: test
@@ -142,10 +141,12 @@ entries:
   modules:
   - json
   imports:
+    driver_reply: bee.placement:driver_reply
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    request: bee.placement:request
     store: bee.placement.native.persist:store
     transitions: bee.placement:transitions
     protocol: bee.placement.native:protocol
@@ -236,23 +237,6 @@ entries:
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
-- name: fixture_prepare_decoded
-  kind: function.lua
-  source: file://fixture_prepare_decoded.lua
-  method: handle
-  meta:
-    type: test_support
-  security:
-    policies:
-    - bee.placement.native.security:placement_store_policy
-    - bee.placement.native.security:placement_preparer_lock_policy
-    - bee.placement.native.security:placement_exec_policy
-    - bee.placement.native.security:placement_service_policy
-    - bee.resources.security:resource_resolve_policy
-    - bee.credentials.security:credential_materialize_policy
-  imports:
-    service: bee.placement.native.service:service
-    types: bee.placement:types
 - name: preparer_temp_root
   kind: env.variable
   meta:
@@ -289,11 +273,12 @@ entries:
     - bee.placement.native.security:placement_runner_policy
     - bee.git.worktree.security:worktree_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     test: wippy.test:test
     workdir_preparers: bee.placement.native.service:workdir_preparers
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
-    request_codec: bee.placement:request
     quote: bee.drivers.binding:quote
     types: bee.placement:types
 - name: codex_test_provider
@@ -490,6 +475,8 @@ entries:
   - exec
   - json
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     processes: bee.tests.support:processes
     await_changes: bee.tests.support:await
     placement_decode: bee.placement:decode
@@ -511,7 +498,6 @@ entries:
     placement_profiles: bee.placement.profiles:profiles
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
-    request_codec: bee.placement:request
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
     types: bee.placement:types
@@ -544,6 +530,7 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     claude_launch: bee.tests.support.driver:claude_launch
@@ -553,7 +540,6 @@ entries:
     launch_checks: bee.placement.native.service.launch:checks
     launch_environment: bee.placement.native.service.launch:environment
     resources: bee.placement.native.env:resources
-    request_codec: bee.placement:request
     protocol: bee.placement.native:protocol
     homes: bee.placement.native.service:homes
     accounts: bee.placement.native.service:accounts
@@ -695,7 +681,6 @@ entries:
     configuration_protocol: bee.drivers.binding:configuration
     preferences: bee.drivers.descriptor:effective
     test: wippy.test:test
-    request: bee.placement:request
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
@@ -878,6 +863,7 @@ entries:
   - time
   - exec
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     completion: bee.tests.placement.native:completion
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
@@ -921,6 +907,8 @@ entries:
     - bee.credentials.security:credential_materialize_policy
     - bee.tests.placement.native:fixture_retirement_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
@@ -931,7 +919,6 @@ entries:
     runner_fixture: bee.tests.placement.native:materialization_runner
     homes: bee.placement.native.service:homes
     store: bee.placement.native.persist:store
-    request_codec: bee.placement:request
     types: bee.placement:types
 - name: fixture_retirement_policy
   kind: security.policy
@@ -1058,6 +1045,7 @@ entries:
     - bee.credentials.security:credential_materialize_policy
     - bee.tests.placement.native:builder_test_caller_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     completion: bee.tests.placement.native:completion
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
@@ -1066,7 +1054,6 @@ entries:
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
-    configuration_protocol: bee.drivers.binding:configuration
     placement_profiles: bee.placement.profiles:profiles
     canonical: bee.drivers.values:canonical
     fixture_builder: bee.tests.placement.native:fixture_instruction_builder
@@ -1137,10 +1124,11 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_service_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     protocol: bee.placement.native:protocol
     test: wippy.test:test
     store: bee.placement.native.persist:store
-    request: bee.placement:request
     decode: bee.placement:decode
     principals: bee.tests.support.principals:bound
     completion: bee.tests.placement.native:completion
@@ -1283,13 +1271,13 @@ entries:
     - bee.resources.security:resource_resolve_policy
     - bee.credentials.security:credential_materialize_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
     accounts: bee.placement.native.service:accounts
     native_fixture: bee.tests.placement.native:native_fixture
-    request_codec: bee.placement:request
     placement_types: bee.placement:types
 - name: agy_hook_reader_policy
   kind: security.policy

@@ -1,35 +1,27 @@
 local configuration_types = require("configuration_types")
-local registry = require("registry")
+local harness_types = require("harness_types")
+local resolution = require("resolution")
 local funcs = require("funcs")
 local env = require("env")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local seam = require("seam")
 local configuration = require("configuration")
-local resolver = require("resolver")
-local gateway_configuration = require("gateway_configuration")
-local descriptors = require("descriptors")
 local profiles = require("profiles")
-local preferences = require("preferences")
-local placement_profiles = require("placement_profiles")
 local configuration_check = require("configuration_check")
-local gateway_surface = require("gateway_surface")
 local M = {}
-type Plan = {placement_profile_ref: string?, binding_ref: string, policy_ref: string, profile_id: string, mode: string, effective_profile: unknown}
-type Memo = {[string]: unknown}
+type Plan = {choice: harness_types.Choice, mode: string, placement_kind: string, catalog_generation: integer, effective_profile: profiles.Profile?}
+type Memo = {[string]: configuration_types.Delivery}
 type Requirement = {provider: string, base_path: string, launch: configuration_check.Context}
 -- new_memo: the deliveries one listing reuses. A delivery depends only on the
 -- driver call's inputs and the registry version that holds the driver.
 function M.new_memo(): Memo
     return {}
 end
-local function deliver(memo: Memo?, pinned: registry.Snapshot, binding_ref: string, target: unknown, request: configuration_types.Request): (unknown, string?)
-    local key: string? = nil
-    local version = pinned:version()
-    if memo and version then
-        key = canonical.digest({binding_ref = binding_ref, target = target, request = request, version = tostring(version:id())})
-        if key and memo[key] then return memo[key], nil end
-    end
+local function deliver(memo: Memo?, generation: integer, binding_ref: string, target: string, request: configuration_types.Request): (configuration_types.Delivery?, string?)
+    local key = memo and canonical.digest({binding_ref = binding_ref, target = target, request = request, generation = generation}) or nil
+    local known = memo and key and memo[key]
+    if known then return known, nil end
     seam.call("bee.harness.launch.configuration.delivered", {binding_ref = binding_ref})
     local delivery, delivery_error = configuration.call(binding_ref, target, request)
     if not delivery then return nil, tostring(delivery_error) end
@@ -37,77 +29,23 @@ local function deliver(memo: Memo?, pinned: registry.Snapshot, binding_ref: stri
     return delivery, nil
 end
 function M.requirements(plan: Plan, memo: Memo?): ({Requirement}?, string?)
-    local pinned, pin_error = registry.snapshot()
-    if not pinned then return nil, tostring(pin_error) end
-    local target, target_error = resolver.configure(pinned, plan.binding_ref)
-    if not target then return nil, target_error end
-    local entry, entry_error = resolver.entry(pinned, plan.policy_ref)
-    if entry_error then return nil, entry_error end
-    local declared = entry and bounds.object(entry.data)
-    if not declared then return nil, "Agent configuration policy is unavailable." end
-    local effective = bounds.object(plan.effective_profile)
-    local data, _, surface_error = gateway_surface.expand(pinned, declared, effective ~= nil)
-    if not data then return nil, surface_error end
-    local private = true
-    local placement = effective and bounds.object(effective.placement)
-    if placement and placement.kind == "native" then private = placement.home == "private" end
-    local binding, binding_error = resolver.binding(pinned, plan.binding_ref)
-    if binding_error then return nil, binding_error end
-    local meta = binding and bounds.object(binding.meta)
-    local descriptor_ref = meta and bounds.id(meta.descriptor_ref)
-    local descriptor = descriptor_ref and descriptors.load_from(pinned, descriptor_ref)
-    local provider = descriptor and descriptor.provider or (meta and bounds.id(meta.driver_id))
-    if not provider then return nil, "Agent configuration does not name its provider." end
-    local saved = effective and profiles.profile(effective)
-    if saved then
-        local selected, selection_error = profiles.preferences(saved)
-        if not selected then return nil, selection_error end
-        local resolved: {[string]: unknown} = {}
-        for key, value in pairs(data) do resolved[key] = value end
-        resolved.prepare_options = selected.options
-        resolved.gateway_tools = selected.mcp_tools
-        resolved.instructions = selected.instructions ~= "" and selected.instructions or nil
-        data = resolved
-    end
-    local options, option_error = preferences.decode_prepare_options(data.prepare_options)
-    if not options then return nil, option_error end
-    local option_placement, placement_error = placement_profiles.placement(plan.placement_profile_ref)
-    if not option_placement then return nil, placement_error end
-    local request: configuration_types.Request = {attempt_id = "configuration-setup", placement = option_placement, fixture = data.fixture == true, context = plan.mode == "window" and "window" or "first_turn",
-        option_values = options, private_home = private,
-        instructions = type(data.instructions) == "string" and data.instructions or nil}
+    local choice = plan.choice
+    local placement = plan.effective_profile and plan.effective_profile.placement
+    local request, request_error = nil, nil
+    if plan.placement_kind == "docker" then request = resolution.configuration(choice, "configuration-setup", "docker") end
+    if not request then request, request_error = resolution.configuration(choice, "configuration-setup", nil) end
+    if not request then return nil, request_error end
     local home, home_error = env.get("bee.env:machine_home")
     if type(home) ~= "string" or home_error then return nil, "The agent's home folder is unavailable." end
+    request.attempt_id = "configuration-setup"
+    request.context = plan.mode == "window" and "window" or "first_turn"
+    request.private_home = not placement or placement.kind ~= "native" or placement.home == "private"
     request.home_directory = home
-    local provider_ref = bounds.id(data.provider_ref)
-    if provider_ref then
-        local provider, provider_error = resolver.entry(pinned, provider_ref)
-        if provider_error then return nil, provider_error end
-        request.provider_ref = provider_ref
-        request.provider = provider
-    end
-    local tools = bounds.ids(data.gateway_tools or {}, true) or {}
-    local hooks = bounds.ids(data.gateway_hooks or {}, true) or {}
-    local profile = resolver.profile(pinned, plan.binding_ref, plan.profile_id)
-    hooks = resolver.select_hooks(profile, hooks)
-    if #tools > 0 or #hooks > 0 then
-        local endpoint, endpoint_error = nil, nil
-        if plan.placement_kind == "docker" then
-            endpoint = gateway_configuration.endpoint("docker")
-        end
-        if not endpoint then
-            endpoint, endpoint_error = gateway_configuration.endpoint()
-        end
-        if not endpoint then return nil, endpoint_error end
-        local command, command_error = gateway_configuration.hook_command(bounds.id(data.hook_command_ref))
-        if command_error then return nil, command_error end
-        request.gateway = {endpoint = endpoint, action_id = "configuration-setup", tools = tools, hooks = hooks,
-            hook_command = command, token_environment = gateway_configuration.DESTINATION,
-            hook_token_environment = #hooks > 0 and gateway_configuration.HOOK_DESTINATION or nil}
-    end
-    local delivery, delivery_error = deliver(memo, pinned, plan.binding_ref, target, request)
+    local delivery, delivery_error = deliver(memo, plan.catalog_generation, choice.binding.binding_id, assert(choice.binding.methods.configure), request)
     if not delivery then return nil, delivery_error end
-    local launch: configuration_check.Context = {binding_ref = plan.binding_ref, policy_ref = plan.policy_ref, placement_profile_ref = plan.placement_profile_ref, options = options}
+    local provider = choice.descriptor and choice.descriptor.provider or choice.binding.driver_id
+    local launch: configuration_check.Context = {binding_ref = choice.binding.binding_id, policy_ref = choice.policy.ref, placement_profile_ref = choice.selection.placement_profile_ref,
+        options = choice.policy.prepare_options}
     local result: {Requirement} = {}
     local seen: {[string]: boolean} = {}
     for _, file in ipairs(delivery.files) do

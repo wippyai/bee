@@ -122,7 +122,7 @@ entries:
     bounds: bee.drivers.values:bounds
     direct: bee.harness.app:direct
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
 - name: message_draft_test
   kind: function.lua
   source: file://message_draft_test.lua

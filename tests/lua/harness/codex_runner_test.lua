@@ -11,6 +11,7 @@ local shared_streams = require("shared_streams")
 local shared_executables = require("shared_executables")
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local bounds = require("bounds")
 local funcs = require("funcs")
 local security = require("security")
@@ -175,7 +176,7 @@ local function request(thread_id: string, attempt_id: string, policy_ref: string
 end
 local function spawn_carrier(entry: string, request_value: Object, mode: string, crash_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", request_value, mode, process.pid(), crash_after)
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end

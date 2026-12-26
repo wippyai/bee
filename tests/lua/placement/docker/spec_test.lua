@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
 local test = require("test")
+local json = require("json")
+local spec_fixture = require("spec_fixture")
 local spec = require("spec")
 local profiles = require("profiles")
 local types = require("types")
@@ -49,24 +51,23 @@ local function run()
         end)
         test.it("renders a Docker delivery with the hook command inside the container, never the host path", function()
             local host = "/opt/node/bin/bee"
-            local function configuration(): {[string]: unknown}
-                return {fixture = false, gateway = {endpoint = "172.18.0.1:4312", action_id = "action-1", tools = {}, hooks = {"SessionStart"},
-                    token_environment = "BEE_GATEWAY_TOKEN", hook_token_environment = "BEE_HOOK_TOKEN", hook_command = host}}
-            end
+            local request = spec_fixture.spec({idempotency_key = "hook", owner_id = "bee.owner", action_id = "action-1", attempt_id = "attempt-1", binding_ref = "bee.drivers.claude.binding:binding",
+                launch = {executable = "claude", argv = {}, environment = {}, readiness = "none"},
+                configuration = {target = "bee.drivers.claude.binding:configure", request = {fixture = false, gateway = {endpoint = "172.18.0.1:4312", action_id = "action-1", tools = {}, hooks = {"SessionStart"},
+                    token_environment = "BEE_GATEWAY_TOKEN", hook_token_environment = "BEE_HOOK_TOKEN", hook_command = host}}}})
             local function context(command: string?): {[string]: unknown}
                 return {binding = spec.BINDING, kind = "docker", spec_json = "{}", home_directory = spec.HOME, hook_command = command,
                     capability = "contained_tree", exit_observation = "independent", stdin_close = true}
             end
-            local docker = configuration()
-            test.is_nil(preparation.place_hook_command(docker, context(spec.HOOK_COMMAND)))
-            local command = assert(docker.gateway).hook_command
-            test.eq(command, spec.HOOK_COMMAND)
-            test.is_nil((tostring(command):find(host, 1, true)))
-            local unplaced = configuration()
-            test.not_nil(preparation.place_hook_command(unplaced, context(nil)))
-            local native = configuration()
-            test.is_nil(preparation.place_hook_command(native, nil))
+            local placed = assert(preparation.render_input(request, spec.HOME, context(spec.HOOK_COMMAND)))
+            test.eq(assert(placed.gateway).hook_command, spec.HOOK_COMMAND)
+            test.eq(placed.home_directory, spec.HOME)
+            test.is_true(placed.private_home)
+            test.is_nil(preparation.render_input(request, spec.HOME, context(nil)))
+            local native = assert(preparation.render_input(request, "/homes/one", nil))
             test.eq(assert(native.gateway).hook_command, host)
+            test.eq(assert(request.configuration.request.gateway).hook_command, host)
+            test.is_nil(request.configuration.request.home_directory)
         end)
         test.it("names the gateway host a container's hook command may post to", function()
             test.eq(spec.hook_gateway("172.18.0.1:4312"), "172.18.0.1")
@@ -107,7 +108,7 @@ local function run()
             raw.State = {Status = "exited", ExitCode = "zero"}
             test.is_nil(spec.inspect(raw, value, HOME, IMAGE_ID))
         end)
-        test.it("builds, resolves and decodes Docker specs without unused digest forwarding", function()
+        test.it("builds a Docker specification and restores it only for its own attempt", function()
             local profile: profiles.Resolved = {
                 ref = "bee.test:docker",
                 digest = string.rep("a", 64),
@@ -121,35 +122,28 @@ local function run()
                     mounts = {},
                 },
             }
-            local request: types.LaunchRequest = {
+            local request = spec_fixture.spec({
                 idempotency_key = "key-1", owner_id = "bee.owner", owner_incarnation = 1,
                 action_id = "action-1", attempt_id = "attempt-1",
                 binding_ref = "bee.drivers.claude.binding:binding", policy_ref = "bee.host:launch_policy",
                 profile_id = "session", binding_digest = string.rep("c", 64), profile_digest = string.rep("c", 64),
-                placement_profile_ref = profile.ref, placement_profile_digest = profile.digest,
+                placement_profile = profile,
                 launch = {executable = "claude", argv = {}, environment = {}, readiness = "protocol:system.init", provider_home = {provider = "claude", private = true, files = {}}},
                 resources = {}, environment = {}, environment_refs = {}, projections = {},
                 required_cleanup = "contained_tree", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 5000, drain_ms = 5000, retain_ms = 30000},
-            }
-            local resolved, resolve_error = spec.resolve(profile, request, nil, nil)
-            if not resolved then error(tostring(resolve_error)) end
-            local built, build_error = spec.build(profile, request, nil, nil)
-            if not built then error(tostring(build_error)) end
-            test.eq(built.image, resolved.image)
+            })
+            test.is_nil(spec.admit(profile, request))
+            local built = assert(spec.build(profile, request, nil, nil))
+            test.eq(built.image, profile.profile.image_ref)
             test.eq(built.user, "1000:1000")
             test.eq(built.attempt_id, "attempt-1")
-            local decoded, decode_error = spec.decode(resolved, request)
-            if not decoded then error(tostring(decode_error)) end
+            local encoded = assert(json.encode(built))
+            local decoded = assert(spec.decode(encoded, "attempt-1"))
             test.eq(decoded.profile_ref, profile.ref)
-            test.eq(decoded.profile_digest, profile.digest)
-            local tampered: {[string]: unknown} = {}
-            for key, item in pairs(resolved) do tampered[key] = item end
-            tampered.attempt_id = "other"
-            test.is_nil(spec.decode(tampered, request))
-            tampered.attempt_id = "attempt-1"
-            tampered.extra = true
-            test.is_nil(spec.decode(tampered, request))
+            test.eq(decoded.limits.pids, 256)
+            test.is_nil(spec.decode(encoded, "other"))
+            test.is_nil(spec.decode("{not-json", "attempt-1"))
         end)
     end)
 end

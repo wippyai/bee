@@ -18,7 +18,7 @@ local PREPARED = "bee.test.runner.prepared"
 local GO = "bee.test.runner.go"
 local TIMEOUT = "30s"
 
-type Job = {attempt_id: string, generation: integer, request: types.LaunchRequest, reply_to: string,
+type Job = {attempt_id: string, generation: integer, request: types.Spec, reply_to: string,
     claim_as: string?, inject_binding_failure: string?}
 type Runner = {pid: string, attempt_id: string}
 -- The prepared configuration the runner reports, decoded at the boundary.
@@ -73,7 +73,7 @@ end
 
 -- Spawns the runner entry under the caller's scope and returns once the
 -- attempt is claimed. claim_as records another runner identity instead.
-function M.claim(entry: string, request: types.LaunchRequest, generation: integer, claim_as: string?, inject_binding_failure: string?): Runner
+function M.claim(entry: string, request: types.Spec, generation: integer, claim_as: string?, inject_binding_failure: string?): Runner
     local replies = assert(process.listen(CLAIMED, {message = true}))
     local pid, spawn_error = process.with_options({}):with_scope(assert(security.scope())):spawn(entry, "bee:workers",
         {attempt_id = request.attempt_id, generation = generation, request = request, reply_to = tostring(process.pid()),

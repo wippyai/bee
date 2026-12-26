@@ -22,7 +22,7 @@ local protocol = require("protocol")
 local process_backend = require("process_backend")
 local observer = require("observer")
 
-type Options = {width: integer, height: integer, term: string, expected_binding: string?, expected_placement_binding: string?, generation: integer?}
+type Options = {width: integer, height: integer, term: string, expected_binding: string?, generation: integer?}
 type Window = {
     send: (Window, tty.TTYEvent) -> (boolean, string?),
     done: (Window) -> exec.TerminalResultChannel,
@@ -103,7 +103,7 @@ local function options(value: unknown): (Options?, string?)
     if type(value) ~= "table" then return nil, "window options must be an object" end
     local object = value
     for key in pairs(object) do
-        if key ~= "width" and key ~= "height" and key ~= "term" and key ~= "expected_binding" and key ~= "expected_placement_binding" and key ~= "generation" then
+        if key ~= "width" and key ~= "height" and key ~= "term" and key ~= "expected_binding" and key ~= "generation" then
             return nil, "unknown window option " .. tostring(key)
         end
     end
@@ -119,11 +119,9 @@ local function options(value: unknown): (Options?, string?)
     if term == "" or #term > 64 or term:find("[%z%c]", 1) then return nil, "window term is invalid" end
     local expected_binding = bounds.id(object.expected_binding)
     if object.expected_binding ~= nil and not expected_binding then return nil, "expected_binding is invalid" end
-    local expected_placement_binding = bounds.id(object.expected_placement_binding)
-    if object.expected_placement_binding ~= nil and not expected_placement_binding then return nil, "expected_placement_binding is invalid" end
     local generation = bounds.integer(object.generation)
     if object.generation ~= nil and (not generation or generation < 1) then return nil, "generation is invalid" end
-    return {generation = generation, width = width, height = height, term = term, expected_binding = expected_binding, expected_placement_binding = expected_placement_binding}, nil
+    return {generation = generation, width = width, height = height, term = term, expected_binding = expected_binding}, nil
 end
 
 -- Open is the only constructor. It derives the caller from the authenticated
@@ -149,10 +147,7 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
     if request.owner_id ~= owner or request.attempt_id ~= attempt_id then return fail(db, backend, "attempt owner does not match its request", nil) end
     local generation = bounds.count(row.attachment_generation)
     if not generation then return fail(db, backend, "attempt attachment generation is corrupt", nil) end
-    if chosen.expected_placement_binding and request.placement_binding_ref ~= chosen.expected_placement_binding then
-        return fail(db, backend, "attempt uses another placement binding", nil)
-    end
-    if request.placement_binding_ref and request.placement_binding_ref ~= (backend and backend.binding or "bee.placement.native.binding:binding") then
+    if request.placement_binding_ref ~= (backend and backend.binding or "bee.placement.native.binding:binding") then
         return fail(db, backend, "native window cannot use a non-native placement binding", nil)
     end
     if chosen.generation and (generation ~= chosen.generation or row.recipient ~= process.pid()) then

@@ -15,8 +15,8 @@ local M = {}
 function M.name(node: string, workspace: string, profile: string): string
     return "bee-home-" .. assert(hash.sha256(assert(canonical.encode({node = node, workspace = workspace, profile = profile}))))
 end
-function M.selected(db: sql.DB, request: types.LaunchRequest): (string?, string?)
-    local id = request.preferences and request.preferences.authority_grant_id
+function M.selected(db: sql.DB, request: types.Spec): (string?, string?)
+    local id = request.authority_grant_id
     if not id then return nil, nil end
     local grant, err = grants.read(db, id)
     if not grant then return nil, err or "Saved profile grant is unavailable" end

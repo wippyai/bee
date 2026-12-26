@@ -10,7 +10,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    placement_request: bee.placement:request
     placement_types: bee.placement:types
 - name: admission
   kind: library.lua
@@ -21,27 +20,33 @@ entries:
   - registry
   - time
   imports:
+    harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
     resources_env: bee.resources.env:resources
-    carrier: bee.harness:request
     placement_types: bee.placement:types
     continuation: bee.harness.carrier:continuation
     interrupted: bee.harness.carrier:interrupted
     identity: bee.security.identity:identity
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     part_request: bee.harness.launch:request
-- name: resolution
+- name: resolve
   kind: library.lua
-  source: file://resolution.lua
+  source: file://resolve.lua
   modules:
   - ctx
   - funcs
   - registry
   - security
   imports:
+    classify: bee.harness:classification
+    acceptance: bee.harness.permission:acceptance
+    permission: bee.harness.permission:adapter
+    driver_resolver: bee.drivers.binding:resolver
+    harness_types: bee.harness:types
+    configuration_types: bee.drivers:configuration_types
+    gateway_configuration: bee.gateway.env:configuration
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     catalog: bee.harness.catalog:catalog
@@ -88,6 +93,7 @@ entries:
   - json
   - funcs
   imports:
+    launch_policy: bee.harness.carrier:policy
     bounds: bee.drivers.values:bounds
     descriptor: bee.drivers.descriptor:descriptor
     driver_resolver: bee.drivers.binding:resolver
@@ -101,7 +107,6 @@ entries:
     probe_version: bee.harness.launch:probe_version
     login_evidence: bee.drivers.locate:login_evidence
     probe_cache: bee.harness.launch:probe_cache
-    launch_policy: bee.harness.carrier:policy
 - name: probe_cache
   kind: library.lua
   source: file://probe_cache.lua
@@ -256,22 +261,17 @@ entries:
   kind: library.lua
   source: file://configuration_setup.lua
   modules:
-  - registry
   - funcs
   - env
   imports:
-    gateway_surface: bee.gateway.catalog:surface
+    harness_types: bee.harness:types
+    resolution: bee.harness.launch:resolve
     canonical: bee.drivers.values:canonical
     seam: bee.process:seam
     bounds: bee.drivers.values:bounds
     configuration: bee.drivers.binding:configuration
-    resolver: bee.drivers.binding:resolver
     profiles: bee.harness.profiles:protocol
-    preferences: bee.drivers.descriptor:effective
-    gateway_configuration: bee.gateway.env:configuration
-    descriptors: bee.drivers.descriptor:descriptor
     configuration_types: bee.drivers:configuration_types
-    placement_profiles: bee.placement.profiles:profiles
     configuration_check: bee.placement.native.service:configuration_check
 - name: folder_consent
   kind: library.lua
@@ -282,9 +282,7 @@ entries:
   - ctx
   - uuid
   imports:
-    resolution: bee.harness.launch:resolution
-    definitions: bee.harness.launch:definitions
-    profile_values: bee.drivers.descriptor:profile_values
+    resolution: bee.harness.launch:resolve
     profiles: bee.harness.profiles:protocol
     bounds: bee.drivers.values:bounds
     resources: bee.placement.native.env:resources
@@ -315,7 +313,6 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     definition: bee.harness.launch:definitions
-    continuation: bee.harness.carrier:continuation
     profiles: bee.harness.profiles:protocol
     record_bounds: bee.drivers.records:bounds
 - name: setup
@@ -324,5 +321,5 @@ entries:
   modules: [funcs, security]
   imports:
     bounds: bee.drivers.values:bounds
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     folder_consent: bee.harness.launch:folder_consent

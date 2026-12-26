@@ -38,7 +38,7 @@ entries:
     test: wippy.test:test
     harness: bee.tests.threads:harness
     bounds: bee.drivers.values:bounds
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     session_tools: bee.gateway.catalog:session_tools
     protocol: bee.threads.sessions.types:protocol
     fixture: bee.tests.threads.sessions:interactive_fixture
@@ -90,6 +90,7 @@ entries:
   security:
     policies: [bee.tests.threads.sessions:catalog_service_test_policy, bee.harness.security:launch_locate_probe_policy, bee.harness.security:carrier_environment_policy, bee.tests.harness.profiles:test_read, bee.tests.harness.profiles:test_write]
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     principals: bee.tests.support.principals:bound
     point_count: bee.tests.support:point_count
     readiness: bee.harness.launch:readiness
@@ -145,7 +146,7 @@ entries:
   imports: &catalog_consumers_imports
     form: bee.harness.app:profile_form
     direct: bee.harness.app:direct
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     definition: bee.harness.launch:definitions
     resources: bee.resources.env:resources
     node_client: bee.node:client
@@ -563,7 +564,7 @@ entries:
     bounds: bee.drivers.values:bounds
     hooks: bee.gateway.hooks:hooks
     resolver: bee.drivers.binding:resolver
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     muse: bee.tests.threads.sessions:muse_permission_fixture
 - name: muse_permission_fixture
   kind: library.lua
@@ -571,7 +572,7 @@ entries:
   modules: [registry, funcs, security, env, time, exec, json, uuid, events, channel]
   imports:
     bounds: bee.drivers.values:bounds
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     catalog: bee.harness.catalog:catalog
     adapter: bee.harness.permission:adapter
     configuration: bee.gateway.env:configuration

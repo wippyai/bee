@@ -7,7 +7,6 @@ local registry = require("registry")
 local funcs = require("funcs")
 local json = require("json")
 local bounds = require("bounds")
-local request_codec = require("request_codec")
 local profiles = require("profiles")
 local spec_codec = require("spec")
 local store = require("store")
@@ -28,7 +27,7 @@ local seam = require("seam")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
-type Loaded = {row: store.Row, request: types.LaunchRequest, spec: spec_codec.Spec, attempt: types.Attempt}
+type Loaded = {row: store.Row, request: types.Spec, spec: spec_codec.Spec, attempt: types.Attempt}
 local function fail(code: string, message: string): Reply return {ok = false, value = nil, error = {code = code, message = message}} end
 local function succeed(value: unknown): Reply return {ok = true, value = value} end
 local actor = local_attempts.actor
@@ -47,10 +46,7 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if not supervision and row.owner_id ~= actor() then return nil, "attempt belongs to another actor" end
     local request, request_error = store.request(row)
     if not request then return nil, request_error end
-    if type(row.placement_spec_json) ~= "string" then return nil, "attempt has no frozen Docker specification" end
-    local raw, parse_error = json.decode(row.placement_spec_json)
-    if parse_error then return nil, "stored Docker specification is unreadable" end
-    local decoded, decode_error = spec_codec.decode(raw, request)
+    local decoded, decode_error = spec_codec.decode(row.placement_spec_json, id)
     if not decoded then return nil, decode_error end
     return {row = row, request = request, spec = decoded, attempt = attempt}, nil
 end
@@ -141,28 +137,12 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     end
     return found, nil, false
 end
-function M.prepare(value: unknown): Reply
-    local input = bounds.object(value)
-    if not input then return fail("INVALID", "Docker preparation must be an object") end
-    local progress_recipient: string? = nil
-    if input.progress_recipient ~= nil then
-        progress_recipient = bounds.line(input.progress_recipient, 512)
-        if not progress_recipient then return fail("INVALID", "invalid image progress recipient") end
-    end
-    local launch: {[string]: unknown} = {}
-    for key, item in pairs(input) do if key ~= "progress_recipient" then launch[key] = item end end
+function M.prepare(input: types.Preparation): Reply
+    local request = input.spec
     if environment.revoked() then return fail("DENIED", "Docker network and gateway admission was revoked") end
-    local request, decode_error = request_codec.decode(launch)
-    if not request then return fail("INVALID", decode_error or "invalid launch request") end
     if request.owner_id ~= actor() then return fail("DENIED", "Docker request belongs to another actor") end
-    if not request.placement_profile_ref then return fail("DENIED", "Docker launch requires a host-admitted placement profile") end
-    local pinned, pin_error = registry.snapshot()
-    if not pinned then return fail("UNAVAILABLE", tostring(pin_error)) end
-    local profile, profile_error = profiles.resolve(pinned, request.placement_profile_ref)
-    if not profile then return fail("DENIED", profile_error or "placement profile unavailable") end
-    local tuned, tune_error = profiles.tune(profile, request.preferences and request.preferences.docker_overrides)
-    if not tuned then return fail("DENIED", tune_error or "Docker override refused") end
-    profile = tuned
+    local profile = request.placement_profile
+    if not profile then return fail("DENIED", "Docker launch requires a host-admitted placement profile") end
     local admission_error = spec_codec.admit(profile, request)
     if admission_error then return fail("DENIED", admission_error) end
     if profile.profile.network ~= "none" then
@@ -173,7 +153,7 @@ function M.prepare(value: unknown): Reply
         or request.gateway.endpoint:match("^%[::1%]:")) then
         return fail("UNAVAILABLE", "Docker gateway is bound to host loopback; the host must select a restricted reachable interface")
     end
-    local image, route, image_error = image_service.resolve(profile, progress_recipient)
+    local image, route, image_error = image_service.resolve(profile, input.progress_recipient)
     if image_error then return fail("UNAVAILABLE", image_error) end
     local spec, spec_error = spec_codec.build(profile, request, image, route)
     if not spec then return fail("DENIED", spec_error or "Docker specification refused") end
@@ -183,18 +163,13 @@ function M.prepare(value: unknown): Reply
     db:release()
     if home_error then return fail("DENIED", home_error) end
     spec.home_volume = home_volume
-    if request.gateway then
-        local policy = pinned:get(request.policy_ref)
-        local source, source_error = local_attempts.policy_hook_command(policy and bounds.object(policy.data) or {}, request.gateway.hooks)
-        if source_error then return fail("DENIED", source_error) end
-        spec.hook_source = source
-    end
+    local gateway = request.configuration.request.gateway
+    spec.hook_source = gateway and gateway.hook_command or nil
     local encoded, encode_error = json.encode(spec)
     if not encoded then return fail("INVALID", tostring(encode_error)) end
-    return local_attempts.prepare_decoded(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
+    return local_attempts.prepare(request, {binding = spec_codec.BINDING, kind = "docker", spec_json = encoded,
         home_directory = spec_codec.HOME, hook_command = spec.hook_source and spec_codec.HOOK_COMMAND or nil,
-        capability = "contained_tree", exit_observation = "independent", stdin_close = true,
-        pinned = pinned, placement_profile = profile})
+        capability = "contained_tree", exit_observation = "independent", stdin_close = true})
 end
 function M.prepare_environment(value: unknown): Reply
     local input = bounds.object(value)

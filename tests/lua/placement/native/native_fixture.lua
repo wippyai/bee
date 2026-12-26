@@ -32,7 +32,8 @@ local profile_values = require("profile_values")
 local json = require("json")
 local store = require("store")
 local resources = require("resources")
-local request_codec = require("request_codec")
+local spec_codec = require("spec")
+local spec_fixture = require("spec_fixture")
 local homes = require("homes")
 local quote = require("quote")
 local types = require("types")
@@ -204,8 +205,22 @@ local function resource_call(method: string, value: unknown): {[string]: unknown
     if not typed.ok then error(method .. ": " .. tostring(typed.error and typed.error.code) .. ": " .. tostring(typed.error and typed.error.message)) end
     return assert(bounds.object(typed.value))
 end
+-- resolved is the spec of a case's launch: the plain fixture agent's own, or
+-- the host choices of the policy and driver it names.
+local function resolved(fields: {[string]: unknown}): (types.Spec?, {code: string, message: string}?)
+    if fields.policy_ref == NO_PROVIDER_POLICY and fields.binding_ref == FIXTURE_BINDING then return spec_fixture.spec(fields), nil end
+    return spec_fixture.choose(fields)
+end
 local function call(actor: string, method: string, value: unknown): service.Reply
     local client = caller(actor, principals.workspace(value))
+    if method == "prepare" then
+        local spec, fault = resolved(assert(bounds.object(value)))
+        if not spec then
+            local refusal = assert(fault)
+            return {ok = false, error = {code = refusal.code, message = refusal.message}, value = nil}
+        end
+        value = {spec = spec}
+    end
     local changes = method == "start" and assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}})) or nil
     local updates = changes and assert(changes:channel()) or nil
     local raw, err = client:call("bee.placement.native.binding:" .. method, value)
@@ -322,18 +337,6 @@ local function update_codex_provider(base_url: string, model: string)
     local applied, err = changes:apply()
     if not applied then error("update codex provider: " .. tostring(err)) end
 end
-local function provider_configuration_digest(policy_ref: string?): string
-    local policy = assert(bounds.object(assert(registry.get(policy_ref or POLICY)).data))
-    local descriptor = assert(profile_values.schema("bee.drivers.codex.binding:binding"))
-    local native = assert(placement_profiles.placement(nil))
-    local effective = assert(preferences.apply(policy, nil, descriptor, native))
-    local provider_ref = bounds.id(effective.provider_ref)
-    local provider = provider_ref and assert(registry.get(provider_ref)) or nil
-    local digest, digest_error = configuration_protocol.digest("bee.drivers.codex.binding:binding", {
-        placement = native, provider_ref = provider_ref, provider = provider, option_values = effective.prepare_options, fixture = true}, "bee.drivers.codex.binding:configure")
-    if not digest then error(tostring(digest_error)) end
-    return digest
-end
 local function retained_launch(owner: string, session_ref: string, marker: string): {[string]: unknown}
     local request = launch({"sh", "-c", "printf '" .. marker .. "\\n' >> \"$HOME/marker\""}, "direct_process")
     request.owner_id = owner
@@ -345,11 +348,10 @@ local function retained_launch(owner: string, session_ref: string, marker: strin
     local resources = principals.objects(request.resources)
     request.resources = resources
     resources[#resources + 1] = {name = "session", grant_ref = "session-grant", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}
-    request.configuration_digest = provider_configuration_digest()
     return request
 end
 local function grok_composition_request(attempt_id: string, session_ref: string, projection_id: string,
-    base_path: string): types.LaunchRequest
+    base_path: string): types.Spec
     local decoded_launch, launch_error = grok_launch.decode({profile_id = "window", brief = "", permission_mode = "default",
         gateway_tools = {"thread_read"}, gateway_hooks = {}})
     if not decoded_launch then error(tostring(launch_error)) end
@@ -360,7 +362,7 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
         action_id = "grok-placement", tools = {"thread_read"}, hooks = {}, token_environment = "BEE_GATEWAY_TOKEN"})
     if not gateway_file then error(tostring(gateway_error)) end
     gateway_file.composition.base_path = base_path
-    local value: types.LaunchRequest = {
+    local value = spec_fixture.spec({
         idempotency_key = fresh("grok-key"), owner_id = OWNER, owner_incarnation = 1,
         action_id = fresh("grok-action"), attempt_id = attempt_id,
         binding_ref = "bee.drivers.grok.binding:binding", policy_ref = POLICY, profile_id = "window",
@@ -374,15 +376,11 @@ local function grok_composition_request(attempt_id: string, session_ref: string,
         required_cleanup = "direct_process", required_exit_observation = "eof_gated",
         timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000},
         delivery = {arguments = {}, files = {gateway_file}},
-    }
+    })
     return value
 end
-local function intend_materialization(db, request: types.LaunchRequest)
-    local digest, digest_error = request_codec.digest(request)
-    if not digest then error(tostring(digest_error)) end
-    local encoded, encode_error = json.encode(request)
-    if not encoded then error(tostring(encode_error)) end
-    local intended = store.intend(db, request, digest, encoded,
+local function intend_materialization(db, request: types.Spec)
+    local intended = store.intend(db, request, assert(spec_codec.digest(request)),
         {capability = "direct_process", exit_observation = "eof_gated"})
     if not intended.ok then error(tostring(intended.message)) end
 end
@@ -527,11 +525,11 @@ return {
     await = await,
     join = processes.join,
     launch = launch,
+    resolved = resolved,
     await_retained_runner = await_retained_runner,
     provider_home_fixtures = provider_home_fixtures,
     provider_configuration = provider_configuration,
     update_codex_provider = update_codex_provider,
-    provider_configuration_digest = provider_configuration_digest,
     native_placement = function(): {[string]: unknown} return assert(placement_profiles.placement(nil)) end,
     retained_launch = retained_launch,
     grok_composition_request = grok_composition_request,

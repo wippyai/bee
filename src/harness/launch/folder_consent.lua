@@ -4,9 +4,7 @@ local ctx = require("ctx")
 local uuid = require("uuid")
 local bounds = require("bounds")
 local resolution = require("resolution")
-local profile_values = require("profile_values")
 local profiles = require("profiles")
-local definitions = require("definitions")
 local resources = require("resources")
 local trust = require("trust")
 local database = require("database")
@@ -21,21 +19,18 @@ function M.prompt(driver: string, profile: string, folder: string): string
     return "Trust this folder for " .. driver .. " · " .. profile .. "?\n" .. folder .. "\nBee remembers your approval for this profile and folder until you revoke it."
 end
 function M.run(plan: resolution.Plan, workspace: string, workdir: string?, executor: funcs.Executor): string?
-    local profile = plan.effective_profile
-    local placement = profile and profile.placement
+    local placement = plan.effective_profile.placement
     if plan.mode ~= "window" or not plan.saved_profile_id or not placement or placement.kind ~= "native" or placement.home ~= "private" then return nil end
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta())
     if not meta or meta.definition_id ~= "bee.harness.app:app" or ctx.get("bee.gateway.binding") ~= nil
         or not security.can("bee.approvals.decide", workspace) then return nil end
-    local descriptor, _, schema_error = profile_values.schema(plan.binding_ref)
-    if schema_error then return schema_error end
+    local descriptor = plan.choice.descriptor
     local fields = descriptor and bounds.object(descriptor.options.fields)
     local field = fields and bounds.object(fields.folder_trust)
     local mapping = field and bounds.object(field.trust)
     if not mapping or mapping.unsupported == true then return nil end
-    local launch, launch_error = definitions.load(plan.definition_ref)
-    if not launch then return launch_error end
+    local launch = plan.definition
     local name = workdir or (launch.workdir_policy.kind == "declared_resource" and launch.workdir_policy.resource_ref or nil)
     if not name then return nil end
     local raw, list_error = executor:call("bee.resources.binding:list", {workspace_id = workspace})

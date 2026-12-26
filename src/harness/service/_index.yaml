@@ -15,14 +15,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
@@ -43,14 +42,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
@@ -107,14 +105,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
@@ -164,14 +161,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
@@ -219,14 +215,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery
@@ -271,14 +266,13 @@ entries:
   - hash
   - security
   - funcs
-  - json
   - tty
   - events
   imports:
     bounds: bee.drivers.values:bounds
     viewer: bee.harness.service:viewer
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
     canonical: bee.drivers.values:canonical
     recovery: bee.harness.app:recovery

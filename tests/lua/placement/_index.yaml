@@ -1,0 +1,19 @@
+version: '1.0'
+namespace: bee.tests.placement
+entries:
+- name: spec_fixture
+  kind: library.lua
+  meta:
+    test_support: true
+  source: file://spec_fixture.lua
+  modules:
+  - json
+  imports:
+    bounds: bee.drivers.values:bounds
+    types: bee.placement:types
+    catalog: bee.harness.catalog:catalog
+    harness_types: bee.harness:types
+    configuration_types: bee.drivers:configuration_types
+    resolution: bee.harness.launch:resolve
+    placement_profiles: bee.placement.profiles:profiles
+    effective_schema: bee.drivers.descriptor:effective

@@ -7,7 +7,8 @@ local time = require("time")
 local funcs = require("funcs")
 local security = require("security")
 local store = require("store")
-local request = require("request")
+local spec_codec = require("spec")
+local spec_fixture = require("spec_fixture")
 local json = require("json")
 local principals = require("principals")
 local decode = require("decode")
@@ -24,16 +25,16 @@ end
 local function begin(mode: string)
     counter = counter + 1
     local id = "startup-" .. tostring(time.now():unix_nano()) .. "-" .. tostring(counter)
-    local launch = assert(request.decode({idempotency_key = id, owner_id = OWNER, owner_incarnation = 1,
+    local launch = spec_fixture.spec({idempotency_key = id, owner_id = OWNER, owner_incarnation = 1,
         action_id = id, attempt_id = id, binding_ref = "bee.tests.placement.native:fixture_agent_binding",
         policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider", profile_id = "batch",
         binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64),
         launch = {executable = "sh", argv = {mode}, environment = {}, working_directory_ref = "project", readiness = "none"},
         resources = {{name = "project", grant_ref = "grant-1", root_ref = "bee.tests.placement.native:project_fixture", subpath = "", access = "write", purpose = "project"}},
-        environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"}))
+        environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
     local db = assert(store.open())
-    assert(store.intend(db, launch, assert(request.digest(launch)), assert(json.encode(launch)),
+    assert(store.intend(db, launch, assert(spec_codec.digest(launch)),
         {capability = "direct_process", exit_observation = "eof_gated"}, nil, nil).ok)
     assert(store.transition(db, id, {fields = {recipient = process.pid(), attachment_generation = 1}, evidence = {kind = "test.attached", detail = "controllable runner"}}).ok)
     db:release()

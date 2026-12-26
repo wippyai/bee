@@ -3,15 +3,13 @@
 -- evidence and bumps the attempt, so a projection never runs ahead of its
 -- proof.
 local sql = require("sql")
-local json = require("json")
 local time = require("time")
 local node_database = require("node_database")
 local trust_lifetime = require("trust_lifetime")
 local types = require("types")
 local placement_decode = require("placement_decode")
 local transitions = require("transitions")
-local request_protocol = require("request_protocol")
-local configuration = require("configuration")
+local spec_codec = require("spec")
 local bounds = require("bounds")
 local seam = require("seam")
 local M = {}
@@ -204,45 +202,8 @@ function M.session_held(db: sql.DB, owner_id: string, session_ref: string): (boo
     if err or not rows or #rows ~= 1 then return nil, "read session holders" end
     return (tonumber(rows[1].count) or 0) > 0, nil
 end
-local function without_delivery(source: {[string]: unknown}): {[string]: unknown}
-    local out: {[string]: unknown} = {}
-    for key, value in pairs(source) do
-        if key ~= "delivery" then out[key] = value end
-    end
-    return out
-end
--- Freeze the admitted request and validated driver delivery into one durable
--- JSON payload, keeping no mutable alias to caller tables across the boundary.
-function M.encode_stored(request: {[string]: unknown}, delivery: types.ConfigurationDelivery): (string?, string?)
-    local stored = without_delivery(request)
-    stored.delivery = delivery
-    local encoded, encode_error = json.encode(stored)
-    if not encoded or encode_error then return nil, "request is not encodable" end
-    return encoded, nil
-end
--- Persisted JSON is a typed boundary. Decode the original admitted request
--- separately from the private delivery callers cannot supply.
-function M.decode_stored(encoded: string, identity: Row): (types.LaunchRequest?, string?)
-    local decoded, err = json.decode(encoded)
-    local stored = bounds.object(decoded)
-    if err or not stored then return nil, "attempt request is unreadable" end
-    local request, request_error = request_protocol.decode(without_delivery(stored))
-    if not request then return nil, "attempt request: " .. tostring(request_error) end
-    -- request_digest measures caller input for retry identity. The stored
-    -- request contains owner-resolved resource grants, so it is not that input.
-    if request.attempt_id ~= identity.attempt_id or request.owner_id ~= identity.owner_id or request.action_id ~= identity.action_id then
-        return nil, "attempt request identity differs from its row"
-    end
-    local delivery, delivery_error = configuration.decode_stored_delivery(stored.delivery)
-    if not delivery then return nil, "attempt delivery: " .. tostring(delivery_error) end
-    local retained: types.LaunchRequest = request
-    retained.delivery = delivery
-    return retained, nil
-end
-function M.request(row: Row): (types.LaunchRequest?, string?)
-    local encoded = text(row.request_json)
-    if not encoded then return nil, "attempt request is missing" end
-    return M.decode_stored(encoded, row)
+function M.request(row: Row): (types.Spec?, string?)
+    return spec_codec.decode(row.request_json, row)
 end
 -- Derive the retained session's HOME choice from the original admitted
 -- request. Callers receive only the choice, never either physical path.
@@ -271,7 +232,9 @@ local function append(tx: sql.Transaction, attempt_id: string, count: integer, k
     return sequence, nil
 end
 -- Records intent: the attempt exists before anything external does.
-function M.intend(db: sql.DB, request: types.LaunchRequest, digest: string, encoded: string, measured: Measured, grants_json: string?, placement: Placement?): Result
+function M.intend(db: sql.DB, request: types.Spec, digest: string, measured: Measured, grants_json: string?, placement: Placement?): Result
+    local encoded, encode_error = spec_codec.encode(request)
+    if not encoded then return {ok = false, code = "INVALID", message = encode_error} end
     local tx, begin_err = db:begin()
     if not tx then return {ok = false, code = "STORAGE", message = "begin intent"} end
     local at = M.now()

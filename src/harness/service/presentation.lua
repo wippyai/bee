@@ -7,7 +7,6 @@ local uuid = require("uuid")
 local hash = require("hash")
 local security = require("security")
 local funcs = require("funcs")
-local json = require("json")
 local tty = require("tty")
 local eventbus = require("events")
 local bounds = require("bounds")
@@ -65,16 +64,16 @@ function M.open(value: unknown): Object
     local digest = assert(hash.sha256(actor:id() .. "\n" .. workspace .. "\n" .. operation_key))
     local profile = bounds.object(spec.profile)
     local plan, refused = resolution.resolve(tostring(spec.definition), "window", workspace,
-        profile and bounds.id(profile.id), profile and bounds.integer(profile.revision), nil, nil, nil, nil, spec.overrides)
+        profile and bounds.id(profile.id), profile and bounds.integer(profile.revision), spec.overrides)
     if not plan then return refused or fail("window plan unavailable") end
     local prepared = setup.run(plan, workspace, spec.workdir)
     if prepared.ok ~= true then return fail(tostring(prepared.error or "window setup failed")) end
     local requester_session = actor:id():match("^bs:") and actor:id() or nil
-    local request, request_error = admission.decode_request({request_id = digest, definition_ref = plan.definition_ref,
-        workspace_id = workspace, brief = "", mode = "window", workdir = prepared.workdir,
-        saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
-        expected_plan_digest = plan.plan_digest, overrides = spec.overrides, requester_session = requester_session})
-    if not request then return fail(request_error or "window admission request invalid") end
+    -- The owner process admits this same plan; the request names what the
+    -- caller asked for, which a retry of its key must repeat.
+    local request: admission.Request = {request_id = digest, definition_ref = plan.definition_ref, workspace_id = workspace, brief = "", mode = "window",
+        workdir = bounds.id(prepared.workdir), saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision,
+        overrides = plan.spawn_overrides, requester_session = requester_session}
     local name = OWNER .. digest
     local owner = process.registry.lookup(name)
     local reply: Object
@@ -82,7 +81,7 @@ function M.open(value: unknown): Object
     else
         local owner_window = window(workspace, digest, bounds.ids(ctx.get("bee.agent.trait_ceiling"), true))
         if not owner_window then return fail("window principal could not be created") end
-        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, request, name, operation_key, owner_window)
+        reply = rpc(nil, {op = "open", request = request, operation_key = operation_key}, {request = request, plan = plan}, name, operation_key, owner_window)
     end
     -- The session runs whether or not anyone watches it; the person opens its
     -- terminal from Agents.
@@ -104,9 +103,8 @@ function M.restore(value: unknown): Object
         return fail(tostring(err or (fault and fault.message) or "the window cannot be restored"))
     end
     local facts = bounds.object(reply.value)
-    local saved, saved_error = recovery.decode(facts and {definition_ref = facts.definition_ref, plan_digest = facts.plan_digest,
-        origin_request_id = facts.origin_request_id, previous_attempt_id = facts.previous_attempt_id, thread_id = facts.thread_id, overrides = facts.overrides,
-        saved_profile_id = facts.saved_profile_id, saved_profile_revision = facts.saved_profile_revision})
+    local saved, saved_error = recovery.decode(facts and {definition_ref = facts.definition_ref, origin_request_id = facts.origin_request_id,
+        previous_attempt_id = facts.previous_attempt_id, thread_id = facts.thread_id, overrides = facts.overrides, saved_profile_id = facts.saved_profile_id})
     if not saved then return fail(saved_error or "the window restore facts are malformed") end
     local actor = security.actor()
     local meta = actor and bounds.object(actor:meta())
@@ -162,7 +160,7 @@ end
 M.attach = viewer.attach
 
 -- start spawns the window executor on a fresh viewport and returns both.
-local function start(workspace_id: string, request_id: string, arguments: {string}, resume_state: string, operation_key: string, admitted: admission.Admitted?): (tty.Viewport, string)
+local function start(workspace_id: string, request_id: string, resume_state: string, operation_key: string, admitted: admission.Admitted?): (tty.Viewport, string)
     local view = assert(tty.viewport({width = 80, height = 24}))
     local grant = assert(view:grant())
     local pid = assert(process.with_options({terminal = grant})
@@ -171,9 +169,10 @@ local function start(workspace_id: string, request_id: string, arguments: {strin
         version = 1, broker_pid = process.pid(), workspace_pid = process.pid(), workspace_id = workspace_id,
         instance_id = request_id, view_id = request_id, definition_id = "bee.harness.app:app",
         execution_generation = 1, definition_revision = "1", registry_revision = "1", launch_token = request_id,
-        resume_schema = recovery.SCHEMA, resume_state = resume_state, arguments = arguments}, operation_key, admitted))
+        resume_schema = recovery.SCHEMA, resume_state = resume_state, arguments = {}}, operation_key, admitted))
     return view, tostring(pid)
 end
+type Opening = {request: admission.Request, plan: resolution.Plan}
 local function run(value: unknown, name: unknown, initial_token: string, operation_key: string, supervisor: string)
     local requests = assert(process.listen(TOPIC, {message = true}))
     local events = assert(process.events())
@@ -216,25 +215,22 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         session_ref = session
         thread_id = saved.thread_id
         local encoded = assert(recovery.encode(saved))
-        view, pid = start(workspace, assert(uuid.v7()), {}, encoded, operation_key)
+        view, pid = start(workspace, assert(uuid.v7()), encoded, operation_key)
         reply_to(initial_token, {ok = true, value = {session = session, started = true}})
     else
-        local decoded, err = admission.decode_request(value)
-        if not decoded or type(name) ~= "string" or name ~= OWNER .. decoded.request_id then error(err or "invalid presentation owner") end
-        request = decoded
-        assert(process.registry.register(name))
-        local admitted, refused = admission.admit_request(decoded, operation_key)
+        local opening = assert(request_body, "invalid presentation owner") :: Opening
+        local asked = opening.request
+        if name ~= OWNER .. asked.request_id then error("invalid presentation owner") end
+        request = asked
+        assert(process.registry.register(OWNER .. asked.request_id))
+        local admitted, refused = admission.admit(asked, opening.plan, operation_key)
         if not admitted or not admitted.session_ref then error(tostring(refused and refused.error and refused.error.message or "window was not admitted"), 0) end
         local alias = OWNER .. admitted.session_ref
         session_ref = admitted.session_ref
         thread_id = admitted.thread_id
         assert(process.registry.register(alias))
-        aliases = {name, alias}
-        local encoded = assert(json.encode({request_id = decoded.request_id, definition_ref = decoded.definition_ref,
-            brief = "", workdir = decoded.workdir, overrides = decoded.overrides, expected_plan_digest = decoded.expected_plan_digest,
-            saved_profile_id = decoded.saved_profile_id, saved_profile_revision = decoded.saved_profile_revision,
-            thread_id = admitted.thread_id}))
-        launch = function() view, pid = start(decoded.workspace_id, decoded.request_id, {encoded}, "", operation_key, admitted) end
+        aliases = {OWNER .. asked.request_id, alias}
+        launch = function() view, pid = start(asked.workspace_id, asked.request_id, "", operation_key, admitted) end
         reply_to(initial_token, receipt())
     end
     local mount: string? = nil
@@ -313,10 +309,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 or tostring(process.registry.lookup(token)) ~= sender then goto next_request end
             local reply: Object
             if body.op == "open" and request then
-                local supplied, decode_error = admission.decode_request(body.request)
-                local expected = assert(canonical.encode(request, 16384, 16))
-                local candidate = supplied and canonical.encode(supplied, 16384, 16)
-                if not supplied or candidate ~= expected or body.operation_key ~= operation_key then reply = fail(decode_error or "window operation key changed")
+                if canonical.encode(body.request, 16384, 16) ~= assert(canonical.encode(request, 16384, 16)) or body.operation_key ~= operation_key then reply = fail("window operation key changed")
                 else reply = receipt() end
             elseif body.op == "idle" then
                 idle = true

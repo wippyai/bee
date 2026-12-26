@@ -159,7 +159,7 @@ local function define_tests()
                     local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("trait-admission"), definition_ref = route.definition, expected_plan_digest = measured.plan_digest,
                         workspace_id = workspace, brief = "remember", saved_profile_id = saved_id, saved_profile_revision = 1}))
                     local requested = assert(bounds.object(admitted.request))
-                    local preferences = assert(bounds.object(requested.preferences))
+                    local preferences = assert(bounds.object(assert(bounds.object(assert(bounds.object(requested.choice)).selection)).preferences))
                     test.eq(assert(bounds.ids(preferences.active_traits, true))[1], "bee.tests.memory:trait")
                     local planned, problem = machine.plan(carrier_io(workspace), carrier_fixtures.request(requested))
                     test.not_nil(planned, tostring(problem))
@@ -188,7 +188,7 @@ local function define_tests()
                 workspace_id = workspace_id, brief = "profile fixture", saved_profile_id = saved_id, saved_profile_revision = 1,
                 expected_plan_digest = original.plan_digest}))
             local carrier_request = assert(bounds.object(admitted.request))
-            local preferences = assert(bounds.object(carrier_request.preferences))
+            local preferences = assert(bounds.object(assert(bounds.object(assert(bounds.object(carrier_request.choice)).selection)).preferences))
             test.eq(preferences.instructions, "")
             test.eq(#(principals.items(preferences.mcp_tools)), 0)
             save(1, "Revised profile", {})
@@ -196,6 +196,13 @@ local function define_tests()
                 workspace_id = workspace_id, brief = "never launch", saved_profile_id = saved_id, saved_profile_revision = 1,
                 expected_plan_digest = original.plan_digest})
             test.eq(code(refused), "CONFLICT")
+            -- A start whose setup waited while the profile changed holds a plan
+            -- nobody approves any more, and leaves nothing behind.
+            local waited = fresh("waited-profile")
+            local late = principals.reply(assert(funcs.new():with_actor(principals.actor(REQUESTER, workspace_id)):with_scope(scope()):call("bee.tests.harness.launch:admit",
+                {request_id = waited, definition_ref = DEFINITION, workspace_id = workspace_id, brief = "never launch", saved_profile_id = saved_id, saved_profile_revision = 1}, original)))
+            test.eq(code(late), "DENIED")
+            test.eq(code(call("bee.threads.binding:get", {thread_id = "thread:" .. waited})), "NOT_FOUND")
             local updated = value(call("bee.tests.harness.launch:resolve", {definition_ref = DEFINITION, workspace_id = workspace_id,
                 saved_profile_id = saved_id, saved_profile_revision = 2}))
             test.neq(original.plan_digest, updated.plan_digest)

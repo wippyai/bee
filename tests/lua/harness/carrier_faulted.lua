@@ -9,7 +9,8 @@ local bounds = require("bounds")
 local principals = require("principals")
 local placement_types = require("placement_types")
 local preferences_codec = require("preferences_codec")
-local placement_request = require("placement_request")
+local resolution = require("resolution")
+local catalog = require("catalog")
 -- crash_after ends the process at a step; pause_after holds it there until
 -- the controller sends bee.carrier.continue, so a second carrier can act
 -- in between. The controller hears bee.carrier.paused with the step name
@@ -39,6 +40,7 @@ local function optional_text(value: unknown): string?
 end
 local function request(raw: unknown): machine.Request
     local value = assert(bounds.object(raw))
+    if value.choice ~= nil then return value :: machine.Request end
     assert(type(value.thread_id) == "string" and type(value.action_id) == "string" and type(value.attempt_id) == "string")
     assert(type(value.owner_id) == "string")
     local owner_incarnation = assert(bounds.integer(value.owner_incarnation))
@@ -73,24 +75,20 @@ local function request(raw: unknown): machine.Request
     local preferences: placement_types.Preferences? = nil
     if value.preferences ~= nil then preferences = assert(preferences_codec.decode(value.preferences)) end
     local options: placement_types.WorkdirOptions? = nil
-    if value.options ~= nil then options = assert(placement_request.decode_options(value.options)) end
+    if value.options ~= nil then options = assert(bounds.object(value.options)).worktree == "dedicated" and {worktree = "dedicated"} or {} end
     local origin_view: {view_id: string, instance_id: string}? = nil
     if value.origin_view ~= nil then
         local view = assert(bounds.object(value.origin_view))
         assert(type(view.view_id) == "string" and type(view.instance_id) == "string")
         origin_view = {view_id = view.view_id, instance_id = view.instance_id}
     end
-    local reauthorize: boolean? = nil
-    if value.reauthorize ~= nil then
-        assert(type(value.reauthorize) == "boolean")
-        reauthorize = value.reauthorize
-    end
+    local choice, fault = resolution.choose(assert(catalog.pin()), {binding_ref = value.binding_ref, profile_id = value.profile_id, policy_ref = value.policy_ref,
+        placement_profile_ref = optional_text(value.placement_profile_ref), preferences = preferences})
+    if not choice then error("plan: " .. tostring(fault and fault.message), 0) end
     return {thread_id = value.thread_id, action_id = value.action_id, attempt_id = value.attempt_id,
-        owner_id = value.owner_id, owner_incarnation = owner_incarnation, binding_ref = value.binding_ref,
-        profile_id = value.profile_id, brief = value.brief, policy_ref = value.policy_ref, resources = resources, environment = environment,
-        profile_grants = profile_grants, projections = projections, preferences = preferences, options = options, origin_view = origin_view,
-        reauthorize = reauthorize, placement_profile_ref = optional_text(value.placement_profile_ref), placement_profile_digest = optional_text(value.placement_profile_digest),
-        placement_binding_ref = optional_text(value.placement_binding_ref), placement_binding_digest = optional_text(value.placement_binding_digest),
+        owner_id = value.owner_id, owner_incarnation = owner_incarnation, choice = choice,
+        brief = value.brief, resources = resources, environment = environment,
+        profile_grants = profile_grants, projections = projections, options = options, origin_view = origin_view,
         session_ref = optional_text(value.session_ref), previous_attempt_id = optional_text(value.previous_attempt_id), working_directory = optional_text(value.working_directory),
         workspace_id = optional_text(value.workspace_id), parent_action_id = optional_text(value.parent_action_id)}
 end

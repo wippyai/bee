@@ -1,18 +1,16 @@
--- MIT. Launch admission: resolve a definition into a measured plan with no
--- effects, then admit a request for the authenticated requester, obtaining
--- attempt-bound grants and credential projections in that requester's own
--- authority, and start the carrier with a durable identity so a retry
--- after an ambiguous start recovers the same attempt.
+-- MIT. Launch admission: admit a resolved plan for the authenticated
+-- requester, obtaining attempt-bound grants and credential projections in
+-- that requester's own authority, and start the carrier with a durable
+-- identity so a retry after an ambiguous start recovers the same attempt.
 local registry = require("registry")
 local funcs = require("funcs")
 local process = require("process")
 local time = require("time")
 local bounds = require("bounds")
 local canonical = require("canonical")
-local catalog = require("catalog")
 local definition = require("definition")
 local resources_env = require("resources_env")
-local carrier = require("carrier")
+local harness_types = require("harness_types")
 local placement_types = require("placement_types")
 local continuation = require("continuation")
 local interrupted = require("interrupted")
@@ -32,12 +30,10 @@ M.CARRIER_OPS = "bee.threads.binding"
 M.RESOURCES = "bee.resources.binding"
 M.CREDENTIALS = "bee.credentials.binding"
 type Admitted = {
-    plan: resolution.Plan, request: carrier.Request, requester: string,
+    plan: resolution.Plan, request: harness_types.Request, requester: string,
     request_id: string, thread_id: string, action_id: string, attempt_id: string,
     session_ref: string?,
     carrier: string?, mode: string?, started_at: string?,
-    saved_profile_revision: integer?,
-    owner_component_revision: integer?,
 }
 local function succeed(value: unknown): resolution.Reply
     return {ok = true, error = nil, value = value}
@@ -77,38 +73,30 @@ function M.identities(request_id: string): {action_id: string, attempt_id: strin
     return {action_id = "action:" .. request_id, attempt_id = "attempt:" .. request_id}
 end
 
--- Plan selection reads declarations. Placement invokes driver configuration
--- once it can supply the selected gateway and actual private HOME; a partial
--- render here would reject drivers requiring those host-owned inputs.
--- admit: for the authenticated requester, resolve the plan, settle the
--- thread, obtain the attempt-bound resource grant and credential
--- projections in the requester's own authority, and return the carrier
--- request. Every acquisition keys on the request id, so a retry replays.
-function M.admit_request(value: unknown, session_operation_key: string?): (Admitted?, resolution.Reply?)
-    local request, decode_error = M.decode_request(value)
-    if not request then return nil, resolution.fail("INVALID", decode_error or "invalid request") end
-    local requester = actor()
-    if not requester then return nil, resolution.fail("UNAUTHENTICATED", "no actor") end
-    local selected: resolution.Selected? = nil
-    if request.saved_profile_id and request.saved_profile_revision then
-        local found, refused = resolution.selected_profile(request.workspace_id, request.saved_profile_id, request.saved_profile_revision, request.definition_ref)
-        if not found then return nil, refused end
-        if request.owner_component_revision and found.profile.owner_component_revision and found.profile.owner_component_revision ~= request.owner_component_revision then
-            return nil, resolution.fail("CONFLICT", "saved profile owner component revision changed; select it again")
-        end
-        if request.spec_digest and found.profile.spec_digest and found.profile.spec_digest ~= request.spec_digest then
-            return nil, resolution.fail("CONFLICT", "saved profile spec digest changed; select it again")
-        end
-        selected = found
-    end
-    local pinned, pin_error = catalog.pin()
-    if not pinned then return nil, resolution.fail("UNAVAILABLE", pin_error or "pin the registry") end
-    local launch, definition_error = resolution.read_definition(pinned, request.definition_ref)
-    if not launch then return nil, resolution.fail("NOT_FOUND", definition_error or "definition") end
-    local plan, plan_refused, preferences = resolution.resolve_pinned(pinned, launch, request.mode, selected, request.agent_ref, request.owner_component_revision, request.spec_digest, request.placement_override, request.overrides)
-    if not plan then return nil, plan_refused end
+-- resolve: the plan a request names, which must be the one its caller chose
+-- when the caller says which.
+function M.resolve(request: Request): (resolution.Plan?, resolution.Reply?)
+    local plan, refused = resolution.resolve(request.definition_ref, request.mode, request.workspace_id, request.saved_profile_id, request.saved_profile_revision, request.overrides)
+    if not plan then return nil, refused end
     if request.expected_plan_digest and request.expected_plan_digest ~= plan.plan_digest then
         return nil, resolution.fail("CONFLICT", "the selected launch plan changed; resolve it again before starting")
+    end
+    return plan, nil
+end
+-- admit: for the authenticated requester, settle the plan's thread, obtain
+-- the attempt-bound resource grants and credential projections in the
+-- requester's own authority, and return the carrier request. Every
+-- acquisition keys on the request id, so a retry replays.
+function M.admit(request: Request, plan: resolution.Plan, session_operation_key: string?): (Admitted?, resolution.Reply?)
+    local requester = actor()
+    if not requester then return nil, resolution.fail("UNAUTHENTICATED", "no actor") end
+    local launch, profile = plan.definition, plan.effective_profile
+    -- Setup may have waited for the person since the plan was resolved: the
+    -- saved profile it rests on must still be the approved one.
+    if plan.saved_profile_id then
+        local standing, _, refusal = resolution.standing({definition_ref = plan.definition_ref, binding_ref = plan.binding_ref, profile_id = plan.profile_id,
+            workspace_id = request.workspace_id, saved_profile_id = plan.saved_profile_id, saved_profile_revision = plan.saved_profile_revision})
+        if not standing then return nil, resolution.fail("DENIED", refusal or "saved profile is unavailable") end
     end
     if request.brief == "" and plan.mode ~= "window" then return nil, resolution.fail("INVALID", "a structured launch needs a nonempty brief") end
     if request.workdir and not resolution.overrides(plan, "workdir") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a workdir override") end
@@ -116,10 +104,6 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     local thread_override = request.thread_title ~= nil
         or (request.thread_id ~= nil and launch.thread_policy.kind ~= "caller" and not defined_thread)
     if thread_override and not resolution.overrides(plan, "thread") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a thread override") end
-    if request.placement and request.placement ~= plan.placement_kind then
-        if not resolution.overrides(plan, "placement") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a placement override") end
-        return nil, resolution.fail("PLACEMENT_UNAVAILABLE", "this host admits no " .. request.placement .. " placement for " .. launch.ref .. "; it places it " .. plan.placement_kind)
-    end
     if plan.placement_kind == "docker" and plan.placement_profile_ref then
         local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.placement_profile_ref,
             workspace_id = request.workspace_id, progress_recipient = tostring(process.pid())}
@@ -133,7 +117,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     if initial_resume and plan.mode ~= "window" then
         return nil, resolution.fail("INVALID", "resuming an existing conversation requires a window profile")
     end
-    local account_ref = (request.overrides and request.overrides.account) or (selected and selected.profile.account) or nil
+    local account_ref = profile.account
     if account_ref then
         if plan.mode ~= "window" then
             return nil, resolution.fail("INVALID", "named accounts require a window profile")
@@ -184,8 +168,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     -- default remains ephemeral and receives no session grant.
     local interactive_session: string? = nil
     if plan.mode == "window" and previous then
-        local attached, attach_error = call("bee.threads.sessions.binding:attach", {definition = request.definition_ref, thread_id = thread_id,
-            plan_digest = plan.plan_digest, overrides = request.overrides, saved_profile_id = request.saved_profile_id, saved_profile_revision = request.saved_profile_revision,
+        local attached, attach_error = call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
             attempt_id = previous.previous_attempt_id, origin_request_id = previous.origin_request_id,
             operation_key = session_operation_key or "window-session:" .. previous.origin_request_id})
         if not attached then return nil, attach_error end
@@ -210,8 +193,8 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
                 action_id = ids.action_id, attempt_id = ids.attempt_id, previous_attempt_id = previous.previous_attempt_id,
                 owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.binding_ref,
                 binding_digest = plan.binding_digest, profile_id = plan.profile_id, profile_digest = plan.profile_digest,
-                placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.placement_binding_digest,
-                placement_methods = plan.placement_methods, reauthorize = previous.reauthorize}
+                placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.choice.placement_binding.binding_digest,
+                placement_methods = plan.placement_methods}
             local recovered, recovery_error = interrupted.recover(recovery_request)
             if not recovered then return nil, resolution.fail("CONFLICT", "cannot recover saved window: " .. tostring(recovery_error)) end
             local resume, resume_error = continuation.resolve_window(function(target: string, input: unknown): (unknown, string?)
@@ -231,7 +214,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         if not typed then return nil, resolution.fail("UNAVAILABLE", grant_error or "resource grant is invalid") end
         resources[#resources + 1] = typed
     end
-    for _, ref in ipairs(plan.effective_profile and plan.effective_profile.bee.approval_leases or {}) do
+    for _, ref in ipairs(profile.bee.approval_leases or {}) do
         local _, refused = call("bee.approvals.binding:grant", {operation = "check", grant_id = ref .. ":grant", workspace_id = request.workspace_id})
         if refused then return nil, refused end
     end
@@ -241,8 +224,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         thread_id = tostring(created.thread_id)
     end
     if plan.mode == "window" then
-        local attached, attach_error = call("bee.threads.sessions.binding:attach", {definition = request.definition_ref, thread_id = thread_id,
-            plan_digest = plan.plan_digest, overrides = request.overrides, saved_profile_id = request.saved_profile_id, saved_profile_revision = request.saved_profile_revision,
+        local attached, attach_error = call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title, thread_id = thread_id,
             attempt_id = ids.attempt_id, origin_request_id = previous and previous.origin_request_id or request.request_id,
             operation_key = session_operation_key or "window-session:" .. (previous and previous.origin_request_id or request.request_id)})
         if not attached then return nil, attach_error end
@@ -274,8 +256,8 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
         resources[#resources + 1] = typed
         working = workdir_name
     end
-    local profile_grants: {carrier.ProfileGrant} = {}
-    for index, file in ipairs(plan.effective_profile and plan.effective_profile.bee.files or {}) do
+    local profile_grants: {harness_types.ProfileGrant} = {}
+    for index, file in ipairs(profile.bee.files or {}) do
         local granted, refused = call(M.RESOURCES .. ":grant", {workspace_id = file.workspace_id, name = file.resource, subpath = file.subpath,
             access = file.access, purpose = "project", audience = requester, attempt_id = ids.attempt_id,
             idempotency_key = "launch:" .. request.request_id .. ":file:" .. tostring(index)})
@@ -287,7 +269,7 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
     end
     local projections: {string} = {}
     local credentials = launch.credentials
-    local selected_keys = selected ~= nil and selected.profile.bee.credential_refs ~= nil
+    local selected_keys = plan.saved_profile_id ~= nil and profile.bee.credential_refs ~= nil
     for index, credential in ipairs(credentials) do
         -- Named agy accounts authenticate directly via official `bee account login agy NAME`
         -- in their isolated account home, never by cloning host agy_login tokens.
@@ -296,40 +278,23 @@ function M.admit_request(value: unknown, session_operation_key: string?): (Admit
             profile_id = plan.profile_id, profile_digest = plan.profile_digest, binding_digest = plan.binding_digest, launch_policy_digest = plan.policy_digest,
             idempotency_key = "launch:" .. request.request_id .. ":credential:" .. tostring(index), require_value = selected_keys})
         if not issued then return nil, issue_refused end
-        if selected then
-            for name, value in pairs(selected.profile.provider.env or {}) do
-                if value.kind == "credential" and value.credential_ref == credential and (issued.projection_kind ~= "environment" or issued.destination ~= name) then
-                    return nil, resolution.fail("DENIED", "provider.env." .. name .. ": credential broker destination differs; references cannot retarget credentials")
-                elseif value.kind == "literal" and issued.projection_kind == "environment" and issued.destination == name then
-                    return nil, resolution.fail("DENIED", "provider.env." .. name .. ": literal conflicts with an admitted credential projection")
-                end
+        for name, value in pairs(profile.provider.env or {}) do
+            if value.kind == "credential" and value.credential_ref == credential and (issued.projection_kind ~= "environment" or issued.destination ~= name) then
+                return nil, resolution.fail("DENIED", "provider.env." .. name .. ": credential broker destination differs; references cannot retarget credentials")
+            elseif value.kind == "literal" and issued.projection_kind == "environment" and issued.destination == name then
+                return nil, resolution.fail("DENIED", "provider.env." .. name .. ": literal conflicts with an admitted credential projection")
             end
         end
         projections[#projections + 1] = tostring(issued.projection_id)
         ::continue_credential::
     end
-    local worktree_mode = (request.overrides and request.overrides.worktree)
-        or (selected and selected.profile.worktree)
-        or (launch.options and launch.options.worktree)
-    local launch_opts: placement_types.WorkdirOptions? = worktree_mode == "dedicated" and {worktree = "dedicated"} or launch.options
-    local carrier_request: carrier.Request = {profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id,
-        preferences = preferences or resolution.preference_value(selected),
-        binding_ref = plan.binding_ref, profile_id = plan.profile_id, brief = request.brief, policy_ref = plan.policy_ref,
-        placement_profile_ref = plan.placement_profile_ref, placement_profile_digest = plan.placement_profile_digest, placement_binding_ref = plan.placement_binding_ref, placement_binding_digest = plan.placement_binding_digest, placement_methods = plan.placement_methods, resources = resources, environment = {},
+    local launch_opts: placement_types.WorkdirOptions? = profile.worktree == "dedicated" and {worktree = "dedicated"} or launch.options
+    local carrier_request: harness_types.Request = {choice = plan.choice, profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id,
+        owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id, brief = request.brief, resources = resources, environment = {},
         working_directory = working, projections = projections, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
-        previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, reauthorize = previous and not first_start and previous.reauthorize or nil, origin_view = request.origin_view,
-        options = launch_opts}
+        previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, origin_view = request.origin_view, options = launch_opts}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,
-        thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, session_ref = session_ref,
-        saved_profile_revision = plan.saved_profile_revision,
-        owner_component_revision = plan.owner_component_revision}, nil
-end
--- External callers keep the operation reply; local execution paths consume
--- the typed admitted request without decoding our own value a second time.
-function M.admit(value: unknown): resolution.Reply
-    local admitted, refused = M.admit_request(value)
-    if not admitted then return refused or resolution.fail("UNAVAILABLE", "launch admission did not return a result") end
-    return succeed(admitted)
+        thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, session_ref = session_ref}, nil
 end
 local function carrier_host(): (string?, resolution.Reply?)
     local linked = registry.get(M.CARRIER_HOST_REF)
@@ -351,7 +316,7 @@ local function start_admitted(outcome: Admitted, host: string): resolution.Reply
             end
             local grant_refs: {string} = {}
             for index, grant in ipairs(carrier_request.resources) do grant_refs[index] = grant.grant_ref end
-            local admitted = carrier.admitted_action(carrier_request, outcome.plan.binding_ref,
+            local admitted = harness_types.admitted_action(carrier_request, outcome.plan.binding_ref,
                 outcome.plan.binding_digest, outcome.plan.policy_ref, grant_refs, carrier_request.brief)
             local checked, replay_refused = call(M.THREADS .. ":admit_action", {thread_id = outcome.thread_id,
                 idempotency_key = "launch:" .. outcome.attempt_id .. ":admit",
@@ -380,7 +345,11 @@ end
 function M.start(value: unknown): resolution.Reply
     local host, host_error = carrier_host()
     if not host then return host_error or resolution.fail("UNAVAILABLE", "carrier process host is unavailable") end
-    local outcome, refused = M.admit_request(value)
+    local request, decode_error = M.decode_request(value)
+    if not request then return resolution.fail("INVALID", decode_error or "invalid request") end
+    local plan, plan_refused = M.resolve(request)
+    if not plan then return plan_refused or resolution.fail("UNAVAILABLE", "launch plan is unavailable") end
+    local outcome, refused = M.admit(request, plan)
     if not outcome then return refused or resolution.fail("UNAVAILABLE", "launch admission did not return a result") end
     return start_admitted(outcome, host)
 end

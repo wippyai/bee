@@ -27,7 +27,6 @@ entries:
   method: prepare
   imports: &id001
     bounds: bee.drivers.values:bounds
-    request_codec: bee.placement:request
     profiles: bee.placement.profiles:profiles
     spec: bee.placement.docker.binding:spec
     store: bee.placement.native.persist:store
@@ -188,6 +187,7 @@ entries:
   kind: library.lua
   source: file://spec.lua
   modules:
+  - json
   - system
   imports:
     profiles: bee.placement.profiles:profiles

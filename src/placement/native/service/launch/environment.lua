@@ -7,7 +7,7 @@ local paths = require("paths")
 local workdir_preparers = require("workdir_preparers")
 local writable_roots = require("writable_roots")
 local M = {}
-local function resolve_environment(request: types.LaunchRequest, home: string): ({[string]: string}?, string?)
+local function resolve_environment(request: types.Spec, home: string): ({[string]: string}?, string?)
     local values: {[string]: string} = {}
     for name, value in pairs(request.environment) do values[name] = value end
     for name, ref in pairs(request.environment_refs) do
@@ -32,7 +32,7 @@ local function resolve_environment(request: types.LaunchRequest, home: string): 
     end
     return values, nil
 end
-local function resolve_work_dir(request: types.LaunchRequest, home: string): (string?, string?)
+local function resolve_work_dir(request: types.Spec, home: string): (string?, string?)
     local ref = request.launch.working_directory_ref
     if not ref then return home, nil end
     for _, grant in ipairs(request.resources) do
@@ -45,7 +45,7 @@ local function resolve_work_dir(request: types.LaunchRequest, home: string): (st
     end
     return nil, "working directory grant is missing"
 end
-local function admitted_roots(request: types.LaunchRequest, executor: string, write_only: boolean): ({string}?, string?)
+local function admitted_roots(request: types.Spec, executor: string, write_only: boolean): ({string}?, string?)
     local roots: {string} = {}
     for _, grant in ipairs(request.resources) do
         if not write_only or grant.access == "write" then
@@ -62,10 +62,10 @@ local function admitted_roots(request: types.LaunchRequest, executor: string, wr
     end
     return roots, nil
 end
-function M.write_roots(request: types.LaunchRequest, executor: string): ({string}?, string?)
+function M.write_roots(request: types.Spec, executor: string): ({string}?, string?)
     return admitted_roots(request, executor, true)
 end
-local function prepare_workdir_and_arguments(db: sql.DB, request: types.LaunchRequest, attempt_id: string, initial_work_dir: string): (string?, {string}?, string?)
+local function prepare_workdir_and_arguments(db: sql.DB, request: types.Spec, attempt_id: string, initial_work_dir: string): (string?, {string}?, string?)
     local executor, executor_error = resources.executor()
     if not executor then return nil, nil, executor_error or "placement executor unavailable" end
     local write_roots, roots_error = M.write_roots(request, executor)

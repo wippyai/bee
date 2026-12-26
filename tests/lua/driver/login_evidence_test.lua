@@ -1,5 +1,6 @@
 -- MIT. Window launches declare where their provider looks for login evidence.
 local test = require("test")
+local spec_fixture = require("spec_fixture")
 local principals = require("principals")
 local bounds = require("bounds")
 local codex = require("codex_launch")
@@ -62,7 +63,7 @@ local function define_tests()
                         return checks
                     end)(), platform = {os = "linux", arch = "x86_64", compatible = true}}))
                 test.eq(found.status, "ready")
-                local request: placement_types.LaunchRequest = {
+                local request = spec_fixture.spec({
                     idempotency_key = "default-login", attempt_id = "default-login", action_id = "default-login",
                     owner_id = "bee.test.default-login", owner_incarnation = 1,
                     binding_ref = tostring(definition.binding_ref), policy_ref = tostring(definition.policy_ref),
@@ -70,7 +71,7 @@ local function define_tests()
                     launch = case.launch, resources = {}, environment = {}, projections = {},
                     environment_refs = private and {} or {HOME = "bee.env:machine_home"}, required_cleanup = "process_group",
                     required_exit_observation = "independent",
-                    timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}}
+                    timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})
                 local selected_home = private and "/fixture-attempt-home" or "/fixture-machine-home"
                 local expected = selected_home .. "/" .. (case.directory and (case.directory .. "/") or "") .. case.path
                 local notice = launch_checks.login_notice(request, selected_home, function(path: string): boolean

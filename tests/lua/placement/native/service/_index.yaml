@@ -114,6 +114,7 @@ entries:
   security:
     policies: [bee.placement.native.security:placement_store_policy]
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
     types: bee.placement:types
     driver_types: bee.drivers:types
@@ -128,9 +129,10 @@ entries:
     policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_service_policy, bee.tests.placement.native:apply_test_policy,
       bee.resources.security:resource_resolve_policy]
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     test: wippy.test:test
     store: bee.placement.native.persist:store
-    request: bee.placement:request
     types: bee.placement:types
     service: bee.placement.native.service:service
     runner_fixture: bee.tests.placement.native.service:materialization_runner
@@ -153,12 +155,13 @@ entries:
     - bee.tests.placement.native.service:configuration_source_policy
     - bee.resources.security:resource_resolve_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     service: bee.placement.native.service:service
     native_fixture: bee.tests.placement.native:native_fixture
-    request: bee.placement:request
     types: bee.placement:types
     runner_fixture: bee.tests.placement.native.service:materialization_runner
     approval_principals: bee.tests.approvals:test_principals

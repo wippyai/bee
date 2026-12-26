@@ -7,6 +7,7 @@ local shared_authority = require("shared_authority")
 local shared_executables = require("shared_executables")
 local shared_fixtures = require("shared_fixtures")
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local processes = require("processes")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -110,7 +111,7 @@ end
 type Outcome = {value: {[string]: unknown}?, error: string?}
 local function spawn_carrier(entry: string, request_value: {[string]: unknown}, mode: string, crash_after: string?, batch: number?, pause_after: string?): string
     local spawner = process.with_context({}):with_actor(actor):with_scope(scope())
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", request_value, mode, process.pid(), crash_after, batch, pause_after)
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, batch, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end

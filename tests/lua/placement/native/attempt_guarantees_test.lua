@@ -27,7 +27,7 @@ local function define_tests()
             local mark = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("starts")
             local request = native_fixture.launch({"sh", "-c", "echo run >> '" .. mark .. "'"}, "direct_process")
             local client = native_fixture.caller(OWNER, nil)
-            local prepares = {assert(client:async("bee.placement.native.binding:prepare", request)), assert(client:async("bee.placement.native.binding:prepare", request))}
+            local prepares = {assert(client:async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(request))})), assert(client:async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(request))}))}
             local ids: {string} = {}
             for index, future in ipairs(prepares) do
                 ids[index] = native_fixture.attempt_of(principals.reply(native_fixture.await(future))).attempt_id

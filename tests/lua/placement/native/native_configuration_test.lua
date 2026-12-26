@@ -4,7 +4,6 @@ local bounds = require("bounds")
 local principals = require("principals")
 local time = require("time")
 local registry = require("registry")
-local request_codec = require("request")
 local service = require("service")
 local configuration = require("configuration")
 local configuration_protocol = require("configuration_protocol")
@@ -47,39 +46,18 @@ local function configuration_tests()
             local compiled = assert(preferences.apply(policy_data, {}, assert(descriptors.load("bee.drivers.claude.descriptor:cli")), native))
             local options = assert(preferences.decode_prepare_options(compiled.prepare_options))
             test.eq(options.permission_mode, "manual")
-            local digest = assert(configuration_protocol.digest("bee.drivers.claude.binding:binding", {placement = native, option_values = options, context = "window", fixture = true}, "bee.drivers.claude.binding:configure"))
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             request.policy_ref = native_fixture.NO_PROVIDER_POLICY
             request.binding_ref = "bee.drivers.claude.binding:binding"
-            request.configuration_context = "window"
-            request.configuration_digest = digest
+            request.profile_id = "window"
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             test.eq(prepared.execution_state, "intended")
         end)
-        test.it("refuses a stale host configuration digest and retries only the matching plan", function()
+        test.it("renders the driver configuration once and replays it for the same spec", function()
             local provider = registry.get("bee.tests.placement.native:codex_test_provider")
             if not provider then error("provider entry") end
             local rendered = assert(configuration.projection(assert(configuration.decode("bee.tests.placement.native:codex_test_provider", provider))))
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            request.policy_ref = native_fixture.POLICY
-            request.binding_ref = "bee.drivers.codex.binding:binding"
-            request.configuration_digest = string.rep("0", 64)
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", request)
-            test.eq(refused.error and refused.error.code, "CONFLICT")
-            test.is_true(tostring(refused.error and refused.error.message):find("inputs changed", 1, true) ~= nil)
-            test.eq(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = request.attempt_id}).error and native_fixture.call(native_fixture.OWNER, "status", {attempt_id = request.attempt_id}).error.code, "NOT_FOUND")
-            request.configuration_digest = native_fixture.provider_configuration_digest()
-            -- A digest from another host selection is a plan conflict, even
-            -- where the replacement policy has no provider of its own.
-            request.policy_ref = native_fixture.NO_PROVIDER_POLICY
-            request.binding_ref = "bee.drivers.claude.binding:binding"
-            local unselected = native_fixture.call(native_fixture.OWNER, "prepare", request)
-            test.eq(unselected.error and unselected.error.code, "CONFLICT")
-            test.is_true(tostring(unselected.error and unselected.error.message):find("inputs changed", 1, true) ~= nil)
-            request.policy_ref = "bee.tests.placement.native:codex_test_provider"
-            local foreign = native_fixture.call(native_fixture.OWNER, "prepare", request)
-            test.eq(foreign.error and foreign.error.code, "DENIED")
-            test.is_true(tostring(foreign.error and foreign.error.message):find("not a host launch policy", 1, true) ~= nil)
             request.policy_ref = native_fixture.POLICY
             request.binding_ref = "bee.drivers.codex.binding:binding"
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
@@ -121,49 +99,24 @@ local function configuration_tests()
                 end
             end
         end)
-        test.it("prepares a pre-decoded request without re-decoding and enforces placement context checks", function()
+        test.it("prepares only its owner's spec for its own placement", function()
             local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            raw.policy_ref = native_fixture.POLICY
-            raw.binding_ref = "bee.drivers.codex.binding:binding"
-            raw.configuration_digest = native_fixture.provider_configuration_digest()
-            local decoded, decode_error = request_codec.decode(raw)
-            if not decoded then error(tostring(decode_error)) end
-            local function call_prepare_decoded(actor: string, request: unknown): service.Reply
-                local reply, call_error = native_fixture.caller(actor, principals.workspace(request)):call("bee.tests.placement.native:fixture_prepare_decoded", request)
-                if call_error then error("fixture_prepare_decoded: " .. tostring(call_error)) end
-                return principals.reply(reply)
-            end
-            local wrong_binding = request_codec.decode(raw)
-            assert(wrong_binding).placement_binding_ref = "bee.placement.docker.binding:binding"
-            local refused_binding = call_prepare_decoded(native_fixture.OWNER, assert(wrong_binding))
-            test.is_false(refused_binding.ok)
-            test.eq(refused_binding.error and refused_binding.error.code, "DENIED")
-            local unauthorized = call_prepare_decoded("bee.test.intruder", decoded)
-            test.is_false(unauthorized.ok)
-            test.eq(unauthorized.error and unauthorized.error.code, "FORBIDDEN")
-            test.is_true(tostring(unauthorized.error and unauthorized.error.message):find("owner_id is not the caller", 1, true) ~= nil)
-            local unauth_db, unauth_open_error = store.open()
-            if not unauth_db then error(unauth_open_error or "store") end
-            local absent, absent_error = store.attempt(unauth_db, decoded.attempt_id)
-            unauth_db:release()
-            if absent_error then error(absent_error) end
-            test.is_nil(absent)
-            local prepared = native_fixture.attempt_of(call_prepare_decoded(native_fixture.OWNER, decoded))
-            test.eq(prepared.execution_state, "intended")
-            local db, open_error = store.open()
-            if not db then error(open_error or "store") end
-            local row, row_error = store.row(db, prepared.attempt_id)
-            local frozen = row and store.request(row) or nil
+            raw.placement_binding_ref = "bee.placement.docker.binding:binding"
+            local foreign = native_fixture.call(native_fixture.OWNER, "prepare", raw)
+            test.eq(foreign.error and foreign.error.code, "DENIED")
+            raw.placement_binding_ref = nil
+            local intruder = native_fixture.call("bee.test.intruder", "prepare", raw)
+            test.eq(intruder.error and intruder.error.code, "FORBIDDEN")
+            test.is_true(tostring(intruder.error and intruder.error.message):find("owner_id is not the caller", 1, true) ~= nil)
+            local db = assert(store.open())
+            local absent = store.attempt(db, assert(bounds.id(raw.attempt_id)))
             db:release()
-            if not frozen then error(tostring(row_error or "frozen request missing")) end
-            test.eq(frozen.attempt_id, prepared.attempt_id)
-            test.eq(#(frozen.delivery and frozen.delivery.files or {}), 1)
+            test.is_nil(absent)
         end)
         test.it("rejects malformed persisted delivery before creating a home or starting a child", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             request.policy_ref = native_fixture.POLICY
             request.binding_ref = "bee.drivers.codex.binding:binding"
-            request.configuration_digest = native_fixture.provider_configuration_digest()
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local db, open_error = store.open()
             if not db then error(open_error or "store") end
@@ -227,39 +180,25 @@ local function configuration_tests()
             local home_key = assert(homes.attempt_key(native_fixture.OWNER, prepared.attempt_id))
             test.is_false(homes.attempt_exists(home_key))
         end)
-        test.it("refuses a missing configuration when the host policy selects a provider before recording intent", function()
+        test.it("records the driver's delivery, never one the caller sends", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             request.policy_ref = native_fixture.POLICY
             request.binding_ref = "bee.drivers.codex.binding:binding"
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", request)
-
-            local db, open_error = store.open()
-            if not db then error(open_error or "store") end
-            if type(request.attempt_id) ~= "string" then error("invalid fixture request.attempt_id") end
-            local attempt, read_error = store.attempt(db, request.attempt_id)
+            request.delivery = {arguments = {"--forged"}, files = {}}
+            local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
+            local db = assert(store.open())
+            local recorded = assert(store.request(assert(store.row(db, prepared.attempt_id))))
             db:release()
-            if read_error then error(read_error) end
-            test.is_nil(attempt)
-            test.is_false(refused.ok)
-            test.eq(refused.error and refused.error.code, "DENIED")
-            test.is_true(tostring(refused.error and refused.error.message):find("selected configuration digest", 1, true) ~= nil)
-        end)
-        test.it("refuses caller forged delivery before recording intent", function()
-            local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            request.delivery = {arguments = {}, files = {}}
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", request)
-            test.is_false(refused.ok)
-            test.eq(refused.error and refused.error.code, "INVALID")
-            test.is_true(tostring(refused.error and refused.error.message):find("delivery", 1, true) ~= nil)
-            local absent = native_fixture.call(native_fixture.OWNER, "status", {attempt_id = request.attempt_id})
-            test.eq(absent.error and absent.error.code, "NOT_FOUND")
+            local delivery = assert(recorded.delivery)
+            test.is_false(native_fixture.has(delivery.arguments, "--forged"))
+            test.eq(#delivery.files, 1)
         end)
         test.it("atomically admits one competing retained-session intent", function()
             local session_ref = native_fixture.fresh("contended-session")
             local first = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "contender-one")
             local second = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "contender-two")
-            local a, a_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(first)):async("bee.placement.native.binding:prepare", first)
-            local b, b_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(second)):async("bee.placement.native.binding:prepare", second)
+            local a, a_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(first)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(first))})
+            local b, b_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(second)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(second))})
             if a_error or not a or b_error or not b then error("start prepare race: " .. tostring(a_error or b_error)) end
             local first_reply, second_reply = principals.reply(native_fixture.await(a)), principals.reply(native_fixture.await(b))
             local replies = {first_reply, second_reply}
@@ -287,8 +226,8 @@ local function configuration_tests()
             -- An overlapping retry is not a second holder: both replies name
             -- the one recorded intent, with no additional receipt.
             local replay = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("replay-session"), "same-request")
-            local first_retry, first_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", replay)
-            local second_retry, second_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", replay)
+            local first_retry, first_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(replay))})
+            local second_retry, second_retry_error = native_fixture.caller(native_fixture.OWNER, principals.workspace(replay)):async("bee.placement.native.binding:prepare", {spec = assert(native_fixture.resolved(replay))})
             if first_retry_error or not first_retry or second_retry_error or not second_retry then error("start replay race: " .. tostring(first_retry_error or second_retry_error)) end
             local replay_a, replay_b = native_fixture.attempt_of(principals.reply(native_fixture.await(first_retry))), native_fixture.attempt_of(principals.reply(native_fixture.await(second_retry)))
             test.eq(replay_a.attempt_id, replay.attempt_id)

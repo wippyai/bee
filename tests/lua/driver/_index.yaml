@@ -14,6 +14,7 @@ entries:
   modules: [registry]
   meta: {type: test, suite: bee}
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test

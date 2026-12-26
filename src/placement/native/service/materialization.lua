@@ -22,9 +22,7 @@ local formats = require("formats")
 local configuration = require("configuration")
 local provider_projection = require("provider_projection")
 local profile_values = require("profile_values")
-local placement_profiles = require("placement_profiles")
 local effective_schema = require("effective_schema")
-local registry = require("registry")
 local trust = require("trust")
 local trust_lifetime = require("trust_lifetime")
 local grants = require("grants")
@@ -113,7 +111,7 @@ local function evidence(db: sql.DB, attempt_id: string, kind: string, detail: st
     if not result.ok then return false, result.message end
     return true, nil
 end
-function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string, generation: integer, expected_binding: string?, materialization_key: string?, guest_home: string?): (Prepared?, string?, string?)
+function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generation: integer, expected_binding: string?, materialization_key: string?, guest_home: string?): (Prepared?, string?, string?)
     local gateway_binding: string? = nil
     local writebacks: {WriteBack} = {}
     local function finish_stopped_without_child(): boolean
@@ -174,7 +172,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
             evidence(db, attempt_id, "session.failed", session_key_error or "session directory")
             return refused("session directory")
         end
-        if request.launch.home_ref and not (guest_home and request.preferences and request.preferences.authority_grant_id) then
+        if request.launch.home_ref and not (guest_home and request.authority_grant_id) then
             selected_home_path = session_path
             retained_home = true
         end
@@ -200,11 +198,12 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
     -- Credential replies carry bytes only to their selected destination.
     -- File logins run before immutable driver configuration so their provider
     -- parent remains runner-owned for this materialization.
-    local descriptor, _, descriptor_error = profile_values.schema(request.binding_ref)
-    local option_placement, option_placement_error = placement_profiles.placement(request.placement_profile_ref)
-    if not option_placement then return refused(option_placement_error or "placement profile unavailable") end
-    local policy_entry = registry.get(request.policy_ref)
-    local policy_data = policy_entry and bounds.object(policy_entry.data)
+    local rules = request.rules
+    local descriptor = rules.descriptor
+    local function configuration_refusal(path: string, content: string): string?
+        if not descriptor then return nil end
+        return effective_schema.check_config(descriptor, rules.policy, path, content, rules.placement, rules.options)
+    end
     local file_projection = false
     local composition_bases: {[string]: string} = {}
     local composed: {[string]: boolean} = {}
@@ -306,13 +305,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
                 return refused("provider login files do not match the driver declaration")
             end
             if guest_home then
-                local roots: {string} = {guest_home}
-                if request.placement_profile_ref then
-                    local selected, profile_error = provider_projection.roots(request.placement_profile_ref)
-                    if not selected then return refused(profile_error or "container projection roots unavailable") end
-                    for _, root in ipairs(selected) do roots[#roots + 1] = root end
-                end
-                local format, format_error = provider_projection.container(provider_home, source.format, roots)
+                local format, format_error = provider_projection.container(provider_home, source.format, provider_projection.roots(guest_home, request.placement_profile))
                 if not format then
                     evidence(db, attempt_id, "configuration.refused", format_error or "container projection refused")
                     return refused(format_error or "container projection refused")
@@ -342,10 +335,8 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
             end
             login_file.initialize = initializers
             for _, item in ipairs(login_file.initialize) do
-                if descriptor then
-                    local invalid = effective_schema.check_config(descriptor, policy_data or {}, item.path, item.content, option_placement, request.preferences and request.preferences.options)
-                    if invalid then return refused(invalid) end
-                end
+                local invalid = configuration_refusal(item.path, item.content)
+                if invalid then return refused(invalid) end
                 protected[#protected + 1] = item.path
             end
             if configuration.overlaps(delivery.files, protected) then
@@ -381,7 +372,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
                     if replayed and descriptor then
                         local retained, read_error = homes.read_configuration(selected_home_path, item.path, expected)
                         if retained == nil then return refused(tostring(read_error or "Retained configuration unavailable") .. ". Open Agents and choose Setup to approve the current configuration file.") end
-                        local invalid = effective_schema.check_config(descriptor, policy_data or {}, item.path, retained, option_placement, request.preferences and request.preferences.options)
+                        local invalid = configuration_refusal(item.path, retained)
                         if invalid then return refused(invalid) end
                     end
                     composition_bases[item.path] = expected
@@ -488,10 +479,10 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
         local mapping = field and bounds.object(field.trust)
         if mapping and mapping.file then trust_mapping = mapping end
     end
-    local selected = request.preferences
+    local authority = request.authority_grant_id
     local consent: grants.Grant? = nil
-    if selected and isolated and not guest_home and selected.authority_grant_id then
-        local parent, parent_error = grants.read(db, selected.authority_grant_id)
+    if authority and isolated and not guest_home then
+        local parent, parent_error = grants.read(db, authority)
         if parent_error then return refused(parent_error) end
         local executor, executor_error = resources.executor()
         if not executor then return refused(executor_error or "Folder trust executor unavailable") end
@@ -514,7 +505,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
         local provider = approved and bounds.object(approved.provider)
         local values = provider and (provider.schema_ref and bounds.object(provider.values) or profile_values.flatten(provider))
         if not approved or approved.driver_binding_ref ~= request.binding_ref or not values or values.folder_trust ~= "approved-workdir" then return refused("Folder trust is outside recorded person consent") end
-        if not descriptor then return refused(descriptor_error or "Folder trust schema unavailable") end
+        if not descriptor then return refused("Folder trust schema unavailable") end
         local fields = bounds.object(descriptor.options.fields)
         local field = fields and bounds.object(fields.folder_trust)
         local mapping = field and bounds.object(field.trust)
@@ -544,8 +535,8 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
             if workspace and provider_home and not composition_bases[file.composition.base_path] then
                 local raw, call_error = funcs.call("bee.credentials.binding:configuration_setup", {operation = "materialize",
                     workspace_id = workspace, attempt_id = attempt_id, provider = provider_home.provider, base_path = file.composition.base_path,
-                    launch = {binding_ref = request.binding_ref, policy_ref = request.policy_ref, placement_profile_ref = request.placement_profile_ref,
-                        options = request.preferences and request.preferences.options or {}}})
+                    launch = {binding_ref = request.binding_ref, policy_ref = rules.policy_ref, placement_profile_ref = request.placement_profile and request.placement_profile.ref or nil,
+                        options = rules.options}})
                 if not owns_attempt() then return refused("The launch ended while configuration setup was waiting for approval.") end
                 local reply = bounds.object(raw)
                 local value = reply and bounds.object(reply.value)
@@ -563,13 +554,7 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
                 local projected_format: formats.Format? = nil
                 local projection_error: string? = nil
                 if guest_home then
-                    local roots: {string} = {guest_home}
-                    if request.placement_profile_ref then
-                        local selected, roots_error = provider_projection.roots(request.placement_profile_ref)
-                        if not selected then return refused(roots_error or "Container configuration roots are unavailable.") end
-                        for _, root in ipairs(selected) do roots[#roots + 1] = root end
-                    end
-                    projected_format, projection_error = provider_projection.container(provider_home, selected_format, roots)
+                    projected_format, projection_error = provider_projection.container(provider_home, selected_format, provider_projection.roots(guest_home, request.placement_profile))
                 elseif provider_home.private then
                     local machine_home, machine_error = env.get("bee.env:machine_home")
                     if type(machine_home) ~= "string" or machine_error then return refused("The configuration source home is unavailable.") end
@@ -596,8 +581,8 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
                 end
             end
         end
-        if descriptor and base ~= nil and file.composition then
-            local invalid = effective_schema.check_config(descriptor, policy_data or {}, file.composition.base_path, base, option_placement, request.preferences and request.preferences.options)
+        if base ~= nil and file.composition then
+            local invalid = configuration_refusal(file.composition.base_path, base)
             if invalid then return refused(invalid) end
         end
         local content, content_error = configuration.render(file, environment, request.gateway, base)
@@ -645,8 +630,8 @@ function M.prepare(db: sql.DB, request: types.LaunchRequest, attempt_id: string,
         else written, write_error = homes.publish_configuration(selected_home_path, path, content, created_parents, true) end
         if not written then return refused(write_error or "Trust configuration publication refused") end
     end
-    if trusted_path and selected and selected.authority_grant_id then
-        local consent = grants.read(db, selected.authority_grant_id)
+    if trusted_path and authority then
+        local consent = grants.read(db, authority)
         if not owns_attempt() or not consent or profile_grants.live(db, consent) then
             local clear_error = trust_lifetime.finish(db, attempt_id)
             return refused(clear_error or "Folder trust consent ended during materialization")

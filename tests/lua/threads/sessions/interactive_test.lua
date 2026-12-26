@@ -197,8 +197,7 @@ local function define_tests()
                 assert(security.policy("bee.tests.threads.sessions:interactive_lifecycle_policy"))}))
             local open_key = harness.key()
             local function attach(attempt: string): {[string]: unknown}
-                local raw, err = caller:call("bee.threads.sessions.binding:attach", {definition = definition, thread_id = thread,
-                    plan_digest = plan.plan_digest, attempt_id = attempt, origin_request_id = "origin-resumed", operation_key = open_key})
+                local raw, err = caller:call("bee.threads.sessions.binding:attach", {admission = resolution.session_admission(plan), title = plan.title, thread_id = thread, attempt_id = attempt, origin_request_id = "origin-resumed", operation_key = open_key})
                 if err then error(tostring(err)) end
                 local reply = assert(bounds.object(raw))
                 test.is_true(reply.ok == true, tostring(reply.error and assert(bounds.object(reply.error)).message))
@@ -634,13 +633,11 @@ local function define_tests()
             local described = harness.value(journal:call("session_describe", {session = opened.session}))
             test.eq(value.session, opened.session)
             test.eq(value.definition_ref, "interactive-fixture")
-            test.eq(value.plan_digest, "plan-1")
             test.eq(value.origin_request_id, "origin-1")
             test.eq(value.operation_key, "window-open-1")
             test.eq(value.previous_attempt_id, "attempt:origin-1")
             test.eq(value.thread_id, described.thread_ref)
             test.eq(value.saved_profile_id, "profile-1")
-            test.eq(value.saved_profile_revision, 2)
             test.eq(value.owner_id, "sessions-owner", "the window reopens as the principal that owns its session")
 
             local denied = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:await_test_caller"))}))

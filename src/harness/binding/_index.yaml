@@ -73,8 +73,7 @@ entries:
   - security
   imports:
     bounds: bee.drivers.values:bounds
-    resolution: bee.harness.launch:resolution
-    profiles: bee.harness.profiles:protocol
+    resolution: bee.harness.launch:resolve
     setup: bee.harness.launch:setup
   security:
     policies:
@@ -188,9 +187,8 @@ entries:
   - funcs
   - security
   imports:
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
-    profiles: bee.harness.profiles:protocol
     setup: bee.harness.launch:setup
   security:
     policies:

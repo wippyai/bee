@@ -9,7 +9,7 @@ local json = require("json")
 local M = {}
 local PLACEMENT_METHODS = {"prepare", "start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}
 type Request = {thread_id: string, action_id: string, attempt_id: string, owner_id: string, previous_attempt_id: string, session_ref: string,
-    binding_ref: string, binding_digest: string, profile_id: string, profile_digest: string, placement_binding_ref: string, placement_binding_digest: string, placement_methods: {[string]: string}, reauthorize: boolean?}
+    binding_ref: string, binding_digest: string, profile_id: string, profile_digest: string, placement_binding_ref: string, placement_binding_digest: string, placement_methods: {[string]: string}}
 type Call = (string, unknown) -> (unknown, string?)
 local function reply_value(target: string, raw: unknown, err: string?): ({[string]: unknown}?, string?)
     if err then return nil, target .. ": " .. err end
@@ -40,7 +40,6 @@ local function placement_error(request: Request): string?
     return nil
 end
 function M.resolve(call: Call, request: Request): (string?, string?)
-    if request.reauthorize == true then return nil, "reauthorization requires a saved window" end
     local missing_placement = placement_error(request)
     if missing_placement then return nil, missing_placement end
     if not bounds.id(request.previous_attempt_id) or request.previous_attempt_id == request.attempt_id then return nil, "continuation needs a distinct previous attempt" end
@@ -122,7 +121,9 @@ local function predecessor(call: Call, request: Request): (string?, string?)
     end
     return nil, "settlement scan exceeds the thread bound"
 end
--- Explicit interactive resume is not another successful structured turn.
+-- Explicit interactive resume is not another successful structured turn. It
+-- runs under today's implementation of the same driver, profile and
+-- placement: what an earlier attempt measured never decides a later one.
 -- The old process must be gone; its committed observations identify the
 -- conversation, while the new attempt supplies fresh admission and grants.
 type PreviousWindow = {stored: {[string]: unknown}, point: checkpoint_types.Checkpoint, attempt: {[string]: unknown}, binding: string, private_home: boolean}
@@ -139,19 +140,11 @@ function M.inspect_window(call: Call, request: Request, ended: boolean): (Previo
     if not stored then return nil, stored_error end
     if stored.attempt_id ~= request.previous_attempt_id or stored.action_id ~= request.action_id then return nil, "previous attempt belongs to another action" end
     if stored.placement_binding ~= request.placement_binding_ref then return nil, "previous attempt used another placement binding" end
-    -- Automatic continuation pins the old placement. Explicit review authorizes
-    -- today's implementation of that same binding, after its owner proves the
-    -- old execution and retained session below. It grants no cross-placement
-    -- transfer and never changes the historical preparation record.
-    if request.reauthorize ~= true and stored.placement_binding_digest ~= request.placement_binding_digest then return nil, "previous attempt has no matching placement binding digest" end
     if (ended and stored.attempt_state ~= "ended") or stored.open_turn_id ~= nil then return nil, "previous window attempt has not ended" end
     local point, point_error = checkpoint.decode(stored.checkpoint)
     if not point then return nil, "previous checkpoint: " .. tostring(point_error) end
     if point.binding_ref ~= request.binding_ref or point.profile_id ~= request.profile_id then
         return nil, "previous attempt used another driver or profile"
-    end
-    if request.reauthorize ~= true and (point.binding_digest ~= request.binding_digest or point.profile_digest ~= request.profile_digest) then
-        return nil, "previous attempt used another driver or profile implementation"
     end
     if point.retained_session_ref ~= request.session_ref then return nil, "previous attempt did not use this retained session" end
     local binding = point.gateway_binding
@@ -186,11 +179,11 @@ function M.resolve_window(call: Call, request: Request): (string?, string?, bool
         local earlier, earlier_error = predecessor(call, request)
         if earlier_error then return nil, earlier_error end
         if not earlier then return nil, M.NO_CONVERSATION end
-        return M.resolve_window(call, {thread_id = request.thread_id, action_id = request.action_id, attempt_id = request.attempt_id,
-            owner_id = request.owner_id, previous_attempt_id = earlier, session_ref = request.session_ref, binding_ref = request.binding_ref,
-            binding_digest = request.binding_digest, profile_id = request.profile_id, profile_digest = request.profile_digest,
-            placement_binding_ref = request.placement_binding_ref, placement_binding_digest = request.placement_binding_digest,
-            placement_methods = request.placement_methods, reauthorize = request.reauthorize})
+        local continued: Request = {previous_attempt_id = earlier, thread_id = request.thread_id, action_id = request.action_id, attempt_id = request.attempt_id,
+            owner_id = request.owner_id, session_ref = request.session_ref, binding_ref = request.binding_ref, binding_digest = request.binding_digest,
+            profile_id = request.profile_id, profile_digest = request.profile_digest, placement_binding_ref = request.placement_binding_ref,
+            placement_binding_digest = request.placement_binding_digest, placement_methods = request.placement_methods}
+        return M.resolve_window(call, continued)
     end
     local previous, inspect_error = M.inspect_window(call, request, true)
     if inspect_error == M.NEVER_RECORDED then return nil, M.NEVER_RECORDED end

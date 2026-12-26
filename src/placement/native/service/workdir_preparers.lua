@@ -82,7 +82,7 @@ local function invoke(target: string, input: unknown): ({[string]: unknown}?, st
     return value, nil
 end
 
-function M.setup(db: sql.DB, request: types.LaunchRequest, attempt_id: string, initial_work_dir: string, write_roots: {string}): (string?, {string}?, string?)
+function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_work_dir: string, write_roots: {string}): (string?, {string}?, string?)
     local function failed(message: string): (string?, {string}?, string?)
         local err = record(db, attempt_id, "workdir_preparer.failed", message)
         return nil, nil, err or message

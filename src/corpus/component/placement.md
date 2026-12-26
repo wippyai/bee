@@ -38,17 +38,17 @@ Failures are recorded as placement evidence.
 
 ## Rules
 
-- A `LaunchRequest` names the owner and its incarnation, the action and
-  attempt, the exact binding and profile measurements, the host launch
-  policy (`policy_ref`, a `bee.launch_policy` entry that alone selects a
-  configuration's provider), the configuration-input digest, the driver's
-  declarative launch, resource
-  grants by the owner's `grant_ref`, nonsecret environment values and
-  host-resolved references, an optional retained `session_ref`, and the
-  cleanup capability the launch requires.
-- Driver arguments and files are private placement output frozen with the
-  intent. The caller cannot supply `delivery`; retries preserve the admitted
-  request digest and recorded output.
+- `prepare` takes one `Spec` (`placement/types.lua`): the owner, action and
+  attempt it is for, the driver launch with its host-bound executable, the
+  granted folders, environment, credential projections, gateway, timeouts,
+  required cleanup, and the driver configuration call with every input the
+  host fixed. The harness builds it once from one registry snapshot;
+  placement looks up again only its grants, credential projections, gateway
+  binding and the driver's window observer.
+- `prepare` renders the driver configuration with this attempt's own home and
+  records it with the spec. The caller cannot supply `delivery`; a retry with
+  the same key and digest answers with the recorded attempt, and another
+  digest is refused.
 - A window launch may declare `login` evidence. `prepare` returns an optional
   `LOGIN_REQUIRED` notice on its attempt value when the selected provider home
   has no evidence. The notice contains only a provider and display command;
@@ -61,12 +61,9 @@ Failures are recorded as placement evidence.
   Native placement checks file projections against that declaration before
   projecting them; only a declared login file may request broker write-back.
   These files do not grant the child access to the rest of the source home.
-- Gateway selections allow at most 16 tool names. Credential projections and
-  hook events remain limited to eight each; the host launch policy still
-  selects which tools a caller may receive.
 - `measure_executable` measures one absolute host path read-only
   (`bee.executable-measurement@1`: content sha256, kind, interpreter line,
-  size). A request may carry the plan's `executable` measurement; the runner
+  size). A spec may carry the plan's `executable` measurement; the runner
   measures again immediately before exec and refuses a change
   (`executable.changed`), recording `executable.measured` otherwise. The
   window between that measurement and the exec is the runtime's.

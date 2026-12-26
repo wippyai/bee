@@ -14,7 +14,7 @@ local store = require("store")
 local launch_checks = require("launch_checks")
 local launch_environment = require("launch_environment")
 local resources = require("resources")
-local request_codec = require("request_codec")
+local spec_fixture = require("spec_fixture")
 local protocol = require("protocol")
 local output_buffer = require("output_buffer")
 local homes = require("homes")
@@ -220,12 +220,10 @@ local function home_tests()
             local parent = assert(root:match("^(.*)/[^/]+$"))
             test.eq(native_fixture.shell("mkdir -p " .. quote.posix(root .. "/" .. base .. "/granted")
                 .. " && ln -s " .. quote.posix(parent) .. " " .. quote.posix(root .. "/" .. base .. "/escape")), "")
-            local function decoded(subpath: string, access: string): types.LaunchRequest
+            local function decoded(subpath: string, access: string): types.Spec
                 local raw = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
                 raw.resources = {{name = "project", grant_ref = "grant-1", root_ref = native_fixture.ROOT, subpath = subpath, access = access, purpose = "project"}}
-                local request, err = request_codec.decode(raw)
-                if not request then error(tostring(err)) end
-                return request
+                return spec_fixture.spec(raw)
             end
             local roots, roots_error = launch_environment.write_roots(decoded(base .. "/granted", "write"), executor)
             test.is_nil(roots_error)
@@ -253,8 +251,7 @@ local function home_tests()
             local declared = assert(bounds.object(raw.launch))
             declared.login = {provider = "codex", command = "codex login", files = {
                 {variable = "CODEX_HOME", default_directory = ".codex", path = "auth.json"}}}
-            local decoded, err = request_codec.decode(raw)
-            if not decoded then error(tostring(err)) end
+            local decoded = spec_fixture.spec(raw)
             local checked: {string} = {}
             local function exists(path: string): boolean
                 checked[#checked + 1] = path
@@ -276,8 +273,7 @@ local function home_tests()
             test.is_nil(launch_checks.login_notice(decoded, "/owner", exists))
             test.eq(#checked, 3)
             decoded.profile_id = "window"
-            local projected_request, projected_error = request_codec.decode(raw)
-            if not projected_request then error(tostring(projected_error)) end
+            local projected_request = spec_fixture.spec(raw)
             test.is_nil(launch_checks.login_notice(projected_request, "/owner", exists, "/owner/.codex/auth.json"))
             test.eq(#checked, 3)
             -- A retained login projection cannot satisfy a provider whose
@@ -301,8 +297,7 @@ local function home_tests()
                 local spec = assert(bounds.object(raw.launch))
                 spec.login = {provider = case.provider, command = case.provider, files = {
                     {variable = case.variable, default_directory = case.directory, path = case.path}}}
-                local decoded, err = request_codec.decode(raw)
-                if not decoded then error(tostring(err)) end
+                local decoded = spec_fixture.spec(raw)
                 local checked: string? = nil
                 local notice = launch_checks.login_notice(decoded, "/owner", function(path: string): boolean
                     checked = path
@@ -334,8 +329,7 @@ local function home_tests()
                 -- etc/hosts exists in the inherited host home and never in the
                 -- private attempt home, so only host-home resolution clears it.
                 spec.login = {provider = "codex", command = "codex login", files = {{variable = "HOME", path = "etc/hosts"}}}
-                local decoded, decode_error = request_codec.decode(raw)
-                if not decoded then error(tostring(decode_error)) end
+                local decoded = spec_fixture.spec(raw)
                 test.is_nil(launch_checks.prepare_login_notice(decoded, "/private-attempt-home", nil))
             end)
             local restore = registry.snapshot():changes()
@@ -454,12 +448,12 @@ local function home_tests()
             raw.account_ref = acct_empty
             local spec = assert(bounds.object(raw.launch))
             spec.login = {provider = "agy", command = "agy", files = {{variable = "HOME", path = ".gemini/antigravity-cli/antigravity-oauth-token"}}}
-            local decoded_empty = assert(request_codec.decode(raw))
+            local decoded_empty = spec_fixture.spec(raw)
             local notice = launch_checks.prepare_login_notice(decoded_empty, "/private-home", nil)
             test.eq(notice and notice.code, "LOGIN_REQUIRED")
             test.eq(notice and notice.command, "bee account login agy " .. acct_empty)
             raw.account_ref = acct_c
-            local decoded_c = assert(request_codec.decode(raw))
+            local decoded_c = spec_fixture.spec(raw)
             test.is_nil(launch_checks.prepare_login_notice(decoded_c, "/private-home", nil))
 
             -- Idempotent conversation retention when target DB already exists in the account home.
@@ -606,15 +600,6 @@ local function home_tests()
             end
         end)
         test.it("inherits only the host-selected user home while keeping placement files private", function()
-            local unapproved = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            unapproved.environment_refs = {HOME = "bee.env:machine_home"}
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", unapproved)
-            test.is_false(refused.ok)
-            test.eq(refused.error and refused.error.code, "DENIED")
-            test.eq(refused.error and refused.error.message, "launch policy does not authorize host HOME")
-            local refused_db = assert(store.open())
-            test.is_nil(store.row(refused_db, tostring(unapproved.attempt_id)))
-            refused_db:release()
             local original = registry.get("bee.env:machine_home")
             if not original then error("machine home binding is missing") end
             local changed = registry.get("bee.env:machine_home")
@@ -649,37 +634,6 @@ local function home_tests()
             if not restored then error(tostring(restore_error)) end
             if not ok then error(tostring(err)) end
         end)
-        test.it("rechecks host HOME authorization before materialization", function()
-            local policy_entry = assert(registry.get(native_fixture.POLICY))
-            local original_policy = policy_entry.data
-            local revoked: {[string]: unknown} = {}
-            for key, item in pairs(assert(bounds.object(original_policy))) do revoked[key] = item end
-            revoked.allow_host_home = false
-            local request = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("revoked-home-session"), "must-not-run")
-            request.environment_refs = {HOME = "bee.env:machine_home"}
-            local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-            local ok, failure = pcall(function()
-                policy_entry.data = revoked
-                local changes = registry.snapshot():changes()
-                changes:update(policy_entry)
-                local applied, apply_error = changes:apply()
-                if not applied then error(tostring(apply_error)) end
-                local refused = native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id})
-                test.is_false(refused.ok)
-                test.eq(refused.error and refused.error.code, "DENIED")
-                test.eq(refused.error and refused.error.message, "launch policy does not authorize host HOME")
-                local current = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt
-                test.eq(current.execution_state, "intended")
-            end)
-            policy_entry.data = original_policy
-            local restoration = registry.snapshot():changes()
-            restoration:update(policy_entry)
-            local restored, restore_error = restoration:apply()
-            if not restored then error(tostring(restore_error)) end
-            local stopped = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = prepared.attempt_id}))
-            test.eq(stopped.cleanup_state, "complete")
-            if not ok then error(tostring(failure)) end
-        end)
         test.it("refuses native and gateway environment collisions before intent", function()
             for _, kind in ipairs({"home", "home_ref", "gateway", "hook", "shared_token", "gateway_home"}) do
                 local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
@@ -708,16 +662,6 @@ local function home_tests()
                 local absent = native_fixture.call(native_fixture.OWNER, "status", {attempt_id = request.attempt_id})
                 test.eq(absent.error and absent.error.code, "NOT_FOUND")
             end
-        end)
-        test.it("refuses native admission when the host policy selects another placement", function()
-            local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
-            request.policy_ref = "bee.tests.placement.native:test_non_native_launch_policy"
-            -- Omit any caller placement hint: the host policy still controls
-            -- selection, even for a direct call to native prepare.
-            local refused = native_fixture.call(native_fixture.OWNER, "prepare", request)
-            test.eq(refused.error and refused.error.code, "DENIED")
-            local absent = native_fixture.call(native_fixture.OWNER, "status", {attempt_id = request.attempt_id})
-            test.eq(absent.error and absent.error.code, "NOT_FOUND")
         end)
         test.it("records intent only for admitted, cleanable launches and replays by key", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
@@ -757,12 +701,6 @@ local function home_tests()
             local narrow = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             local narrow_grant = (principals.objects(narrow.resources))[1]
             narrow_grant.root_ref = native_fixture.READONLY
-            -- The launch line cannot allow a gateway tool the binding does not admit.
-            local allowing = native_fixture.launch({"claude", "-p", "hi", "--allowedTools", "Read,mcp__bee__thread_post"}, "direct_process")
-            local wider = native_fixture.call(native_fixture.OWNER, "prepare", allowing)
-            test.eq(wider.error and wider.error.code, "DENIED")
-            local bare = native_fixture.call(native_fixture.OWNER, "prepare", native_fixture.launch({"claude", "-p", "hi", "--allowed-tools=mcp__bee"}, "direct_process"))
-            test.eq(bare.error and bare.error.code, "DENIED")
             local widened = native_fixture.call(native_fixture.OWNER, "prepare", narrow)
             test.eq(widened.error and widened.error.code, "FORBIDDEN")
             narrow_grant.access = "read"

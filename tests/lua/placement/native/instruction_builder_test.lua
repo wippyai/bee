@@ -1,5 +1,6 @@
 -- MIT. Native placement acceptance for instruction builders.
 local test = require("test")
+local spec_fixture = require("spec_fixture")
 local bounds = require("bounds")
 local principals = require("principals")
 local funcs = require("funcs")
@@ -15,7 +16,6 @@ local completion = require("completion")
 local process = require("process")
 local exec = require("exec")
 local quote = require("quote")
-local configuration_protocol = require("configuration_protocol")
 local placement_profiles = require("placement_profiles")
 
 local OWNER = "bee.test.instruction_builder"
@@ -57,6 +57,11 @@ local function caller(actor: string, workspace_id: unknown)
 end
 
 local function call(actor: string, method: string, value: unknown): service.Reply
+    if method == "prepare" then
+        local spec, fault = spec_fixture.choose(assert(bounds.object(value)))
+        if not spec then return {ok = false, error = assert(fault), value = nil} end
+        value = {spec = spec}
+    end
     local reply, err = caller(actor, principals.workspace(value)):call("bee.placement.native.binding:" .. method, value)
     if err then error(method .. ": " .. tostring(err)) end
     return principals.reply(reply)
@@ -144,27 +149,7 @@ local function apply_changes(changes: registry.Changes, label: string)
     if not applied then error(label .. ": " .. tostring(apply_error)) end
 end
 
-local function measure_policy_digest(policy_ref: string): string
-    local policy_entry = registry.get(policy_ref)
-    if not policy_entry then error("policy entry not found: " .. policy_ref) end
-    local data = assert(bounds.object(policy_entry.data))
-    local provider = registry.get(PROVIDER)
-    if not provider then error("provider entry") end
-    local request_input = {
-        placement = assert(placement_profiles.placement(nil)),
-        provider_ref = PROVIDER,
-        provider = provider,
-        instructions = data.instructions,
-        instruction_builder = data.instruction_builder,
-        fixture = true,
-    }
-    local digest, digest_error = configuration_protocol.digest(nil, request_input, "bee.tests.placement.native:fixture_agent_configure")
-    if not digest then error(tostring(digest_error)) end
-    return digest
-end
-
-local function launch_request(attempt_id: string, configuration_digest: string?): {[string]: unknown}
-    local digest = configuration_digest or measure_policy_digest(POLICY)
+local function launch_request(attempt_id: string): {[string]: unknown}
     return {
         idempotency_key = fresh("key"),
         owner_id = OWNER,
@@ -183,7 +168,6 @@ local function launch_request(attempt_id: string, configuration_digest: string?)
             working_directory_ref = "project",
             readiness = "none",
         },
-        configuration_digest = digest,
         resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
         environment = {},
         required_cleanup = "direct_process",
@@ -412,63 +396,6 @@ local function define_tests()
             if not body_ok then error(tostring(body_error)) end
         end)
 
-        test.it("refuses launch when builder selection changes or digest is omitted", function()
-            local body_ok, body_error = pcall(function()
-                set_activation(true)
-                local host_policy = registry.get(POLICY)
-                if not host_policy then error("policy entry missing") end
-                local saved_policy_data = clone_object(host_policy.data)
-
-                -- 1. Create plan digest with original selection
-                local original_digest = measure_policy_digest(POLICY)
-                local request = launch_request(fresh("attempt-conflict"), original_digest)
-
-                -- 2. Modify builder selection (change args) in policy
-                local modified_data = clone_object(saved_policy_data)
-                modified_data.instruction_builder = {
-                    func_id = "bee.tests.placement.native:fixture_builder_build",
-                    args = {tag = "changed_selection"},
-                }
-                host_policy.data = modified_data
-                local edits = registry.snapshot():changes()
-                edits:update(host_policy)
-                apply_changes(edits, "apply changed builder selection")
-
-                -- Prepare with stale plan digest should fail with CONFLICT
-                local conflict_reply = call(OWNER, "prepare", request)
-                test.is_false(conflict_reply.ok)
-                test.eq(conflict_reply.error and conflict_reply.error.code, "CONFLICT")
-
-                -- Verify no attempt was recorded in store
-                local db, db_error = store.open()
-                if not db then error(tostring(db_error or "open placement store")) end
-                if type(request.attempt_id) ~= "string" then error("invalid fixture request.attempt_id") end
-                local recorded = store.attempt(db, request.attempt_id)
-                db:release()
-                test.is_nil(recorded)
-
-                -- Restore policy
-                host_policy.data = saved_policy_data
-                local restore = registry.snapshot():changes()
-                restore:update(host_policy)
-                apply_changes(restore, "restore builder selection")
-
-                -- 3. Launch without configuration_digest must fail with DENIED
-                local no_digest_req = launch_request(fresh("attempt-no-digest"), original_digest)
-                no_digest_req.configuration_digest = nil
-                local denied_reply = call(OWNER, "prepare", no_digest_req)
-                test.is_false(denied_reply.ok)
-                test.eq(denied_reply.error and denied_reply.error.code, "DENIED")
-
-                local db2 = assert(store.open())
-                if type(no_digest_req.attempt_id) ~= "string" then error("invalid fixture no_digest_req.attempt_id") end
-                local recorded2 = store.attempt(db2, no_digest_req.attempt_id)
-                db2:release()
-                test.is_nil(recorded2)
-            end)
-            if not body_ok then error(tostring(body_error)) end
-        end)
-
         test.it("refuses launch before intent when builder fails or returns malformed output", function()
             local body_ok, body_error = pcall(function()
                 set_activation(true)
@@ -487,9 +414,8 @@ local function define_tests()
                     edits:update(host_policy)
                     apply_changes(edits, "apply failing builder")
 
-                    local digest = measure_policy_digest(POLICY)
                     local attempt_id = fresh("attempt-fail")
-                    local request = launch_request(attempt_id, digest)
+                    local request = launch_request(attempt_id)
                     local reply = call(OWNER, "prepare", request)
                     test.is_false(reply.ok)
                     test.eq(reply.error and reply.error.code, "DENIED")

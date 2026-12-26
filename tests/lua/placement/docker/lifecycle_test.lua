@@ -11,7 +11,7 @@ local completion = require("completion")
 local protocol = require("protocol")
 local principals = require("principals")
 local profiles = require("profiles")
-local request_codec = require("request_codec")
+local spec_fixture = require("spec_fixture")
 local store = require("store")
 local types = require("types")
 local placement_decode = require("placement_decode")
@@ -78,19 +78,14 @@ local function configure()
     changes:update(activation)
     assert(changes:apply())
 end
-local function request(id: string, profile_ref: string?): types.LaunchRequest
-    local ref = profile_ref or PROFILE
-    local profile = assert(profiles.resolve(registry.snapshot(), ref))
-    local raw = {idempotency_key = id, owner_id = OWNER, owner_incarnation = 1, action_id = id, attempt_id = id,
+local function request(id: string, profile_ref: string?): types.Spec
+    return assert((spec_fixture.choose({idempotency_key = id, owner_id = OWNER, action_id = id, attempt_id = id,
         binding_ref = "bee.tests.placement.native:fixture_agent_binding", policy_ref = POLICY, profile_id = "batch",
-        binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64),
-        placement_binding_ref = spec.BINDING, placement_binding_digest = assert(placement_resolver.resolve(registry.snapshot(), spec.BINDING)).binding_digest, placement_profile_ref = ref, placement_profile_digest = profile.digest,
+        binding_digest = string.rep("a", 64), profile_digest = string.rep("a", 64), placement_profile_ref = profile_ref or PROFILE,
         launch = {executable = "/bin/sh", argv = {"-c", "printf running; sleep 60"}, environment = {},
             working_directory_ref = "project", readiness = "none"},
         resources = {{name = "project", grant_ref = "grant-1", root_ref = ROOT, subpath = "", access = "write", purpose = "project"}},
-        environment = {}, required_cleanup = "contained_tree", required_exit_observation = "independent",
-        timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000}}
-    return assert(request_codec.decode(raw))
+        required_cleanup = "contained_tree", timeouts = {stop_grace_ms = 500, drain_ms = 1000, retain_ms = 1000}})))
 end
 local function creator()
     local events = assert(process.events())
@@ -101,7 +96,7 @@ local function boundary()
         configure()
         test.it("reports cancellation before create without inventing an exit", function()
             local id = "docker-cancelled-before-create"
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local stopped = value(call("stop", {attempt_id = id}))
             test.eq(stopped.execution_state, "exited")
             test.eq(stopped.cleanup_state, "complete")
@@ -112,7 +107,7 @@ local function boundary()
         end)
         test.it("keeps materialization refusal separate from container exit", function()
             local id = "docker-materialization-refused"
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local loaded = assert(service.load({attempt_id = id}, true))
             loaded.request.environment.HOME = "/unadmitted-home"
             local db = assert(store.open())
@@ -132,7 +127,7 @@ local function boundary()
         end)
         test.it("rejects a retained startup refusal before waiting for Docker output", function()
             local id = "docker-output-start-refused"
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local cause = "containers/create: HTTP 500: exact fixture refusal"
             local db = assert(store.open())
             assert(store.transition(db, id, {execution = "starting", evidence = {kind = "child.creating", detail = "fixture create"}}).ok)
@@ -157,7 +152,7 @@ local function boundary()
         }) do
             test.it("preserves failed launch cause " .. tostring(index) .. " in status and session failure", function()
                 local id = "docker-failed-" .. tostring(index)
-                value(call("prepare", request(id)))
+                value(call("prepare", {spec = request(id)}))
                 local db = assert(store.open())
                 assert(store.transition(db, id, {execution = "starting", evidence = {kind = "child.creating", detail = "executor startup dispatched"}}).ok)
                 local recorded = materialization.fail_start(db, id, cause, true)
@@ -190,7 +185,7 @@ local function run()
         configure()
         test.it("retains the real daemon start refusal as a failed launch", function()
             local id = "docker-start-refused-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            value(call("prepare", request(id, REFUSED_PROFILE)))
+            value(call("prepare", {spec = request(id, REFUSED_PROFILE)}))
             local reply: service.Reply = {ok = true, value = running(id, true)}
             test.is_true(reply.ok)
             local status = assert(placement_decode.status(call("status", {attempt_id = id}).value))
@@ -222,7 +217,7 @@ local function run()
         end)
         test.it("keeps a live runner's creation phase when no container exists yet", function()
             local id = "docker-creating-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local creator = assert(process.spawn("bee.tests.placement.docker:creator", "bee:workers"))
             assert(service.change(id, {execution = "starting", fields = {runner_pid = tostring(creator)},
                 evidence = {kind = "test.creating", detail = "live creator before daemon dispatch"}}).ok)
@@ -242,7 +237,7 @@ local function run()
         end)
         test.it("retains one environment-identified realization, fences foreign stop and proves cancellation before removal", function()
             local id = "docker-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            local prepared = value(call("prepare", request(id)))
+            local prepared = value(call("prepare", {spec = request(id)}))
             test.eq(prepared.execution_state, "intended")
             local started = running(id)
             test.eq(started.execution_state, "running")
@@ -278,14 +273,14 @@ local function run()
         end)
         test.it("stops a live container whose stored request cannot be decoded, naming the decode failure", function()
             local id = "docker-unreadable-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local started = running(id)
             test.eq(started.execution_state, "running")
             local db = assert(store.open())
             local original = assert(db:query("SELECT request_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1].request_json
             local ok, failure = pcall(function()
                 local stored = assert(bounds.object(json.decode(tostring(original))))
-                assert(bounds.object(assert(bounds.array(stored.resources, 8))[1])).purpose = "retired"
+                stored.launch = "retired"
                 local changes = assert(cdc.stream("bee:changes", {tables = {"bee_placement_attempts"}, ops = {"update"}}))
                 local updates = changes:channel()
                 assert(db:execute("UPDATE bee_placement_attempts SET request_json = ? WHERE attempt_id = ?", {assert(json.encode(stored)), id}))
@@ -303,7 +298,7 @@ local function run()
                     if item.kind == "request.unreadable" then detail = tostring(item.detail) end
                 end
                 test.not_nil(detail)
-                test.is_true(tostring(detail):find("is not one placement knows", 1, true) ~= nil, tostring(detail))
+                test.is_true(tostring(detail):find("attempt spec is unreadable", 1, true) ~= nil, tostring(detail))
                 local recorded = assert(db:query("SELECT placement_identity_json FROM bee_placement_attempts WHERE attempt_id = ?", {id}))[1]
                 local identity = assert(bounds.object(json.decode(tostring(recorded.placement_identity_json))))
                 local inspected = assert(bounds.object(daemon.inspect("container", tostring(identity.backend_ref))))
@@ -334,7 +329,7 @@ local function input_tests()
                 selected.launch.stdin_eof = true
                 local watch = completion.listen()
                 local ok, failure = pcall(function()
-                    value(call("prepare", selected))
+                    value(call("prepare", {spec = selected}))
                     completion.attach(watch, placement_call, id)
                     value(call("start", {attempt_id = id}))
                     local stdout = ""
@@ -378,7 +373,7 @@ local function cleanup_tests()
             local owner: string? = nil
             local release_topic = "bee.test.docker.cleanup.release"
             local ok, failure = pcall(function()
-                value(call("prepare", selected))
+                value(call("prepare", {spec = selected}))
                 completion.attach(watch, placement_call, id)
                 value(call("start", {attempt_id = id}))
                 completion.wait(watch, placement_call, id, true, nil)
@@ -436,7 +431,7 @@ local function cleanup_tests()
             local watch = completion.listen()
             local owner: string? = nil
             local ok, failure = pcall(function()
-                value(call("prepare", selected))
+                value(call("prepare", {spec = selected}))
                 completion.attach(watch, placement_call, id)
                 value(call("start", {attempt_id = id}))
                 local runner: string? = nil
@@ -471,7 +466,7 @@ local function cleanup_tests()
         end)
         test.it("leaves no container once the runner service cancels a live session's supervisor at node stop", function()
             local id = "docker-node-stop-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             running(id)
             local held = assert(process.listen("bee.test.docker.cleanup", {message = true}))
             local owner: string? = nil
@@ -513,7 +508,7 @@ local function cleanup_tests()
         end)
         test.it("removes, in the pass that observes it, a container that exits after its runner is gone", function()
             local id = "docker-runner-gone-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
-            value(call("prepare", request(id)))
+            value(call("prepare", {spec = request(id)}))
             local started = running(id)
             local swept = assert(process.listen("bee.test.docker.sweep", {message = true}))
             local held = assert(process.listen("bee.test.docker.cleanup", {message = true}))
@@ -577,13 +572,6 @@ end
 local function readiness_tests()
     test.describe("Docker placement readiness", function()
         configure()
-        test.it("refuses changed profile admission before preparing an image", function()
-            local selected = request("docker-stale-profile")
-            selected.placement_profile_digest = string.rep("0", 64)
-            local reply = call("prepare", selected)
-            test.is_false(reply.ok)
-            test.eq(reply.error and reply.error.message, "placement profile changed since admission")
-        end)
         test.it("reports image and runtime readiness without starting a container", function()
             local reply = call("capabilities", {placement_profile_ref = PROFILE, runtime_name = "claude"})
             test.is_true(reply.ok)
@@ -655,7 +643,7 @@ local function home_tests()
                     attempt_id = id, profile_id = "batch", profile_digest = selected.profile_digest, binding_digest = selected.binding_digest,
                     launch_policy_digest = string.rep("a", 64), idempotency_key = id})
                 selected.projections = {assert(bounds.id(projection.projection_id))}
-                selected.preferences = {options = {}, mcp_tools = {}, authority_grant_id = assert(bounds.id(saved.grant_id))}
+                selected.authority_grant_id = assert(bounds.id(saved.grant_id))
                 selected.launch.argv = {"-c", "set -eu; grep -q fixture-broker-token \"$HOME/.codex/auth.json\"; " .. script}
                 selected.launch.stdin, selected.launch.stdin_eof = "fixture-broker-token", true
                 selected.launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex",
@@ -667,7 +655,7 @@ local function home_tests()
                 local watch = completion.listen()
                 local output = ""
                 local ok, failure = pcall(function()
-                    value(call("prepare", selected))
+                    value(call("prepare", {spec = selected}))
                     local blocked = client:call("bee.harness.binding:call", {operation = "reset_home", workspace_id = workspace,
                         profile_id = saved.profile_id, expected_revision = saved.revision, idempotency_key = id .. ":busy-reset"})
                     local refusal = assert(bounds.object(blocked))

@@ -2,7 +2,6 @@
 -- remains the only durable store.
 local bounds = require("bounds")
 local journal = require("journal")
-local resolution = require("resolution")
 local catalog_service = require("catalog_service")
 local hash = require("hash")
 local profile_values = require("profile_values")
@@ -209,21 +208,19 @@ function M.attach(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local operation_key = key(request.operation_key)
-    local definition, thread = ref(request.definition), bounds.id(request.thread_id)
-    local origin = bounds.id(request.origin_request_id)
-    if not operation_key or not definition or not thread or not origin or bounds.fields(request, {"operation_key", "definition", "thread_id", "plan_digest", "saved_profile_id", "saved_profile_revision", "attempt_id", "origin_request_id", "overrides"}) then return fail("INVALID", "interactive attach identities are incomplete", operation_key) end
+    -- The session records the admission of each attempt it attaches, as the
+    -- launch resolved it; its hooks are judged under the attempt's own plan.
+    local admitted = object(request.admission)
+    local definition, thread = admitted and ref(admitted.definition), bounds.id(request.thread_id)
+    local origin, title = bounds.id(request.origin_request_id), bounds.text(request.title, 512)
+    if not operation_key or not admitted or not definition or not thread or not origin or not title or not bounds.id(admitted.plan_digest)
+        or not ref(admitted.driver_binding_ref) or not ref(admitted.profile_id) or not object(admitted.placement_methods)
+        or bounds.fields(request, {"operation_key", "admission", "title", "thread_id", "attempt_id", "origin_request_id"}) then
+        return fail("INVALID", "interactive attach identities are incomplete", operation_key)
+    end
     if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "interactive attach requires a host grant", operation_key) end
     local _, workspace = identity()
     if not workspace then return fail("DENIED", "interactive attach has no workspace", operation_key) end
-    local profile_id = request.saved_profile_id == nil and nil or ref(request.saved_profile_id)
-    local revision = request.saved_profile_revision == nil and nil or bounds.integer(request.saved_profile_revision)
-    local plan, refused = resolution.resolve(definition, "window", workspace, profile_id, revision, nil, nil, nil, nil, request.overrides)
-    if not plan then return unavailable(tostring(refused and refused.error and refused.error.message or "interactive plan is unavailable"), operation_key) end
-    if plan.plan_digest ~= request.plan_digest or plan.mode ~= "window" then return fail("CONFLICT", "interactive attach plan changed", operation_key) end
-    local driver = plan.binding_ref
-    -- The session records the admission of each attempt it attaches; its
-    -- hooks are judged under the attempt's own plan.
-    local admitted = resolution.session_admission(plan)
     local prior_raw, lookup_error = journal.invoke("operation_lookup", {operation_key = operation_key})
     local prior = object(prior_raw)
     if lookup_error or not prior then return unavailable(lookup_error or "interactive operation lookup unavailable", operation_key) end
@@ -237,14 +234,14 @@ function M.attach(raw_request: unknown): Reply
         local stored = object(existing)
         local route = stored and object(stored.route)
         if read_error or not stored or stored.thread_ref ~= thread or not route or route.definition ~= definition
-            or route.driver_binding_ref ~= driver or route.profile_id ~= plan.profile_id then
+            or route.driver_binding_ref ~= admitted.driver_binding_ref or route.profile_id ~= admitted.profile_id then
             return fail("CONFLICT", "interactive key belongs to another admitted window", operation_key)
         end
     else
         local route: Object = {delivery = "hook", origin_request_id = origin, operation_key = operation_key}
         for name, field in pairs(admitted) do route[name] = field end
         created, err = journal.invoke("session_create", {thread_id = thread, operation_key = operation_key,
-            title = plan.title, route = route})
+            title = title, route = route})
         if err or not created then return unavailable(err or "interactive session is unavailable", operation_key) end
     end
     local receipt = object(created)
@@ -281,7 +278,7 @@ function M.attach(raw_request: unknown): Reply
 end
 
 -- restore reports what reopens a window session whose terminal is gone: the
--- admitted definition and plan, the saved profile, the request that first
+-- admitted definition, the saved profile, the request that first
 -- admitted it, the operation key that created it, the principal that owns it,
 -- its last native attempt and its thread. A window app resumes
 -- the native conversation from these facts through admission's continuation.
@@ -299,17 +296,14 @@ function M.restore(raw_request: unknown): Reply
     if not definition then return unavailable("window session omits its definition", nil) end
     if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "window restore requires a host grant") end
     local origin, attempt = bounds.id(route.origin_request_id), bounds.id(route.native_attempt_id)
-    local plan_digest, thread, operation_key = bounds.text(route.plan_digest, 128), bounds.id(stored.thread_ref), key(route.operation_key)
+    local thread, operation_key = bounds.id(stored.thread_ref), key(route.operation_key)
     local owner = bounds.id(route.owner_id)
-    if not origin or not attempt or not plan_digest or not thread or not operation_key or not owner then
+    if not origin or not attempt or not thread or not operation_key or not owner then
         return unavailable("window session records no admitted continuation to restore", nil)
     end
-    local value: Object = {trait_ceiling = route.trait_ceiling, overrides = route.overrides, session = session, definition_ref = definition, plan_digest = plan_digest,
+    local value: Object = {trait_ceiling = route.trait_ceiling, overrides = route.overrides, session = session, definition_ref = definition,
         origin_request_id = origin, previous_attempt_id = attempt, thread_id = thread, operation_key = operation_key, owner_id = owner}
-    if route.saved_profile_id ~= nil then
-        value.saved_profile_id = ref(route.saved_profile_id)
-        value.saved_profile_revision = bounds.integer(route.saved_profile_revision)
-    end
+    if route.saved_profile_id ~= nil then value.saved_profile_id = ref(route.saved_profile_id) end
     return succeed(value)
 end
 

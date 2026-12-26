@@ -36,7 +36,7 @@ return test.run_cases(function()
                             broker_pid = self, workspace_pid = self, workspace_id = string.rep("a", 32),
                             instance_id = "route", view_id = "route", definition_id = "bee.harness.app:app",
                             execution_generation = 1, definition_revision = "1", registry_revision = "1",
-                            launch_token = "route", resume_schema = "bee.agent.window@1",
+                            launch_token = "route", resume_schema = "bee.agent.window@2",
                             resume_state = case.resume_state, arguments = case.arguments}))
                     owned = tostring(pid)
                     local message = assert((ready:receive()))

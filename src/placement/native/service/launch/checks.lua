@@ -10,7 +10,7 @@ local M = {}
 -- or by the host home and a default directory. Placement checks existence
 -- only through the read-only host volume: it never reads contents and never
 -- copies the file into a private home. A missing file refuses before intent.
-function M.required_file_missing(request: types.LaunchRequest): string?
+function M.required_file_missing(request: types.Spec): string?
     local required = request.launch.required_files
     if not required or #required == 0 then return nil end
     local host_files, host_files_error = resources.host_files()
@@ -44,7 +44,7 @@ end
 -- The warning is advisory. An evidence file may be created by the provider's
 -- sign-in flow after prepare, so this examines existence only at prepare time.
 -- All declared paths are already decoded as safe relative paths.
-function M.login_notice(request: types.LaunchRequest, selected_home: string,
+function M.login_notice(request: types.Spec, selected_home: string,
     is_file: (string) -> boolean?, projected_login_path: string?): types.LoginNotice?
     local login = request.launch.login
     if request.profile_id ~= "window" or not login then return nil end
@@ -72,7 +72,7 @@ function M.login_notice(request: types.LaunchRequest, selected_home: string,
     end
     return {code = "LOGIN_REQUIRED", provider = login.provider, command = login.command}
 end
-function M.prepare_login_notice(request: types.LaunchRequest, private_home: string,
+function M.prepare_login_notice(request: types.Spec, private_home: string,
     projected_login_path: string?): types.LoginNotice?
     if request.profile_id ~= "window" or not request.launch.login then return nil end
     if request.account_ref and request.launch.login.provider == "agy" then
@@ -98,7 +98,7 @@ end
 -- Native placement selects either its private home or the host's user home.
 -- Arbitrary HOME values remain refused; an admitted gateway owns its tokens.
 -- Check before intent and again when materializing a retained request.
-function M.environment_conflict(request: types.LaunchRequest): string?
+function M.environment_conflict(request: types.Spec): string?
     local owners: {[string]: string} = {HOME = "native placement"}
     local provider_home = request.launch.provider_home
     if provider_home and provider_home.private and provider_home.variable then

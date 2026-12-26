@@ -98,7 +98,6 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     types: bee.placement:types
-    request: bee.placement:request
     transitions: bee.placement:transitions
     store: bee.placement.native.persist:store
     executable: bee.placement.native.service:executable
@@ -116,7 +115,6 @@ entries:
   kind: library.lua
   source: file://materialization.lua
   modules:
-  - registry
   - env
   - funcs
   - sql
@@ -126,7 +124,6 @@ entries:
     trust_lifetime: bee.placement.native.service:trust_lifetime
     effective_schema: bee.drivers.descriptor:effective
     profile_values: bee.drivers.descriptor:profile_values
-    placement_profiles: bee.placement.profiles:profiles
     trust: bee.driver.descriptor:trust
     grants: bee.approvals.grants:store
     profile_grants: bee.harness.profiles:grants
@@ -382,31 +379,23 @@ entries:
   modules:
   - funcs
   - json
-  - registry
   imports:
-    profile_values: bee.drivers.descriptor:profile_values
-    gateway_configuration: bee.gateway.env:configuration
+    configuration_types: bee.drivers:configuration_types
+    spec: bee.placement:spec
     configuration: bee.drivers.binding:configuration
-    preferences: bee.drivers.descriptor:effective
-    resolver: bee.drivers.binding:resolver
-    writable_roots: bee.drivers.descriptor:writable_roots
     placement_resolver: bee.placement.binding:resolver
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
-    request: bee.placement:request
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     capability: bee.placement.native.service:capability
     homes: bee.placement.native.service:homes
     launch_checks: bee.placement.native.service.launch:checks
     gateway_protocol: bee.gateway:protocol
-    gateway_surface: bee.gateway.catalog:surface
     service_reply: bee.drivers.values:reply
     credential_protocol: bee.credentials:protocol
     resource_resolution: bee.placement.native.service:resource_resolution
-    placement_profiles: bee.placement.profiles:profiles
     identity: bee.security.identity:identity
-    configuration_types: bee.drivers:configuration_types
 - name: hook_files
   kind: library.lua
   source: file://hook_files.lua

@@ -26,6 +26,7 @@ entries:
   source: file://prepare_method.lua
   method: handle
   imports:
+    types: bee.placement:types
     service: bee.placement.native.service:service
   security:
     policies: &id001

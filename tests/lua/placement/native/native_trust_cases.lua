@@ -29,9 +29,8 @@ function M.define()
                 "person"))
             db:release()
             local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "trust")
-            request.configuration_digest = nil
             request.policy_ref = "bee.tests.placement.native:trust_launch_policy"
-            request.preferences = {options = {folder_trust = "approved-workdir"}, authority_grant_id = grant.grant_id}
+            request.preferences = {options = {folder_trust = "approved-workdir"}, mcp_tools = {}, instructions = "", authority_grant_id = grant.grant_id}
             local workdir = native_fixture.fresh("approved")
             native_fixture.shell(quote.line({"mkdir", "-p", assert(resources.directory(native_fixture.ROOT)) .. "/" .. workdir .. "/.git"}))
             db = assert(store.open())
@@ -50,14 +49,8 @@ function M.define()
             launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {}}
             launch.argv = {"-c", [[grep -q 'trust_level.*trusted' "$CODEX_HOME/config.toml" || exit 7; ]] ..
                 ((ending == "attempt" or ending == "session") and "exit 0" or "exec sleep 30")}
-            local data = assert(bounds.object(assert(registry.get("bee.tests.placement.native:trust_launch_policy")).data))
-            local effective = assert(preferences.apply(data, request.preferences, assert(descriptors.load("bee.drivers.codex.descriptor:cli")), native_fixture.native_placement()))
-            request.configuration_digest = assert(configuration_protocol.digest("bee.drivers.codex.binding:binding",
-                {placement = native_fixture.native_placement(), fixture = true, provider_ref = "bee.tests.placement.native:codex_test_provider", provider = assert(registry.get("bee.tests.placement.native:codex_test_provider")),
-                    option_values = effective.prepare_options}, "bee.drivers.codex.binding:configure"))
             local independent = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("independent"), "independent")
             local independent_after = native_fixture.retained_launch(native_fixture.OWNER, native_fixture.fresh("independent-after"), "independent-after")
-            local planned_digest = independent.configuration_digest
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
             assert(not started.start_failure, started.start_failure)
@@ -68,7 +61,6 @@ function M.define()
                 local status = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = other.attempt_id}))
                 return assert(bounds.object(status.attempt)).execution_state == "exited"
             end, 8000))
-            test.eq(native_fixture.provider_configuration_digest(), planned_digest)
             local other_home = assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, assert(bounds.id(independent.session_ref))))))
             test.neq(other_home, assert(homes.ensure_session(assert(homes.session_key(native_fixture.OWNER, profile)))))
             local other_path = assert(homes.os_path(other_home .. "/home/.codex/config.toml"))
@@ -99,7 +91,6 @@ function M.define()
             local root = assert(bounds.object(toml.decode(observed)))
             test.not_nil(root.model)
             local after = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", independent_after))
-            test.eq(independent_after.configuration_digest, planned_digest)
             test.eq(native_fixture.shell(quote.line({"cat", other_path})), other_config)
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = other.attempt_id}))
             native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = after.attempt_id}))
@@ -128,17 +119,12 @@ function M.define()
             end
             local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "folder-consent")
             request.policy_ref = "bee.tests.placement.native:trust_launch_policy"
-            request.preferences = {options = {folder_trust = index == 1 and "approved-workdir" or "ask"}, authority_grant_id = base.grant_id}
+            request.preferences = {options = {folder_trust = index == 1 and "approved-workdir" or "ask"}, mcp_tools = {}, instructions = "", authority_grant_id = base.grant_id}
             local granted = principals.objects(request.resources); request.resources = granted
             for _, resource in ipairs(granted) do if resource.name == "project" then resource.subpath = path end end
             local launch = assert(bounds.object(request.launch))
             launch.provider_home = {provider = "codex", private = true, variable = "CODEX_HOME", directory = ".codex", files = {}}
             launch.argv = {"-c", [[if grep -q 'trust_level.*trusted' "$CODEX_HOME/config.toml"; then exit 0; else exit 7; fi]]}
-            local data = assert(bounds.object(assert(registry.get(request.policy_ref)).data))
-            local effective = assert(preferences.apply(data, request.preferences, assert(descriptors.load("bee.drivers.codex.descriptor:cli")), native_fixture.native_placement()))
-            request.configuration_digest = assert(configuration_protocol.digest("bee.drivers.codex.binding:binding",
-                {placement = native_fixture.native_placement(), fixture = true, provider_ref = "bee.tests.placement.native:codex_test_provider", provider = assert(registry.get("bee.tests.placement.native:codex_test_provider")), option_values = effective.prepare_options},
-                "bee.drivers.codex.binding:configure"))
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local started = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
             assert(not started.start_failure, started.start_failure)

@@ -1,5 +1,8 @@
 -- MIT. Window plans cannot acquire a headless carrier or its durable effects.
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
+local spec_fixture = require("spec_fixture")
+local placement_profiles = require("placement_profiles")
 local machine = require("machine")
 local part_launch = require("part_launch")
 local driver_types = require("driver_types")
@@ -41,31 +44,31 @@ local function plan(mode: string, protocol: string): machine.Plan
     local policy_value: policy.Policy = {ref = "policy", digest = "policy-digest", permission_answers = "provider", placement_profiles = {"bee.placement.profiles:native"}, prepare_options = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated",
             stop_grace_ms = 100, drain_ms = 100, runner_drain_ms = 100, retain_ms = 100,
             executables = {}, environment = {}, host_environment = {}, allow_host_home = false, gateway_tools = {}, agent_model_map = {}, agent_delegates = {}, gateway_ttl_ms = 1000, gateway_hooks = {}, fixture = true, allowed_overrides = {}}
-    local placement_request_value: placement_types.LaunchRequest = {idempotency_key = "key", owner_id = "actor", owner_incarnation = 1, action_id = "action", attempt_id = "attempt",
-            binding_ref = "binding", policy_ref = "policy", profile_id = "window", binding_digest = "binding-digest", profile_digest = "profile-digest",
-            placement_binding_ref = "bee.placement.native.binding:binding", placement_binding_digest = string.rep("a", 64),
-            launch = launch, resources = {}, environment = {}, environment_refs = {}, projections = {}, required_cleanup = "direct_process",
-            required_exit_observation = "eof_gated", timeouts = {stop_grace_ms = 100, drain_ms = 100, retain_ms = 100}}
     local profile_value: classify.Profile = {id = "window", mode = mode, protocol = protocol, protocol_revision = "1", supported = true, private_home = true,
             permission = {mode = "none", eligible = false}}
+    local binding_value: classify.Binding = {binding_id = "binding", driver_id = "codex", title = "Codex", implementation_version = "1", profiles_ref = "profiles",
+        binding_digest = {entry = "binding-digest", scope = "entry"}, profile_digest = {entry = "profile-digest", scope = "entry"},
+        default_profile = "window", profiles = {}, methods = {}, state = "compatible", activated = true, diagnostics = {}}
+    local placement_value: placement_types.PlacementBinding = {binding_id = "bee.placement.native.binding:binding", binding_digest = string.rep("a", 64), placement_kind = "native", methods = {
+        prepare = "bee.placement.native.binding:prepare", start = "bee.placement.native.binding:start", status = "bee.placement.native.binding:status",
+        stop = "bee.placement.native.binding:stop", reconcile = "bee.placement.native.binding:reconcile", cleanup = "bee.placement.native.binding:cleanup",
+        evidence = "bee.placement.native.binding:evidence", attach = "bee.placement.native.binding:attach",
+        capabilities = "bee.placement.native.binding:capabilities", measure_executable = "bee.placement.native.binding:measure_executable",
+        close_stdin = "bee.placement.native.binding:close_stdin"}}
     local request_value: machine.Request = {thread_id = "thread", action_id = "action", attempt_id = "attempt", owner_id = "actor", owner_incarnation = 1,
-            binding_ref = "binding", profile_id = "window", brief = "", policy_ref = "policy", resources = {}, environment = {}}
+        choice = {selection = {binding_ref = "binding", profile_id = "window", policy_ref = "policy"}, binding = binding_value, profile = profile_value, policy = policy_value,
+            policy_data = {}, placement = assert(placement_profiles.placement(nil)), placement_binding = placement_value, hooks = {}},
+        brief = "", resources = {}, environment = {}}
     return {
         request = request_value,
-        binding = {binding_id = "binding", driver_id = "codex", title = "Codex", implementation_version = "1", profiles_ref = "profiles",
-            binding_digest = {entry = "binding-digest", scope = "entry"}, profile_digest = {entry = "profile-digest", scope = "entry"},
-            default_profile = "window", profiles = {}, methods = {}, state = "compatible", activated = true, diagnostics = {}},
+        binding = binding_value,
         profile = profile_value,
         launch = launch,
         policy = policy_value,
-        placement_binding = {binding_id = "bee.placement.native.binding:binding", binding_digest = string.rep("a", 64), placement_kind = "native", methods = {
-            prepare = "bee.placement.native.binding:prepare", start = "bee.placement.native.binding:start", status = "bee.placement.native.binding:status",
-            stop = "bee.placement.native.binding:stop", reconcile = "bee.placement.native.binding:reconcile", cleanup = "bee.placement.native.binding:cleanup",
-            evidence = "bee.placement.native.binding:evidence", attach = "bee.placement.native.binding:attach",
-            capabilities = "bee.placement.native.binding:capabilities", measure_executable = "bee.placement.native.binding:measure_executable",
-            close_stdin = "bee.placement.native.binding:close_stdin"}},
+        placement_binding = placement_value,
         plan_digest = "plan-digest",
-        placement_request = placement_request_value,
+        spec = spec_fixture.spec({idempotency_key = "key", owner_id = "actor", action_id = "action", attempt_id = "attempt",
+            binding_ref = "binding", profile_id = "window", launch = launch, required_exit_observation = "eof_gated"}),
         exit_codes_trustworthy = false, prepare_target = "prepare", normalize_target = "normalize",
     }
 end
@@ -324,11 +327,8 @@ local function define_tests()
         end)
 
         test.it("refuses malformed driver replies before executable measurement or admission", function()
-            local request = plan("window", "pty").request
-            request.binding_ref = "bee.drivers.claude.binding:binding"
-            request.profile_id = "batch"
-            request.policy_ref = "bee.tests.harness:fixture_policy"
-            request.brief = "test"
+            local request = carrier_fixtures.request({thread_id = "thread", action_id = "action", attempt_id = "attempt", owner_id = "actor", owner_incarnation = 1,
+                binding_ref = "bee.drivers.claude.binding:binding", profile_id = "batch", policy_ref = "bee.tests.harness:fixture_policy", brief = "test", resources = {}, environment = {}})
             local replies: {unknown} = {
                 {ok = true, launch = {executable = 42, argv = {}, readiness = "ready"}},
                 {ok = true, launch = {executable = "claude", argv = {false}, readiness = "ready"}},
@@ -412,13 +412,12 @@ local function define_tests()
                 evidence = "example.placement:evidence", attach = "example.placement:attach",
                 capabilities = "example.placement:capabilities", measure_executable = "example.placement:measure_executable",
                 close_stdin = "example.placement:close_stdin"}}
-            selected.placement_request.placement_binding_ref = "example.placement:binding"
-            selected.placement_request.placement_binding_digest = string.rep("b", 64)
+            selected.spec.placement_binding_ref = "example.placement:binding"
             local calls: {string} = {}
             local io: machine.IO = {
                 call = function(target: string, value: unknown): (unknown, string?)
                     calls[#calls + 1] = target
-                    if target == "example.placement:prepare" then test.eq(value, selected.placement_request) end
+                    if target == "example.placement:prepare" then test.eq(assert(bounds.object(value)).spec, selected.spec) end
                     if target == "bee.threads.binding:claim" then return claim_reply(7), nil end
                     if target == "example.placement:prepare" then return prepare_reply(nil), nil end
                     return {ok = true, value = {}}, nil

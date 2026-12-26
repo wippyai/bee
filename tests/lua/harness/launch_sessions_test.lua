@@ -137,7 +137,7 @@ local function define_tests()
             value(call("bee.threads.binding:commit", {thread_id = first.thread_id, attempt_id = first.attempt_id,
                 idempotency_key = fresh("commit"), carrier_epoch = prepared.epoch, expected_revision = 0, checkpoint = point, records = records.records}))
             local request: admission.Request = {request_id = fresh("resume"), definition_ref = RETAINED_DEFINITION, workspace_id = workspace,
-                brief = "", expected_plan_digest = first_plan.plan_digest,
+                brief = "",
                 continuation = {origin_request_id = origin, previous_attempt_id = first.attempt_id, thread_id = first.thread_id}}
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
@@ -176,27 +176,20 @@ local function define_tests()
             policy_entry.data = window_policy
             apply(policy_entry)
             request.request_id = fresh("reviewed-resume")
-            request.continuation.reauthorize = true
-            local refused_resume = call("bee.tests.harness.launch:admit", request)
-            test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
-            local current, current_error = resolution.resolve(RETAINED_DEFINITION, "window")
-            if not current then error(tostring(current_error)) end
-            request.expected_plan_digest = current.plan_digest
+            local current = assert((resolution.resolve(RETAINED_DEFINITION, "window")))
+            test.neq(current.plan_digest, first_plan.plan_digest)
             local reviewed = value(call("bee.tests.harness.launch:admit", request))
             test.eq(reviewed.plan.plan_digest, current.plan_digest)
             test.eq(reviewed.session_ref, first.session_ref)
             test.eq(reviewed.action_id, first.action_id)
-            test.is_true(reviewed.request.reauthorize)
             local reviewed_plan, reviewed_error = machine.plan(transport, carrier_fixtures.request(reviewed.request))
             if not reviewed_plan then error(tostring(reviewed_error)) end
             test.eq(reviewed_plan.resume_ref, "provider-session")
             window_policy.retain_ms = prior_retention
             policy_entry.data = window_policy
             apply(policy_entry)
-            request.expected_plan_digest = first.plan.plan_digest
-            request.continuation.reauthorize = false
-            -- Mutated saved references and changed host plans cannot select
-            -- another session or silently replay under new configuration.
+            -- A mutated saved reference cannot select another session, and a
+            -- caller that pins a plan gets that plan or none.
             request.workspace_id = fresh("foreign-workspace")
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
@@ -204,10 +197,7 @@ local function define_tests()
             request.expected_plan_digest = string.rep("0", 64)
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
-            request.continuation.reauthorize = true
-            test.eq(code(call("bee.tests.harness.launch:admit", request)), "CONFLICT", "review never bypasses the current plan fence")
-            request.continuation.reauthorize = false
-            request.expected_plan_digest = first.plan.plan_digest
+            request.expected_plan_digest = nil
             request.brief = "repeat original prompt"
             test.eq(code(call("bee.tests.harness.launch:admit", request)), "INVALID")
             request.brief = ""

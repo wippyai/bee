@@ -88,7 +88,7 @@ local function define_tests()
                         broker_pid = self, workspace_pid = self, workspace_id = string.rep("a", 32),
                         instance_id = identity, view_id = identity, definition_id = "bee.harness.app:app",
                         execution_generation = 1, definition_revision = "1", registry_revision = "1",
-                        launch_token = identity, resume_schema = "bee.agent.window@1", resume_state = "", arguments = {}}, self))
+                        launch_token = identity, resume_schema = "bee.agent.window@2", resume_state = "", arguments = {}}, self))
                 local announced = ready:receive()
                 test.not_nil(announced)
                 coroutine.spawn(function()

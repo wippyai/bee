@@ -43,7 +43,7 @@ local function define_tests()
                 end
                 local planned, plan_error = machine.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then return tostring(plan_error) end
-                test.neq(planned.placement_request.launch.working_directory_ref, "elsewhere")
+                test.neq(planned.spec.launch.working_directory_ref, "elsewhere")
                 local prepared, prepare_error = part_launch.prepare_attempt(io, planned)
                 return not prepared and tostring(prepare_error) or nil
             end
@@ -160,8 +160,8 @@ local function define_tests()
                 local provider_home = assert(bounds.object(planned.launch.provider_home))
                 test.eq(provider_home.variable, "CLAUDE_CONFIG_DIR")
                 test.is_false(provider_home.private == true)
-                test.eq(planned.placement_request.environment_refs.HOME, "bee.env:machine_home")
-                test.eq(planned.placement_request.environment.CLAUDE_CONFIG_DIR, "/fixture/host-home/.claude")
+                test.eq(planned.spec.environment_refs.HOME, "bee.env:machine_home")
+                test.eq(planned.spec.environment.CLAUDE_CONFIG_DIR, "/fixture/host-home/.claude")
             end)
 
             profile_entry.data = original_profiles
@@ -314,7 +314,7 @@ local function define_tests()
                     workspace_id = workspace_id, brief = "", saved_profile_id = saved_id, saved_profile_revision = 1,
                     expected_plan_digest = selected.plan_digest}))
                 local carrier_request = assert(bounds.object(admitted.request))
-                local preferences = assert(bounds.object(carrier_request.preferences))
+                local preferences = assert(bounds.object(assert(bounds.object(assert(bounds.object(carrier_request.choice)).selection)).preferences))
                 test.eq((assert(bounds.object(preferences.options))).config_profile, "fixture-profile")
                 open_gateway()
                 local io = carrier_io(workspace)

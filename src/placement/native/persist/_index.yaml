@@ -6,17 +6,15 @@ entries:
   source: file://store.lua
   modules:
   - sql
-  - json
   - time
   imports:
+    spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     trust_lifetime: bee.placement.native.service:trust_lifetime
     node_database: bee.persist:database
     types: bee.placement:types
     placement_decode: bee.placement:decode
     transitions: bee.placement:transitions
-    request_protocol: bee.placement:request
-    configuration: bee.drivers.binding:configuration
     seam: bee.process:seam
 - name: supervision
   kind: library.lua

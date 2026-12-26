@@ -73,7 +73,6 @@ entries:
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
-    resolution: bee.harness.launch:resolution
     catalog_service: bee.threads.sessions.binding:catalog_service
     profile_values: bee.harness.profiles:protocol
     part_observation: bee.threads.sessions.binding:observation
@@ -248,7 +247,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -430,7 +428,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -578,7 +575,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -717,7 +713,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -885,7 +880,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1160,7 +1154,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1283,7 +1276,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1415,7 +1407,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1544,7 +1535,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1693,7 +1683,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1847,7 +1836,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -1985,7 +1973,6 @@ entries:
   source: file://owner.lua
   method: attach
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -2010,7 +1997,6 @@ entries:
   source: file://owner.lua
   method: restore
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -2098,7 +2084,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -2158,7 +2143,7 @@ entries:
     seam: bee.process:seam
     harness_catalog: bee.harness.catalog:catalog
     definition: bee.harness.launch:definitions
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     profile_protocol: bee.harness.profiles:protocol
     locate: bee.threads.sessions.binding:locate
     locate_driver: bee.drivers.locate:locate
@@ -2405,7 +2390,6 @@ entries:
   - security
   - system
   imports:
-    resolution: bee.harness.launch:resolution
     listing: bee.threads.sessions.binding:listing
     bounds: bee.drivers.values:bounds
     journal: bee.threads.sessions.binding:threads_journal
@@ -2465,7 +2449,7 @@ entries:
     session_protocol: bee.threads.sessions.types:protocol
     record_values: bee.drivers.records:values
     removal: bee.threads.sessions.binding:removal
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     catalog_service: bee.threads.sessions.binding:catalog_service
 - name: removal
   kind: library.lua

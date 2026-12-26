@@ -1,5 +1,6 @@
 -- MIT. Focused gateway carrier test cases.
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local bounds = require("bounds")
 local principals = require("principals")
 local process = require("process")
@@ -36,7 +37,7 @@ local function define_extension_tests()
             launch.resources = {{name = "project", grant_ref = "host", root_ref = ROOT, subpath = "", access = "write", purpose = "project"},
                 {name = "home", grant_ref = "session-host", root_ref = ROOT, subpath = "", access = "write", purpose = "session"}}
             local spawner = process.with_context({}):with_actor(principals.actor(ACTOR, host.WORKSPACE)):with_scope(scope())
-            local pid = assert(spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", launch, "open", process.pid()))
+            local pid = assert(spawner:spawn_monitored("bee.harness.service:carrier", "bee:workers", carrier_fixtures.request(launch), "open", process.pid()))
             local outcome = await_exit(tostring(pid), "managed extension carrier", 30000)
             assert(outcome.value, tostring(outcome.error))
             test.eq(assert(bounds.object(outcome.value.settlement)).outcome, "succeeded")

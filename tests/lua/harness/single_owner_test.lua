@@ -40,7 +40,7 @@ local function define_tests()
             local events = assert(process.events())
             local window: string? = nil
             local ok, failure = pcall(function()
-                local saved = assert(recovery.encode({definition_ref = "bee.driver.claude.profiles:default_window", plan_digest = string.rep("a", 64),
+                local saved = assert(recovery.encode({definition_ref = "bee.driver.claude.profiles:default_window",
                     origin_request_id = "single-owner-origin", previous_attempt_id = "attempt:single-owner-origin", thread_id = probe.THREAD}))
                 local scope = security.new_scope({assert(security.policy("bee.harness.security:carrier_policy")),
                     assert(security.policy("bee.node.security:application_scope_boundary")),

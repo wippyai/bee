@@ -8,11 +8,7 @@ local canonical = require("canonical")
 local exchange = require("exchange")
 local checkpoint = require("checkpoint")
 local resolution = require("resolution")
-local catalog = require("catalog")
-local policy = require("policy")
-local machine = require("machine")
-local descriptor = require("descriptor")
-local classify = require("classify")
+local descriptors = require("descriptors")
 local profiles = require("profiles")
 local commits = require("commits")
 type Object = {[string]: unknown}
@@ -80,29 +76,14 @@ local function handle(raw: unknown): Reply
     if not launch or not snapshot then return fail(tostring(standing_refusal)) end
     if answers == "provider" then return {ok = true, value = {}} end
     if not turn or not claim then return fail("Bee answers this permission only within the session's current turn") end
-    local candidates, candidate_error = catalog.read(snapshot, nil)
-    if not candidates then return fail(tostring(candidate_error)) end
-    local bindings, binding_error = catalog.usable(candidates)
-    if not bindings then return fail(tostring(binding_error)) end
-    local selected: classify.Binding? = nil
-    for _, binding in ipairs(bindings) do if binding.binding_id == binding_ref then selected = binding end end
-    if not selected then return fail("window driver is unavailable") end
-    local profile: classify.Profile? = nil
-    for _, candidate in ipairs(selected.profiles) do if candidate.id == profile_id then profile = candidate end end
-    if not profile then return fail("window profile is unavailable") end
-    local policy_entry = catalog.entry(snapshot, launch.policy_ref)
-    if not policy_entry then return fail("host permission policy is unavailable") end
-    local selected_policy, policy_error = policy.decode(launch.policy_ref, policy_entry)
-    if not selected_policy then return fail(tostring(policy_error)) end
-    local declaration = selected_policy.permission_exchange
-    if not declaration then return {ok = true, value = {}} end
-    local capabilities, capability_error = descriptor.find_provider(snapshot, selected.driver_id)
-    if not capabilities then return fail(tostring(capability_error)) end
-    local answer = descriptor.permission_answer(capabilities, "window")
-    if answer.transport ~= transport or answer.adapter_ref ~= declaration.adapter_ref then return fail("hook differs from the declared answer transport") end
-    local accepted, acceptance_error = machine.verify_acceptance(snapshot, declaration, selected, profile, selected_policy.fixture, "hook exchange")
-    if not accepted then return fail(tostring(acceptance_error)) end
-    local executable = selected_policy.executables[capabilities.executable]
+    local choice, fault = resolution.choose(snapshot, {binding_ref = binding_ref, profile_id = profile_id, policy_ref = launch.policy_ref})
+    if not choice then return fail(fault and fault.message or "window driver is unavailable") end
+    local accepted, declared, capabilities = choice.exchange, choice.policy.permission_exchange, choice.descriptor
+    if not accepted or not declared then return {ok = true, value = {}} end
+    if not capabilities then return fail("window driver declares no answer transport") end
+    local answer = descriptors.permission_answer(capabilities, "window")
+    if answer.transport ~= transport or answer.adapter_ref ~= declared.adapter_ref then return fail("hook differs from the declared answer transport") end
+    local executable = choice.policy.executables[capabilities.executable]
     if not executable then return fail("accepted hook executable is unavailable") end
     local function revalidate(): string?
         local standing, _, refusal = resolution.standing(admitted)
@@ -113,7 +94,7 @@ local function handle(raw: unknown): Reply
         local measured, measurement_error = value("bee.placement.native.binding:measure_executable", {path = executable})
         if not measured then return measurement_error end
         if measured.revision ~= accepted.executable_revision or measured.kind ~= accepted.executable_kind or measured.digest ~= accepted.executable_digest then return "accepted executable changed" end
-        if not selected_policy.fixture and measured.kind ~= "elf" then return "production permission proof requires a native executable" end
+        if not choice.policy.fixture and measured.kind ~= "elf" then return "production permission proof requires a native executable" end
         return nil
     end
     local refusal = revalidate()
@@ -123,8 +104,8 @@ local function handle(raw: unknown): Reply
     if pulled.phase ~= "accepted" or pulled.session ~= session then return fail("hook turn is no longer accepted by this session") end
     local saved = bounds.object(pulled.checkpoint)
     if not saved or saved.attempt_id ~= attempt_id then return fail("hook turn belongs to a different native attempt") end
-    local point = checkpoint.new({binding_ref = selected.binding_id, binding_digest = selected.binding_digest.entry,
-        profile_id = profile.id, profile_digest = selected.profile_digest.entry, plan_digest = plan_digest}, 1)
+    local point = checkpoint.new({binding_ref = choice.binding.binding_id, binding_digest = choice.binding.binding_digest.entry,
+        profile_id = choice.profile.id, profile_digest = choice.binding.profile_digest.entry, plan_digest = plan_digest}, 1)
     if saved.permission_checkpoint ~= nil then
         local recovered, recovery_error = checkpoint.decode(saved.permission_checkpoint)
         if not recovered then return fail(tostring(recovery_error)) end
@@ -133,8 +114,8 @@ local function handle(raw: unknown): Reply
     end
     local state: exchange.State = {binding_id = binding_id, request = {owner_id = session, session_ref = session, workspace_id = workspace, thread_id = thread_id,
             preferences = profiles.preferences(effective_profile), action_id = action_id, attempt_id = attempt_id}, plan_digest = plan_digest, epoch = 1, permissions = point.permissions, proposal_kind = "operation",
-        exchange = {adapter = accepted.adapter, approver_policy = declaration.approver_policy,
-            ttl_ms = declaration.ttl_ms, answer_mode = answers}}
+        exchange = {adapter = accepted.adapter, approver_policy = accepted.approver_policy,
+            ttl_ms = accepted.ttl_ms, answer_mode = answers}}
     local response: string? = nil
     local function commit(records: {Object}): (boolean, string?)
         for _, record in ipairs(records) do

@@ -88,7 +88,6 @@ entries:
     placement_types: bee.placement:types
     prestart: bee.harness.carrier:prestart
     placement_decode: bee.placement:decode
-    placement_resolver: bee.placement.binding:resolver
     placement_protocol: bee.placement.native:protocol
     carrier_types: bee.harness:types
     hints: bee.harness.carrier:hints
@@ -119,6 +118,7 @@ entries:
   modules:
   - json
   imports:
+    harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
     record_bounds: bee.drivers.records:bounds
     checkpoint: bee.harness.carrier:checkpoint
@@ -128,11 +128,9 @@ entries:
     placement_decode: bee.placement:decode
     record_types: bee.drivers.records:record_types
     thread_record: bee.drivers.records:record
-    admitted_request: bee.harness:request
     hints: bee.harness.carrier:hints
     checkpoint_types: bee.harness:checkpoint_types
     part_output: bee.harness.carrier:output
-    part_planning: bee.harness.carrier:planning
     part_gateway: bee.harness.carrier:gateway
 - name: hooks
   kind: library.lua
@@ -169,41 +167,28 @@ entries:
 - name: planning
   kind: library.lua
   source: file://planning.lua
-  modules:
-  - registry
   imports:
-    profile_values: bee.drivers.descriptor:profile_values
+    driver_reply: bee.placement:driver_reply
+    placement_spec: bee.placement:spec
+    resolution: bee.harness.launch:resolve
     effective_schema: bee.drivers.descriptor:effective
-    permission: bee.harness.permission:adapter
-    acceptance: bee.harness.permission:acceptance
     gateway_configuration: bee.gateway.env:configuration
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    catalog: bee.harness.catalog:catalog
-    classify: bee.harness:classification
-    policy: bee.harness.carrier:policy
     continuation: bee.harness.carrier:continuation
-    configuration: bee.drivers.binding:configuration
-    driver_resolver: bee.drivers.binding:resolver
     driver_types: bee.drivers:types
     placement_types: bee.placement:types
-    placement_resolver: bee.placement.binding:resolver
-    launch_request: bee.placement:request
     placement_decode: bee.placement:decode
     service_reply: bee.drivers.values:reply
     carrier_types: bee.harness:types
-    descriptor: bee.drivers.descriptor:descriptor
     readiness: bee.harness.launch:readiness
-    placement_profiles: bee.placement.profiles:profiles
-    driver_placement: bee.drivers.descriptor:placement
-    policy_types: bee.harness:policy_types
-    configuration_types: bee.drivers:configuration_types
 - name: output
   kind: library.lua
   source: file://output.lua
   modules:
   - json
   imports:
+    catalog: bee.harness.catalog:catalog
+    resolution: bee.harness.launch:resolve
     permission: bee.harness.permission:adapter
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

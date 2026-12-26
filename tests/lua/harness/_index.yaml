@@ -291,6 +291,9 @@ entries:
     policies:
     - bee.harness.security:carrier_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
+    placement_profiles: bee.placement.profiles:profiles
+    spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
     machine: bee.harness.carrier:machine
     part_launch: bee.harness.carrier:launch
@@ -564,6 +567,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
@@ -801,11 +805,12 @@ entries:
   - process
   - time
   imports:
+    resolution: bee.harness.launch:resolve
+    catalog: bee.harness.catalog:catalog
     carrier_types: bee.harness:types
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     placement_types: bee.placement:types
-    placement_request: bee.placement:request
     preferences_codec: bee.drivers.descriptor:effective
     carrier_process: bee.harness.service:carrier
     machine: bee.harness.carrier:machine
@@ -838,6 +843,7 @@ entries:
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     await_changes: bee.tests.support:await
     processes: bee.tests.support:processes
     quote: bee.drivers.binding:quote
@@ -885,6 +891,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     await_changes: bee.tests.support:await
     processes: bee.tests.support:processes
     quote: bee.drivers.binding:quote
@@ -921,6 +928,7 @@ entries:
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     await_changes: bee.tests.support:await
     processes: bee.tests.support:processes
     quote: bee.drivers.binding:quote
@@ -1474,6 +1482,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     principals: bee.tests.support.principals:bound
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -2067,6 +2076,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
@@ -2159,6 +2169,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
@@ -2239,6 +2250,7 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
@@ -2266,6 +2278,7 @@ entries:
   - time
   - uuid
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     placement_profiles: bee.placement.profiles:profiles
     configuration: bee.drivers.binding:configuration
     bounds: bee.drivers.values:bounds
@@ -2511,11 +2524,12 @@ entries:
   - process
   - time
   imports:
+    resolution: bee.harness.launch:resolve
+    catalog: bee.harness.catalog:catalog
     carrier_types: bee.harness:types
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     placement_types: bee.placement:types
-    placement_request: bee.placement:request
     preferences_codec: bee.drivers.descriptor:effective
     machine: bee.harness.carrier:machine
     carrier_process: bee.harness.service:carrier
@@ -2756,7 +2770,7 @@ entries:
     test: wippy.test:test
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     principals: bee.tests.support.principals:bound
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     definitions: bee.harness.launch:definitions
     trait_access: bee.gateway.security:traits
     machine: bee.harness.carrier:machine
@@ -2784,7 +2798,7 @@ entries:
   imports:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     definitions: bee.harness.launch:definitions
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
@@ -2835,7 +2849,7 @@ entries:
   imports:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture
 - name: launch_provider_test
@@ -2936,7 +2950,7 @@ entries:
     carrier_fixtures: bee.tests.harness:carrier_fixtures
     principals: bee.tests.support.principals:bound
     admission: bee.harness.launch:admission
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     machine: bee.harness.carrier:machine
     part_launch: bee.harness.carrier:launch
     checkpoint: bee.harness.carrier:checkpoint
@@ -2982,7 +2996,7 @@ entries:
     test: wippy.test:test
     completion: bee.tests.placement.native:completion
     principals: bee.tests.support.principals:bound
-    resolution: bee.harness.launch:resolution
+    resolution: bee.harness.launch:resolve
     machine: bee.harness.carrier:machine
     checkpoint: bee.harness.carrier:checkpoint
     bounds: bee.drivers.values:bounds
@@ -3018,6 +3032,7 @@ entries:
   - sql
   - time
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     await_changes: bee.tests.support:await
     harness: bee.tests.threads:harness
     bounds: bee.drivers.values:bounds
@@ -3055,6 +3070,7 @@ entries:
   - json
   - process
   imports:
+    carrier_fixtures: bee.tests.harness:carrier_fixtures
     memory_host: bee.tests.memory:host
     harness: bee.tests.threads:harness
     bounds: bee.drivers.values:bounds

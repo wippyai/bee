@@ -5,7 +5,8 @@ local cdc = require("cdc")
 local json = require("json")
 local hash = require("hash")
 local store = require("store")
-local request = require("request")
+local spec_codec = require("spec")
+local spec_fixture = require("spec_fixture")
 local types = require("types")
 local runner_fixture = require("runner_fixture")
 local principals = require("approval_principals")
@@ -36,7 +37,7 @@ local function cases()
             local delivery: types.ConfigurationDelivery = {arguments = {}, files = {{revision = "fixture@1",
                 path = ".config/opencode/opencode.json", content = content, digest = assert(hash.sha256(content)),
                 provider_ref = "bee.test:provider", composition = composition}}}
-            local value: types.LaunchRequest = {workspace_id = id, idempotency_key = id, attempt_id = id,
+            local value = spec_fixture.spec({workspace_id = id, idempotency_key = id, attempt_id = id,
                 owner_id = native_fixture.OWNER, owner_incarnation = 1, action_id = id,
                 binding_ref = "bee.drivers.opencode.binding:binding", policy_ref = selected.admitted and "bee.tests.placement.native.service:admitted_provider_policy" or "bee.test:policy", profile_id = "window",
                 binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
@@ -46,9 +47,9 @@ local function cases()
                     subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, projections = {},
                 required_cleanup = "process_group", required_exit_observation = "independent",
                 timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
-                delivery = delivery}
+                delivery = delivery})
             local db = assert(store.open())
-            local intended = store.intend(db, value, assert(request.digest(value)), assert(json.encode(value)),
+            local intended = store.intend(db, value, assert(spec_codec.digest(value)),
                 {capability = "process_group", exit_observation = "independent"})
             test.is_true(intended.ok)
             local runner = runner_fixture.claim("bee.tests.placement.native.service:materialization_runner_process", value, 0)

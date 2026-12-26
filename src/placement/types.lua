@@ -4,6 +4,10 @@ local driver_types = require("driver_types")
 local preferences = require("preferences")
 local composition = require("composition")
 local writable_roots = require("writable_roots")
+local descriptors = require("descriptors")
+local driver_placement = require("driver_placement")
+local configuration_types = require("configuration_types")
+local placement_profiles = require("placement_profiles")
 type Preferences = preferences.Value
 type Capability = "direct_process" | "process_group" | "contained_tree"
 -- How a runtime lets the runner learn the exit: independently of the pipes,
@@ -50,24 +54,31 @@ type Gateway = {endpoint: string, tools: {string}, destination: string, hooks: {
 -- The host-selected implementation of the placement contract. Registry
 -- metadata supplies the method targets; authority remains with the host.
 type PlacementBinding = {binding_id: string, binding_digest: string, placement_kind: string, methods: {[string]: string}}
-type LaunchRequest = {
+-- What a person's own configuration file may hold for this launch: the
+-- driver's declared options under the host policy and the selected values.
+type ConfigurationRules = {policy_ref: string, policy: {[string]: unknown}, descriptor: descriptors.Descriptor?, placement: driver_placement.Placement, options: {[string]: unknown}}
+-- The driver's configuration call: its target and every input the host chose.
+-- Placement adds only its own home directory and the attempt.
+type ConfigurationCall = {target: string, request: configuration_types.Request, writable_roots: writable_roots.Declaration?}
+-- What one attempt runs, as its launch resolved it. Placement
+-- takes it as it is: only its grants, credential projections, gateway
+-- binding and the driver's window observer are looked up again.
+type Spec = {
     workspace_id: string?,
-    preferences: Preferences?,
     idempotency_key: string,
     owner_id: string,
     owner_incarnation: integer,
     action_id: string,
     attempt_id: string,
     binding_ref: string,
-    policy_ref: string,
     profile_id: string,
     binding_digest: string,
     profile_digest: string,
+    placement_binding_ref: string,
+    placement_profile: placement_profiles.Resolved?,
+    -- The saved profile's grant this launch rests on.
+    authority_grant_id: string?,
     launch: driver_types.Launch,
-    configuration_context: string?,
-    configuration_digest: string?,
-    -- Placement-owned output, never accepted by the request decoder.
-    delivery: ConfigurationDelivery?,
     executable: ExecutableMeasurement?,
     gateway: Gateway?,
     resources: {ResourceGrant},
@@ -80,12 +91,15 @@ type LaunchRequest = {
     required_cleanup: Capability,
     required_exit_observation: ExitObservation,
     timeouts: Timeouts,
-    placement_profile_ref: string?,
-    placement_profile_digest: string?,
-    placement_binding_ref: string?,
-    placement_binding_digest: string?,
     options: WorkdirOptions?,
+    rules: ConfigurationRules,
+    configuration: ConfigurationCall,
+    -- The rendered configuration, which placement adds when it records the
+    -- attempt.
+    delivery: ConfigurationDelivery?,
 }
+-- What a placement prepares, and who hears its image being prepared.
+type Preparation = {spec: Spec, progress_recipient: string?}
 type WorkdirOptions = {worktree: "dedicated"?}
 type WorkdirPreparerSetupInput = {
     state: unknown,
@@ -153,12 +167,9 @@ type Liveness = {observed: boolean, alive: boolean?, at: string, detail: string}
 type Status = {attempt: Attempt, liveness: Liveness, private_home: boolean?}
 local M = {}
 M.MAX_COMPOSED_CONFIGURATION_BYTES = composition.MAX_BYTES
--- The host launch policy entry type; placement authorizes a request's
--- host-selected parts against the policy the request names.
+M.DEFAULT_STOP_GRACE_MS = 5000
 M.LAUNCH_POLICY_TYPE = "bee.launch_policy"
 M.CAPABILITIES = {"direct_process", "process_group", "contained_tree"}
-M.EXECUTION_STATES = {"intended", "starting", "running", "stopping", "exited", "start_failed", "uncertain"}
-M.CLEANUP_STATES = {"pending", "complete", "uncertain"}
 M.EXIT_OBSERVATIONS = {"independent", "eof_gated"}
 M.ACCESS = {"read", "write"}
 -- What an executable measurement covers: a native image, a script file

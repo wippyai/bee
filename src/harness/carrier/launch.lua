@@ -12,17 +12,16 @@ local placement_types = require("placement_types")
 local placement_decode = require("placement_decode")
 local record_types = require("record_types")
 local thread_record = require("thread_record")
-local admitted_request = require("admitted_request")
+local harness_types = require("harness_types")
 local hints = require("hints")
 local checkpoint_types = require("checkpoint_types")
 local part_output = require("part_output")
-local part_planning = require("part_planning")
 local part_gateway = require("part_gateway")
 type IO = part_output.IO
 type Plan = part_output.Plan
 type Session = part_output.Session
 type OutputState = part_output.OutputState
-type Request = part_planning.Request
+type Request = harness_types.Request
 local must = part_output.must
 local step = part_output.step
 local M = {}
@@ -60,7 +59,7 @@ function M.thread_call(io: IO, session_request: Request, operation: string, fiel
     fields.idempotency_key = step_key and ("launch:" .. session_request.attempt_id .. ":" .. step_key) or io.key()
     return must(io, hints.THREADS .. ":" .. operation, fields)
 end
-local admitted_action = admitted_request.admitted_action
+local admitted_action = harness_types.admitted_action
 
 function M.placement_observation(io: IO, session: Session, attempt: placement_types.Attempt): (boolean, string?)
     local payload = json.encode({placement_attempt_id = attempt.attempt_id, execution_state = attempt.execution_state, cleanup_state = attempt.cleanup_state,
@@ -178,7 +177,7 @@ function M.prepare_attempt(io: IO, plan: Plan): (PreparedAttempt?, string?, Fail
     end
     local prepare_target = part_output.placement_target(plan, "prepare")
     if not prepare_target then return abandon("selected placement binds no prepare") end
-    local intent, intent_error = must(io, prepare_target, plan.placement_request)
+    local intent, intent_error = must(io, prepare_target, {spec = plan.spec, progress_recipient = plan.profile.mode == "window" and io.self_pid() or nil})
     if intent_error then return abandon(intent_error) end
     local notice, notice_error = prepare_notice(intent)
     if notice_error then return abandon(notice_error) end

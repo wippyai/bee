@@ -10,7 +10,6 @@ local checkpoint = require("checkpoint")
 local prestart = require("prestart")
 local settle = require("settle")
 local placement_types = require("placement_types")
-local placement_resolver = require("placement_resolver")
 local placement_protocol = require("placement_protocol")
 local placement_decode = require("placement_decode")
 local carrier_types = require("carrier_types")
@@ -27,14 +26,10 @@ M.CARRIER_OPS = part_output.CARRIER_OPS
 M.MAX_RECORDS_PER_COMMIT = part_output.MAX_RECORDS_PER_COMMIT
 M.MAX_FRAME_BYTES = part_output.MAX_FRAME_BYTES
 M.APPROVALS = part_output.APPROVALS
-type OutputState = part_output.OutputState
 type Session = part_output.Session
 local step = part_output.step
 M.commit = part_output.commit
-type FrameProblem = part_output.FrameProblem
-type FrameEnvelope = part_output.FrameEnvelope
 M.placement_target = part_output.placement_target
-type Normalized = part_output.Normalized
 local from_runner = part_output.from_runner
 local permission_context = part_output.permission_context
 function M.on_output(io: IO, session: Session, sender: string, message: placement_protocol.Output): (boolean, string?)
@@ -46,21 +41,13 @@ M.write = part_output.write
 local part_planning = require("part_planning")
 local part_launch = require("part_launch")
 local part_gateway = require("part_gateway")
-type Reply = part_planning.Reply
-type Request = part_planning.Request
-type Exchange = part_planning.Exchange
-type Acceptance = part_planning.Acceptance
+type Request = carrier_types.Request
 local reply_of = part_planning.reply_of
-type ExecutableCapability = part_planning.ExecutableCapability
-type Measured = part_planning.Measured
-type DeclaredAcceptance = part_planning.DeclaredAcceptance
-M.verify_acceptance = part_planning.verify_acceptance
 M.required_file_refusal = part_planning.required_file_refusal
-M.PLACEMENT_BINDING = placement_resolver.DEFAULT
+M.tool_refusal = part_planning.tool_refusal
 M.CARRIER_REGISTRY_PREFIX = prestart.CARRIER_REGISTRY_PREFIX
 M.THREADS = hints.THREADS
 M.DELIVERY = hints.DELIVERY
-type ProfileGrant = carrier_types.ProfileGrant
 local inbox_context_value: hints.Context? = nil
 local function inbox_context(): hints.Context
     if inbox_context_value == nil then error("carrier inbox context is not initialized") end
@@ -323,7 +310,6 @@ function M.on_attached(session: Session, sender: string, message: placement_prot
     session.runner = sender
     return true
 end
-type ApprovalState = "pending" | "decided" | "expired" | "withdrawn"
 -- Wakeup hints: a durable subscription to the thread's approval
 -- transitions whose pages are only reasons to read the approval owner.
 -- The projected decision never authorizes consumption or a write, a lost

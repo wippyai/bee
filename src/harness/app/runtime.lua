@@ -14,7 +14,6 @@ local funcs = require("funcs")
 local uuid = require("uuid")
 local client = require("client")
 local confirmation = require("confirmation")
-local window_request = require("window_request")
 local input_event = require("input_event")
 local admission = require("admission")
 local resolution = require("resolution")
@@ -49,12 +48,6 @@ end
 local function io(): machine.IO
     return {
         call = function(target: string, value: unknown): (unknown, string?)
-            if target == "bee.placement.docker.binding:prepare" and type(value) == "table" then
-                local request: {[string]: unknown} = {}
-                for key, item in pairs(value) do request[key] = item end
-                request.progress_recipient = tostring(process.pid())
-                value = request
-            end
             local reply, call_error = funcs.call(target, value)
             if call_error then return nil, tostring(call_error) end
             return reply, nil
@@ -73,18 +66,9 @@ local function io(): machine.IO
 end
 
 local function failure(reply: resolution.Reply?): string
-    if not reply then return "launch admission did not return a result" end
-    local fault = reply.error
-    if not fault then return "launch admission refused" end
+    local fault = reply and reply.error
+    if not fault then return "launch admission did not return a result" end
     return fault.code .. ": " .. fault.message
-end
-
--- A person reads why a restore was refused; the reply code stays in the log.
-local function refusal(reply: resolution.Reply?): (string, string?)
-    if not reply then return "launch admission did not return a result", nil end
-    local fault = reply.error
-    if not fault then return "launch admission refused", nil end
-    return fault.message, fault.code
 end
 
 -- The open session of the workspace whose thread a saved window continues.
@@ -253,21 +237,21 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         error("Managed window resume schema is unsupported")
     end
     local restoring = launch.resume_state ~= ""
-    local selected = not restoring and (#launch.arguments == 0 or launch.arguments[1] == "--session")
+    local selected = not restoring and not supplied and (#launch.arguments == 0 or launch.arguments[1] == "--session")
     local direct_flags = false
-    local direct_resume_ref: string? = nil
-    local direct_account: string? = nil
-    if not restoring and #launch.arguments >= 3 and #launch.arguments % 2 == 1 and launch.arguments[1]:sub(1, 1) ~= "{" then
-        local ok = true
+    local direct_overrides: {[string]: unknown}? = nil
+    if not restoring and not supplied and #launch.arguments >= 3 and #launch.arguments % 2 == 1 and launch.arguments[1]:sub(1, 1) ~= "{" then
+        local names: {[string]: string} = {["--resume"] = "resume_ref", ["--account"] = "account"}
+        local chosen: {[string]: unknown} = {}
+        direct_flags = true
         for index = 2, #launch.arguments, 2 do
-            local flag, value = launch.arguments[index], launch.arguments[index + 1]
-            if flag == "--resume" and not direct_resume_ref then direct_resume_ref = value
-            elseif flag == "--account" and not direct_account then direct_account = value
-            else ok = false; break end
+            local name = names[launch.arguments[index]]
+            if not name or chosen[name] ~= nil then direct_flags = false; break end
+            chosen[name] = launch.arguments[index + 1]
         end
-        if ok and (direct_resume_ref or direct_account) then direct_flags = true end
+        if direct_flags then direct_overrides = chosen end
     end
-    local direct = not restoring and ((#launch.arguments == 1 or #launch.arguments == 2) or direct_flags) and launch.arguments[1]:sub(1, 1) ~= "{"
+    local direct = not restoring and not supplied and ((#launch.arguments == 1 or #launch.arguments == 2) or direct_flags) and launch.arguments[1]:sub(1, 1) ~= "{"
     local saved: recovery.Saved? = nil
     local admitted: admission.Admitted? = nil
     local ready_announced = false
@@ -498,20 +482,12 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
             error("Managed window restore request: " .. tostring(request_error))
         end
-
-        local function recovery_request(id: string, digest: string, reauthorize: boolean, saved_revision: integer?): admission.Request
-            local continuation: admission.Continuation = {origin_request_id = restored.origin_request_id,
-                previous_attempt_id = restored.previous_attempt_id, thread_id = restored.thread_id, reauthorize = reauthorize}
-            -- The continuation identity remains the checkpoint's identity. A
-            -- changed plan is an explicit reauthorization of that identity,
-            -- never a fresh conversation or an unbounded retry.
-            return {request_id = id, definition_ref = restored.definition_ref, workspace_id = launch.workspace_id,
-                brief = "", mode = "window", saved_profile_id = restored.saved_profile_id,
-                saved_profile_revision = saved_revision, overrides = restored.overrides, expected_plan_digest = digest,
-                continuation = continuation, origin_view = {view_id = launch.view_id, instance_id = launch.instance_id}}
-        end
-
-        local request = recovery_request(request_id, restored.plan_digest, false, restored.saved_profile_revision)
+        -- The continuation identity stays the checkpoint's; the plan is the one a
+        -- new session of this definition and saved profile starts under today.
+        local request: admission.Request = {request_id = request_id, definition_ref = restored.definition_ref, workspace_id = launch.workspace_id,
+            brief = "", mode = "window", saved_profile_id = restored.saved_profile_id, overrides = restored.overrides,
+            continuation = {origin_request_id = restored.origin_request_id, previous_attempt_id = restored.previous_attempt_id, thread_id = restored.thread_id},
+            origin_view = {view_id = launch.view_id, instance_id = launch.instance_id}}
 
         -- Admission may reconcile a dead native process and drain gateway
         -- hooks. Keep the broker's readiness deadline independent of that
@@ -525,21 +501,14 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         local menu = frame_ui.menu()
         local cancelled = false
         local states = assert(process.listen(appearance.TOPIC, {message = true}))
-        type Completion = {kind: "resolve" | "admission", serial: integer, plan: resolution.Plan?, choice: admission.Admitted?,
-            refused: resolution.Reply?, admission_refusal: resolution.Reply?}
+        type Completion = {choice: admission.Admitted?, refused: resolution.Reply?}
         local completed = channel.new(1)
-        local completed_pending: {[integer]: Completion} = {}
-        local function send_completed(value: Completion)
-            completed_pending[value.serial] = value
-            completed:send(value.serial)
-        end
-        local phase: string = "initial"
-        local refused_code: string? = nil
-        local operation: integer = 0
+        local completion: Completion? = nil
+        local ended = false
 
         local function render()
             if not dirty then return end
-            local frame = phase == "refused" and restore_view.refused(width, height, preferences, status)
+            local frame = ended and restore_view.refused(width, height, preferences, status)
                 or restore_view.draw(width, height, preferences, status)
             frame_ui.render(frame, menu, preferences)
             assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
@@ -549,61 +518,25 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             cancelled = true
             dirty = false
         end
-        local function start_admission(candidate: admission.Request)
-            operation = operation + 1
-            local serial = operation
-            phase = phase == "initial" and "initializing" or "admitting"
-            coroutine.spawn(function()
-                local choice: admission.Admitted? = nil
-                local refused: resolution.Reply? = nil
-                local ok, unexpected = pcall(function()
-                    choice, refused = direct_launch.restore(candidate, session_operation_key)
-                end)
-                if not ok then refused = {ok = false, error = {code = "UNAVAILABLE", message = tostring(unexpected)}, value = nil} end
-                -- A cancelled continuation may finish reconciliation after
-                -- the UI has gone away. It never hands an admitted request to
-                -- the native preparation path in that case.
-                if cancelled or serial ~= operation then return end
-                local sent: Completion = {kind = "admission", serial = serial, choice = choice, refused = refused}
-                send_completed(sent)
-            end)
-        end
-        local function start_resolve(refusal: resolution.Reply?)
-            operation = operation + 1
-            local serial = operation
-            phase = "resolving"
-            status = refusal and "Checking the current launch plan…" or "Checking the saved launch plan…"
-            dirty = true
-            coroutine.spawn(function()
-                local plan: resolution.Plan? = nil
-                local refused: resolution.Reply? = nil
-                local ok, unexpected = pcall(function()
-                    local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
-                    if reason then
-                        refused = {ok = false, error = {code = "DENIED", message = reason}, value = nil}
-                        return
-                    end
-                    -- A resumed carrier is admitted under the saved profile's
-                    -- current revision, as a new session would be.
-                    local revision: integer? = nil
-                    if restored.saved_profile_id then
-                        revision, refused = resolution.saved_revision(launch.workspace_id, restored.saved_profile_id)
-                        if not revision then return end
-                    end
-                    plan, refused = resolution.resolve(restored.definition_ref, "window", launch.workspace_id,
-                        restored.saved_profile_id, revision, nil, nil, nil, nil, restored.overrides)
-                end)
-                if not ok then refused = {ok = false, error = {code = "UNAVAILABLE", message = tostring(unexpected)}, value = nil} end
-                if cancelled or serial ~= operation then return end
-                local sent: Completion = {kind = "resolve", serial = serial, plan = plan, refused = refused, admission_refusal = refusal}
-                send_completed(sent)
-            end)
-        end
-
         render()
         client.ready(launch, {negotiate_close = true})
         ready_announced = true
-        start_resolve(nil)
+        coroutine.spawn(function()
+            local choice: admission.Admitted? = nil
+            local refused: resolution.Reply? = nil
+            local ok, unexpected = pcall(function()
+                local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
+                if reason then refused = resolution.fail("DENIED", reason)
+                else choice, refused = direct_launch.restore(request, session_operation_key) end
+            end)
+            if not ok then refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
+            -- A cancelled continuation may finish reconciliation after the UI
+            -- has gone away. It never hands an admitted request to the native
+            -- preparation path in that case.
+            if cancelled then return end
+            completion = {choice = choice, refused = refused}
+            completed:send(true)
+        end)
 
         while not admitted and not cancelled do
             render()
@@ -629,58 +562,14 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     end
                 end
             elseif event.channel == completed then
-                local serial = event.value
-                if type(serial) ~= "number" then error("invalid completion identity") end
-                local result = assert(completed_pending[math.floor(serial)], "missing completion")
-                completed_pending[math.floor(serial)] = nil
-                if result.kind == "resolve" and result.serial == operation then
-                    if result.plan then
-                        -- A conflict that did not change the measured plan is
-                        -- another admission refusal, not a reason to offer a
-                        -- confirmation for an unchanged checkpoint.
-                        if result.plan.plan_digest == request.expected_plan_digest then
-                            if result.admission_refusal then
-                                status, refused_code = refusal(result.admission_refusal)
-                                phase = "refused"
-                            else
-                                start_admission(request)
-                            end
-                        else
-                            -- A changed plan is the one a new session of this
-                            -- definition and saved profile is admitted under;
-                            -- the conversation resumes under it.
-                            local reauthorized_id, id_error = uuid.v7()
-                            if not reauthorized_id then
-                                status = tostring(id_error)
-                                phase = "refused"
-                            else
-                                logger:info("Agent terminal resumes under its definition's current launch plan", {definition = request.definition_ref})
-                                request = recovery_request(reauthorized_id, result.plan.plan_digest, true, result.plan.saved_profile_revision)
-                                status = "Resuming under the current launch plan…"
-                                start_admission(request)
-                            end
-                        end
-                    else
-                        status, refused_code = refusal(result.refused)
-                        phase = "refused"
-                    end
-                    dirty = true
-                elseif result.kind == "admission" and result.serial == operation then
-                    if result.choice then
-                        admitted = result.choice
-                    elseif result.refused and result.refused.error
-                        and result.refused.error.code == "CONFLICT" then
-                        -- A plan that changed again while admitting is
-                        -- resolved once more; an unchanged one is refused.
-                        start_resolve(result.refused)
-                    else
-                        status, refused_code = refusal(result.refused)
-                        phase = "refused"
-                    end
-                    dirty = true
-                end
-                if phase == "refused" then
-                    logger:warn("Agent terminal cannot resume", {reason = status, code = refused_code, definition = request.definition_ref})
+                local result = assert(completion, "missing completion")
+                admitted = result.choice
+                if not admitted then
+                    -- A person reads why the restore was refused; its code
+                    -- stays in the log.
+                    local fault = result.refused and result.refused.error
+                    status, ended, dirty = fault and fault.message or "launch admission did not return a result", true, true
+                    logger:warn("Agent terminal cannot resume", {reason = status, code = fault and fault.code, definition = request.definition_ref})
                 end
             else
                 local data = input_event.decode(event.value)
@@ -717,12 +606,13 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     elseif supplied then
         assert(retained and supplied.request_id == launch.instance_id
             and supplied.request.workspace_id == launch.workspace_id, "Invalid retained admission")
+        -- The plan dates from the opening of the session; its agent starts
+        -- only while the choices it names stand.
         local prior = supplied.plan
-        local current, refused = resolution.resolve(prior.definition_ref, prior.mode, launch.workspace_id,
-            prior.saved_profile_id, prior.saved_profile_revision, prior.agent_ref,
-            prior.owner_component_revision, prior.spec_digest, nil, prior.spawn_overrides)
-        if not current or current.plan_digest ~= prior.plan_digest then
-            show_failure("Managed window admission: " .. (current and "the selected launch plan changed" or failure(refused)))
+        local standing, _, refusal = resolution.standing({definition_ref = prior.definition_ref, binding_ref = prior.binding_ref, profile_id = prior.profile_id,
+            workspace_id = launch.workspace_id, saved_profile_id = prior.saved_profile_id, saved_profile_revision = prior.saved_profile_revision})
+        if not standing then
+            show_failure("Managed window admission: " .. tostring(refusal))
             tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
             return
         end
@@ -730,28 +620,17 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     elseif direct then
         local direct_brief = direct_flags and "" or launch.arguments[2]
         local choice, direct_error = direct_launch.run(launch.workspace_id, launch.arguments[1], launch.thread_id,
-            {view_id = launch.view_id, instance_id = launch.instance_id}, phase, direct_brief, direct_resume_ref, direct_account)
+            {view_id = launch.view_id, instance_id = launch.instance_id}, phase, direct_brief, direct_overrides)
         if not choice then
-            show_failure("Managed window admission: " .. tostring(direct_error))
+            show_failure("Managed window admission: " .. failure(direct_error))
             tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
             return
         end
         admitted = choice
     else
-        local body, body_error = window_request.decode(launch.arguments, launch.workspace_id, {view_id = launch.view_id, instance_id = launch.instance_id})
-        if not body then
-            show_failure("Invalid managed window launch: " .. tostring(body_error))
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            return
-        end
-        phase("Creating session and thread")
-        local choice, admission_error = admission.admit_request(body, session_operation_key)
-        if not choice then
-            show_failure("Managed window admission: " .. failure(admission_error))
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            return
-        end
-        admitted = choice
+        show_failure("Invalid managed window launch")
+        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
+        return
     end
     if not admitted then tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results); return end
     if admitted.plan.mode == "batch" then
@@ -800,9 +679,8 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     end
     local origin_request_id: string
     if saved then origin_request_id = saved.origin_request_id else origin_request_id = admitted.request_id end
-    local application_saved: recovery.Saved = {overrides = admitted.plan.spawn_overrides or (saved and saved.overrides), definition_ref = admitted.plan.definition_ref,
-        saved_profile_id = admitted.plan.saved_profile_id, saved_profile_revision = admitted.plan.saved_profile_revision,
-        plan_digest = admitted.plan.plan_digest, origin_request_id = origin_request_id,
+    local application_saved: recovery.Saved = {overrides = admitted.plan.spawn_overrides, definition_ref = admitted.plan.definition_ref,
+        saved_profile_id = admitted.plan.saved_profile_id, origin_request_id = origin_request_id,
         previous_attempt_id = admitted.attempt_id, thread_id = admitted.thread_id}
     phase("Planning process")
     local transport = io()
@@ -861,7 +739,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
             local message = selected_event.value
             local data = placement_decode.preparation_progress(message:payload():data())
             if tostring(message:from()) == tostring(process.registry.lookup("bee.placement.docker/image")) and data
-                and data.profile_ref == plan.request.placement_profile_ref then
+                and data.profile_ref == admitted.plan.placement_profile_ref then
                 local surface = assert(tty.surface())
                 local width, height = tty.screen_size()
                 local frame = restore_view.draw(width, height, appearance.defaults(), data.detail, "Preparing Docker image", "")
@@ -943,7 +821,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     local width, height = tty.screen_size()
     phase("Starting process")
     local terminal, terminal_error = open(admitted.attempt_id, {width = width, height = height,
-        term = "xterm-256color", expected_binding = prepared.gateway_binding, expected_placement_binding = plan.placement_binding.binding_id,
+        term = "xterm-256color", expected_binding = prepared.gateway_binding, 
         generation = prepared.epoch})
     if not terminal then
         local reason = "managed window did not open: " .. tostring(terminal_error)

@@ -3,6 +3,7 @@
 -- policy wiring (the reachability gap a rendering assertion cannot see) and
 -- the refusals that must hold without a provider.
 local test = require("test")
+local spec_fixture = require("spec_fixture")
 local principals = require("principals")
 local bounds = require("bounds")
 local registry = require("registry")
@@ -35,19 +36,26 @@ local function selected(): preferences.Value
     return value
 end
 
-local function launch_request(required: {driver_types.RequiredFile}?, environment: {[string]: string}?, refs: {[string]: string}?): types.LaunchRequest
+local function launch_request(required: {driver_types.RequiredFile}?, environment: {[string]: string}?, refs: {[string]: string}?): types.Spec
     local value: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached"}
     if required then value.required_files = required end
-    local request: types.LaunchRequest = {idempotency_key = "k", attempt_id = "a", owner_id = "bee.tests.harness:codex_profile_test", owner_incarnation = 1, action_id = "a",
+    local request = spec_fixture.spec({idempotency_key = "k", attempt_id = "a", owner_id = "bee.tests.harness:codex_profile_test", owner_incarnation = 1, action_id = "a",
         binding_ref = "bee.drivers.codex.binding:binding", policy_ref = CODEX_NAMED_BATCH, profile_id = "named_batch", binding_digest = string.rep("b", 64),
         profile_digest = string.rep("c", 64), launch = value, resources = {}, environment = environment or {}, environment_refs = refs or {}, projections = {},
         required_cleanup = "process_group", required_exit_observation = "independent",
-        timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}}
+        timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})
     return request
 end
 
 local function define_tests()
     test.describe("Saved Codex config profile reachability", function()
+        test.it("refuses a launch line that allows a gateway tool the binding does not admit", function()
+            local gateway = {endpoint = "127.0.0.1:1", tools = {"thread_read"}, destination = "BEE_GATEWAY_TOKEN", hooks = {}}
+            test.is_nil(machine.tool_refusal({"-p", "hi", "--allowedTools", "Read,mcp__bee__thread_read,mcp__bee__session"}, gateway))
+            test.not_nil(machine.tool_refusal({"-p", "hi", "--allowedTools", "Read,mcp__bee__thread_post"}, gateway))
+            test.not_nil(machine.tool_refusal({"--allowed-tools=mcp__bee"}, gateway))
+            test.not_nil(machine.tool_refusal({"--allowedTools", "mcp__bee__thread_read"}, nil))
+        end)
         test.it("offers the field only on Codex policies and keeps the window's inherited home", function()
             test.eq(assert(preferences.decode_profile_restrictions(raw_policy(CODEX_WINDOW).profile_restrictions))["provider.options.config_profile"].kind, "text")
             test.eq(assert(preferences.decode_profile_restrictions(raw_policy(CODEX_NAMED_BATCH).profile_restrictions))["provider.options.config_profile"].kind, "text")

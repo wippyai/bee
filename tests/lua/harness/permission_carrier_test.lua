@@ -244,7 +244,7 @@ local function request(thread_id: string, attempt_id: string, workspace: string,
 end
 local function spawn_carrier(entry: string, request_value: Object, mode: string, crash_after: string?, pause_after: string?): string
     local spawner = process.with_context({["bee.test.carrier.progress"] = true}):with_actor(actor):with_scope(scope(carrier_scope))
-    local pid, err = spawner:spawn_monitored(entry, "bee:workers", request_value, mode, process.pid(), crash_after, nil, pause_after)
+    local pid, err = spawner:spawn_monitored(entry, "bee:workers", carrier_fixtures.request(request_value), mode, process.pid(), crash_after, nil, pause_after)
     if not pid then error("spawn carrier: " .. tostring(err)) end
     return tostring(pid)
 end
@@ -540,9 +540,9 @@ local function define_tests()
             local thread_id, workspace = thread(), fresh("ws")
             local launch = request(thread_id, fresh("attempt"), workspace, stream, nil)
             launch.policy_ref = UNPINNED_POLICY
-            local unpinned = await_carrier(spawn_carrier("bee.harness.service:carrier", launch, "open", nil), "unpinned policy")
-            test.is_nil(unpinned.value)
-            if not tostring(unpinned.error):find("does not pin permission adapter", 1, true) then error("unpinned policy ended with: " .. tostring(unpinned.error)) end
+            local resolved, unpinned = pcall(carrier_fixtures.request, launch)
+            test.is_false(resolved)
+            if not tostring(unpinned):find("does not pin permission adapter", 1, true) then error("unpinned policy ended with: " .. tostring(unpinned)) end
             local pinned_thread, pinned_workspace = thread(), fresh("ws")
             local pinned_launch = request(pinned_thread, fresh("attempt"), pinned_workspace, stream, nil)
             pinned_launch.policy_ref = PRODUCTION_POLICY

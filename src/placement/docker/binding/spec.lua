@@ -3,6 +3,7 @@ local profiles = require("profiles")
 local types = require("types")
 local bounds = require("bounds")
 local system = require("system")
+local json = require("json")
 local M = {}
 M.BINDING = "bee.placement.docker.binding:binding"
 M.HOME = "/home/bee"
@@ -15,12 +16,11 @@ M.HOOK_GATEWAY = "BEE_HOOK_GATEWAY"
 type Spec = {profile_ref: string, profile_digest: string, image: string, user: string, network: string, limits: profiles.Limits,
     home_volume: string?, hook_source: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
 type Observation = {backend_ref: string, state: string, attempt_id: string, home_source: string, observed_image_digest: string, exit_code: integer?}
-function M.admit(profile: profiles.Resolved, request: types.LaunchRequest): string?
+function M.admit(profile: profiles.Resolved, request: types.Spec): string?
     local value = profile.profile
     if value.placement_binding ~= M.BINDING or not value.user or not value.network or not value.limits then
         return "profile does not select Docker placement"
     end
-    if request.placement_profile_ref ~= profile.ref or request.placement_profile_digest ~= profile.digest then return "placement profile changed since admission" end
     if request.environment_refs.HOME or request.environment.HOME then return "Docker requires a private provider home" end
     if request.launch.provider_home and not request.launch.provider_home.private then return "Docker requires private provider projection" end
     local granted: {[string]: types.ResourceGrant} = {}
@@ -50,7 +50,7 @@ function M.user(declared: string): (string?, string?)
     return M.container_user(declared, uid, gid)
 end
 
-function M.build(profile: profiles.Resolved, request: types.LaunchRequest, resolved_image: string?, resolved_route: string?): (Spec?, string?)
+function M.build(profile: profiles.Resolved, request: types.Spec, resolved_image: string?, resolved_route: string?): (Spec?, string?)
     local value = profile.profile
     if not value.image_ref and not resolved_image then return nil, "runtime image is not prepared" end
     local user, user_error = M.user(assert(value.user))
@@ -58,33 +58,13 @@ function M.build(profile: profiles.Resolved, request: types.LaunchRequest, resol
     return {profile_ref = profile.ref, profile_digest = profile.digest, image = value.image_ref or assert(resolved_image), user = user, network = assert(value.network),
         limits = assert(value.limits), mounts = value.mounts, attempt_id = request.attempt_id, interactive_route_ref = value.interactive_route_ref or resolved_route}, nil
 end
-function M.resolve(profile: profiles.Resolved, request: types.LaunchRequest, resolved_image: string?, resolved_route: string?): (Spec?, string?)
-    local reason = M.admit(profile, request)
-    if reason then return nil, reason end
-    return M.build(profile, request, resolved_image, resolved_route)
-end
-function M.decode(value: unknown, request: types.LaunchRequest): (Spec?, string?)
-    local raw = bounds.object(value)
-    if not raw or bounds.fields(raw, {"profile_ref", "profile_digest", "image", "user", "network", "limits", "mounts", "interactive_route_ref", "attempt_id", "home_volume", "hook_source"}) then return nil, "stored Docker specification is malformed" end
-    local profile, profile_error = profiles.decode({schema_revision = profiles.SCHEMA, placement_binding = M.BINDING,
-        image_ref = raw.image, user = raw.user, network = raw.network, limits = raw.limits, mounts = raw.mounts, interactive_route_ref = raw.interactive_route_ref})
-    if not profile then return nil, profile_error end
-    local ref, digest = bounds.id(raw.profile_ref), bounds.line(raw.profile_digest, 64)
-    if not ref or not digest or ref ~= request.placement_profile_ref then return nil, "stored Docker profile has another identity" end
-    local decoded, decode_error = M.resolve({ref = ref, digest = digest, profile = profile}, request)
-    if not decoded then return nil, decode_error end
-    if raw.attempt_id ~= request.attempt_id then return nil, "stored Docker attempt has another identity" end
-    if raw.home_volume ~= nil then
-        local name = bounds.line(raw.home_volume, 73)
-        if not name or #name ~= 73 or not name:match("^bee%-home%-[0-9a-f]+$") then return nil, "Invalid profile home volume" end
-        decoded.home_volume = name
-    end
-    if raw.hook_source ~= nil then
-        local source = bounds.line(raw.hook_source, 4096)
-        if not source or source:sub(1, 1) ~= "/" then return nil, "stored Docker hook command source is malformed" end
-        decoded.hook_source = source
-    end
-    return decoded, nil
+-- The stored specification is placement's own record of one attempt.
+function M.decode(encoded: unknown, attempt_id: string): (Spec?, string?)
+    if type(encoded) ~= "string" then return nil, "attempt has no frozen Docker specification" end
+    local raw = bounds.object(json.decode(encoded))
+    if not raw or not bounds.object(raw.limits) or not bounds.array(raw.mounts) then return nil, "stored Docker specification is unreadable" end
+    if raw.attempt_id ~= attempt_id then return nil, "stored Docker attempt has another identity" end
+    return raw :: Spec, nil
 end
 -- hook_gateway is the host of the gateway endpoint a container reaches.
 function M.hook_gateway(endpoint: string): string?

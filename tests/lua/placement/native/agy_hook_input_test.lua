@@ -9,7 +9,7 @@ local security = require("security")
 local json = require("json")
 local bounds = require("bounds")
 local store = require("store")
-local request_codec = require("request_codec")
+local spec_fixture = require("spec_fixture")
 local placement_types = require("placement_types")
 local homes = require("homes")
 local accounts = require("accounts")
@@ -39,8 +39,7 @@ local function session(binding_ref: string?, account: string?): Session
     resources[#resources + 1] = {name = "session", grant_ref = "session-grant", root_ref = native_fixture.ROOT, subpath = "", access = "write", purpose = "session"}
     request.resources = resources
     local db = assert(store.open())
-    local decoded, decode_error = request_codec.decode(request)
-    if not decoded then error(tostring(decode_error)) end
+    local decoded = spec_fixture.spec(request)
     local delivery: placement_types.ConfigurationDelivery = {arguments = {}, files = {}}
     decoded.delivery = delivery
     native_fixture.intend_materialization(db, decoded)

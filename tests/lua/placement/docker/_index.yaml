@@ -14,11 +14,14 @@ entries:
 - name: spec_test
   kind: function.lua
   source: file://spec_test.lua
+  modules:
+  - json
   method: run
   meta:
     type: test
     suite: bee
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
     spec: bee.placement.docker.binding:spec
     profiles: bee.placement.profiles:profiles
@@ -100,11 +103,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -141,11 +144,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -183,11 +186,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -226,11 +229,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -333,11 +336,11 @@ entries:
   - security
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -367,11 +370,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types
@@ -468,11 +471,11 @@ entries:
   - channel
   - cdc
   imports:
+    spec_fixture: bee.tests.placement:spec_fixture
     placement_decode: bee.placement:decode
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     profiles: bee.placement.profiles:profiles
-    request_codec: bee.placement:request
     store: bee.placement.native.persist:store
     spec: bee.placement.docker.binding:spec
     types: bee.placement:types

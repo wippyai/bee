@@ -37,15 +37,11 @@ entries:
     - bee.placement.docker.security:docker_socket_policy
     - bee.placement.docker.security:image_client_policy
   imports:
+    descriptors: bee.drivers.descriptor:descriptor
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     exchange: bee.harness.permission:exchange
     checkpoint: bee.harness.carrier:checkpoint
-    resolution: bee.harness.launch:resolution
-    catalog: bee.harness.catalog:catalog
+    resolution: bee.harness.launch:resolve
     profiles: bee.harness.profiles:protocol
-    classify: bee.harness:classification
-    policy: bee.harness.carrier:policy
-    machine: bee.harness.carrier:machine
-    descriptor: bee.drivers.descriptor:descriptor
     commits: bee.threads.delivery:commits

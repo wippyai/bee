@@ -5,7 +5,6 @@ local hash = require("hash")
 local registry = require("registry")
 local bounds = require("bounds")
 local canonical = require("canonical")
-local placement_request = require("placement_request")
 local placement_types = require("placement_types")
 local M = {}
 M.SCHEMA = "bee.launch-definition@1"
@@ -154,8 +153,15 @@ function M.decode(ref: string, entry: {[string]: unknown}): (Definition?, string
     if data.unconfined ~= nil and type(data.unconfined) ~= "boolean" then
         return nil, ref .. ": unconfined must be a boolean"
     end
-    local options, options_error = placement_request.decode_options(data.options)
-    if options_error then return nil, ref .. ": " .. options_error end
+    local options: placement_types.WorkdirOptions? = nil
+    if data.options ~= nil then
+        local declared = bounds.object(data.options)
+        if not declared then return nil, ref .. ": options must be an object" end
+        local extra = bounds.fields(declared, {"worktree"})
+        if extra then return nil, ref .. ": options: " .. extra end
+        if declared.worktree ~= nil and declared.worktree ~= "dedicated" then return nil, ref .. ": options.worktree must be dedicated" end
+        options = declared.worktree == "dedicated" and {worktree = "dedicated"} or {}
+    end
     if data.worktree ~= nil then
         if data.worktree ~= "dedicated" then return nil, ref .. ": worktree must be dedicated" end
         if options and options.worktree then return nil, ref .. ": duplicate worktree option" end

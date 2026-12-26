@@ -46,16 +46,15 @@ function M.check(context: Context, base_path: string, source_path: string, conte
     if not descriptor then return nil end
     local policy_entry = registry.get(context.policy_ref)
     local policy = policy_entry and bounds.object(policy_entry.data) or {}
-    local placement, placement_error = placement_profiles.placement(context.placement_profile_ref)
+    local pinned, pin_error = registry.snapshot()
+    if not pinned then return tostring(pin_error) end
+    local profile, profile_error = placement_profiles.resolve(pinned, context.placement_profile_ref)
+    if not profile then return profile_error or "The agent's placement is unavailable." end
+    local placement, placement_error = placement_profiles.driver_placement(profile.isolation, context.placement_profile_ref)
     if not placement then return placement_error or "The agent's placement is unavailable." end
     local delivered = content
     if placement.kind == "container" then
-        local roots: {string} = {docker_spec.HOME}
-        if context.placement_profile_ref then
-            local mounted, roots_error = provider_projection.roots(context.placement_profile_ref)
-            if not mounted then return roots_error or "Container configuration roots are unavailable." end
-            for _, root in ipairs(mounted) do roots[#roots + 1] = root end
-        end
+        local roots = provider_projection.roots(docker_spec.HOME, profile)
         local selected: formats.Format = {schema_revision = formats.REVISION, environments = {}, file = {
             path = "configuration-admission", content_format = "opaque", initialize = {
                 {path = base_path, source_path = source_path, content = content, on_missing_login = true}}}}

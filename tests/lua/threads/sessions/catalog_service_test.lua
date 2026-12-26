@@ -1,5 +1,6 @@
 -- MIT. The Sessions catalog delegates route availability to host driver locate.
 local test = require("test")
+local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
 local bounds = require("bounds")
 local catalog = require("catalog")
@@ -230,10 +231,10 @@ local function define_tests()
             local entry = assert(registry.get("bee.driver.claude.profiles:default_window"))
             local definition = assert(bounds.object(entry.data))
             assert(type(definition.binding_ref) == "string" and type(definition.profile_id) == "string" and type(definition.policy_ref) == "string")
-            local request: machine.Request = {thread_id = "catalog-login-thread", action_id = "catalog-login-action",
+            local request = carrier_fixtures.request({thread_id = "catalog-login-thread", action_id = "catalog-login-action",
                 attempt_id = "catalog-login-attempt", owner_id = "bee.test.catalog-login", owner_incarnation = 1,
                 binding_ref = definition.binding_ref, profile_id = definition.profile_id, policy_ref = definition.policy_ref,
-                brief = "", resources = {}, environment = {}}
+                brief = "", resources = {}, environment = {}})
             local plan, plan_error = machine.plan({
                 call = function(target: string, input: unknown): (unknown, string?)
                     local reply, err = funcs.call(target, input)
@@ -245,8 +246,8 @@ local function define_tests()
                 key = function(): string return "catalog-login-key" end,
             }, request)
             if not plan then error(tostring(plan_error)) end
-            test.eq(plan.placement_request.environment_refs.HOME, "bee.env:machine_home")
-            test.is_nil(launch_checks.prepare_login_notice(plan.placement_request, "/unused-private-home"))
+            test.eq(plan.spec.environment_refs.HOME, "bee.env:machine_home")
+            test.is_nil(launch_checks.prepare_login_notice(plan.spec, "/unused-private-home"))
         end)
         test.it("lists a driver declared by its descriptor, launch definition and policy alone ready, with no hook points", function()
             local namespace = "bee.tests.threads.sessions.solo"

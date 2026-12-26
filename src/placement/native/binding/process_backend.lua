@@ -8,10 +8,10 @@ type Options = {work_dir?: string, env?: {[string]: string}, process_group?: boo
 type Backend = {
     guest_home: string,
     binding: string,
-    prepare: (sql.DB, types.LaunchRequest, materialization.Prepared) -> (exec.Executor?, {string}?, Options?, string?),
-    identity: (types.LaunchRequest) -> ({[string]: unknown}?, string?),
+    prepare: (sql.DB, types.Spec, materialization.Prepared) -> (exec.Executor?, {string}?, Options?, string?),
+    identity: (types.Spec) -> ({[string]: unknown}?, string?),
     cleanup: (types.Attempt, boolean?) -> (boolean, string?),
-    absent: (types.LaunchRequest) -> (boolean, string?),
+    absent: (types.Spec) -> (boolean, string?),
     stop: ((types.Attempt) -> (boolean, string?))?,
 }
 return {}

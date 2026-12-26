@@ -3,18 +3,19 @@
 -- Placement checks existence only, through the read-only host volume, and
 -- refuses a launch whose named profile is absent.
 local test = require("test")
+local spec_fixture = require("spec_fixture")
 local types = require("types")
 local driver_types = require("driver_types")
 local launch_checks = require("launch_checks")
-local function request(required: {driver_types.RequiredFile}?, environment: {[string]: string}?): types.LaunchRequest
+local function request(required: {driver_types.RequiredFile}?, environment: {[string]: string}?): types.Spec
     local launch: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached"}
     if required then launch.required_files = required end
-    local value: types.LaunchRequest = {idempotency_key = "k", attempt_id = "a", owner_id = "bee.test.required_file",
+    local value = spec_fixture.spec({idempotency_key = "k", attempt_id = "a", owner_id = "bee.test.required_file",
         owner_incarnation = 1, action_id = "a", binding_ref = "bee.drivers.codex.binding:binding", policy_ref = "bee.test:policy",
         profile_id = "window", binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
         launch = launch, resources = {}, environment = environment or {}, environment_refs = {}, projections = {},
         required_cleanup = "process_group", required_exit_observation = "independent",
-        timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}}
+        timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000}})
     return value
 end
 local function define_tests()

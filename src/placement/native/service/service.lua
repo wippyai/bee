@@ -12,7 +12,6 @@ local bounds = require("bounds")
 local trust_lifetime = require("trust_lifetime")
 local canonical = require("canonical")
 local types = require("types")
-local request_codec = require("request")
 local transitions = require("transitions")
 local store = require("store")
 local executable = require("executable")
@@ -43,8 +42,6 @@ M.transition = transition
 M.configured_home = part_preparation.configured_home
 M.check_grants = part_preparation.check_grants
 M.authorize_materialization = part_preparation.authorize_materialization
-M.prepare_decoded = part_preparation.prepare_decoded
-M.policy_hook_command = part_preparation.policy_hook_command
 M.prepare = part_preparation.prepare
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
@@ -130,7 +127,7 @@ end
 -- for the term it was issued with. The first refusal is returned; otherwise
 -- the delay after which the earliest of those leases next needs renewing,
 -- when any.
-function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, integer?)
+function M.renew_leases(row: store.Row, request: types.Spec): (Reply?, integer?)
     local renewals: {{target: string, input: {[string]: unknown}}} = {}
     if #request.resources > 0 then
         renewals[#renewals + 1] = {target = resources.RENEW, input = {attempt_id = request.attempt_id, subject = request.owner_id, audience = request.owner_id}}
@@ -155,7 +152,7 @@ function M.renew_leases(row: store.Row, request: types.LaunchRequest): (Reply?, 
     end
     return nil, next_renewal
 end
-type PreloadedStart = {attempt: types.Attempt, row: store.Row, request: types.LaunchRequest}
+type PreloadedStart = {attempt: types.Attempt, row: store.Row, request: types.Spec}
 -- Start admission ends when a durable attempt is monitored, before execution.
 function M.start_local(value: unknown, runner_ref: string?, preloaded: PreloadedStart?): Reply
     local object = bounds.object(value)
@@ -180,7 +177,7 @@ function M.start_local(value: unknown, runner_ref: string?, preloaded: Preloaded
     local db, open_error = store.open()
     if not db then return fail("STORAGE", open_error or "open placement store") end
     if not row then row = store.row(db, attempt.attempt_id) end
-    local request: types.LaunchRequest? = preloaded and preloaded.request or (row and store.request(row) or nil)
+    local request: types.Spec? = preloaded and preloaded.request or (row and store.request(row) or nil)
     local issued_authority, authority_error = uuid.v4()
     if authority_error or not issued_authority then db:release(); return fail("INTERNAL", "runner authority") end
     local control_token, control_error = store.runner_authority(db, attempt.attempt_id, issued_authority)
@@ -269,7 +266,7 @@ function M.stop_attempt(attempt: types.Attempt, mode: string): Reply
     local control_token: string? = nil
     if db then control_token = store.runner_authority(db, attempt.attempt_id, nil) end
     if db then db:release() end
-    local grace = request and request.timeouts.stop_grace_ms or request_codec.DEFAULT_STOP_GRACE_MS
+    local grace = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS
     if attempt.execution_state == "starting" and (not row or row.pid == nil) and (runner == nil or runner == "") then
         -- The supervisor may still be installing its child monitor. Record
         -- stop intent; the runner checks it before materialization is released.

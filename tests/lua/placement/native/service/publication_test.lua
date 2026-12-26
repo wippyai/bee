@@ -4,7 +4,8 @@ local time = require("time")
 local json = require("json")
 local sql = require("sql")
 local store = require("store")
-local request = require("request")
+local spec_codec = require("spec")
+local spec_fixture = require("spec_fixture")
 local types = require("types")
 local service = require("service")
 local runner_fixture = require("runner_fixture")
@@ -17,12 +18,12 @@ local function fresh(): string
     counter = counter + 1
     return "publication-" .. tostring(time.now():unix_nano()) .. "-" .. tostring(counter)
 end
-local function launch(session: string): types.LaunchRequest
+local function launch(session: string): types.Spec
     local id = fresh()
     native_fixture.resource_call("associate", {workspace_id = id, name = "session", root_ref = "bee.placement.native.env:root", subpath = "", allowed_access = "write"})
     local session_grant = native_fixture.resource_call("grant", {workspace_id = id, name = "session", access = "write",
         purpose = "session", audience = native_fixture.OWNER, attempt_id = id})
-    local value: types.LaunchRequest = {idempotency_key = id, attempt_id = id,
+    local value = spec_fixture.spec({idempotency_key = id, attempt_id = id,
         owner_id = native_fixture.OWNER, owner_incarnation = 1, action_id = id,
         binding_ref = "bee.drivers.codex.binding:binding", policy_ref = "bee.test:policy", profile_id = "publication",
         binding_digest = string.rep("b", 64), profile_digest = string.rep("c", 64),
@@ -31,19 +32,15 @@ local function launch(session: string): types.LaunchRequest
             subpath = "", access = "write", purpose = "session"}}, environment = {}, environment_refs = {}, projections = {}, required_cleanup = "process_group",
         required_exit_observation = "independent", timeouts = {stop_grace_ms = 100, drain_ms = 1000, retain_ms = 1000},
         delivery = {arguments = {}, files = {{revision = "fixture@1", path = "config.json", content = "approved",
-            digest = assert(hash.sha256("approved")), provider_ref = "bee.test:provider"}}}}
+            digest = assert(hash.sha256("approved")), provider_ref = "bee.test:provider"}}}})
     return value
 end
-local function intend(db: sql.DB, value: types.LaunchRequest): store.Result
-    local digest, digest_error = request.digest(value)
-    if not digest then error(digest_error or "digest") end
-    local encoded, encode_error = json.encode(value)
-    if not encoded then error(tostring(encode_error)) end
-    return store.intend(db, value, digest, encoded, {capability = "process_group", exit_observation = "independent"})
+local function intend(db: sql.DB, value: types.Spec): store.Result
+    return store.intend(db, value, assert(spec_codec.digest(value)), {capability = "process_group", exit_observation = "independent"})
 end
 -- A hosted runner claims the attempt, as its own runner or recording
 -- claim_as; a sweep inside the window leaves a present runner's claim.
-local function claim(db: sql.DB, value: types.LaunchRequest, claim_as: string?): runner_fixture.Runner
+local function claim(db: sql.DB, value: types.Spec, claim_as: string?): runner_fixture.Runner
     local intended = intend(db, value)
     if not intended.ok or not intended.attempt then error(intended.message or "intent") end
     local runner = runner_fixture.claim(RUNNER, value, 0, claim_as)

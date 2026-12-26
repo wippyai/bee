@@ -1,4 +1,3 @@
-local request_types = require("request_types")
 local classify = require("classify")
 local driver_types = require("driver_types")
 local placement_types = require("placement_types")
@@ -8,6 +7,10 @@ local checkpoint = require("checkpoint")
 local stream_json = require("stream_json")
 local settle = require("settle")
 local record_types = require("record_types")
+local descriptors = require("descriptors")
+local driver_placement = require("driver_placement")
+local writable_roots = require("writable_roots")
+local placement_profiles = require("placement_profiles")
 local M = {}
 
 type IO = {
@@ -18,8 +21,6 @@ type IO = {
     key: () -> string,
     after: ((string) -> ())?,
 }
-type ProfileGrant = request_types.ProfileGrant
-type Request = request_types.Request
 type Exchange = {
     transport: string?,
     answer_mode: string?,
@@ -32,14 +33,49 @@ type Exchange = {
     approver_policy: string,
     ttl_ms: integer,
 }
-type Acceptance = {
-    adapter: permission.Adapter,
-    acceptance_ref: string,
-    acceptance_digest: string,
-    executable_revision: string,
-    executable_kind: string,
-    executable_digest: string,
+type ProfileGrant = {workspace_id: string, name: string, subpath: string, access: "read" | "write", grant_ref: string}
+-- The names a launch selects its host choices by.
+type Selection = {binding_ref: string, profile_id: string, policy_ref: string, placement_profile_ref: string?, preferences: placement_types.Preferences?}
+-- The host's choices for one selection, read once from one registry snapshot.
+-- Every later step of a start takes them from here.
+type Choice = {
+    selection: Selection,
+    binding: classify.Binding,
+    profile: classify.Profile,
+    policy: policy.Policy,
+    policy_data: {[string]: unknown},
+    descriptor: descriptors.Descriptor?,
+    placement: driver_placement.Placement,
+    placement_profile: placement_profiles.Resolved?,
+    placement_binding: placement_types.PlacementBinding,
+    exchange: Exchange?,
+    provider: {[string]: unknown}?,
+    hooks: {string},
+    writable_roots: writable_roots.Declaration?,
 }
+type Request = {
+    choice: Choice,
+    profile_grants: {ProfileGrant}?,
+    thread_id: string,
+    action_id: string,
+    attempt_id: string,
+    owner_id: string,
+    owner_incarnation: integer,
+    brief: string,
+    resources: {placement_types.ResourceGrant},
+    environment: {[string]: string},
+    session_ref: string?,
+    account_ref: string?,
+    resume_ref: string?,
+    previous_attempt_id: string?,
+    working_directory: string?,
+    projections: {string}?,
+    workspace_id: string?,
+    parent_action_id: string?,
+    origin_view: {view_id: string, instance_id: string}?,
+    options: placement_types.WorkdirOptions?,
+}
+
 type Plan = {
     request: Request,
     binding: classify.Binding,
@@ -48,7 +84,7 @@ type Plan = {
     policy: policy.Policy,
     placement_binding: placement_types.PlacementBinding,
     plan_digest: string,
-    placement_request: placement_types.LaunchRequest,
+    spec: placement_types.Spec,
     exit_codes_trustworthy: boolean,
     exchange_refusal: string?,
     prepare_target: string,
@@ -105,4 +141,12 @@ type Offer = {
     offer_count: integer,
 }
 
+function M.admitted_action(request: Request, binding_ref: string, binding_digest: string, budget_ref: string,
+    grant_refs: {string}, input_text: string): record_types.Admitted
+    local admitted: record_types.Admitted = {request_id = "launch:" .. request.attempt_id,
+        principal_id = request.owner_id, binding_ref = binding_ref, binding_digest = binding_digest,
+        grant_refs = grant_refs, budget_ref = budget_ref, input = {text = input_text}}
+    if request.parent_action_id then admitted.parent_action_id = request.parent_action_id end
+    return admitted
+end
 return M

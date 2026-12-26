@@ -197,23 +197,23 @@ local function reaching_shape(item: unknown): string
     return "object"
 end
 
-function M.config_shapes(value: unknown): ({string}?, {string}?, {string}?, string?)
-    local objects: {string}, lists: {string}, empty: {string} = {}, {}, {}
+-- config_shapes names the fields holding a list and those holding nothing.
+function M.config_shapes(value: unknown): ({string}?, {string}?, string?)
+    local lists: {string}, empty: {string} = {}, {}
     if value ~= nil then
-        if type(value) ~= "table" then return nil, nil, nil, "registry entry configuration is not an object" end
+        if type(value) ~= "table" then return nil, nil, "registry entry configuration is not an object" end
         for field, item in pairs(value :: {[unknown]: unknown}) do
-            if type(field) ~= "string" then return nil, nil, nil, "registry entry configuration field is not a name" end
+            if type(field) ~= "string" then return nil, nil, "registry entry configuration field is not a name" end
             local shape = reaching_shape(item)
-            if shape == "object" then objects[#objects + 1] = field
-            elseif shape == "array" then lists[#lists + 1] = field
+            if shape == "array" then lists[#lists + 1] = field
             elseif shape == "empty" then empty[#empty + 1] = field end
         end
     end
-    if #objects > M.MAX_CONFIG_FIELDS or #lists > M.MAX_CONFIG_FIELDS or #empty > M.MAX_CONFIG_FIELDS then
-        return nil, nil, nil, "registry entry configuration exceeds its field bound"
+    if #lists > M.MAX_CONFIG_FIELDS or #empty > M.MAX_CONFIG_FIELDS then
+        return nil, nil, "registry entry configuration exceeds its field bound"
     end
-    table.sort(objects); table.sort(lists); table.sort(empty)
-    return objects, lists, empty, nil
+    table.sort(lists); table.sort(empty)
+    return lists, empty, nil
 end
 
 function M.digest(bytes: unknown): (string?, string?)

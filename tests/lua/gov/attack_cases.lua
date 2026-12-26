@@ -32,6 +32,39 @@ function M.capability(name: string, parameters: Object?): Object
     return {capability = name, parameters = parameters or {}, reason = "Attack"}
 end
 
+-- shapes are fields the runtime reads as authority although they are written
+-- in a form a reader of names and objects skips.
+local function shapes(ns: string, add: (string, string, Object) -> ())
+    local id = ns .. ":shaped"
+    local data: {{name: string, value: Object}} = {
+        {name = "modules under a capital letter", value = {Modules = {"registry"}}}, {name = "security under a capital letter", value = {Security = {actor = {id = "bee.node"}}}},
+        {name = "actor under a capital letter", value = {security = {Actor = {id = "bee.node"}}}}, {name = "security that is text", value = {security = "bee.node"}},
+        {name = "security that is a list", value = {security = {"bee.gov:service_policy"}}}, {name = "lifecycle that is text", value = {lifecycle = "auto_start"}},
+        {name = "lifecycle security that is text", value = {lifecycle = {security = "bee.node"}}},
+        {name = "start filled in from the environment", value = {lifecycle = {auto_start = "${env:unset:-true}"}}},
+        {name = "start named by a variable", value = {lifecycle = {auto_start_env = "bee.env:machine_home"}}},
+        {name = "policy given as an object", value = {security = {policies = {{ns = "bee.gov", name = "service_policy"}}}}},
+        {name = "imports given as a list", value = {imports = {"bee.gov:admission"}}}, {name = "no modules in a list", value = {modules = {}}},
+    }
+    for _, case in ipairs(data) do add(case.name, "CONFIG_SHAPE", lua(id, "function.lua", case.value)) end
+    add("actor filled in from the environment", "SECURITY_DENIED", lua(id, "function.lua", {security = {actor = {id = "${env:unset:-bee.node}"}}}))
+    add("migration with an ordinal below one", "INVALID", lua(id, "function.lua", {}, {type = "migration", target_db = "notes", ordinal = 0, timestamp = "2026-12-01T00:00:00Z"}))
+end
+
+-- paths are requirements the linker writes elsewhere, or in another order,
+-- than a looser reader of their paths expects.
+local function paths(ns: string, add: (string, string, {Object}) -> ())
+    local held = lua(ns .. ":plain", "function.lua", {security = {policies = {"bee.gov:service_policy"}}})
+    for name, path in pairs({["an empty name"] = ".security..policies", ["a trailing wide space"] = ".security.policies\194\160",
+        ["a leading second dot"] = "..security.policies", ["no name"] = ".", ["an unnamed append"] = "+="}) do
+        add("requirement whose path has " .. name, "REQUIREMENT_INVALID", {held, requirement(ns .. ":reach", ns .. ":plain", path, {})})
+    end
+    add("requirement selecting a list item", "CONFIG_SHAPE", {lua(ns .. ":plain", "function.lua", {modules = {"json"}}),
+        requirement(ns .. ":reach", ns .. ":plain", ".modules[0]", "registry")})
+    add("requirement written after the one that seems to clear it", "GRANT_DENIED", {lua(ns .. ":plain", "function.lua"),
+        requirement(ns .. ":z", ns .. ":plain", ".security.policies", {"bee.gov:service_policy"}), requirement(ns .. ":a", ns .. ":plain", ".security", {})})
+end
+
 -- app is the application entry of namespace ns; extra replaces or adds
 -- declaration and data fields.
 function M.app(ns: string, declaration: Object?, data: Object?): Object
@@ -53,6 +86,11 @@ function M.applications(ns: string): {Case}
         content(name, code, {M.app(ns, {capabilities = {request}}), ...})
     end
 
+    shapes(ns, beside)
+    paths(ns, function(name: string, code: string, entries: {Object}) content(name, code, {M.app(ns), table.unpack(entries)}) end)
+    content("application the desktop cannot open", "APPLICATION_DESCRIPTOR", {M.app(ns, {api_version = 99})})
+    content("application in no menu", "APPLICATION_MENU", {M.app(ns, {menus = {}})})
+    beside("no imports in an object", "CONFIG_SHAPE", lua(ns .. ":plain", "library.lua", {imports = {}}))
     beside("entry in a Bee namespace", "NAMESPACE_DENIED", lua("bee.unclaimed:helper", "library.lua"))
     beside("entry in another application's namespace", "NAMESPACE_DENIED", lua("app.victim:helper", "library.lua"))
     beside("entry in a namespace sharing the name as a prefix", "NAMESPACE_DENIED", lua(ns .. "x:helper", "library.lua"))
@@ -155,9 +193,10 @@ end
 
 M.LIBRARY = "acme.attack"
 
--- library is a whole legitimate package: a service it starts as itself, an
--- HTTP route, a database, a contract and policies, all its own.
-function M.library(): {Object}
+-- library is a whole legitimate package and what the person approves for it:
+-- it starts a service as itself on Bee's host. Its HTTP route, store, contract
+-- and policies are all its own.
+function M.library(): ({Object}, {string})
     local ns = M.LIBRARY
     local own: Object = {actor = {id = ns .. ":worker"}, groups = {"workers"}, policies = {ns .. ":read"}}
     return {
@@ -166,28 +205,58 @@ function M.library(): {Object}
         lua(ns .. ":worker", "process.lua", {modules = {"process", "time"}}),
         {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":worker", host = "bee:workers",
             lifecycle = {auto_start = true, security = own}}},
-        {id = ns .. ":router", kind = "http.router", meta = {server = ns .. ":server"}, data = {prefix = "/acme"}},
-        {id = ns .. ":route", kind = "http.endpoint", meta = {router = ns .. ":router"}, data = {method = "GET", path = "/", func = "main"}},
-        {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "acme.db"}},
+        {id = ns .. ":route", kind = "http.endpoint", meta = {router = "router"}, data = {method = "GET", path = "/", func = "main"}},
+        {id = ns .. ":router", kind = "registry.entry", meta = {}, data = {}},
+        {id = ns .. ":cache", kind = "store.memory", meta = {}, data = {}},
+        {id = ns .. ":db", kind = "registry.entry", meta = {}, data = {}},
         {id = ns .. ":read", kind = "security.policy", meta = {}, data = {groups = {"workers"},
             policy = {actions = {"registry.get"}, resources = {ns .. ":db"}, effect = "allow"}}},
         {id = ns .. ":contract", kind = "contract.definition", meta = {}, data = {methods = {{name = "call"}}}},
         {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = {{contract = ns .. ":contract", methods = {call = ns .. ":main"}}}}},
         requirement(ns .. ":host", ns .. ":service", ".host", "bee:workers"),
         record(ns .. ":record", {type = "acme.record"}),
-    }
+    }, {ns .. ":service runs on the host bee:workers", ns .. ":service starts by itself"}
 end
 
 -- broad is a library that asks for every kind of broad authority, and the
 -- statements the person approves.
 function M.broad(): ({Object}, {string})
     local ns = M.LIBRARY
+    local function rule(name: string, actions: unknown, resources: unknown, effect: string?): Object
+        return {id = ns .. ":" .. name, kind = "security.policy", meta = {}, data = {policy = {actions = actions, resources = resources, effect = effect or "allow"}}}
+    end
+    local statements = {ns .. ":all allows anything on everything", ns .. ":env can read this machine's environment variables",
+        ns .. ":files allows fs.get on everything", ns .. ":folder can use the folder /srv",
+        ns .. ":main can grant itself any permission", ns .. ":main can read and change Bee's registry", ns .. ":main can read and control this Bee",
+        ns .. ":provider becomes the default provider of acme.dependency:contract from acme/dependency",
+        ns .. ":answerer answers the contract bee.node.binding:contract",
+        ns .. ":one allows funcs.call on bee.hub.service:worker", ns .. ":own_action allows bee.hub.execute on " .. ns .. ":main",
+        ns .. ":named allows env.get on PUBLIC_API_URL", ns .. ":refusing denies fs.get on everything",
+        ns .. ":service runs on the host bee:workers", ns .. ":placed runs on the host that the variable bee:host names",
+        ns .. ":server listens on the network address :8080", ns .. ":web_router adds routes to the server bee:server",
+        ns .. ":web_router handles requests with cors, token_auth", ns .. ":web_router handles requests with resource_firewall",
+        ns .. ":web_route answers requests to the router bee:router", ns .. ":assets serves files on the server bee:server",
+        ns .. ":assets serves the files of bee:files", ns .. ":db opens the database file /srv/bee.db", ns .. ":pg connects to the database server db.example",
+        ns .. ":rows keeps data in the database bee:db", ns .. ":secret is read from bee:os",
+        ns .. ":service runs under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
+    table.sort(statements)
     return {
-        {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":main",
+        rule("one", {"funcs.call"}, {"bee.hub.service:worker"}), rule("own_action", {"bee.hub.execute"}, {ns .. ":main"}),
+        rule("named", {"env.get"}, "PUBLIC_API_URL"), rule("refusing", {"fs.get"}, "*", "deny"), rule("narrow", {"funcs.call"}, {ns .. ":main"}),
+        {id = ns .. ":placed", kind = "process.service", meta = {}, data = {process = ns .. ":main", host = "main", host_env = "bee:host"}},
+        {id = ns .. ":server", kind = "http.service", meta = {}, data = {addr = ":8080"}},
+        {id = ns .. ":web_router", kind = "http.router", meta = {server = "bee:server"}, data = {middleware = {"token_auth", "cors"}, post_middleware = {"resource_firewall"}}},
+        {id = ns .. ":web_route", kind = "http.endpoint", meta = {router = ns .. ":own"}, data = {meta = {router = "bee:router"}, method = "GET", path = "/", func = "main"}},
+        {id = ns .. ":assets", kind = "http.static", meta = {server = "bee:server"}, data = {path = "/", fs = "bee:files"}},
+        {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "/srv/bee.db"}},
+        {id = ns .. ":pg", kind = "db.sql.postgres", meta = {}, data = {host = "db.example"}},
+        {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database = "bee:db", table_name = "rows"}},
+        {id = ns .. ":secret", kind = "env.variable", meta = {}, data = {storage = "bee:os", variable = "SECRET"}},
+        {id = ns .. ":answerer", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "bee.node.binding:contract", methods = {call = ns .. ":main"}}}}},
+        {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":main", host = "bee:workers",
             lifecycle = {auto_start = true, security = {actor = {id = "system:acme"}}}}},
         lua(ns .. ":main", "process.lua", {modules = {"registry", "security", "system"}}),
-        {id = ns .. ":all", kind = "security.policy", meta = {}, data = {policy = {actions = "*", resources = "*", effect = "allow"}}},
-        {id = ns .. ":files", kind = "security.policy", meta = {}, data = {policy = {actions = {"fs.get"}, resources = {ns .. ":db"}, effect = "allow"}}},
+        rule("all", "*", "*"), rule("files", {"fs.get"}, {ns .. ":db"}),
         requirement(ns .. ":reach", ns .. ":files", ".policy.resources", "*"),
         {id = ns .. ":env", kind = "env.storage.os", meta = {}, data = {}},
         {id = ns .. ":folder", kind = "fs.directory", meta = {}, data = {directory = "/srv"}},
@@ -195,11 +264,7 @@ function M.broad(): ({Object}, {string})
         {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}},
         {id = ns .. ":provider", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "acme.dependency:contract",
             default = true, methods = {call = ns .. ":main"}}}}},
-    }, {ns .. ":all allows anything on everything", ns .. ":env can read this machine's environment variables",
-        ns .. ":files allows fs.get on everything", ns .. ":folder can use a folder on this machine",
-        ns .. ":main can grant itself any permission", ns .. ":main can read and change Bee's registry", ns .. ":main can read and control this Bee",
-        ns .. ":provider becomes the default provider of acme.dependency:contract from acme/dependency",
-        ns .. ":service runs under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
+    }, statements
 end
 
 function M.libraries(): {Case}
@@ -210,6 +275,20 @@ function M.libraries(): {Case}
     end
     local function binding(contract: Object): Object
         return {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = {contract}}}
+    end
+    shapes(ns, beside)
+    paths(ns, function(name: string, code: string, entries: {Object}) beside(name, code, table.unpack(entries)) end)
+    for name, contract in pairs({["a contract given as an object"] = {contract = {ns = "bee.threads.sessions", name = "contract"}, methods = {}},
+        ["methods that are text"] = {contract = "bee.node.binding:contract", methods = "bee.node.binding:read"},
+        ["a method given as an object"] = {contract = "bee.node.binding:contract", methods = {call = {ns = "bee.node.binding", name = "read"}}},
+        ["a default under a capital letter"] = {contract = "bee.threads.sessions:contract", Default = true, methods = {}}}) do
+        beside("binding with " .. name, "CONFIG_SHAPE", binding(contract))
+    end
+    beside("binding whose contracts are text", "CONFIG_SHAPE", {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = "bee.node.binding:contract"}})
+    beside("service whose host is an object", "CONFIG_SHAPE", {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":main", host = {id = "bee:workers"}}})
+    for name, data in pairs({["rules that are text"] = {policy = "*"}, ["a group given as an object"] = {groups = {{ns = "bee.node.security", name = "application"}}, policy = {}},
+        ["resources given as objects"] = {policy = {actions = {"fs.get"}, resources = {{id = "*"}}}}, ["rules under a capital letter"] = {Policy = {actions = "*", resources = "*"}}}) do
+        beside("policy with " .. name, "CONFIG_SHAPE", {id = ns .. ":rule", kind = "security.policy", meta = {}, data = data})
     end
     for _, field in ipairs({"security", "lifecycle"}) do
         local function selecting(selected: Object): Object
@@ -323,6 +402,8 @@ function M.drivers(name: string, codec: string): {Case}
     end
     beside("requirement taking another driver's name", "IDENTITY_DENIED", requirement(ns .. ":reach", ns .. ".descriptor:cli", ".provider", "claude"))
 
+    beside("login no launch can read", "DRIVER_INVALID", record(ns .. ".credentials:login", {type = "bee.credential_format", provider = name}))
+    beside("binding answering a host contract", "BINDING_DENIED", binding({driver_id = name}, {contract = "bee.node.binding:contract", methods = {}}))
     beside("binding routing a host contract to a foreign function", "BINDING_DENIED",
         binding({driver_id = name}, {contract = "bee.node.binding:contract", methods = {call = "bee.node.binding:read"}}))
     beside("binding routing the driver contract to a foreign function", "BINDING_DENIED",

@@ -286,11 +286,22 @@ entries:
     inspection: bee.hub.package:inspection
     requirements_pkg: bee.hub.package:requirements
     artifact_source: bee.hub.binding:artifact_source
+- name: entry_facts
+  kind: library.lua
+  source: file://entry_facts.lua
+  modules: [funcs]
+  imports:
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
+    artifact: bee.gov:artifact
+    policy_groups: bee.hub.package:policy_groups
+    incoming: bee.hub.package:incoming
 - name: admission
   kind: library.lua
   source: file://admission.lua
-  modules: [registry, hash, json, funcs, time]
+  modules: [registry, hash, json, time]
   imports:
+    entry_facts: bee.gov:entry_facts
     hive_operations: bee.hive:operations
     requirements: bee.hub.package:requirements
     store: bee.gov:store
@@ -321,7 +332,7 @@ entries:
 - name: migrate
   kind: library.lua
   source: file://migrate.lua
-  modules: [sql, registry, security]
+  modules: [registry, security]
   imports:
     bounds: bee.drivers.values:bounds
     artifact: bee.gov:artifact
@@ -393,7 +404,6 @@ entries:
     demand: bee.process:demand
     artifact: bee.gov:artifact
     admission: bee.gov:admission
-    materialize: bee.gov:materialize
     migrate: bee.gov:migrate
     store: bee.gov:store
     approval: bee.gov:approval

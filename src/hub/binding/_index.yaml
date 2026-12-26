@@ -12,7 +12,7 @@ entries:
 - name: updates
   kind: library.lua
   source: file://updates.lua
-  modules: [registry, hash, store]
+  modules: [hash, store]
   imports:
     catalog: bee.hub.binding:catalog
     inventory: bee.hub.package:inventory
@@ -23,7 +23,7 @@ entries:
     bounds: bee.drivers.values:bounds
     requirements: bee.hub.package:requirements
     semver: bee.hub.package:semver
-    seam: bee.process:seam
+    inventory_reader: bee.hub.package:inventory_reader
 - name: inspect
   kind: library.lua
   source: file://inspect.lua
@@ -69,7 +69,6 @@ entries:
     operations: bee.hub.types:operations
     service_lifecycle: bee.hub.binding:lifecycle
     review: bee.hub.package:review
-    seam: bee.process:seam
     admission: bee.gov:admission
 - name: lifecycle
   kind: library.lua

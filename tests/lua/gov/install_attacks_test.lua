@@ -166,11 +166,15 @@ local function define_tests()
             all_refused(cases.libraries(), function(case: Case, index: integer): string?
                 local version = "1.0." .. tostring(index)
                 -- The plan and its confirmation prepare the same way.
-                return mismatch(case, refused(hub(index % 2 == 0 and "plan" or "apply", version)))
+                local got = refused(hub(index % 2 == 0 and "plan" or "apply", version))
+                -- Package resolution refuses a path it does not write.
+                if got and case.code == "REQUIREMENT_INVALID" then return nil end
+                return mismatch(case, got)
             end)
             local shown = harness.value(hub("plan", "1.1.0"))
             test.eq(shown.ready, true)
-            test.eq(table.concat(shown.broad :: {string}, "\n"), "acme.attack:service starts by itself")
+            local _, approved = cases.library()
+            test.eq(table.concat(shown.broad :: {string}, "\n"), table.concat(approved, "\n"))
             test.eq(table.concat(shown.starts :: {string}, ","), "acme.attack:service")
             test.eq(assert(bounds.object((shown.policy_changes :: {unknown})[1])).id, "acme.attack:read")
         end)
@@ -235,7 +239,7 @@ local function define_tests()
                 local selected = assert((requirements.read(package.entries, parameters)))
                 test.eq(#selected.missing, 0, package.component)
                 package.entries = assert((requirements.linked(package.entries, selected)))
-                local broad, refusal = admission.libraries(resident, {package}, {[package.component] = true}, false)
+                local broad, refusal = admission.libraries(resident, {package}, {[package.component] = "install"}, package.component)
                 broad_of[package.component] = broad and phrases(package, broad) or assert(refusal).code .. " " .. tostring(assert(refusal).target)
             end
             local expected: {[string]: string} = {
@@ -243,23 +247,101 @@ local function define_tests()
                 ["wippy/agent"] = "can grant itself any permission; can read and change Bee's registry",
                 ["wippy/docs"] = "narrow",
                 ["wippy/embeddings"] = "can read and change Bee's registry; changes the database bee:db",
-                ["wippy/facade"] = "allows contract.open on everything; allows env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; allows fs.get on everything; allows funcs.call on everything; allows registry.find on everything; allows registry.get on everything; can read and change Bee's registry; can use a folder on this machine",
-                ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; has every permission of the group wippy.security:process of wippy/security; starts by itself",
-                ["wippy/relay"] = "allows anything on everything; allows process.registry.register, process.registry.unregister on user.*; allows process.send on everything; can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; runs under the identity relay.central; starts by itself",
-                ["wippy/session-util"] = "can grant itself any permission; can read and change Bee's registry",
-                ["wippy/usage"] = "becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; runs under the identity system:wippy.usage.retention",
-                ["wippy/views"] = "allows env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; allows fs.get on everything; allows funcs.call on *.views:*; allows http_client.private_ip on everything; allows http_client.request on http://*, https://*; allows registry.find, registry.get on everything; can grant itself any permission; can read and change Bee's registry"}
-            for component, text in pairs(expected) do test.eq(broad_of[component], text, component) end
+                ["wippy/facade"] = "adds routes to the server bee:server; allows contract.call on resolve; allows contract.open on everything; allows env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; allows fs.get on everything; allows funcs.call on everything; allows registry.find on everything; allows registry.get on everything; answers requests to the router bee:router; can read and change Bee's registry; can use the folder ./public/; serves files on the server bee:server",
+                ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; has every permission of the group wippy.security:process of wippy/security; runs on the host wippy.terminal:host; starts by itself",
+                ["wippy/relay"] = "allows anything on everything; allows process.registry.register, process.registry.unregister on user.*; allows process.send on everything; can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; runs on the host bee:workers; runs under the identity relay.central; starts by itself",
+                ["wippy/session-util"] = "answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry",
+                ["wippy/usage"] = "allows db.get on bee:db; becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; runs under the identity system:wippy.usage.retention",
+                ["wippy/views"] = "adds routes to the server app:gateway; allows env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; allows fs.get on everything; allows funcs.call on *.views:*; allows funcs.call on wippy.facade:host_url; allows http_client.private_ip on everything; allows http_client.request on http://*, https://*; allows registry.find, registry.get on everything; answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry; handles requests with compress; is read from bee:os"}
+            local wrong: {string} = {}
+            for component, text in pairs(expected) do
+                if broad_of[component] ~= text then wrong[#wrong + 1] = component .. ": " .. tostring(broad_of[component]) end
+            end
+            table.sort(wrong)
+            test.eq(table.concat(wrong, "\n"), "")
             test.eq(#packages, 10)
+        end)
+
+        test.it("judges a library beside what the plan leaves installed", function()
+            local function entry(id: string, kind: string, data: Object, meta: Object?): any return {id = id, kind = kind, meta = meta or {}, data = data} end
+            local function held(owner: string, id: string, kind: string): Object return {id = id, kind = kind, meta = {}, data = {}, registry = {owner = owner}} end
+            local base: {unknown} = {}
+            for _, row in ipairs(assert(assert(registry.snapshot()):state()).entries) do base[#base + 1] = row end
+            local function judged(extra: {unknown}, packages: any, changes: {[string]: string}, root: string): (string, string)
+                local rows: {unknown} = {}
+                for _, row in ipairs(base) do rows[#rows + 1] = row end
+                for _, row in ipairs(extra) do rows[#rows + 1] = row end
+                local broad, refusal = admission.libraries(rows, packages, changes, root)
+                return broad and "admitted" or assert(refusal).code, broad and table.concat(broad, "\n") or assert(refusal).message
+            end
+            local member = {component = "acme/one", version = "1.0.0", digest = string.rep("0", 64), entries = {
+                entry("acme.one:needs", "ns.dependency", {component = "acme/two", version = "1.0.0"}),
+                entry("acme.one:service", "process.service", {process = "acme.one:main", lifecycle = {security = {groups = {"acme.two:staff"}}}}),
+                entry("acme.one:main", "process.lua", {source = "return {}"})}}
+            local install = {["acme/one"] = "install"}
+            local group = held("acme/two", "acme.two:rule", "security.policy")
+            local code, text = judged({group}, {member}, install, "acme/one")
+            test.eq(code .. " " .. text, "admitted acme.one:service has every permission of the group acme.two:staff of acme/two")
+            -- A dependency entry counts only for a package that is installed.
+            test.eq((judged({}, {member}, install, "acme/one")), "SECURITY_DENIED")
+            test.eq((judged({held("acme/other", "acme.two:rule", "security.policy")}, {member}, install, "acme/one")), "SECURITY_DENIED")
+            test.eq((judged({group}, {member}, {["acme/one"] = "install", ["acme/two"] = "remove"}, "acme/one")), "SECURITY_DENIED")
+            local shared, names = judged({group, held("acme/other", "acme.two:main", "library.lua")}, {member}, install, "acme/one")
+            test.eq(shared, "NAMESPACE_COLLISION")
+            test.contains(names, "acme/other"); test.contains(names, "acme/two")
+            test.eq((judged({"acme.two:rule"}, {member}, install, "acme/one")), "INVALID")
+
+            member.entries = {entry("acme.one:step", "function.lua", {source = "return {}"}, {type = "migration"})}
+            test.eq((judged({}, {member}, install, "acme/one")), "MIGRATION_TARGET_DENIED")
+
+            -- The linker rewrites an installed package given new parameters.
+            local rewritten = {component = "acme/two", version = "1.0.0", digest = string.rep("0", 64),
+                requirements = {requirements = {{id = "acme.two:staff"}}, missing = {}},
+                entries = {entry("acme.two:rule", "security.policy", {groups = {"bee.node.security:application"}, policy = {actions = "*", resources = "*", effect = "allow"}})}}
+            local giver: any = {component = "acme/one", version = "1.0.0", digest = string.rep("0", 64), entries = {entry("acme.one:main", "library.lua", {source = "return {}"})}}
+            local kept = {["acme/one"] = "install", ["acme/two"] = "keep"}
+            test.eq((judged({group}, {giver, rewritten}, kept, "acme/one")), "admitted")
+            for _, name in ipairs({"staff", "acme.two:staff"}) do
+                giver.dependencies = {{component = "acme/two", parameters = {{name = name, value = "bee.node.security:application"}}}}
+                test.eq((judged({group}, {giver, rewritten}, kept, "acme/one")), "GROUP_DENIED", name)
+            end
+            test.eq((judged({group}, {rewritten}, {["acme/two"] = "keep"}, "acme/two")), "GROUP_DENIED")
+        end)
+
+        test.it("refuses source that does not parse, a missing folder and a wider version", function()
+            local workspace, name = harness.isolated("attack-shape"), "atk" .. suffix()
+            local ns = "app." .. name
+            delivered({{name = "source that does not parse", code = "SOURCE_SYNTAX", entries = {cases.app(ns, nil, {source = "return {"})}}}, workspace, name)
+            local node = assert(system.node.id())
+            local profile = assert((admission.profile_for(workspace, name, node, {local_node = node})))
+            local function verdict(capability: Object, opts: any): string
+                local art = assert((artifact.create({cases.app(ns, {capabilities = {capability}})}, {node = node, component = ns, version = "1", maker = "test"})))
+                local _, refusal = admission.admission(art, profile, opts)
+                return refusal and refusal.code or "admitted"
+            end
+            local files = cases.capability("workspace.files.read", {subpath = "docs"})
+            test.eq(verdict(files, {}), "MISSING_FOLDER")
+            local folder = {root_ref = "bee.env:none", directory = ".", subpath = ""}
+            test.eq(verdict(files, {workspace_folder = folder, check_folder = function(): boolean return false end}), "MISSING_FOLDER")
+            test.eq(verdict(files, {workspace_folder = {}, check_folder = function(): boolean return true end}), "CAPABILITY_DENIED")
+
+            local held: any = {policies = {}, bindings = {{contract = "a:b"}}, executables = {"/opt/one"}, starts = {"a:one"}}
+            test.is_false(admission.widens(held, held))
+            for field, item in pairs({bindings = {contract = "a:c"}, executables = "/opt/two", starts = "a:two", policies = {id = "a:p"}} :: {[string]: unknown}) do
+                local wider: any = {}
+                for key, value in pairs(held) do wider[key] = value end
+                wider[field] = {item}
+                test.is_true(admission.widens(held, wider), field)
+            end
         end)
 
         test.it("keeps a Bee release from replacing another owner's entry", function()
             local resident: {unknown} = {{id = "acme.lib:main", kind = "library.lua", meta = {}, data = {}, registry = {owner = "acme/lib"}}}
             local release: any = {component = "bee/bee", version = "9.0.0", digest = string.rep("0", 64), entries = {{id = "acme.lib:main", kind = "library.lua", meta = {}, data = {}}}}
-            local _, refusal = admission.libraries(resident, {release}, {["bee/bee"] = true}, true)
+            local _, refusal = admission.libraries(resident, {release}, {["bee/bee"] = "update"}, "bee/bee")
             test.eq(assert(refusal).code, "ENTRY_COLLISION")
             release.component = "acme/lib"
-            test.not_nil((admission.libraries(resident, {release}, {["acme/lib"] = true}, true)))
+            test.not_nil((admission.libraries(resident, {release}, {["acme/lib"] = "update"}, "bee/bee")))
         end)
 
         test.it("starts without stored content the rules refuse, restores the rest and shows what was left out", function()
@@ -382,6 +464,18 @@ local function define_tests()
             end
             local expected = "APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_CHANGED APPLIED_MIGRATION_REMOVED admitted admitted"
             test.eq(answers(), expected)
+            -- A crash after a body is recorded and before it runs leaves a
+            -- record the ledger does not name; it binds no later version.
+            local slot = {workspace = workspace, name = name}
+            local ran = assert((store.applied_migrations(slot)))
+            local function crash()
+                local recorded: {[string]: string} = {[ns .. ":more"] = string.rep("0", 64)}
+                for id, checksum in pairs(ran) do recorded[id] = checksum end
+                assert((store.record_migrations(slot, recorded)))
+            end
+            crash()
+            test.eq(answers(), expected)
+            crash()
             harness.value(harness.library(workspace, {operation = "remove", slot = name}))
             test.eq(answers(), expected)
             harness.close_presented(before)

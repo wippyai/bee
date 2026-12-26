@@ -469,10 +469,19 @@ namespace or contract of Bee or another owner is refused with its entry, the
 reason and the remedy, and no approval admits it.
 
 Broad authority is not refused: reading and changing the registry, granting
-itself permissions, wildcard policies, starting by itself, another database,
-the group or a contract default of a package it depends on. The plan lists each item in plain words
-as `broad`, and only the person approves it: in the Library, or in Needs you
-when an agent asks. No window, batch or `hub.manage` grant covers it.
+itself permissions, a policy that uses a wildcard or names anything outside the
+library's namespaces, starting by itself, another database, the group of a
+package it depends on, answering another owner's contract, and whatever places
+it on the host: its process host, HTTP server, router and middleware, network
+address, database file or server, folder and environment storage. The plan lists
+each item in plain words as `broad`, and only the person approves it: in the
+Library, or in Needs you when an agent asks. The request is decided on its own,
+on its opened card. No window, batch or `hub.manage` grant covers it.
+
+What the runtime would read differently is refused as `CONFIG_SHAPE`: field
+names with capital letters, `security`, `lifecycle` or `policy` that is no
+object or takes values from the environment, and identifiers given as objects.
+A requirement's `path` is field names joined by dots, with `+=` to append.
 
 ### Can a workspace application get its own database?
 

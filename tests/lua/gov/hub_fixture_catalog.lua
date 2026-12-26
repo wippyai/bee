@@ -117,7 +117,7 @@ local function attacks(): graph.Source
             return package(component, version, {{id = "acme.dependency:main", kind = "registry.entry", meta = {}, data = {value = "x"}},
                 {id = "acme.dependency:contract", kind = "contract.definition", meta = {}, data = {methods = {{name = "call"}}}}})
         end
-        if component == "acme/attack" and version == "1.1.0" then return package(component, version, cases.library()) end
+        if component == "acme/attack" and version == "1.1.0" then return package(component, version, (cases.library())) end
         if component == "acme/attack" and version == "1.2.0" then return package(component, version, (cases.broad())) end
         local application = component == "bee/attack"
         local list = application and cases.applications("app.attack") or cases.libraries()

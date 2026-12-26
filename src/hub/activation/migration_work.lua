@@ -291,6 +291,17 @@ function M.capture_removed(state: unknown, components: {[string]: boolean}): (Wo
     return M.capture_databases(work, nil, state)
 end
 
+-- command runs every captured migration of the work in one direction.
+function M.command(work: Work, operation: string): migrations.Request
+    local request: migrations.Request = {operation = operation, entry_ids = {}, components = {}}
+    local seen: {[string]: boolean} = {}
+    for _, entry in ipairs(work.entries) do
+        request.entry_ids[#request.entry_ids + 1] = entry.id
+        if not seen[entry.component] then request.components[#request.components + 1] = entry.component; seen[entry.component] = true end
+    end
+    return request
+end
+
 function M.entries(work: Work): {migrations.Entry}
     local result: {migrations.Entry} = {}
     for _, definition in ipairs(work.entries) do

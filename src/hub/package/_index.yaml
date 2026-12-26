@@ -80,6 +80,8 @@ entries:
   source: file://inventory_reader.lua
   modules: [registry]
   imports:
+    bounds: bee.drivers.values:bounds
+    seam: bee.process:seam
     inventory: bee.hub.package:inventory
 - name: result
   kind: library.lua

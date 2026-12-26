@@ -19,7 +19,6 @@ local lifecycle = require("lifecycle")
 local service_lifecycle = require("service_lifecycle")
 local operations = require("operations")
 local review = require("review")
-local seam = require("seam")
 local admission = require("admission")
 local M = {}
 type Result = hub_result.Result
@@ -32,29 +31,17 @@ type Receipt = {actor_id: string, digest: string, request_digest: string?, compo
 local function receipt_id(digest: string): string return "bee.hub.operations:" .. digest end
 local digest = bounds.digest_hex
 
-local function captured_state(): (unknown?, integer?, string?)
-    local fixed = bounds.object(seam.call("bee.hub.binding.publication.captured"))
-    if fixed then return fixed.state, bounds.count(fixed.revision), nil end
-    local snapshot, snapshot_error = registry.snapshot()
-    if not snapshot then return nil, nil, tostring(snapshot_error) end
-    local state, state_error = snapshot:state()
-    if not state then return nil, nil, tostring(state_error) end
-    local revision = bounds.count(snapshot:version():id())
-    if revision == nil then return nil, nil, "invalid registry revision" end
-    return state, revision, nil
-end
-
 -- admitted passes a prepared plan whose packages the host admits, with the
 -- broad authority they ask for as part of what the person confirms.
 local function admitted(prepared: plan.Prepared?, problem: string?): (plan.Prepared?, string?, admission.Refusal?)
     if not prepared then return nil, problem, nil end
     local request = prepared.plan.request
     if request.action == "uninstall" then return prepared, nil, nil end
-    local changed: {[string]: boolean} = {}
-    for _, item in ipairs(prepared.plan.modules) do changed[item.component] = item.change == "install" or item.change == "update" end
+    local changes: {[string]: string} = {}
+    for _, item in ipairs(prepared.plan.modules) do changes[item.component] = item.change end
     local state = bounds.object(prepared.baseline)
-    local broad, refusal = admission.libraries((state and state.entries or {}) :: {unknown}, prepared.resolved.packages :: any, changed,
-        request.component == "bee/bee")
+    local broad, refusal = admission.libraries((state and state.entries or {}) :: {unknown}, prepared.resolved.packages :: any, changes,
+        request.component)
     if not broad then return nil, refusal and refusal.message .. "; " .. refusal.remedy, refusal end
     prepared.plan.broad = broad
     local unsealed = plan.seal(prepared.plan)
@@ -65,7 +52,7 @@ end
 function M.prepare(raw: unknown): (plan.Prepared?, string?, admission.Refusal?)
     local request, request_error = plan.decode(raw)
     if not request then return nil, request_error end
-    local state, revision, state_error = captured_state()
+    local state, revision, state_error = inventory_reader.captured("bee.hub.binding.publication.captured")
     if not state or revision == nil then return nil, state_error end
     local installed, inventory_error = inventory.decode(state, revision)
     if not installed then return nil, inventory_error end
@@ -83,7 +70,7 @@ function M.review(prepared: plan.Prepared): (review.Summary?, string?)
 end
 
 local function rebase(prepared: plan.Prepared): (plan.Prepared?, string?)
-    local state, revision, state_error = captured_state()
+    local state, revision, state_error = inventory_reader.captured("bee.hub.binding.publication.captured")
     if not state or revision == nil then return nil, state_error end
     return admitted(plan.rebase(prepared, state, revision, (binary_identity.read_baked())))
 end
@@ -303,14 +290,8 @@ local function remove_with_migrations(receipt: Receipt): Result
     local entries = migration_work.entries(work)
     local allowed, grant_error = migration_runner.allowed(entries)
     if not allowed then return incomplete_removal(receipt, grant_error or "migration permissions changed") end
-    local ids: {string}, components: {string} = {}, {}
-    local seen: {[string]: boolean} = {}
-    for _, entry in ipairs(work.entries) do
-        ids[#ids + 1] = entry.id
-        if not seen[entry.component] then components[#components + 1] = entry.component; seen[entry.component] = true end
-    end
     local source = migration_runner.source(entries)
-    local result, migration_error = migrations.execute(source, {operation = "down", entry_ids = ids, components = components})
+    local result, migration_error = migrations.execute(source, migration_work.command(work, "down"))
     if result then receipt.migration_work = {entries = work.entries, rows = result.rows, databases = work.databases, ledger_checked = work.ledger_checked} end
     if migration_error then return incomplete_removal(receipt, migration_error) end
     -- Recheck after package functions have run, before deleting definitions.
@@ -396,17 +377,7 @@ local function migrate(receipt: Receipt): Result
         if not recorded.ok then return recorded end
         return migrate(receipt)
     end
-    local ids: {string}, components: {string} = {}, {}
-    local seen: {[string]: boolean} = {}
-    for _, entry in ipairs(work.entries) do
-        ids[#ids + 1] = entry.id
-        if not seen[entry.component] then
-            seen[entry.component] = true
-            components[#components + 1] = entry.component
-        end
-    end
-    local result, problem = migrations.execute(migration_runner.source(entries),
-        {operation = "up", entry_ids = ids, components = components})
+    local result, problem = migrations.execute(migration_runner.source(entries), migration_work.command(work, "up"))
     if result then work.rows = result.rows end
     receipt.state = problem and "recovery_required" or "complete"
     receipt.message = problem or "Dependency change and selected migrations completed"

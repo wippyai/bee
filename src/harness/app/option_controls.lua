@@ -54,7 +54,7 @@ function M.rows(name: string, schema: Object, value: unknown): {Row}
         if spec.type ~= "object" and spec.type ~= "array" then add("text", path, label, spec, selected); return end
         if selected == nil then add("create", path, label .. ": Set", spec); return end
         local object = type(selected) == "table" and selected or {}
-        -- removable is an entry the person added, with the row that removes it.
+        -- removable is one entry of a collection, with the row that removes it.
         local function removable(key: Key, shown: string, item_schema: Object)
             walk(item_schema, object[key], child(path, key), label .. shown, depth + 1)
             add("remove", child(path, key), label .. shown .. ": Remove", item_schema)

@@ -300,16 +300,18 @@ entries:
   source: file://external_hive_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [system, funcs, security, channel]
+  modules: [system, funcs, security, channel, process, time]
   security:
     policies:
     - bee.tests.gateway:external_test_policy
+    - bee.security.approvals:approval_store_policy
     - bee.gateway.security:external_view_policy
     - bee.hive.security:caller
     - bee.hive.security:messaging
   imports:
     test: wippy.test:test
     protocol: bee.hive:protocol
+    database: bee.persist:database
     bounds: bee.drivers.values:bounds
     gateway: bee.gateway.binding:gateway
 - name: node_tools_test

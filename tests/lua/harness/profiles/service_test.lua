@@ -113,7 +113,7 @@ local function define_tests()
             local original = assert(protocol.profile(request.profile))
             local settings = {options = {}, mcp_tools = {}, instructions = false}
             local draft = assert(editor.new(original, settings))
-            test.is_true(editor.set_role(draft, "Inspect changes"))
+            test.is_true(editor.set(draft, "role", "Inspect changes"))
             test.is_true(editor.cycle_trait(draft, "bee.tests.memory:trait"))
             test.is_true(editor.cycle_trait(draft, "bee.tests.memory:trait"))
             test.is_true(editor.set_context(draft, {{key = "project", value = "Bee"}, {key = "readonly", value = "false"}}))

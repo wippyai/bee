@@ -158,7 +158,7 @@ function M.resolve_pinned(pinned: catalog.Pinned, launch: definition.Definition,
     local descriptor_ref = binding_meta and bounds.id(binding_meta.descriptor_ref)
     local descriptor = descriptor_ref and descriptors.load_from(pinned, descriptor_ref)
     if selected then
-        local invalid = profile_validation.check(pinned, selected.profile, descriptor)
+        local invalid = profile_validation.check(pinned, selected.profile)
         if invalid then return nil, M.fail("UNSUPPORTED_CAPABILITY", invalid) end
     end
     local saved_name: string? = nil

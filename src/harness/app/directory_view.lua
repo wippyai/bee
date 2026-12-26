@@ -5,6 +5,7 @@ local appearance = require("appearance")
 local text = require("text")
 local protocol = require("protocol")
 local agents = require("agents")
+local profiles = require("profiles")
 local M = {}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer}
 -- The footer names only keys the buttons above it do not show; help lists
@@ -138,15 +139,7 @@ function M.details(width: integer, height: integer, preferences: appearance.Pref
         "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, false)}
     local effective = item.effective_profile
     if type(effective) == "table" then
-        local placement = type(effective.placement) == "table" and effective.placement or nil
-        if placement and placement.kind == "docker" then
-            lines[#lines + 1] = "Runtime: Docker (" .. tostring(placement.profile_ref or "default") .. ")"
-        elseif placement and placement.kind == "native" then
-            lines[#lines + 1] = "Runtime: Native (" .. tostring(placement.home or "private") .. " home)"
-        end
-        if effective.worktree == "dedicated" then lines[#lines + 1] = "Worktree: dedicated git worktree" end
-        if type(effective.account) == "string" and effective.account ~= "" then lines[#lines + 1] = "Account: " .. effective.account end
-        if type(effective.role) == "string" and effective.role ~= "" then lines[#lines + 1] = "Role: " .. effective.role end
+        for _, line in ipairs(profiles.shown(effective :: profiles.Profile, {"placement", "worktree", "account", "role"})) do lines[#lines + 1] = line end
     end
     if item.last_result and item.last_result.summary ~= "" then
         lines[#lines + 1] = "Last reply: " .. item.last_result.summary

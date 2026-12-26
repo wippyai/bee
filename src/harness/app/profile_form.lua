@@ -33,42 +33,30 @@ type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?
     migration_diagnostic: {[string]: unknown}?, repair_json: string?, driver_note: string?}
 
 function M.permission_summary(form: Form): string?
-    local profile = form.draft
     local pinned = catalog.pin()
-    if not pinned then return nil end
-    local binding = catalog.binding(pinned, profile.driver_binding_ref)
-    local meta = binding and bounds.object(binding.meta)
-    local ref = meta and bounds.id(meta.descriptor_ref)
-    local descriptor = ref and descriptors.load_from(pinned, ref)
-    local selected = protocol.preferences(profile)
+    local descriptor = pinned and validation.driver(pinned, form.draft.driver_binding_ref)
+    local selected = protocol.preferences(form.draft)
     return descriptor and selected and preferences.permission_summary(descriptor, selected.options) or nil
 end
 
+-- review is what the person approves before a profile that reaches past its
+-- confinement is saved, or nil when nothing needs approval.
 function M.review(form: Form): (string?, string?)
     local profile, invalid = editor.result(form.draft)
     if not profile then return nil, invalid end
     local pinned, pin_error = catalog.pin()
     if not pinned then return nil, pin_error end
-    local binding = catalog.binding(pinned, profile.driver_binding_ref)
-    local meta = binding and bounds.object(binding.meta)
-    local ref = meta and bounds.id(meta.descriptor_ref)
-    if not ref then return nil, "Driver descriptor is missing" end
-    local descriptor, schema_error = descriptors.load_from(pinned, ref)
+    local descriptor, schema_error = validation.driver(pinned, profile.driver_binding_ref)
     if not descriptor then return nil, schema_error end
-    local selected, selection_error = protocol.preferences(profile)
-    if not selected then return nil, selection_error end
-    local option_placement, placement_error = placement_profiles.placement(editor.placement_ref(profile))
-    if not option_placement then return nil, placement_error end
-    local review, review_error = preferences.review(descriptor, selected.options, option_placement)
+    local placement, placement_error = placement_profiles.placement(editor.placement_ref(profile))
+    if not placement then return nil, placement_error end
+    local review, review_error = preferences.review(descriptor, assert(protocol.preferences(profile)).options, placement)
     if not review then return nil, review_error end
-    local entry = catalog.entry(pinned, profile.definition_ref)
-    if not entry then return nil, "Agent definition is missing" end
-    local declared, definition_error = definition.decode(profile.definition_ref, entry)
-    if not declared then return nil, definition_error end
-    local credentials = profile.bee.credential_refs or definition.credential_names(declared, profile.placement and profile.placement.kind or "native", true)
+    local selected, terms_error = validation.terms(pinned, profile.definition_ref, nil, editor.placement_ref(profile))
+    if not selected then return nil, terms_error end
+    local credentials = profile.bee.credential_refs or definition.credential_names(selected.definition, profile.placement and profile.placement.kind or "native", true)
     review = review .. "\nSelected credentials: " .. (#credentials == 0 and "none" or table.concat(credentials, ", "))
-    if profile.workdir then review = review .. "\nLaunch folder: " .. profile.workdir.root_ref .. "/" .. profile.workdir.path end
-    if profile.worktree == "dedicated" then review = review .. "\nWorktree: dedicated git worktree" end
+    for _, line in ipairs(protocol.shown(profile, {"account", "workdir", "worktree"})) do review = review .. "\n" .. line end
     return review, nil
 end
 
@@ -195,17 +183,10 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     if not definition_ref then return repair_only() end
     local pinned = catalog.pin()
     if not pinned then return repair_only("Agent definitions could not be read") end
-    local entry = catalog.entry(pinned, definition_ref)
-    if not entry then
-        return repair_only("Agent definition is no longer available")
-    end
-    local decoded, decode_error = definition.decode(definition_ref, entry)
-    if not decoded then return repair_only(decode_error) end
-    if profile and profile.driver_binding_ref ~= decoded.binding_ref then return repair_only("Saved driver differs from the current definition") end
-    local policy_entry = catalog.entry(pinned, decoded.policy_ref)
-    local declared_policy = policy_entry and bounds.object(policy_entry.data) or nil
-    if not declared_policy then return repair_only("Agent policy could not be read") end
-    local policy_data, host, surface_error = gateway_surface.expand(pinned, declared_policy, true)
+    local selected, terms_error = validation.terms(pinned, definition_ref, profile and profile.driver_binding_ref or nil, profile and editor.placement_ref(profile) or nil)
+    if not selected then return repair_only(terms_error) end
+    local decoded, descriptor = selected.definition, selected.descriptor
+    local policy_data, host, surface_error = gateway_surface.expand(pinned, selected.policy, true)
     if not policy_data then return repair_only(surface_error) end
     local tools, tools_error = bounds.ids(policy_data.gateway_tools or {}, true)
     if not tools then return repair_only(tools_error) end
@@ -253,18 +234,9 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local function allows(name: string): boolean
         return definition.allows(decoded, name) and definition.policy_admits(policy_data.allowed_overrides, name)
     end
-    local binding_entry = catalog.binding(pinned, decoded.binding_ref)
-    local binding_meta = binding_entry and bounds.object(binding_entry.meta)
-    local driver_name = binding_meta and bounds.id(binding_meta.driver_id)
-    local descriptor_ref = binding_meta and bounds.id(binding_meta.descriptor_ref)
-    if not descriptor_ref then return repair_only("Driver descriptor is missing") end
-    local descriptor, descriptor_error = descriptors.load_from(pinned, descriptor_ref)
-    if not descriptor then return repair_only(descriptor_error) end
     local probed = readiness.probe(decoded.binding_ref, decoded.profile_id, readiness.new_cache(), editor.placement_ref(base), decoded.policy_ref)
     local capabilities = probed.result and probed.result.capabilities or {}
-    local option_placement, placement_error = placement_profiles.placement(editor.placement_ref(base))
-    if not option_placement then return repair_only(placement_error) end
-    local compiled, compile_error = preferences.compile(descriptor, policy_data, policy_data.fixture ~= true and capabilities or nil, nil, nil, nil, nil, option_placement)
+    local compiled, compile_error = preferences.compile(descriptor, policy_data, policy_data.fixture ~= true and capabilities or nil, nil, nil, nil, nil, selected.placement)
     if not compiled then return repair_only(compile_error) end
     local metadata: {[string]: {label: string, section: string, order: integer, group: string?, default: unknown, default_source: string?, value_schema: {[string]: unknown}?}} = {}
     local unsupported: {string} = {}
@@ -291,7 +263,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     local prompt_available = prompt ~= nil and prompt.locked_reason == nil
     local create = initial and not choice.saved_profile_id and editor.edit or editor.new
     local draft, draft_error = create(base, {options = form_options,
-        host_home = policy_data.allow_host_home == true, placements = policy_data.placement_profiles or {"bee.placement.profiles:native"}, mcp_tools = tools, consent = consent, instructions = prompt_available, workdir = allows("workdir"), thread = allows("thread")})
+        host_home = policy_data.allow_host_home == true, placements = policy_data.placement_profiles or {editor.NATIVE}, mcp_tools = tools, consent = consent, instructions = prompt_available, workdir = allows("workdir"), thread = allows("thread")})
     if not draft then
         if profile then
             migration_draft = profile
@@ -314,7 +286,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     end
     for _, ref in ipairs(base.bee.approval_leases or {}) do if not bounds.member(ref, leases) then leases[#leases + 1] = ref end end
     local placement_names: {[string]: string} = {}
-    for _, ref in ipairs(bounds.ids(policy_data.placement_profiles or {"bee.placement.profiles:native"}, true) or {}) do
+    for _, ref in ipairs(bounds.ids(policy_data.placement_profiles or {editor.NATIVE}, true) or {}) do
         local place = catalog.entry(pinned, ref)
         local meta = place and bounds.object(place.meta)
         placement_names[ref] = meta and bounds.line(meta.title, 80) or ref
@@ -373,7 +345,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     table.sort(traits, function(a: TraitRow, b: TraitRow): boolean return a.title < b.title end)
     return {naming = naming, traits = traits, workspace_id = workspace, profile_id = id, revision = revision, draft = draft,
         permission_transport = policy_data.permission_exchange ~= nil,
-        driver_name = driver_name, placement_names = placement_names, leases = leases, readiness = probed.result and (probed.result.reason or ("Runtime " .. (probed.result.executable.version or "version unavailable"))) or probed.error,
+        driver_name = selected.driver_name, placement_names = placement_names, leases = leases, readiness = probed.result and (probed.result.reason or ("Runtime " .. (probed.result.executable.version or "version unavailable"))) or probed.error,
         save_key = save_key, remove_key = remove_key, fields = metadata, unsupported = unsupported, credentials = credential_choices,
         credential_keys = credential_keys, credential_set = credential_set, credential_definition = decoded, definition_digest = decoded.digest, default_private_home = default_private,
         migration_diagnostic = diagnostic, repair_json = migration_draft and canonical.encode(migration_draft) or nil}, nil
@@ -384,24 +356,9 @@ function M.option_errors(form: Form): ({[string]: string}, string?)
     if not profile then return {}, invalid end
     local pinned, pin_error = catalog.pin()
     if not pinned then return {}, pin_error end
-    local binding = catalog.binding(pinned, profile.driver_binding_ref)
-    local meta = binding and bounds.object(binding.meta)
-    local descriptor_ref = meta and bounds.id(meta.descriptor_ref)
-    if not descriptor_ref then return {}, "Driver descriptor is missing" end
-    local descriptor, descriptor_error = descriptors.load_from(pinned, descriptor_ref)
-    if not descriptor then return {}, descriptor_error end
-    local entry = catalog.entry(pinned, profile.definition_ref)
-    if not entry then return {}, "Agent definition is missing" end
-    local decoded, decode_error = definition.decode(profile.definition_ref, entry)
-    if not decoded then return {}, decode_error end
-    local policy_entry = catalog.entry(pinned, decoded.policy_ref)
-    local policy_data = policy_entry and bounds.object(policy_entry.data)
-    if not policy_data then return {}, "Agent policy could not be read" end
-    local selected, selection_error = protocol.preferences(profile)
-    if not selected then return {}, selection_error end
-    local option_placement, placement_error = placement_profiles.placement(editor.placement_ref(profile) or "bee.placement.profiles:native")
-    if not option_placement then return {}, placement_error end
-    return preferences.option_errors(descriptor, policy_data, selected.options, option_placement)
+    local selected, terms_error = validation.terms(pinned, profile.definition_ref, nil, editor.placement_ref(profile) or editor.NATIVE)
+    if not selected then return {}, terms_error end
+    return preferences.option_errors(selected.descriptor, selected.policy, assert(protocol.preferences(profile)).options, selected.placement)
 end
 
 -- change_driver opens the chosen driver's form with what the person set that
@@ -415,23 +372,19 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     selected.profile_id, selected.revision = form.profile_id, form.revision
     selected.save_key, selected.remove_key = form.save_key, form.remove_key
     local previous, next_draft = form.draft, selected.draft
-    local named, name_error = editor.set_title(next_draft, previous.name)
-    if not named then return nil, name_error end
-    local carried_role, role_error = editor.set_role(next_draft, previous.role or "")
-    if not carried_role then return nil, role_error end
-    if previous.context then
-        local rows: {{key: string, value: string}} = {}
-        for key, value in pairs(previous.context) do rows[#rows + 1] = {key = key, value = canonical.encode(value) or ""} end
-        local carried_context, context_error = editor.set_context(next_draft, rows)
-        if not carried_context then return nil, context_error end
+    for _, id in ipairs({"name", "role", "context", "workdir", "thread"}) do
+        local value = (previous :: {[string]: unknown})[id]
+        local admitted = (id ~= "workdir" or next_draft._allowed.workdir) and (id ~= "thread" or next_draft._allowed.thread)
+        if value ~= nil and admitted then
+            local carried, carry_error = editor.set(next_draft, id, value)
+            if not carried then return nil, carry_error end
+        end
     end
     local guidance = previous.provider.system_prompt_append
     if guidance and guidance ~= "" and next_draft._allowed.instructions then
-        local carried_guidance, guidance_error = editor.set_guidance(next_draft, guidance)
-        if not carried_guidance then return nil, guidance_error end
+        local carried, carry_error = editor.set_guidance(next_draft, guidance)
+        if not carried then return nil, carry_error end
     end
-    if previous.workdir and next_draft._allowed.workdir then editor.set_workdir(next_draft, previous.workdir.root_ref, previous.workdir.path) end
-    if previous.thread and next_draft._allowed.thread then editor.set_thread(next_draft, previous.thread.thread_id) end
     local offered: {[string]: boolean} = {}
     for _, trait in ipairs(selected.traits or {}) do offered[trait.id] = true end
     local lost: {string} = {}
@@ -504,7 +457,7 @@ function M.copy(form: Form): (boolean, string?)
     if not id or not save_key then return false, tostring(err or key_error) end
     local taken, taken_error = names(form.workspace_id)
     if not taken then return false, taken_error end
-    local named, name_error = editor.set_title(form.draft, protocol.free_name(form.draft.name, taken))
+    local named, name_error = editor.set(form.draft, "name", protocol.free_name(form.draft.name, taken))
     if not named then return false, name_error end
     form.profile_id, form.revision, form.save_key = id, 0, save_key
     form.pending, form.submitted, form.conflict = nil, nil, nil

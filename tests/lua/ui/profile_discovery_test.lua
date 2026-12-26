@@ -15,6 +15,8 @@ local function state(): view.State
         fields = {effort = {label = "Effort", section = "basic", order = 1}}, save_key = "save", remove_key = "remove"},
         function(target, _request): caller.Reply return {ok = false, value = nil, replayed = false, error = {code = "NOT_FOUND", message = target}} end)
 end
+-- typed is the text a person typed into a form row.
+local function typed(value: string) return {value = value, cursor = #value, selected = false, placeholder = "", max_length = 65536, masked = false} end
 local function define_tests()
     test.describe("Profile discovery", function()
         test.it("offers only installed definitions as driver choices", function()
@@ -62,18 +64,18 @@ local function define_tests()
                 end
             end
             view.input(s, {type = "key", action = "press", key_type = "space", key = " ", ctrl = false, alt = false, shift = false}, drawn)
-            test.is_nil(s.form.draft.bee.workspaces)
+            test.is_nil(s.fields.form.draft.bee.workspaces)
             test.is_nil((table.concat(view.draw(160, 45, appearance.defaults(), s).rows, "\n"):find("Sessions on another bee", 1, true)))
         end)
         test.it("saves validated MCP scopes and traits without replacing unrelated grants", function()
             local s = state()
-            s.settings["mcp.thread_read"] = '{"workspace_id":"workspace","traits":["docs"]}'
+            s.fields.text["mcp.thread_read"] = typed('{"workspace_id":"workspace","traits":["docs"]}')
             test.eq(view.action(s, "save"), "save", s.status)
-            test.eq(s.form.draft.bee.mcp[1].scope.workspace_id, "workspace")
-            test.eq(s.form.draft.bee.mcp[1].scope.traits[1], "docs")
-            s.settings["mcp.thread_read"] = '{"access":"root"}'
+            test.eq(s.fields.form.draft.bee.mcp[1].scope.workspace_id, "workspace")
+            test.eq(s.fields.form.draft.bee.mcp[1].scope.traits[1], "docs")
+            s.fields.text["mcp.thread_read"] = typed('{"access":"root"}')
             test.is_nil(view.action(s, "save"))
-            test.eq(s.form.draft.bee.mcp[1].scope.traits[1], "docs")
+            test.eq(s.fields.form.draft.bee.mcp[1].scope.traits[1], "docs")
         end)
     end)
 end

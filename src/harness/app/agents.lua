@@ -152,43 +152,30 @@ function M.submit(conv: Conversation, text: string, new_key: () -> string): bool
     return true
 end
 
+-- control runs one operation on a session this bee lets the person control;
+-- its refusal is the conversation's notice.
+local function control(conv: Conversation, operation: () -> (unknown, Fault?)): boolean
+    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
+    local done, fault = operation()
+    conv.notice = done and "" or describe(fault)
+    return done ~= nil and done ~= false
+end
 -- Seals intake and lets accepted work finish. The key makes a retry resolve
 -- the same close.
 function M.close(conv: Conversation, key: string): boolean
-    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
-    local operation, fault = conv.session:close({operation_key = key})
-    if not operation then
-        conv.notice = describe(fault)
-        return false
-    end
-    conv.notice = ""
-    return true
+    return control(conv, function(): (unknown, Fault?) return conv.session:close({operation_key = key}) end)
 end
 
 -- Removes the session, stopping its agent first; its thread stays unless
 -- history removes it too. The key makes a retry resolve the same removal.
 function M.remove(conv: Conversation, key: string, history: boolean): boolean
-    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
-    local removal, fault = conv.session:remove({operation_key = key, history = history or nil})
-    if not removal then
-        conv.notice = describe(fault)
-        return false
-    end
-    conv.notice = ""
-    return true
+    return control(conv, function(): (unknown, Fault?) return conv.session:remove({operation_key = key, history = history or nil}) end)
 end
 
 -- Names the session, or returns it to its automatic title with an empty
 -- name. The key makes a retry resolve the same rename.
 function M.rename(conv: Conversation, key: string, name: string): boolean
-    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
-    local renamed, fault = conv.session:rename({operation_key = key, name = name})
-    if not renamed then
-        conv.notice = describe(fault)
-        return false
-    end
-    conv.notice = ""
-    return true
+    return control(conv, function(): (unknown, Fault?) return conv.session:rename({operation_key = key, name = name}) end)
 end
 
 -- removal_message asks to delete a session and its history, on two lines:
@@ -463,13 +450,12 @@ function M.current_work(conv: Conversation): string?
     return chosen and chosen.work:ref() or nil
 end
 function M.stop(conv: Conversation, new_key: () -> string, expected_work: string?): boolean
-    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
     local chosen = stop_turn(conv)
     if expected_work and (not chosen or chosen.work:ref() ~= expected_work) then conv.notice = "Current work changed; review it again"; return false end
     if not chosen then conv.notice = "No current work to stop"; return false end
     chosen.cancel_key = chosen.cancel_key or new_key()
-    local operation, fault = chosen.work:cancel({operation_key = chosen.cancel_key, reason = "Stopped from Agents"})
-    if not operation then conv.notice = describe(fault); return false end
+    local key = chosen.cancel_key
+    if not control(conv, function(): (unknown, Fault?) return chosen.work:cancel({operation_key = key, reason = "Stopped from Agents"}) end) then return false end
     conv.notice = "Stop requested; waiting for the recorded outcome"
     return true
 end

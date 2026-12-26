@@ -39,6 +39,7 @@ local function text_state(): view.State
         {options = {label = {kind = "text", max_bytes = 64}}, mcp_tools = {"thread_read"}, instructions = true})
     if not draft then error(tostring(err)) end
     return view.new({workspace_id = "workspace", profile_id = "agent", revision = 1, draft = draft,
+        fields = {label = {label = "Label", section = "basic", order = 1, group = "behavior"}},
         save_key = "save-agent", remove_key = "remove-agent"}, ask)
 end
 local function launch_state(workdir: boolean, thread: boolean): view.State
@@ -57,6 +58,8 @@ end
 local function plain(state: view.State): string
     return (table.concat(view.draw(120, 45, appearance.defaults(), state).rows, "\n"):gsub("\27%[[0-9;]*m", ""))
 end
+-- typed is the text a person typed into a form row.
+local function typed(value: string) return {value = value, cursor = #value, selected = false, placeholder = "", max_length = 65536, masked = false} end
 local function key(name: string, rune: string?)
     return {type = "key", action = "press", key = rune or "", key_type = name, ctrl = false, alt = false, shift = false}
 end
@@ -79,22 +82,22 @@ local function define_tests()
     test.describe("Agent profile form input", function()
         test.it("selects private home without granting machine home", function()
             local s = state()
-            s.advanced = true
+            s.fields.advanced = true
             select_field(s, "Native home")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.placement and s.form.draft.placement.home, "private")
+            test.eq(s.fields.form.draft.placement and s.fields.form.draft.placement.home, "private")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.is_nil(s.form.draft.placement)
+            test.is_nil(s.fields.form.draft.placement)
         end)
         test.it("toggles dedicated git worktree in Advanced view", function()
             local s = state()
-            s.advanced = true
+            s.fields.advanced = true
             select_field(s, "Worktree")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.worktree, "dedicated")
+            test.eq(s.fields.form.draft.worktree, "dedicated")
             test.contains(plain(s), "Worktree: Dedicated git worktree")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.is_nil(s.form.draft.worktree)
+            test.is_nil(s.fields.form.draft.worktree)
             test.contains(plain(s), "Worktree: Workspace folder")
         end)
         test.it("reviews container bypass and its reach before saving the profile", function()
@@ -126,26 +129,26 @@ local function define_tests()
             view.action(s, "advanced")
             select_field(s, "Permission answers")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.bee.permission_answers, "provider")
+            test.eq(s.fields.form.draft.bee.permission_answers, "provider")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.bee.permission_answers, "provider")
+            test.eq(s.fields.form.draft.bee.permission_answers, "provider")
             local rendered = table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n")
             test.is_true(rendered:find("host transport unavailable", 1, true) ~= nil)
         end)
         test.it("offers ask and deny when the host declares an accepted transport", function()
             local s = state()
-            s.form.permission_transport = true
-            s.form.draft.bee.permission_answers = "provider"
+            s.fields.form.permission_transport = true
+            s.fields.form.draft.bee.permission_answers = "provider"
             view.action(s, "advanced")
             select_field(s, "Permission answers")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.bee.permission_answers, "ask")
+            test.eq(s.fields.form.draft.bee.permission_answers, "ask")
             view.input(s, key("enter"), view.draw(120, 45, appearance.defaults(), s))
-            test.eq(s.form.draft.bee.permission_answers, "deny")
+            test.eq(s.fields.form.draft.bee.permission_answers, "deny")
         end)
         test.it("gives adjacent credential fields distinct visible names", function()
             local s: view.State = state()
-            s.form.credentials = {"custom_login", "custom_api_key"}
+            s.fields.form.credentials = {"custom_login", "custom_api_key"}
             view.action(s, "advanced")
             select_field(s, "Credential custom_login")
             local first = focus(s)
@@ -155,9 +158,9 @@ local function define_tests()
         end)
         test.it("masks entered credentials and sends them only to credential setup", function()
             local s = state()
-            s.form.credentials = {"custom_api_key"}
-            s.form.credential_keys = {custom_api_key = true}
-            s.form.definition_digest = string.rep("a", 64)
+            s.fields.form.credentials = {"custom_api_key"}
+            s.fields.form.credential_keys = {custom_api_key = true}
+            s.fields.form.definition_digest = string.rep("a", 64)
             local entered = "fixture-person-entered-key"
             local stored = false
             s.ask = function(target: string, request: Object): caller.Reply
@@ -173,22 +176,22 @@ local function define_tests()
             local drawn = view.draw(120, 45, appearance.defaults(), s)
             select_field(s, "API key (stored encrypted)")
             view.input(s, {type = "paste", text = entered}, drawn)
-            test.eq(s.credential_text.custom_api_key, entered)
+            test.eq(assert(s.fields.text["key.custom_api_key"]).value, entered)
             local rendered = table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n")
             test.is_nil((rendered:find(entered, 1, true)))
             test.is_true(rendered:find("API key (stored encrypted)", 1, true) ~= nil)
-            local profile = assert(editor.result(s.form.draft))
+            local profile = assert(editor.result(s.fields.form.draft))
             test.is_nil((assert(canonical.encode(profile)):find(entered, 1, true)))
             test.eq(view.action(s, "save"), "save")
             test.is_true(stored)
-            test.is_nil(s.credential_text.custom_api_key)
-            test.eq(s.form.credential_set.custom_api_key, true)
+            test.is_nil(s.fields.text["key.custom_api_key"])
+            test.eq(s.fields.form.credential_set.custom_api_key, true)
         end)
         test.it("moves past a text field on Enter without inserting text", function()
             local s = state()
-            s.form.credentials = {"custom_api_key"}
-            s.form.credential_keys = {custom_api_key = true}
-            s.form.credential_set = {custom_api_key = false}
+            s.fields.form.credentials = {"custom_api_key"}
+            s.fields.form.credential_keys = {custom_api_key = true}
+            s.fields.form.credential_set = {custom_api_key = false}
             view.action(s, "advanced")
             select_field(s, "API key (stored encrypted)")
             local at = s.selected
@@ -197,16 +200,16 @@ local function define_tests()
                 view.input(s, {type = "key", action = "press", key = char, key_type = "runes", ctrl = false, alt = false, shift = false}, drawn)
             end
             view.input(s, key("enter", "enter"), drawn)
-            test.eq(s.credential_text.custom_api_key, "ab")
+            test.eq(assert(s.fields.text["key.custom_api_key"]).value, "ab")
             test.neq(s.selected, at)
             view.input(s, key("home", "home"), drawn)
-            test.eq(s.credential_text.custom_api_key, "ab")
+            test.eq(assert(s.fields.text["key.custom_api_key"]).value, "ab")
         end)
         test.it("lists the API key row under the provider heading before the credential choices", function()
             local s = state()
-            s.form.credentials = {"custom_api_key"}
-            s.form.credential_keys = {custom_api_key = true}
-            s.form.credential_set = {custom_api_key = false}
+            s.fields.form.credentials = {"custom_api_key"}
+            s.fields.form.credential_keys = {custom_api_key = true}
+            s.fields.form.credential_set = {custom_api_key = false}
             view.action(s, "advanced")
             local rows = view.draw(120, 45, appearance.defaults(), s).rows
             local function at(needle: string): integer
@@ -219,9 +222,9 @@ local function define_tests()
         end)
         test.it("labels several API keys by provider and never shows a credential name", function()
             local s = state()
-            s.form.credentials = {"pi_anthropic_key", "pi_openai_key"}
-            s.form.credential_keys = {pi_anthropic_key = true, pi_openai_key = true}
-            s.form.credential_set = {pi_anthropic_key = false, pi_openai_key = true}
+            s.fields.form.credentials = {"pi_anthropic_key", "pi_openai_key"}
+            s.fields.form.credential_keys = {pi_anthropic_key = true, pi_openai_key = true}
+            s.fields.form.credential_set = {pi_anthropic_key = false, pi_openai_key = true}
             view.action(s, "advanced")
             local rendered = table.concat(view.draw(140, 45, appearance.defaults(), s).rows, "\n")
             test.contains(rendered, "API key (stored encrypted) · anthropic: key not set")
@@ -232,10 +235,10 @@ local function define_tests()
         end)
         test.it("shows whether an API key is set and clears it when saved empty", function()
             local s = state()
-            s.form.credentials = {"custom_api_key"}
-            s.form.credential_keys = {custom_api_key = true}
-            s.form.credential_set = {custom_api_key = false}
-            s.form.definition_digest = string.rep("a", 64)
+            s.fields.form.credentials = {"custom_api_key"}
+            s.fields.form.credential_keys = {custom_api_key = true}
+            s.fields.form.credential_set = {custom_api_key = false}
+            s.fields.form.definition_digest = string.rep("a", 64)
             local requests: {Object} = {}
             s.ask = function(target: string, request: Object): caller.Reply
                 requests[#requests + 1] = request
@@ -244,53 +247,53 @@ local function define_tests()
             view.action(s, "advanced")
             local function label(): string return table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n") end
             test.is_true(label():find("key not set", 1, true) ~= nil)
-            s.form.credential_set.custom_api_key = true
+            s.fields.form.credential_set.custom_api_key = true
             test.is_true(label():find("API key (stored encrypted): set", 1, true) ~= nil)
-            s.credential_text.custom_api_key = ""
+            select_field(s, "API key (stored encrypted)")
+            view.input(s, {type = "key", action = "press", key = "u", key_type = "rune", ctrl = true, alt = false, shift = false}, view.draw(120, 45, appearance.defaults(), s))
             test.is_true(label():find("will be cleared on save", 1, true) ~= nil)
             test.eq(view.action(s, "save"), "save")
             test.eq(#requests, 1)
             test.eq(requests[1].value, "")
-            test.eq(s.form.credential_set.custom_api_key, false)
+            test.eq(s.fields.form.credential_set.custom_api_key, false)
             test.is_true(label():find("key not set", 1, true) ~= nil)
         end)
         test.it("offers no presentation, budget or stall fields in either view", function()
             local s = state()
             for _, advanced in ipairs({false, true}) do
-                s.advanced = advanced
+                s.fields.advanced = advanced
                 local rendered = table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n")
                 for _, label in ipairs({"Presentation", "Time limit", "Token limit", "Cost limit", "Stall", "When stalled"}) do
                     test.is_nil((rendered:find(label, 1, true)))
                 end
             end
-            for name in pairs(s.settings) do test.is_true(name:find("^docker%.") ~= nil) end
             test.eq(view.action(s, "save"), "save")
         end)
         test.it("edits Docker limits with units and preserves unrelated Docker requests", function()
             local s = state()
-            s.form.draft._allowed.placements = {"bee.placement.docker.profiles:coding"}
-            s.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding", overrides = {user = "1000:1000"}}
-            s.settings["docker.memory_bytes"] = "33554432"
-            s.settings["docker.pids"] = "64"
+            s.fields.form.draft._allowed.placements = {"bee.placement.docker.profiles:coding"}
+            s.fields.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding", overrides = {user = "1000:1000"}}
+            s.fields.text["docker.memory_bytes"] = typed("33554432")
+            s.fields.text["docker.pids"] = typed("64")
             view.action(s, "advanced")
             local rendered = table.concat(view.draw(120, 45, appearance.defaults(), s).rows, "\n")
             test.is_true(rendered:find("Docker memory (bytes)", 1, true) ~= nil)
             test.is_false(rendered:find("JSON", 1, true) ~= nil)
             test.eq(view.action(s, "save"), "save")
-            local placement = s.form.draft.placement
+            local placement = s.fields.form.draft.placement
             local overrides = placement and placement.kind == "docker" and placement.overrides or {}
             local limits = overrides.limits or {}
             test.eq(overrides.user, "1000:1000")
             test.eq(limits.memory_bytes, 33554432)
             test.eq(limits.pids, 64)
-            s.settings["docker.pids"] = "2.5"
+            s.fields.text["docker.pids"] = typed("2.5")
             test.is_nil(view.action(s, "save"))
             test.is_true(s.status:find("whole number", 1, true) ~= nil)
             test.eq(limits.pids, 64)
-            s.settings["docker.memory_bytes"] = ""
-            s.settings["docker.pids"] = ""
+            s.fields.text["docker.memory_bytes"] = typed("")
+            s.fields.text["docker.pids"] = typed("")
             test.eq(view.action(s, "save"), "save")
-            placement = s.form.draft.placement
+            placement = s.fields.form.draft.placement
             overrides = placement and placement.kind == "docker" and placement.overrides or {}
             test.is_nil(overrides.limits)
             test.eq(overrides.user, "1000:1000")
@@ -302,8 +305,8 @@ local function define_tests()
 
         test.it("shows Docker revoke under Advanced at both frame sizes", function()
             local current = state()
-            current.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
-            current.advanced = true
+            current.fields.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
+            current.fields.advanced = true
             for _, size in ipairs({{120, 36}, {80, 24}}) do
                 local shown = view.draw(size[1], size[2], appearance.defaults(), current)
                 test.contains(shown.rows[math.floor(size[2])], "Revoke Docker access")
@@ -314,7 +317,7 @@ local function define_tests()
 
         test.it("confirms a saved Docker home reset before submitting its fenced identity", function()
             local s = state()
-            s.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
+            s.fields.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
             local resets = 0
             s.ask = function(target: string, request: Object): caller.Reply
                 local approval = confirmation_fixture.ask(confirmations, target, request)
@@ -342,7 +345,7 @@ local function define_tests()
             local s = state()
             local before = #confirmations.decisions
             local withdrawals = confirmations.withdrawals
-            s.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
+            s.fields.form.draft.placement = {kind = "docker", profile_ref = "bee.placement.docker.profiles:coding"}
             local revocations: {Object} = {}
             s.ask = function(target: string, request: Object): caller.Reply
                 local approval = confirmation_fixture.ask(confirmations, target, request)
@@ -411,8 +414,8 @@ local function define_tests()
             test.eq(s.browsing and s.browsing.path, "legacy")
             view.input(s, key("rune", "u"), drawn)
             test.is_nil(s.browsing)
-            test.eq(s.form.draft.workdir and s.form.draft.workdir.path, "legacy")
-            test.eq(s.form.draft.workdir and s.form.draft.workdir.root_ref, "bee.env:workspace_root")
+            test.eq(s.fields.form.draft.workdir and s.fields.form.draft.workdir.path, "legacy")
+            test.eq(s.fields.form.draft.workdir and s.fields.form.draft.workdir.root_ref, "bee.env:workspace_root")
             drawn = view.draw(60, 16, appearance.defaults(), s)
             for _, hit in ipairs(drawn.hits) do
                 if hit.kind == "field" and drawn.rows[hit.y]:find("Thread:", 1, true) then s.selected = hit.index end
@@ -423,11 +426,11 @@ local function define_tests()
             test.eq(#threads.items, 2)
             view.input(s, key("down"), drawn)
             view.input(s, key("enter"), drawn)
-            test.eq(s.form.draft.thread and s.form.draft.thread.thread_id, "thread-1")
+            test.eq(s.fields.form.draft.thread and s.fields.form.draft.thread.thread_id, "thread-1")
             drawn = view.draw(60, 16, appearance.defaults(), s)
             test.is_true(table.concat(drawn.rows, "\n"):find("Thread: Earlier work", 1, true) ~= nil)
             test.eq(view.action(s, "save"), "save")
-            local result = editor.result(s.form.draft)
+            local result = editor.result(s.fields.form.draft)
             test.eq(result and result.workdir and result.workdir.path, "legacy")
             test.eq(result and result.thread and result.thread.thread_id, "thread-1")
             for _, hit in ipairs(drawn.hits) do
@@ -435,7 +438,7 @@ local function define_tests()
             end
             view.input(s, key("enter"), drawn)
             view.input(s, key("rune", "d"), drawn)
-            test.is_nil(s.form.draft.workdir)
+            test.is_nil(s.fields.form.draft.workdir)
             local closed = launch_state(false, false)
             local closed_rows = table.concat(view.draw(60, 16, appearance.defaults(), closed).rows, "\n")
             test.is_nil((closed_rows:find("Folder:", 1, true)))
@@ -448,14 +451,14 @@ local function define_tests()
             view.input(s, {type = "key", action = "press", key = "u", key_type = "rune", ctrl = true, alt = false, shift = false}, frame)
             view.input(s, {type = "paste", text = "Bee 🐝"}, frame)
             view.input(s, {type = "key", action = "press", key = "", key_type = "backspace", ctrl = false, alt = false, shift = false}, frame)
-            test.eq(s.title, "Bee ")
+            test.eq(assert(s.fields.text.name).value, "Bee ")
             view.input(s, {type = "key", action = "press", key = "space", key_type = "space", ctrl = false, alt = false, shift = false}, frame)
-            test.eq(s.title, "Bee  ")
+            test.eq(assert(s.fields.text.name).value, "Bee  ")
             select_field(s, "System prompt")
             view.input(s, {type = "paste", text = "Use small changes.\nVerify them."}, frame)
             test.eq(view.action(s, "save"), "save")
-            test.eq(s.form.draft.provider.system_prompt_append, "Use small changes.\nVerify them.")
-            test.is_nil(s.form.pending)
+            test.eq(s.fields.form.draft.provider.system_prompt_append, "Use small changes.\nVerify them.")
+            test.is_nil(s.fields.form.pending)
         end)
         test.it("saves no instructions for a driver that declares none", function()
             local draft, err = editor.new({schema_revision = "bee.agent-profile@3", name = "Agent", definition_ref = "host:agent",
@@ -464,7 +467,7 @@ local function define_tests()
             if not draft then error(tostring(err)) end
             local s = view.new({workspace_id = "workspace", profile_id = "profile", revision = 1, draft = draft, save_key = "save", remove_key = "remove"}, ask)
             test.eq(view.action(s, "save"), "save", tostring(s.status))
-            test.is_nil(s.form.draft.provider.system_prompt_append)
+            test.is_nil(s.fields.form.draft.provider.system_prompt_append)
         end)
         test.it("requires confirmation for removal and keeps submitted values frozen", function()
             local s = state()
@@ -480,29 +483,26 @@ local function define_tests()
             view.input(s, key("enter"), view.draw(90, 20, appearance.defaults(), s))
             test.eq(#confirmations.decisions, before + 1)
             confirmation.cancel(s.confirmation)
-            s.form.pending = "save"
+            s.fields.form.pending = "save"
             local frame = view.draw(60, 16, appearance.defaults(), s)
             view.input(s, {type = "paste", text = "Cannot append"}, frame)
-            test.eq(s.title, "Agent")
+            test.is_nil(s.fields.text.name)
             test.eq(view.action(s, "save"), "save")
         end)
         test.it("edits a bounded text option from its own value", function()
             local s = text_state()
             view.action(s, "advanced")
             local frame = view.draw(60, 16, appearance.defaults(), s)
-            -- Name, native home, permission answers, instructions, option.
-            for _ = 1, 4 do
-                view.input(s, {type = "key", action = "press", key = "", key_type = "tab",
-                    ctrl = false, alt = false, shift = false}, frame)
-            end
+            select_field(s, "Label")
             view.input(s, {type = "key", action = "press", key = "", key_type = "backspace",
                 ctrl = false, alt = false, shift = false}, frame)
             view.input(s, {type = "paste", text = "h"}, frame)
-            test.eq(s.option_text.label, "fixture-profile")
-            test.eq(s.guidance, "Keep changes small.")
+            view.input(s, {type = "paste", text = string.rep("x", 64)}, frame)
+            test.contains(s.status, "exceeds 64 bytes")
+            test.eq(assert(s.fields.text["option.label"]).value, "fixture-profilh")
             test.eq(view.action(s, "save"), "save")
-            test.eq(s.form.draft.provider.options.label, "fixture-profile")
-            test.eq(s.form.draft.provider.system_prompt_append, "Keep changes small.")
+            test.eq(s.fields.form.draft.provider.options.label, "fixture-profilh")
+            test.eq(s.fields.form.draft.provider.system_prompt_append, "Keep changes small.")
         end)
         test.it("ticks a consent tool together with its trait so the saved profile offers it", function()
             local s = consent_state({{tool = "thread_read", scope = {}}}, {})
@@ -514,7 +514,7 @@ local function define_tests()
             test.contains(shown, "[x] Request app installation and removal")
             test.contains(shown, "Traits: [requestable] Hub and Library")
             test.eq(view.action(s, "save"), "save", tostring(s.status))
-            local saved = assert(editor.result(s.form.draft))
+            local saved = assert(editor.result(s.fields.form.draft))
             test.eq(#(saved.requestable or {}), 1)
             test.eq((saved.requestable or {})[1], "bee.hub:library")
         end)
@@ -528,7 +528,7 @@ local function define_tests()
             test.contains(shown, "[x] Request app installation and removal · unavailable until Hub and Library is on")
             test.is_nil(view.action(s, "save"))
             test.contains(tostring(s.status), "bee.hub:library")
-            test.is_nil(s.form.pending)
+            test.is_nil(s.fields.form.pending)
             test.contains(plain(s), tostring(s.status))
         end)
         test.it("keeps rows and mouse targets within compact terminal sizes", function()
@@ -559,14 +559,14 @@ local function define_tests()
         end)
         test.it("shows only actions that the current profile state accepts", function()
             local s = state()
-            s.form.pending = "save"
+            s.fields.form.pending = "save"
             local pending = view.draw(60, 16, appearance.defaults(), s)
             local actions: {[string]: boolean} = {}
             for _, hit in ipairs(pending.hits) do actions[hit.kind] = true end
             test.is_true(actions.save)
             test.is_nil(actions.remove)
             test.is_true(actions.cancel)
-            s.form.pending = nil
+            s.fields.form.pending = nil
             view.action(s, "remove")
             local confirming = view.draw(60, 16, appearance.defaults(), s)
             actions = {}

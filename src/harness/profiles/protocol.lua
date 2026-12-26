@@ -28,6 +28,9 @@ type Profile = {schema_revision: string, definition_ref: string, driver_binding_
     workdir: Workdir?, thread: Thread?, agent_ref: string?, owner_component_revision: integer?, spec_digest: string?}
 type Request = {operation: string, workspace_id: string, profile_id: string, profile: Profile?, expected_revision: integer,
     idempotency_key: string, approval_id: string?, after_key: string, expected_cursor: integer?, limit: integer, definition_ref: string?, query: string?, sort: string?}
+-- The provider options a profile names itself; every other option of the
+-- driver's schema sits in provider.options.
+M.NAMED_OPTIONS = {"model", "effort", "permission_mode", "tool_allow", "tool_deny", "env"}
 local MAX_STRINGS = 64
 local MAX_STRING_BYTES = 512
 local function strings(value: unknown, label: string): ({string}?, string?)
@@ -102,7 +105,7 @@ function M.provider(value: unknown): (Provider?, string?)
         local count = 0
         for name in pairs(options) do
             count = count + 1
-            if count > M.MAX_OPTIONS or not name:match("^[a-z][a-z0-9_]*$") or bounds.member(name, {"model", "effort", "permission_mode", "tool_allow", "tool_deny", "system_prompt_append", "env"}) then return nil, "provider.options repeats or invalidates a named field" end
+            if count > M.MAX_OPTIONS or not name:match("^[a-z][a-z0-9_]*$") or name == "system_prompt_append" or bounds.member(name, M.NAMED_OPTIONS) then return nil, "provider.options repeats or invalidates a named field" end
         end
         local decoded, decode_error = json.decode(encoded)
         local copied = bounds.object(decoded)
@@ -122,6 +125,12 @@ function M.workdir(value: unknown): Workdir?
     return {root_ref = root, path = path}
 end
 type Overrides = {name: string?, role: string?, traits: {string}?, context: Context?, workdir: Workdir?, worktree: string?, workspace: string?, input: unknown, resume_ref: string?, account: string?}
+-- A field is one thing a profile holds, declared once: how its value is
+-- decoded, what a person reads of it when an agent proposes the profile, and
+-- the title and bound a form shows. start marks what a start may set over the
+-- profile it starts from.
+type Field = {id: string, title: string, limit: integer?, start: boolean?,
+    decode: (value: unknown) -> (unknown, string?), shown: ((profile: Profile) -> {string})?}
 -- role is the trimmed role, absent when it is blank.
 function M.role(value: unknown): (string?, string?)
     local role = bounds.text(value, 256)
@@ -131,82 +140,6 @@ function M.role(value: unknown): (string?, string?)
     return trimmed, nil
 end
 
-function M.resume_ref(value: unknown): string?
-    local ref = bounds.id(value)
-    if not ref or #ref > 128 or not ref:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then return nil end
-    return ref
-end
-
-function M.account(value: unknown): string?
-    local name = bounds.id(value)
-    if not name or name == "default" or #name > 32 or not name:match("^[a-z0-9][a-z0-9._-]*$") then return nil end
-    return name
-end
-
-function M.worktree(value: unknown): string?
-    if value == "dedicated" then return "dedicated" end
-    return nil
-end
-
-function M.overrides(value: unknown): (Overrides?, string?)
-    if value == nil then return {}, nil end
-    local raw = bounds.object(value)
-    if not raw or bounds.fields(raw, {"name", "role", "traits", "context", "workdir", "worktree", "workspace", "input", "resume_ref", "account"}) then return nil, "invalid spawn overrides" end
-    local result: Overrides = {}
-    if raw.name ~= nil then
-        local name = M.name(raw.name)
-        if not name then return nil, "name must contain 1 to 80 printable bytes" end
-        result.name = name
-    end
-    if raw.role ~= nil then
-        local role, role_error = M.role(raw.role)
-        if role_error then return nil, role_error end
-        result.role = role
-    end
-    if raw.traits ~= nil then
-        local traits, err = bounds.ids(raw.traits, true)
-        if not traits or #traits > 16 then return nil, err or "traits exceeds 16 traits" end
-        result.traits = traits
-    end
-    if raw.context ~= nil then
-        local context, err = M.context(raw.context)
-        if not context then return nil, err end
-        result.context = context
-    end
-    if raw.workdir ~= nil then
-        result.workdir = M.workdir(raw.workdir)
-        if not result.workdir then return nil, "invalid overrides.workdir" end
-    end
-    if raw.workspace ~= nil then
-        local workspace = bounds.text(raw.workspace, 32)
-        if not workspace or #workspace ~= 32 or workspace:find("[^0-9a-f]") then return nil, "workspace must be a canonical workspace ID" end
-        result.workspace = workspace
-    end
-    if raw.input ~= nil then
-        if type(raw.input) == "string" and #raw.input <= 16384 then result.input = raw.input
-        else
-            local input = bounds.object(raw.input)
-            if not input or bounds.fields(input, {"schema", "value"}) or not bounds.id(input.schema) or not canonical.encode(input.value, 65536, 16) then return nil, "input must be bounded text or {schema, value}" end
-            result.input = input
-        end
-    end
-    if raw.resume_ref ~= nil then
-        local ref = M.resume_ref(raw.resume_ref)
-        if not ref then return nil, "resume_ref must be a bounded conversation identifier" end
-        result.resume_ref = ref
-    end
-    if raw.account ~= nil then
-        local account = M.account(raw.account)
-        if not account then return nil, "account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')" end
-        result.account = account
-    end
-    if raw.worktree ~= nil then
-        local wt = M.worktree(raw.worktree)
-        if not wt then return nil, "worktree must be 'dedicated'" end
-        result.worktree = wt
-    end
-    return result, nil
-end
 function M.placement(value: unknown): (Placement?, string?)
     if value == nil then return nil, nil end
     local placement = bounds.object(value)
@@ -295,86 +228,218 @@ function M.bounded_name(base: string, suffix: string): string
     local cut = base:sub(1, lead + width - 1 <= room and room or lead - 1)
     return trimmed(cut) .. suffix
 end
+local function list(items: {string}?): string
+    return items and #items > 0 and table.concat(items, ", ") or "none"
+end
+local function sorted(map: Object): {string}
+    local keys: {string} = {}
+    for key in pairs(map) do keys[#keys + 1] = key end
+    table.sort(keys)
+    return keys
+end
+local function provider_shown(profile: Profile): {string}
+    local provider = profile.provider
+    local lines: {string} = {"Model: " .. (provider.model or "default")}
+    if provider.effort then lines[#lines + 1] = "Effort: " .. provider.effort end
+    if provider.permission_mode then lines[#lines + 1] = "Permission mode: " .. provider.permission_mode end
+    if provider.tool_allow and #provider.tool_allow > 0 then lines[#lines + 1] = "Provider allow: " .. list(provider.tool_allow) end
+    if provider.tool_deny and #provider.tool_deny > 0 then lines[#lines + 1] = "Provider deny: " .. list(provider.tool_deny) end
+    if provider.options and next(provider.options) ~= nil then lines[#lines + 1] = "Provider options: " .. (canonical.encode(provider.options) or "{}") end
+    if provider.env and next(provider.env) ~= nil then
+        local refs: {string} = {}
+        for _, name in ipairs(sorted(provider.env)) do
+            local entry = provider.env[name]
+            if entry and entry.kind == "credential" then refs[#refs + 1] = name .. "=credential:" .. entry.credential_ref end
+        end
+        lines[#lines + 1] = "Environment credentials: " .. list(refs)
+    end
+    if provider.system_prompt_append and provider.system_prompt_append ~= "" then
+        lines[#lines + 1] = "Instructions: " .. provider.system_prompt_append:gsub("%c", " "):sub(1, 240)
+    end
+    return lines
+end
+local function placement_shown(profile: Profile): {string}
+    local placement = profile.placement
+    if not placement then return {"Placement: default"} end
+    if placement.kind == "native" then return {"Placement: native (" .. placement.home .. " home)"} end
+    local overrides = placement.overrides and next(placement.overrides) ~= nil and " overrides " .. (canonical.encode(placement.overrides) or "{}") or ""
+    return {"Placement: docker (" .. placement.profile_ref .. ")" .. overrides}
+end
+local function bee_shown(profile: Profile): {string}
+    local bee = profile.bee
+    local tools: {string}, workspaces: {string}, files: {string} = {}, {}, {}
+    for _, item in ipairs(bee.mcp or {}) do
+        tools[#tools + 1] = item.tool .. (next(item.scope) ~= nil and (" " .. (canonical.encode(item.scope) or "{}")) or "")
+    end
+    for _, item in ipairs(bee.workspaces or {}) do workspaces[#workspaces + 1] = item.workspace_id .. " (" .. table.concat(item.operations, ", ") .. ")" end
+    for _, file in ipairs(bee.files or {}) do
+        files[#files + 1] = file.access .. " " .. file.workspace_id .. "/" .. file.resource .. ":" .. (file.subpath == "" and "." or file.subpath)
+    end
+    local lines: {string} = {"Folder grants: " .. (#files > 0 and table.concat(files, "; ") or "none"),
+        "MCP tools: " .. (#tools > 0 and table.concat(tools, "; ") or "none"),
+        "Workspace access: " .. (#workspaces > 0 and table.concat(workspaces, "; ") or "current workspace only"),
+        "Permission answers: " .. (bee.permission_answers or "default")}
+    if bee.credential_refs and #bee.credential_refs > 0 then lines[#lines + 1] = "Credential refs: " .. list(bee.credential_refs) end
+    if bee.approval_leases and #bee.approval_leases > 0 then lines[#lines + 1] = "Approval leases: " .. list(bee.approval_leases) end
+    return lines
+end
+local function identifier(name: string): (value: unknown) -> (unknown, string?)
+    return function(value: unknown): (unknown, string?)
+        local id = bounds.id(value)
+        return id, not id and name .. " must be an identifier" or nil
+    end
+end
+local function traits(name: string): (value: unknown) -> (unknown, string?)
+    return function(value: unknown): (unknown, string?)
+        local ids, err = bounds.ids(value, true)
+        if not ids or #ids > 16 then return nil, err or name .. " exceeds 16 traits" end
+        return ids, nil
+    end
+end
+local RESUME: Field = {id = "resume_ref", title = "Resume ID", limit = 128, start = true, decode = function(value: unknown): (unknown, string?)
+    local ref = bounds.id(value)
+    if not ref or #ref > 128 or not ref:match("^[A-Za-z0-9][A-Za-z0-9._:-]*$") then return nil, "resume_ref must be a bounded conversation identifier" end
+    return ref, nil
+end}
+M.FIELDS = {
+    {id = "definition_ref", title = "Definition", decode = identifier("definition_ref"), shown = function(profile: Profile): {string} return {"Definition: " .. profile.definition_ref} end},
+    {id = "driver_binding_ref", title = "Driver", decode = identifier("driver_binding_ref"), shown = function(profile: Profile): {string} return {"Driver: " .. profile.driver_binding_ref} end},
+    {id = "name", title = "Name", limit = M.MAX_NAME_BYTES, start = true, decode = function(value: unknown): (unknown, string?)
+        local name = M.name(value)
+        return name, not name and "name must contain 1 to " .. tostring(M.MAX_NAME_BYTES) .. " printable bytes" or nil
+    end},
+    {id = "role", title = "Role", limit = 256, start = true, decode = M.role, shown = function(profile: Profile): {string} return {"Role: " .. (profile.role or "none")} end},
+    {id = "account", title = "Account", limit = 32, start = true, decode = function(value: unknown): (unknown, string?)
+        local name = bounds.id(value)
+        if not name or name == "default" or #name > 32 or not name:match("^[a-z0-9][a-z0-9._-]*$") then
+            return nil, "account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')"
+        end
+        return name, nil
+    end, shown = function(profile: Profile): {string} return profile.account and {"Account: " .. profile.account} or {} end},
+    {id = "provider", title = "Provider", decode = M.provider, shown = provider_shown},
+    {id = "context", title = "Context", start = true, decode = M.context, shown = function(profile: Profile): {string}
+        local parts: {string} = {}
+        for _, key in ipairs(sorted(profile.context or {})) do parts[#parts + 1] = key .. "=" .. tostring((profile.context or {})[key]) end
+        return {"Context: " .. list(parts)}
+    end},
+    {id = "workdir", title = "Folder", start = true, decode = function(value: unknown): (unknown, string?)
+        local workdir = M.workdir(value)
+        return workdir, not workdir and "workdir must be a path inside an admitted root" or nil
+    end, shown = function(profile: Profile): {string}
+        local workdir = profile.workdir
+        return {"Working folder: " .. (workdir and workdir.root_ref .. ":" .. (workdir.path == "" and "." or workdir.path) or "workspace default")}
+    end},
+    {id = "worktree", title = "Worktree", limit = 16, start = true, decode = function(value: unknown): (unknown, string?)
+        return value == "dedicated" and value or nil, value ~= "dedicated" and "worktree must be 'dedicated'" or nil
+    end, shown = function(profile: Profile): {string} return profile.worktree and {"Worktree: " .. profile.worktree .. " git worktree"} or {} end},
+    {id = "placement", title = "Placement", decode = M.placement, shown = placement_shown},
+    {id = "thread", title = "Thread", decode = function(value: unknown): (unknown, string?)
+        local item = bounds.object(value)
+        local id = item and bounds.id(item.thread_id)
+        if not item or not id or bounds.fields(item, {"thread_id"}) then return nil, "thread must be {thread_id}" end
+        return {thread_id = id}, nil
+    end, shown = function(profile: Profile): {string} return profile.thread and {"Thread: " .. profile.thread.thread_id} or {} end},
+    {id = "bee", title = "Bee", decode = M.bee, shown = bee_shown},
+    {id = "active_traits", title = "Active traits", decode = traits("active_traits"), shown = function(profile: Profile): {string} return {"Active traits: " .. list(profile.active_traits)} end},
+    {id = "requestable", title = "Requestable traits", decode = traits("requestable"), shown = function(profile: Profile): {string} return {"Requestable traits: " .. list(profile.requestable)} end},
+    {id = "agent_ref", title = "Agent", decode = identifier("agent_ref"), shown = function(profile: Profile): {string} return profile.agent_ref and {"Agent: " .. profile.agent_ref} or {} end},
+    {id = "owner_component_revision", title = "Agent revision", decode = function(value: unknown): (unknown, string?)
+        local revision = bounds.count(value)
+        if not revision or revision < 1 then return nil, "owner_component_revision must be a positive integer" end
+        return revision, nil
+    end},
+    {id = "spec_digest", title = "Agent digest", decode = function(value: unknown): (unknown, string?)
+        local digest = bounds.digest_hex(value)
+        return digest, not digest and "spec_digest must be a lowercase SHA-256 hex digest" or nil
+    end},
+} :: {Field}
+-- What a start sets: the fields it may override and what only a start names.
+local START: {Field} = {RESUME,
+    {id = "traits", title = "Traits", start = true, decode = traits("traits")},
+    {id = "workspace", title = "Workspace", start = true, decode = function(value: unknown): (unknown, string?)
+        local workspace = bounds.text(value, 32)
+        if not workspace or #workspace ~= 32 or workspace:find("[^0-9a-f]") then return nil, "workspace must be a canonical workspace ID" end
+        return workspace, nil
+    end},
+    {id = "input", title = "Input", start = true, decode = function(value: unknown): (unknown, string?)
+        if type(value) == "string" and #value <= 16384 then return value, nil end
+        local input = bounds.object(value)
+        if not input or bounds.fields(input, {"schema", "value"}) or not bounds.id(input.schema) or not canonical.encode(input.value, 65536, 16) then
+            return nil, "input must be bounded text or {schema, value}"
+        end
+        return input, nil
+    end},
+}
+for _, field in ipairs(M.FIELDS) do if field.start then START[#START + 1] = field end end
+function M.field(id: string): Field
+    for _, fields in ipairs({M.FIELDS, START}) do
+        for _, field in ipairs(fields) do if field.id == id then return field end end
+    end
+    error("a profile has no field " .. id)
+end
+local function decode_fields(fields: {Field}, raw: Object): (Object?, string?)
+    local names: {string} = {}
+    for _, field in ipairs(fields) do names[#names + 1] = field.id end
+    local extra = bounds.fields(raw, names)
+    if extra then return nil, extra end
+    local result: Object = {}
+    for _, field in ipairs(fields) do
+        if raw[field.id] ~= nil then
+            local value, err = field.decode(raw[field.id])
+            if err then return nil, err end
+            result[field.id] = value
+        end
+    end
+    return result, nil
+end
+function M.overrides(value: unknown): (Overrides?, string?)
+    if value == nil then return {}, nil end
+    local raw = bounds.object(value)
+    if not raw then return nil, "invalid spawn overrides" end
+    local result, err = decode_fields(START, raw)
+    if not result then return nil, err end
+    return result :: Overrides, nil
+end
+-- shown is what a person reads of the named fields a profile holds.
+function M.shown(profile: Profile, ids: {string}): {string}
+    local lines: {string} = {}
+    for _, id in ipairs(ids) do
+        local shown = M.field(id).shown
+        for _, line in ipairs(shown and (profile :: Object)[id] ~= nil and shown(profile) or {}) do lines[#lines + 1] = line end
+    end
+    return lines
+end
+-- describe is every line a person reads of a profile before approving it.
+function M.describe(profile: Profile): {string}
+    local lines: {string} = {}
+    for _, field in ipairs(M.FIELDS) do
+        for _, line in ipairs(field.shown and field.shown(profile) or {}) do lines[#lines + 1] = line end
+    end
+    return lines
+end
 function M.profile(value: unknown): (Profile?, string?)
     local raw = bounds.object(value)
     if not raw then return nil, "profile must be an object" end
-    local extra = bounds.fields(raw, {"schema_revision", "definition_ref", "driver_binding_ref", "name", "provider", "bee", "placement", "account", "worktree", "workdir", "thread", "agent_ref", "owner_component_revision", "spec_digest", "active_traits", "requestable", "role", "context"})
-    if extra then return nil, extra end
     if raw.schema_revision ~= M.SCHEMA then return nil, "profile.schema_revision must be " .. M.SCHEMA end
-    local definition, driver, name = bounds.id(raw.definition_ref), bounds.id(raw.driver_binding_ref), M.name(raw.name)
-    if not definition or not driver or not name then return nil, "profile requires definition_ref, driver_binding_ref and name" end
-    local provider_input = bounds.object(raw.provider)
-    if provider_input and provider_input.schema_ref then
+    local input: Object = {}
+    for key, item in pairs(raw) do if key ~= "schema_revision" then input[key] = item end end
+    local driver, stored = bounds.id(raw.driver_binding_ref), bounds.object(raw.provider)
+    if driver and stored and stored.schema_ref then
         local placement, placement_error = M.placement(raw.placement)
         if placement_error then return nil, placement_error end
         local option_placement, option_placement_error = placement_profiles.placement(placement and placement.kind == "docker" and placement.profile_ref or nil)
         if not option_placement then return nil, option_placement_error end
-        local decoded, invalid = profile_values.decode(driver, provider_input, option_placement)
+        local decoded, invalid = profile_values.decode(driver, stored, option_placement)
         if not decoded then return nil, invalid end
-        provider_input = decoded
+        input.provider = decoded
     end
-    local provider, provider_error = M.provider(provider_input)
-    if not provider then return nil, provider_error end
-    local bee, bee_error = M.bee(raw.bee)
-    if not bee then return nil, bee_error end
-    local result: Profile = {schema_revision = M.SCHEMA, definition_ref = definition, driver_binding_ref = driver, name = name, provider = provider, bee = bee}
-    if raw.role ~= nil then
-        local role, role_error = M.role(raw.role)
-        if role_error then return nil, role_error end
-        result.role = role
+    local result, err = decode_fields(M.FIELDS, input)
+    if not result then return nil, err end
+    for _, required in ipairs({"definition_ref", "driver_binding_ref", "name", "provider", "bee"}) do
+        if result[required] == nil then return nil, "profile requires " .. required end
     end
-    if raw.context ~= nil then
-        local context, err = M.context(raw.context)
-        if not context then return nil, err end
-        result.context = context
-    end
-    for _, field in ipairs({"active_traits", "requestable"}) do
-        if raw[field] ~= nil then
-            local selected, err = bounds.ids(raw[field], true)
-            if not selected or #selected > 16 then return nil, err or field .. " exceeds 16 traits" end
-            if field == "active_traits" then result.active_traits = selected else result.requestable = selected end
-        end
-    end
-    local placement, placement_error = M.placement(raw.placement)
-    if placement_error then return nil, placement_error end
-    result.placement = placement
-    if raw.account ~= nil then
-        local account = M.account(raw.account)
-        if not account then return nil, "profile.account must be 1-32 lowercase letters, digits, '.', '_' or '-' (not 'default')" end
-        result.account = account
-    end
-    if raw.worktree ~= nil then
-        local wt = M.worktree(raw.worktree)
-        if not wt then return nil, "profile.worktree must be 'dedicated'" end
-        result.worktree = wt
-    end
-    if raw.workdir ~= nil then
-        local workdir = M.workdir(raw.workdir)
-        if not workdir then return nil, "invalid profile.workdir" end
-        result.workdir = workdir
-    end
-    if raw.thread ~= nil then
-        local item = bounds.object(raw.thread)
-        local id = item and bounds.id(item.thread_id)
-        if not item or not id or bounds.fields(item, {"thread_id"}) then return nil, "invalid profile.thread" end
-        result.thread = {thread_id = id}
-    end
-    if raw.agent_ref ~= nil then
-        local ref = bounds.id(raw.agent_ref)
-        if not ref then return nil, "agent_ref must be an identifier" end
-        result.agent_ref = ref
-    end
-    if raw.owner_component_revision ~= nil then
-        local revision = bounds.count(raw.owner_component_revision)
-        if not revision or revision < 1 then return nil, "owner_component_revision must be a positive integer" end
-        result.owner_component_revision = revision
-    end
-    if raw.spec_digest ~= nil then
-        local digest = bounds.line(raw.spec_digest, 64)
-        if not digest or #digest ~= 64 or not digest:match("^[0-9a-f]+$") then return nil, "spec_digest must be a lowercase SHA-256 hex digest" end
-        result.spec_digest = digest
-    end
-    return result, nil
+    result.schema_revision = M.SCHEMA
+    return result :: Profile, nil
 end
 
 function M.storage(profile: Profile): (Object?, string?)
@@ -392,15 +457,8 @@ type LaunchPreferences = {context: Context?, requestable: {string}?, active_trai
 function M.preferences(profile: Profile): (LaunchPreferences?, string?)
     local provider = profile.provider
     local options: Object = {}
-    for name, value in pairs(provider.options or {}) do
-        options[name] = value
-    end
-    if provider.model then options.model = provider.model end
-    if provider.effort then options.effort = provider.effort end
-    if provider.permission_mode then options.permission_mode = provider.permission_mode end
-    if provider.tool_allow then options.tool_allow = provider.tool_allow end
-    if provider.tool_deny then options.tool_deny = provider.tool_deny end
-    if provider.env then options.env = provider.env end
+    for name, value in pairs(provider.options or {}) do options[name] = value end
+    for _, name in ipairs(M.NAMED_OPTIONS) do options[name] = (provider :: Object)[name] end
     local bee = profile.bee
     local tools: {string} = {}
     for _, item in ipairs(bee.mcp or {}) do

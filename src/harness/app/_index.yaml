@@ -223,6 +223,7 @@ entries:
     view: bee.harness.app:picker_view
     text: bee.ui:text
     forms: bee.harness.app:profile_form
+    fields: bee.harness.app:fields
     profile_view: bee.harness.app:profile_view
     terminal_view: bee.harness.app:terminal_view
     restore_view: bee.harness.app:restore_view
@@ -263,16 +264,26 @@ entries:
     protocol: bee.harness.profiles:protocol
     editor: bee.harness.app:profile_editor
     placement_profiles: bee.placement.profiles:profiles
+- name: fields
+  kind: library.lua
+  source: file://fields.lua
+  imports:
+    forms: bee.harness.app:profile_form
+    editor: bee.harness.app:profile_editor
+    protocol: bee.harness.profiles:protocol
+    controls: bee.harness.app:option_controls
+    text_forms: bee.ui.forms:forms
+    bounds: bee.drivers.values:bounds
+    canonical: bee.drivers.values:canonical
 - name: profile_view
   kind: library.lua
   source: file://profile_view.lua
   modules:
   - tty
   imports:
-    option_controls: bee.harness.app:option_controls
+    fields: bee.harness.app:fields
+    text_forms: bee.ui.forms:forms
     confirmation: bee.approvals.app:confirmation
-    canonical: bee.drivers.values:canonical
-    settings: bee.harness.app:profile_settings
     bounds: bee.drivers.values:bounds
     frame: bee.ui:frame
     appearance: bee.ui:appearance
@@ -281,11 +292,11 @@ entries:
     folder_picker: bee.ui.picker:folder
     editor: bee.harness.app:profile_editor
     forms: bee.harness.app:profile_form
-    protocol: bee.harness.profiles:protocol
 - name: directory_view
   kind: library.lua
   source: file://directory_view.lua
   imports:
+    profiles: bee.harness.profiles:protocol
     frame: bee.ui:frame
     appearance: bee.ui:appearance
     text: bee.ui:text
@@ -303,13 +314,6 @@ entries:
     bounds: bee.drivers.values:bounds
     client: bee.app:client
     input_event: bee.harness.app:input
-- name: profile_settings
-  kind: library.lua
-  source: file://profile_settings.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-    editor: bee.harness.app:profile_editor
-
 - name: spawn_form
   kind: library.lua
   source: file://spawn_form.lua

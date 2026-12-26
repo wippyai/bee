@@ -34,12 +34,13 @@ local function sessions(): {protocol.SessionSnapshot}
     local closing = fixtures.fixture_snapshot("bs:n:" .. TWO .. ":closing", "Ending", "idle", 0, "closing")
     local peer = fixtures.fixture_snapshot("bs:m:" .. TWO .. ":peer", "Far", "idle", 0)
     peer.node, peer.peer_scope = "studio", "list"
-    return {plain, docker, role, asleep, closing, peer}
+    local rows: {protocol.SessionSnapshot} = {}
+    for index, row in ipairs({plain, docker, role, asleep, closing, peer}) do rows[index] = row end
+    return rows
 end
 local WORKSPACES: {[string]: agents.Workspace} = {[ONE] = {label = "Home", folder = "/"}}
 local function conversation(row: protocol.SessionSnapshot, turns: {agents.Turn}): agents.Conversation
-    return {session = fixtures.fixture_session(row, {}), title = row.title, lifecycle = row.lifecycle, activity = row.activity,
-        queued = row.queue_count, activity_evidence = row.activity_evidence, turns = turns, notice = ""}
+    return {session = fixtures.fixture_session(row, {}), turns = turns, notice = ""}
 end
 local function typed(value: string): message_draft.Draft return message_draft.new(protocol.MAX_INPUT_BYTES, true, value) end
 local function refused(target: string): caller.Reply

@@ -13,7 +13,6 @@ local canonical = require("canonical")
 local client = require("client")
 local caller = require("caller")
 local appearance = require("appearance")
-local input_event = require("input_event")
 local sessions = require("sessions")
 local agents = require("agents")
 local directory_reader = require("directory")
@@ -35,815 +34,632 @@ local restore_view = require("restore_view")
 local waiting = require("waiting")
 local M = {}
 type Channel = channel.Channel
--- The kinds a session row's menu chooses; each carries the row's index.
-local ROW_ACTIONS: {[string]: boolean} = {open = true, details_listed = true, rename_listed = true, close_listed = true, remove_listed = true}
+type Object = {[string]: unknown}
+type Snapshot = sessions_protocol.SessionSnapshot
+-- capacity is how many rows a list has room for.
+type Shown = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer?}
+-- What a finished read shows; it returns the status that goes with it.
+type Show = () -> string?
 -- The form's owner calls run as this Agent's own actor.
-local function ask(target: string, request: {[string]: unknown}): caller.Reply
+local function ask(target: string, request: Object): caller.Reply
     local raw, err = funcs.call(target, request)
     if err then return caller.unknown() end
     return caller.decode(raw) or caller.unknown()
 end
-type Loaded = {partial: boolean?, drivers: {profile_view.Driver}?, serial: integer, request: string?, listing: agents.Listing?, directory: {sessions_protocol.SessionSnapshot}?, workspaces: {[string]: agents.Workspace}?, waiting: {[string]: boolean}?, error: string?}
-type Opened = {serial: integer, conversation: agents.Conversation?, error: string?}
-type Progress = {conversation: agents.Conversation, error: string?}
 -- What a key asks for in each screen; a button or a row menu asks for the
 -- same things by the same names.
-local SESSION_KEYS: {[string]: string} = {["ctrl+d"] = "details", ["ctrl+x"] = "close_session", ["ctrl+r"] = "remove_session", ["ctrl+e"] = "rename_session", ["ctrl+k"] = "stop_work"}
+local SESSION_KEYS: {[string]: string} = {["ctrl+d"] = "details", ["ctrl+x"] = "close_session", ["ctrl+r"] = "remove_session", ["ctrl+e"] = "rename_session", ["ctrl+k"] = "stop_work", esc = "back"}
 local LIST_KEYS: {[string]: string} = {n = "new_session", p = "profiles", x = "close_listed", d = "remove_listed", e = "rename_listed", m = "mcp_clients", a = "allowances",
     c = "closed", w = "workspace", r = "refresh", up = "up", down = "down", enter = "open", esc = "finish", ["ctrl+d"] = "details_listed"}
 local CATALOG_KEYS: {[string]: string} = {["/"] = "search", ["ctrl+s"] = "sort", u = "unavailable", r = "refresh", s = "setup", e = "edit", n = "new", up = "up", down = "down",
     enter = "choose", esc = "close"}
--- pressed names a key press: its letter, its key, or ctrl+ its letter.
-local function pressed(data: {[string]: unknown}): string
-    if data.type ~= "key" or data.action ~= "press" then return "" end
-    if data.key_type == "esc" or data.key_type == "escape" then return "esc" end
-    local named = bounds.member(data.key_type, {"up", "down", "enter", "backspace"})
-    if named or data.alt then return named or "" end
-    return (data.ctrl and "ctrl+" or "") .. tostring(data.key):lower()
-end
-local function under_click(data: {[string]: unknown}, hits: {frame.Hit}): frame.Hit?
-    if data.type ~= "mouse" or data.action ~= "press" or data.button ~= "left" then return nil end
-    return frame.hit(hits, math.floor(tonumber(data.x) or 0), math.floor(tonumber(data.y) or 0))
-end
+local PROGRESS = {close = "Closing session…", remove = "Deleting session…", rename = "Renaming session…"}
+local function key(): string return assert(uuid.v7()) end
+local function within(index: integer, count: integer): integer return math.floor(math.min(math.max(1, index), count)) end
 
 function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channel<process.Event>,
     closes: Channel<process.Message>): (nil, string?)
     local states = assert(process.listen(appearance.TOPIC, {message = true}))
     local navigation = assert(process.listen("bee.app.navigate", {message = true}))
+    local peers = assert(events.subscribe("bee.sessions.peers"))
+    local attention = assert(events.subscribe("bee.attention"))
+    local peers_changed, attention_changed = peers:channel(), attention:channel()
     local output = assert(tty.surface())
-    local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
-    local spawning: spawn_form.State? = nil
-    local spawning_frame: frame.View? = nil
-    local launch_options: {name: string?, role: string?, workdir: sessions_protocol.Workdir?, worktree: string?, account: string?, resume_ref: string?}? = nil
-    local running = true
-    local load_serial = 0
-    local loads = channel.new(1)
-    local loads_pending: {[integer]: Loaded} = {}
-    local loads_sent = 0
-    local function send_loads(value: Loaded)
-        loads_sent = loads_sent + 1
-        local key = loads_sent
-        loads_pending[key] = value
-        loads:send(key)
-    end
-    local peers_subscription = assert(events.subscribe("bee.sessions.peers"))
-    local peers_changed = peers_subscription:channel()
-    local attention_subscription = assert(events.subscribe("bee.attention"))
-    local attention_changed = attention_subscription:channel()
-    local function finish(admitted: nil, err: string?): (nil, string?)
-        confirmation.cancel(review)
-        running = false
-        load_serial = load_serial + 1
-        process.unlisten(states)
-        process.unlisten(navigation)
-        peers_subscription:close()
-        attention_subscription:close()
-        local closed, close_error = output:close()
-        return admitted, not closed and ("Close profile screen: " .. tostring(close_error)) or err
-    end
     local width, height = tty.screen_size()
     local preferences = launch.appearance
-    local function no_agents(): agents.Listing return {items = {}, unavailable = 0, notes = {}} end
-    local directory: {sessions_protocol.SessionSnapshot} = {}
-    local waiting_map: {[string]: boolean} = {}
+    local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
+    local menu, clicks = frame.menu(), frame.clicks()
+    local shown: Shown = {rows = {}, hits = {}}
+    local dirty, announced = true, false
+    -- ending is set once the window ends, with the reason when it failed.
+    local ending: {error: string?}? = nil
+    -- Work off the input loop hands back what the loop does with its result.
+    local running = true
+    local results = channel.new(1)
+    local function later(work: () -> (() -> ()))
+        coroutine.spawn(function()
+            local apply = work()
+            if running then results:send(apply) end
+        end)
+    end
+    -- The screens over the lists, innermost first. launching is the agent a
+    -- new session opens for, shown until its terminal attaches.
+    local starting: {form: spawn_form.State, entry: agents.Entry}? = nil
     local allowances: allowance_form.State? = nil
-    local listed_details: {entry: sessions_protocol.SessionSnapshot, access: {string}?, profile: string?}? = nil
-    local allowance_frame: allowance_form.Frame = {rows = {}, hits = {}}
-    local workspace_names: {[string]: agents.Workspace} = {}
-    local query = ""
-    local sort: "name" | "driver" = "name"
-    local searching = false
-    local catalog_open = false
-    local filtered = false
-    local remembered: {[string]: agents.Conversation} = {}
-    local listed = no_agents()
-    -- known_catalog is the last profile listing a load returned and the request
-    -- it answered; a later load for the same request shows it while the catalog
-    -- is read again.
-    local known_catalog: {request: string, listing: agents.Listing, drivers: {profile_view.Driver}}? = nil
-    local driver_choices: {profile_view.Driver} = {}
-    local selected: integer = 0
-    local status = "Loading sessions…"
-    local loading = false
-    local show_unavailable = false
-    local show_closed = false
-    local clicks = frame.clicks()
-    local conversation: agents.Conversation? = nil
-    local draft = message_draft.new(sessions_protocol.MAX_INPUT_BYTES, true)
-    local session_busy = false
-    local session_frame: session_view.Frame = {rows = {}, hits = {}}
-    local menu = frame.menu()
-    local refresh_pending = false
-    local barrier: string? = nil
-    local opening = false
-    -- The profile a new session is opening for; the window shows its launch
-    -- frame from the keypress until the session's terminal attaches.
-    local launching: string? = nil
-    local open_serial = 0
-    local opens = channel.new(1)
-    local progress = channel.new(1)
-    local open_key, open_target = "", ""
-    local close_key: string? = nil
-    local remove_key: string? = nil
-    -- renaming is the session whose name the person is typing; listed says
-    -- it was chosen in the session list rather than the open session.
-    local renaming: {session: string, node: string?, title: string, name: message_draft.Draft, listed: boolean}? = nil
-    -- removed is set once the open session is removed; the picker then
-    -- returns to the session list.
-    local removed = false
-    -- sidebar_mark is the sidebar session a right click selected while
-    -- another session stays open; opening a session clears it.
-    local sidebar_mark: string? = nil
-    local reload_pending = false
-    local applied = ""
     local editing: profile_view.State? = nil
-    local edit_frame: profile_view.Frame = {rows = {}, hits = {}}
+    local conversation: agents.Conversation? = nil
+    local details: {entry: Snapshot, access: {string}?, profile: string?}? = nil
+    local launching: string? = nil
+    -- The sessions list, or the catalog of agents while it is open. applied
+    -- stays in the status line until the next key.
+    local directory: {Snapshot} = {}
+    local waiting_map: {[string]: boolean} = {}
+    local workspace_names: {[string]: agents.Workspace} = {}
+    local filtered, show_closed = false, false
+    local catalog_open, searching, show_unavailable = false, false, false
+    local catalog: agents.Listing = {items = {}, unavailable = 0, notes = {}}
+    local listed = catalog
+    local query = ""
+    local sort: agents.Order = "name"
+    local selected: integer = 0
+    local status, applied = "Loading sessions…", ""
     local attachment_error: string? = nil
-    local announced = false
-    local dirty = true
-    local drawn: view.Frame = {rows = {}, hits = {}, capacity = 0, offset = 0}
-    -- directory_loaded reads the sessions and the workspaces they live in.
-    -- With local_only the other bees' rows stay as they are shown.
-    local function read_waiting(rows: {sessions_protocol.SessionSnapshot}): {[string]: boolean}
+    local load_serial, loading, reload_pending = 0, false, false
+    local barrier: string? = nil
+    -- The open session: its draft, the work queued on it, and the sidebar
+    -- session a right click selected while it stays open.
+    local draft = message_draft.new(sessions_protocol.MAX_INPUT_BYTES, true)
+    local remembered: {[string]: agents.Conversation} = {}
+    local opening, session_busy, refresh_pending, removed = false, false, false, false
+    local queued_tasks: {(agents.Conversation) -> ()} = {}
+    local queued_text: string? = nil
+    local sidebar_mark: string? = nil
+    local open_key, open_target = "", ""
+    -- renaming is the session whose name the person is typing; asked is what
+    -- Enter does once a question is confirmed, for the target it names.
+    local renaming: {entry: Snapshot, listed: boolean, name: message_draft.Draft}? = nil
+    local asked: {prompt: string, target: () -> Object?, run: (Object) -> ()}? = nil
+
+    local function titled(driver: string?, title: string) client.title(launch, text.bound(agents.label(driver, title), 76)) end
+    local function row_of(rows: {Snapshot}, entry: Snapshot): integer?
+        for index, row in ipairs(rows) do if row.session == entry.session and row.node == entry.node then return index end end
+        return nil
+    end
+    -- show_rows replaces the listed sessions; the selection stays on the
+    -- session it was on wherever that session moves.
+    local function show_rows(rows: {Snapshot})
+        local chosen = directory[selected]
+        directory, selected = rows, chosen and row_of(rows, chosen) or within(selected, #rows)
+    end
+    -- show_catalog lists the agents the search shows, selection kept.
+    local function show_catalog()
+        local chosen = listed.items[selected]
+        listed = agents.visible_profiles(catalog, show_unavailable, query, sort)
+        for index, entry in ipairs(listed.items) do if chosen and entry.ref == chosen.ref then selected = index end end
+        selected = within(selected, #listed.items)
+        dirty = true
+    end
+    local function read_waiting(rows: {Snapshot}): {[string]: boolean}
         local pending: {[string]: boolean} = {}
         for _, row in ipairs(rows) do
-            if not row.node and row.lifecycle ~= "closed" and row.thread_ref then
-                local review_item = waiting.read(row.thread_ref)
-                if review_item then
-                    pending[row.session] = true
-                    pending[row.thread_ref] = true
-                end
-            end
+            if not row.node and row.lifecycle ~= "closed" and row.thread_ref and waiting.read(row.thread_ref) then pending[row.session] = true end
         end
         return pending
     end
-    local function directory_loaded(serial: integer, workspace_filter: string?, closed_requested: boolean, local_only: boolean?): Loaded
-        local kept: {sessions_protocol.SessionSnapshot}? = nil
+    -- sessions_read reads the sessions and the workspaces they live in. With
+    -- local_only the other bees' rows stay as they are shown.
+    local function sessions_read(local_only: boolean?): (integer) -> Show
+        local workspace_filter, closed_requested = filtered and launch.workspace_id or nil, show_closed
+        local kept: {Snapshot}? = nil
         if local_only then
             kept = {}
             for _, row in ipairs(directory) do if row.node then kept[#kept + 1] = row end end
         end
-        local rows, names, load_error = directory_reader.load({
-            directory = function(node: string?, workspace: string?, closed: boolean)
-                return agents.directory(sessions.client(node and {node = node} or nil), workspace, closed)
-            end,
-            peers = function() return funcs.call("bee.threads.sessions.binding:peers", {}) end,
-            workspace = function(id: string) return agents.workspace(id, ask) end,
-        }, launch.workspace_id, workspace_filter, closed_requested, function(read_rows, read_names)
-            if running and serial == load_serial then
-                send_loads({serial = serial, partial = true, directory = read_rows, workspaces = read_names, waiting = read_waiting(read_rows)})
-            end
-        end, kept)
-        return {serial = serial, directory = rows, workspaces = names, waiting = read_waiting(rows), error = load_error}
-    end
-    local function load(local_only: boolean?)
-        if loading then reload_pending = true; return end
-        load_serial = load_serial + 1
-        local serial = load_serial
-        loading = true
-        status = applied ~= "" and applied or catalog_open and "Loading profiles…" or "Loading sessions…"
-        dirty = true
-        local include = show_unavailable
-        local catalog_requested = catalog_open
-        local catalog_query, catalog_sort = query, sort
-        local workspace_filter = filtered and launch.workspace_id or nil
-        local closed_requested = show_closed
-        local catalog_key = tostring(include) .. "\n" .. catalog_query .. "\n" .. catalog_sort
-        if catalog_requested and known_catalog and known_catalog.request == catalog_key then
-            listed, driver_choices = known_catalog.listing, known_catalog.drivers
-            status = "Refreshing profiles…"
-        end
-        coroutine.spawn(function()
-            if catalog_requested then
-                local found, load_error = agents.list(sessions.client(), true, nil, catalog_sort)
-                if running and serial == load_serial then
-                    local sent: Loaded = {serial = serial, request = catalog_key, listing = found and agents.visible_profiles(found, include, catalog_query),
-                        drivers = found and agents.profile_drivers(found), error = load_error}
-                    send_loads(sent)
+        return function(serial: integer): Show
+            local function showing(rows: {Snapshot}, names: {[string]: agents.Workspace}): () -> ()
+                local pending = read_waiting(rows)
+                return function()
+                    if catalog_open then directory = rows else show_rows(rows) end
+                    waiting_map, workspace_names = pending, names
                 end
-            else
-                local sent = directory_loaded(serial, workspace_filter, closed_requested, local_only)
-                if running and serial == load_serial then send_loads(sent) end
             end
-        end)
-    end
-    -- show_rows replaces the listed sessions; the selection stays on the
-    -- session it was on wherever that session moves.
-    local function show_rows(rows: {sessions_protocol.SessionSnapshot})
-        local chosen = directory[selected]
-        directory = rows
-        if chosen then
-            for index, row in ipairs(rows) do
-                if row.session == chosen.session and row.node == chosen.node then selected = index; return end
+            local rows, names, failure = directory_reader.load({
+                directory = function(node: string?, workspace: string?, closed: boolean)
+                    return agents.directory(sessions.client(node and {node = node} or nil), workspace, closed)
+                end,
+                peers = function() return funcs.call("bee.threads.sessions.binding:peers", {}) end,
+                workspace = function(id: string) return agents.workspace(id, ask) end,
+            }, launch.workspace_id, workspace_filter, closed_requested, function(read_rows, read_names)
+                local show = showing(read_rows, read_names)
+                if running then results:send(function()
+                    if serial ~= load_serial or catalog_open then return end
+                    show()
+                    status, dirty = applied ~= "" and applied or "Reading other bees…", true
+                end) end
+            end, kept)
+            local show = showing(rows, names)
+            return function(): string?
+                show()
+                local current = conversation
+                if current and current.node then
+                    current.peer_scope = nil
+                    for _, row in ipairs(rows) do if row.session == current.session:ref() and row.node == current.node then current.peer_scope = row.peer_scope end end
+                    current.read_only = current.peer_scope == nil or current.peer_scope == "list"
+                end
+                return failure
             end
         end
-        selected = math.floor(math.min(math.max(1, selected), #rows))
     end
-    -- control_listed runs one control on a listed session, then lists the
-    -- sessions again; its listing supersedes one already loading.
-    local function control_listed(entry: sessions_protocol.SessionSnapshot?, progress_status: string,
-        control: (sessions.Client, string, string) -> sessions.Fault?)
-        if not entry then status = "Session is unavailable"; dirty = true; return end
-        if entry.node and entry.peer_scope ~= "open" then status = "Session control is not allowed by this bee"; dirty = true; return end
+    local function catalog_read(_serial: integer): Show
+        local found, failure = agents.list(sessions.client(), true)
+        return function(): string?
+            if found then catalog = found end
+            if catalog_open then show_catalog() end
+            return failure
+        end
+    end
+    local load: (boolean?) -> ()
+    -- read shows what work finds; a read started later supersedes it.
+    local function read(message: string, work: (integer) -> Show)
         load_serial = load_serial + 1
         local serial = load_serial
-        loading = true
-        status = progress_status
-        dirty = true
-        local workspace_filter = filtered and launch.workspace_id or nil
-        local closed_requested = show_closed
-        coroutine.spawn(function()
-            local fault = control(sessions.client({node = entry.node}), entry.session, assert(uuid.v7()))
-            local sent = directory_loaded(serial, workspace_filter, closed_requested)
-            if fault then sent.error = fault.message end
-            if running and serial == load_serial then send_loads(sent) end
+        loading, status, dirty = true, message, true
+        later(function(): () -> ()
+            local show = work(serial)
+            return function()
+                if serial ~= load_serial then return end
+                loading, dirty = false, true
+                status = show() or attachment_error or (applied ~= "" and applied) or (catalog_open and catalog.notes[1]) or ""
+                if reload_pending then reload_pending = false; load() end
+            end
         end)
     end
-    local function close_listed(entry: sessions_protocol.SessionSnapshot?)
-        control_listed(entry, "Closing session…", function(owner: sessions.Client, session: string, key: string): sessions.Fault?
-            local _, fault = owner:close({session = session, operation_key = key})
-            return fault
-        end)
+    load = function(local_only: boolean?)
+        if loading then reload_pending = true; return end
+        local held = applied ~= "" and applied
+        if not catalog_open then read(held or "Loading sessions…", sessions_read(local_only)); return end
+        show_catalog()
+        read(held or #catalog.items > 0 and "Refreshing profiles…" or "Loading profiles…", catalog_read)
     end
-    -- remove_listed deletes a listed session with its history, which stays
-    -- when its thread is shared.
-    local function remove_listed(entry: sessions_protocol.SessionSnapshot?)
-        local history = entry ~= nil and entry.thread_shared ~= true
-        control_listed(entry, "Deleting session…", function(owner: sessions.Client, session: string, key: string): sessions.Fault?
-            local _, fault = owner:remove({session = session, history = history or nil, operation_key = key})
-            return fault
-        end)
+    local function show_list(profiles: boolean)
+        catalog_open = profiles
+        if profiles then selected = 0 end
+        client.title(launch, "Agents")
+        load()
     end
-    local function idle(): boolean return not opening end
-    local queued_tasks: {(agents.Conversation) -> ()} = {}
-    local queued_text: string? = nil
+
+    -- start_task runs one piece of work on the open session after those
+    -- queued before it.
+    local function refresh(current: agents.Conversation) agents.refresh(current) end
+    local leave_session: () -> ()
     local function start_task(task: (agents.Conversation) -> ())
         local current = conversation
         if not current or opening then return end
         if session_busy then queued_tasks[#queued_tasks + 1] = task; return end
-        session_busy = true
-        dirty = true
-        coroutine.spawn(function()
+        session_busy, dirty = true, true
+        later(function(): () -> ()
             local ok, task_error = pcall(task, current)
-            progress:send({conversation = current, error = not ok and tostring(task_error) or nil})
+            return function()
+                if conversation ~= current then return end
+                session_busy, dirty = false, true
+                if removed then removed = false; leave_session(); return end
+                local snapshot = current.session.snapshot
+                snapshot.node, snapshot.peer_scope = current.node, current.peer_scope
+                local at = row_of(directory, snapshot)
+                if at then directory[at] = snapshot end
+                titled(snapshot.provider, snapshot.title)
+                if not ok then status = "Session operation failed: " .. tostring(task_error) end
+                local next_task = refresh_pending and refresh or table.remove(queued_tasks, 1)
+                refresh_pending = false
+                if next_task then start_task(next_task) end
+            end
         end)
     end
-    local function toggle_details()
-        local current = conversation
-        if not current then return end
-        current.details = not current.details
-        if current.details and not current.node then
-            current.access = allowance_form.agent_access(launch.workspace_id, current.session:ref())
-            current.profile = forms.profile_line(launch.workspace_id, current.session.snapshot.saved_profile)
-        end
-        dirty = true
-    end
-    local function leave_session()
+    leave_session = function()
         client.review(launch, nil)
-        conversation, status, session_busy = nil, "", false
+        conversation, status, session_busy, refresh_pending = nil, "", false, false
         message_draft.clear(draft)
         queued_tasks, queued_text = {}, nil
-        catalog_open = false
-        client.title(launch, "Agents")
-        load()
-        dirty = true
+        show_list(false)
     end
-    -- begin opens one session away from the input loop; a later begin makes an
-    -- earlier answer stale.
+    -- begin opens one session away from the input loop.
     local function begin(message: string, work: () -> (agents.Conversation?, string?))
         if opening then return end
-        open_serial = open_serial + 1
-        local serial = open_serial
-        opening = true; status = message; dirty = true
-        coroutine.spawn(function()
+        opening, status, dirty = true, message, true
+        later(function(): () -> ()
             local opened, err = work()
-            if running and serial == open_serial then opens:send({serial = serial, conversation = opened, error = err}) end
+            return function()
+                opening, dirty = false, true
+                if not opened then
+                    if launching then client.title(launch, "Agents") end
+                    launching, status = nil, err or "Agent session did not open"
+                    return
+                end
+                launching = nil
+                local snapshot = opened.session.snapshot
+                titled(snapshot.provider, snapshot.title)
+                if snapshot.terminal == true and not opened.node then
+                    output:close()
+                    local closing, view_error = terminal_view.run(launch, snapshot.session, input, lifecycle, closes)
+                    if closing then ending = {error = view_error}; return end
+                    output = assert(tty.surface())
+                    attachment_error = view_error
+                    leave_session()
+                    status = view_error or ""
+                    return
+                end
+                open_target, status, session_busy = "", "", false
+                message_draft.clear(draft)
+                conversation, remembered[snapshot.session] = opened, opened
+                snapshot.node, snapshot.peer_scope = opened.node, opened.peer_scope
+                directory[row_of(directory, snapshot) or #directory + 1] = snapshot
+            end
         end)
     end
-    local function start_from_session()
+    local function open_session(ref: string, node: string?, scope: string?)
+        begin("Opening session…", function(): (agents.Conversation?, string?)
+            local opened, err = agents.resume(sessions.client({node = node}), ref, node, scope)
+            local saved = remembered[ref]
+            if not opened or not saved then return opened, err end
+            opened.turns, opened.thread_cursor = saved.turns, saved.thread_cursor
+            opened.unsent = saved.unsent
+            return opened, nil
+        end)
+    end
+    local function open_listed()
+        local entry = directory[selected]
+        if entry then open_session(entry.session, entry.node, entry.peer_scope) end
+    end
+    local function start_again()
         local current = conversation
         if not current or not current.session.snapshot.definition then return end
-        local key = assert(uuid.v7())
-        begin("Opening new session…", function(): (agents.Conversation?, string?) return agents.reopen(sessions.client(), current.session.snapshot, key) end)
+        local operation = key()
+        begin("Opening new session…", function(): (agents.Conversation?, string?) return agents.reopen(sessions.client(), current.session.snapshot, operation) end)
     end
     local function submit()
-        if conversation and conversation.lifecycle ~= "active" then status = "This session is closed to new work. Esc returns to Sessions."; dirty = true; return end
-        local text = message_draft.text(draft)
-        if text == "" or queued_text == text then return end
-        queued_text = text
+        if conversation and conversation.session.snapshot.lifecycle ~= "active" then status = "This session is closed to new work. Esc returns to Sessions."; return end
+        local message = message_draft.text(draft)
+        if message == "" or queued_text == message then return end
+        queued_text = message
         start_task(function(current: agents.Conversation)
             queued_text = nil
-            if agents.submit(current, text, function(): string return assert(uuid.v7()) end) then
-                if message_draft.text(draft) == text then message_draft.clear(draft) end
+            if agents.submit(current, message, key) then
+                if message_draft.text(draft) == message then message_draft.clear(draft) end
                 agents.refresh(current)
             end
         end)
     end
-    local setup_open = false
-    local function setup_agent()
-        local entry = listed.items[selected]
-        if entry and entry.needs_setup then
-            setup_open = true; status = "Approve configuration setup in Needs you; this launch continues after approval."; dirty = true
-        elseif entry and not entry.ready then status = "Setup: " .. entry.reason .. ". Install or sign in with the provider, then R refresh."; dirty = true end
+
+    local function subject(of_list: boolean): Snapshot?
+        if of_list then return directory[selected] end
+        return conversation and conversation.session.snapshot
     end
-    local function control_target(action: string): {[string]: unknown}?
-        local entry = action:find("_listed", 1, true) and directory[selected] or (conversation and conversation.session.snapshot)
-        if not entry then return nil end
-        return {session = entry.session, incarnation = entry.incarnation, node = entry.node,
-            work_id = action == "stop" and conversation and agents.current_work(conversation) or nil}
-    end
-    -- prompt is the question a pending confirmation asks; it shows in place
-    -- of the status line until the person answers it.
-    local prompt = ""
-    local function ask_control(action: string, message: string)
-        local target = control_target(action)
-        if not target then return end
-        local title = action == "stop" and "Stop current work?" or action:sub(1, 6) == "remove" and "Delete session?" or "Close session?"
-        local opened, err = confirmation.open(review, action, target, "inline", title, message)
-        prompt = message
-        if not opened then status = err or "Confirmation is unavailable" end
-        dirty = true
-    end
-    local function accept_control(gesture: "enter" | "space" | "click" | "shortcut"): boolean
-        local target = control_target(confirmation.action(review))
-        if not target then confirmation.cancel(review); status = "Session is unavailable"; dirty = true; return false end
-        local accepted, err = confirmation.accept(review, target, gesture)
-        if not accepted then status = err or "Confirmation failed"; dirty = true end
-        return accepted
-    end
-    -- start_rename opens the name line for a session, holding its explicit
-    -- name; an automatic title starts the line empty.
-    local function start_rename(entry: sessions_protocol.SessionSnapshot?, listed: boolean)
-        if not entry then return end
-        if entry.node and entry.peer_scope ~= "open" then status = "Session control is not allowed by this bee"; dirty = true; return end
-        renaming = {session = entry.session, node = entry.node, title = entry.title, name = message_draft.new(sessions_protocol.MAX_NAME_BYTES, false, entry.name), listed = listed}
-        dirty = true
-    end
-    local function rename_input(data: {[string]: unknown})
-        local target = renaming
-        if not target or data.type ~= "key" and data.type ~= "paste" then return end
-        if data.type == "key" and data.action == "press" and (data.key_type == "esc" or data.key_type == "escape") then renaming = nil
-        elseif data.type == "key" and data.action == "press" and data.key_type == "enter" then
-            renaming = nil
-            local name = message_draft.text(target.name)
-            if target.listed then
-                local listed: sessions_protocol.SessionSnapshot? = nil
-                for _, row in ipairs(directory) do if row.session == target.session and row.node == target.node then listed = row end end
-                control_listed(listed, "Renaming session…", function(owner: sessions.Client, session: string, key: string): sessions.Fault?
-                    local _, fault = owner:rename({session = session, name = name, operation_key = key})
-                    return fault
-                end)
-            else
-                start_task(function(current: agents.Conversation)
-                    if agents.rename(current, assert(uuid.v7()), name) then agents.refresh(current) end
-                end)
-            end
+    -- control closes, removes or renames the listed or the open session. The
+    -- list is read again after it; the open session keeps its key, so a
+    -- retry resolves the same operation.
+    local function control(verb: agents.Verb, of_list: boolean, entry: Snapshot?, name: string?)
+        if not of_list then
+            start_task(function(current: agents.Conversation)
+                if not agents.controls(current.node, current.peer_scope) then current.notice = agents.UNCONTROLLED; return end
+                local keys = current.keys or {}
+                current.keys, keys[verb] = keys, verb ~= "rename" and keys[verb] or key()
+                local refused = agents.control(sessions.client({node = current.node}), verb, current.session.snapshot, keys[verb], name)
+                current.notice, removed = refused or "", verb == "remove" and not refused
+                if not refused and not removed then agents.refresh(current) end
+            end)
+        elseif not entry then status = "Session is unavailable"
+        elseif not agents.controls(entry.node, entry.peer_scope) then status = agents.UNCONTROLLED
         else
-            local _, refused = message_draft.edit(target.name, data)
-            if refused then status = refused end
+            local list = sessions_read()
+            read(PROGRESS[verb], function(serial: integer): Show
+                local refused = agents.control(sessions.client({node = entry.node}), verb, entry, key(), name)
+                local show = list(serial)
+                return function(): string? return refused or show() end
+            end)
         end
-        dirty = true
     end
-    local function close_session()
-        start_task(function(current: agents.Conversation)
-            close_key = close_key or assert(uuid.v7())
-            if agents.close(current, close_key) then agents.refresh(current) end
-        end)
+    -- question asks before run does something to a session.
+    local function question(action: string, of_list: boolean, title: string, prompt: string, run: (Object) -> ())
+        local function target(): Object?
+            local entry = subject(of_list)
+            return entry and {session = entry.session, incarnation = entry.incarnation, node = entry.node,
+                work_id = action == "stop" and conversation and agents.current_work(conversation) or nil}
+        end
+        local wanted = target()
+        if not wanted then return end
+        local opened, err = confirmation.open(review, action, wanted, "inline", title, prompt)
+        asked = {prompt = prompt, target = target, run = run}
+        if not opened then status = err or "Confirmation is unavailable" end
     end
-    -- remove_session deletes the open session with its history, which stays
-    -- when its thread is shared.
-    local function remove_session()
-        start_task(function(current: agents.Conversation)
-            remove_key = remove_key or assert(uuid.v7())
-            if agents.remove(current, remove_key, current.session.snapshot.thread_shared ~= true) then
-                remove_key = nil
-                removed = true
-            end
-        end)
+    -- answer does what the person was asked, or withdraws the question.
+    local function answer(agreed: boolean)
+        local current = asked
+        local target = agreed and current and current.target()
+        if not agreed or not current or not target then
+            confirmation.cancel(review)
+            status = agreed and "Session is unavailable" or ""
+            return
+        end
+        local accepted, err = confirmation.accept(review, target, "enter")
+        status = not accepted and (err or "Confirmation failed") or ""
+        if accepted then current.run(target) end
     end
-    local function stop_work(expected_work: string?)
-        start_task(function(current: agents.Conversation)
-            agents.stop(current, function(): string return assert(uuid.v7()) end, expected_work)
-        end)
+    local function ask_close(of_list: boolean)
+        local entry = subject(of_list)
+        if of_list and (not entry or entry.lifecycle == "closed" or entry.lifecycle == "closing") then return end
+        question(of_list and "close_listed" or "close", of_list, "Close session?", of_list and entry and "Close " .. entry.title .. "? Accepted work finishes first. Enter confirms · Esc keeps it"
+            or "Close session? Accepted work finishes; new work is refused. Enter confirms · Esc keeps it", function() control("close", of_list, subject(of_list)) end)
     end
-    -- act_listed asks for or starts a listed session's Close, Delete or
-    -- Rename on the selected row; false for any other kind.
-    local function act_listed(kind: string): boolean
-        local entry = directory[selected]
-        if kind == "close_listed" then
-            if entry and entry.lifecycle ~= "closed" and entry.lifecycle ~= "closing" then
-                ask_control("close_listed", "Close " .. entry.title .. "? Accepted work finishes first. Enter confirms · Esc keeps it")
-            end
-        elseif kind == "remove_listed" then
-            if entry then ask_control("remove_listed", agents.removal_message(entry.title, entry.lifecycle, entry.thread_shared == true)) end
-        elseif kind == "rename_listed" then start_rename(entry, true)
-        elseif kind == "details_listed" then
-            if entry then
-                listed_details = {entry = entry, access = not entry.node and allowance_form.agent_access(launch.workspace_id, entry.session) or nil,
-                    profile = not entry.node and forms.profile_line(launch.workspace_id, entry.saved_profile) or nil}
-                dirty = true
-            end
-        else return false end
-        return true
-    end
-    local function open_existing(index: integer)
-        local entry = directory[index]
+    local function ask_remove(of_list: boolean)
+        local entry = subject(of_list)
         if not entry then return end
+        question(of_list and "remove_listed" or "remove", of_list, "Delete session?", agents.removal_message(entry.title, entry.lifecycle, entry.thread_shared == true),
+            function() control("remove", of_list, subject(of_list)) end)
+    end
+    -- rename opens the name line for a session, holding its explicit name; an
+    -- automatic title starts the line empty.
+    local function rename(of_list: boolean)
+        local entry = subject(of_list)
+        if not entry then return end
+        if not agents.controls(entry.node, entry.peer_scope) then status = agents.UNCONTROLLED; return end
+        renaming = {entry = entry, listed = of_list, name = message_draft.new(sessions_protocol.MAX_NAME_BYTES, false, entry.name)}
+    end
+    -- facts are a session's access on other bees and the profile it started
+    -- from, which this bee knows only of its own sessions.
+    local function facts(entry: Snapshot, node: string?): ({string}?, string?)
+        if node then return nil, nil end
+        return allowance_form.agent_access(launch.workspace_id, entry.session), forms.profile_line(launch.workspace_id, entry.saved_profile)
+    end
+
+    -- choose opens the start form of the selected agent, or says what it
+    -- needs before it can run.
+    local function choose()
+        local entry = listed.items[selected]
+        if not entry or shown.capacity == 0 then return end
+        if not entry.ready then status = "Setup: " .. entry.reason .. ". Install or sign in with the provider, then R refresh."; return end
+        if entry.needs_setup then status = "Approve configuration setup in Needs you; this launch continues after approval." end
+        starting = {form = spawn_form.new(agents.label(entry.driver, entry.title)), entry = entry}
+    end
+    -- start opens a session of the agent; the same start again keeps its key.
+    local function start(entry: agents.Entry, options: unknown)
+        if opening then return end
+        local target = entry.kind .. ":" .. entry.ref .. ":" .. tostring(entry.revision) .. ":" .. assert(canonical.encode(options))
+        if open_target ~= target then open_key, open_target = key(), target end
+        local operation = open_key
+        launching = agents.label(entry.driver, entry.title)
+        titled(entry.driver, entry.title)
         begin("Opening session…", function(): (agents.Conversation?, string?)
-            local conv, err = agents.resume(sessions.client({node = entry.node}), entry.session, entry.node, entry.peer_scope)
-            local saved = remembered[entry.session]
-            return conv and saved and agents.remember(conv, saved) or conv, err
+            if entry.kind ~= "profile" then return agents.open(sessions.client(), entry.ref, nil, operation, launch.workspace_id, options) end
+            local revision = entry.revision or 0
+            local saved, saved_error = forms.saved(launch.workspace_id, entry.ref, revision)
+            if not saved then return nil, saved_error end
+            return agents.open(sessions.client(), saved.definition_ref, {id = entry.ref, revision = revision}, operation, launch.workspace_id, options)
         end)
     end
-    local function open_target_session(target: string)
-        begin("Opening session…", function(): (agents.Conversation?, string?) return agents.resume(sessions.client(), target) end)
+    local function show_form(form: forms.Form) editing = profile_view.new(form, ask, agents.profile_drivers(catalog), review.context.origin) end
+    local function edit(duplicate: boolean)
+        local entry = listed.items[selected]
+        if entry and (not duplicate or entry.ready or entry.status == "unconfigured") then
+            local saved = entry.kind == "profile"
+            local form, err = forms.load(launch.workspace_id, {title = entry.title, definition_ref = not saved and entry.ref or nil,
+                saved_profile_id = saved and entry.ref or nil, saved_profile_revision = saved and entry.revision or nil}, duplicate)
+            if form then show_form(form) else status = err or "Profile could not be opened" end
+        elseif duplicate then status = "Choose an installed driver for a new profile" end
     end
+    local function move(step: integer)
+        selected = selected > 0 and within(selected + step, catalog_open and #listed.items or #directory) or selected
+    end
+
+    -- What each key, button and row action does, by the name they ask with.
+    local ACTIONS: {[string]: () -> ()} = {
+        up = function() move(-1) end, down = function() move(1) end, refresh = function() load() end,
+        finish = function() ending = {} end, new_session = function() show_list(true) end, profiles = function() show_list(true) end,
+        closed = function() show_closed = not show_closed; load() end, workspace = function() filtered = not filtered; load() end,
+        allowances = function() allowances = allowance_form.new(launch.workspace_id) end, mcp_clients = function() client.navigate(launch, "bee.gateway.app:app", {}) end,
+        close_listed = function() ask_close(true) end, remove_listed = function() ask_remove(true) end, rename_listed = function() rename(true) end,
+        details_listed = function()
+            local entry = directory[selected]
+            if not entry then return end
+            local access, profile = facts(entry, entry.node)
+            details = {entry = entry, access = access, profile = profile}
+        end,
+        details = function()
+            local current = conversation
+            if not current then return end
+            current.details = not current.details
+            if current.details then current.access, current.profile = facts(current.session.snapshot, current.node) end
+        end,
+        back = function() leave_session() end, send = submit, new_from_session = start_again,
+        close_session = function() ask_close(false) end, remove_session = function() ask_remove(false) end, rename_session = function() rename(false) end,
+        stop_work = function()
+            question("stop", false, "Stop current work?", "Stop current work? Session stays available. Enter confirms · Esc keeps it", function(target: Object)
+                start_task(function(current: agents.Conversation) agents.stop(current, key, bounds.id(target.work_id)) end)
+            end)
+        end,
+        close = function() show_list(false) end, search = function() searching = true end,
+        sort = function() sort = sort == "name" and "driver" or "name"; show_catalog() end,
+        unavailable = function() show_unavailable = not show_unavailable; show_catalog() end,
+        choose = choose,
+        setup = function()
+            local entry = listed.items[selected]
+            if entry and (entry.needs_setup or not entry.ready) then choose() end
+        end,
+        edit = function() edit(false) end, new = function() edit(true) end,
+    }
+    ACTIONS.open = function() if catalog_open then choose() else open_listed() end end
+
+    local function draw(): Shown
+        if starting then return spawn_form.draw(width, height, preferences, starting.form) end
+        if allowances then return allowance_form.draw(width, height, preferences, allowances) end
+        if editing then return profile_view.draw(width, height, preferences, editing) end
+        local line = renaming and agents.rename_message(renaming.entry.title, message_draft.line(renaming.name, sessions_protocol.MAX_NAME_BYTES))
+            or confirmation.active(review) and asked and asked.prompt or status
+        if conversation then
+            client.review(launch, conversation.review)
+            return session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark)
+        elseif not catalog_open and details then return directory_view.details(width, height, preferences, details.entry, details.access, details.profile)
+        elseif not catalog_open then return directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waiting_map)
+        elseif launching then return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc back") end
+        return view.draw(width, height, preferences, listed, selected, status, opening, show_unavailable, query, sort, searching)
+    end
+    local function allowance_input(form: allowance_form.State, data: tty.TTYEvent)
+        local action = allowance_form.input(form, data, shown)
+        if action == "cancel" then allowances = nil; load() end
+        if action ~= "submit" then return end
+        local intent, err = allowance_form.intent(form)
+        if not intent then form.status = err or "Invalid allowance"; return end
+        local raw, call_error = funcs.call(intent.target, intent.request)
+        local reply = bounds.object(raw)
+        if call_error or not reply or reply.ok ~= true then form.status = tostring(call_error or (reply and reply.error) or "Allowance did not apply"); return end
+        allowances, applied = nil, allowance_form.confirmation(form)
+        load()
+    end
+    local function edit_input(state: profile_view.State, data: tty.TTYEvent)
+        local action = profile_view.input(state, data, shown)
+        local form, choice = state.fields.form, state.fields.driver_choice
+        local ok: boolean, next_form: forms.Form?, err: string? = false, nil, nil
+        if not action then return
+        elseif action == "cancel" then editing = nil; return
+        elseif action == "driver" and choice then
+            err = fields.commit(state.fields, false)
+            if not err then next_form, err = forms.change_driver(form, choice) end
+            state.fields.driver_choice = nil
+        elseif action == "reload" then next_form, err = forms.reload(form)
+        elseif action == "remove" then ok, err = forms.remove(form)
+        else
+            if action == "copy" then ok, err = forms.copy(form) else ok = true end
+            if ok then ok, err = forms.save(form) end
+        end
+        if next_form then
+            show_form(next_form)
+            if editing and action == "driver" then editing.fields.advanced, editing.selected = state.fields.advanced, state.selected end
+        elseif ok then editing = nil; load()
+        else state.status = err or "Profile operation failed" end
+    end
+    local function rename_input(data: tty.TTYEvent)
+        local target, pressed = renaming, frame.pressed(data)
+        if not target then return end
+        if pressed == "esc" or pressed == "enter" then renaming = nil end
+        if pressed == "enter" then
+            control("rename", target.listed, directory[row_of(directory, target.entry) or 0], message_draft.text(target.name))
+        elseif pressed ~= "esc" then
+            local _, refused = message_draft.edit(target.name, data)
+            status = refused or status
+        end
+    end
+    local function session_input(current: agents.Conversation, data: tty.TTYEvent)
+        if message_draft.preview_input(draft, data) then return end
+        local pressed, hit = frame.pressed(data), frame.clicked(data, shown.hits)
+        local kind = hit and hit.kind or SESSION_KEYS[pressed]
+        local row = hit and directory[hit.index]
+        if row and hit then selected = hit.index end
+        if pressed == "enter" then
+            if current.session.snapshot.lifecycle == "closed" then start_again() elseif not message_draft.open(draft) then submit() end
+        elseif row and kind == "sidebar_select" then sidebar_mark = row.session
+        elseif row and (kind == "sidebar_session" or kind == "open") then
+            if not session_busy then sidebar_mark = nil; open_listed() end
+        elseif kind and ACTIONS[kind] then ACTIONS[kind]()
+        elseif not hit and not current.read_only then
+            local _, refused = message_draft.edit(draft, data)
+            status = refused or status
+        end
+    end
+    local function list_input(data: tty.TTYEvent)
+        local hit = frame.clicked(data, shown.hits)
+        local kind = hit and hit.kind or (catalog_open and CATALOG_KEYS or LIST_KEYS)[frame.pressed(data)] or ""
+        if data.type == "mouse" and data.action == "wheel" then kind = (data.button == "wheel_up" or data.button == "up") and "up" or "down" end
+        if opening and catalog_open and not bounds.member(kind, {"close", "search", "sort"}) then return end
+        if hit and hit.index > 0 then selected = hit.index end
+        if hit and (kind == "session" or kind == "choice") then
+            if frame.double_click(clicks, kind, hit.index, time.now():unix_nano() // 1000000) then ACTIONS.open() end
+        elseif ACTIONS[kind] then ACTIONS[kind]() end
+    end
+    local function search_input(data: tty.TTYEvent)
+        local pressed = frame.pressed(data)
+        if pressed == "esc" or pressed == "enter" then searching = false
+        elseif pressed == "backspace" then query = query:gsub("[%z\1-\127\194-\244][\128-\191]*$", ""); show_catalog()
+        elseif data.type == "key" and pressed ~= "" and not data.ctrl and bounds.member(data.key_type, {"char", "rune", "runes"}) and #query + #data.key <= 256 then
+            query = query .. data.key
+            show_catalog()
+        end
+    end
+    local function screen_input(data: tty.TTYEvent)
+        local pressed = frame.pressed(data)
+        if applied ~= "" and data.type == "key" and data.action == "press" then applied, status = "", "" end
+        if data.type == "close" then ending = {}
+        elseif data.type == "start" or data.type == "resize" then width, height = data.width, data.height
+        elseif starting then
+            local form, entry = starting.form, starting.entry
+            local action = spawn_form.input(form, data, shown)
+            if action then starting = nil end
+            local options = action == "open" and spawn_form.value(form)
+            if options then start(entry, options) end
+        elseif allowances then allowance_input(allowances, data)
+        elseif editing then edit_input(editing, data)
+        elseif renaming and not catalog_open then rename_input(data)
+        elseif confirmation.active(review) and not catalog_open and (pressed == "enter" or pressed == "esc") then answer(pressed == "enter")
+        elseif conversation then session_input(conversation, data)
+        elseif details and not catalog_open then
+            if data.type == "mouse" and data.action == "press" and data.button == "left" or bounds.member(pressed, {"esc", "enter", "ctrl+d"}) then details = nil end
+        elseif catalog_open and searching and data.type == "key" then search_input(data)
+        else list_input(data) end
+    end
+
     if launch.arguments[1] == "--session" then
         local target = sessions_protocol.ref("session", launch.arguments[2])
-        if target then open_target_session(target) else status = "Invalid session target" end
+        if target then open_session(target) else applied = "Invalid session target" end
     end
-    -- carry_on does what the person was asked to confirm.
-    local function carry_on()
-        local action, work_id = confirmation.action(review), conversation and agents.current_work(conversation)
-        if not accept_control("enter") then return end
-        status = ""
-        if action == "stop" then stop_work(work_id)
-        elseif action == "close" then close_session()
-        elseif action == "remove" then remove_session()
-        elseif action == "close_listed" then close_listed(directory[selected])
-        elseif action == "remove_listed" then remove_listed(directory[selected]) end
-    end
-    local function withdraw() confirmation.cancel(review); status = ""; dirty = true end
-    while true do
+    load()
+    while not ending do
         if dirty then
-            local rows: {string}
-            if spawning then
-                local shown = spawn_form.draw(width, height, preferences, spawning)
-                spawning_frame = shown
-                frame.render(shown, menu, preferences)
-                rows = shown.rows
-            elseif allowances then
-                allowance_frame = allowance_form.draw(width, height, preferences, allowances)
-                frame.render(allowance_frame, menu, preferences)
-                rows = allowance_frame.rows
-            elseif editing then
-                edit_frame = profile_view.draw(width, height, preferences, editing)
-                frame.render(edit_frame, menu, preferences)
-                rows = edit_frame.rows
-            elseif conversation then
-                client.review(launch, conversation.review)
-                local line = renaming and agents.rename_message(renaming.title, message_draft.line(renaming.name, sessions_protocol.MAX_NAME_BYTES)) or confirmation.active(review) and prompt or status
-                session_frame = session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark)
-                frame.render(session_frame, menu, preferences)
-                rows = session_frame.rows
-            elseif listed_details and not conversation and not catalog_open then
-                local shown = directory_view.details(width, height, preferences, listed_details.entry, listed_details.access, listed_details.profile)
-                frame.render(shown, menu, preferences)
-                rows = shown.rows
-            elseif not catalog_open then
-                local line = renaming and agents.rename_message(renaming.title, message_draft.line(renaming.name, sessions_protocol.MAX_NAME_BYTES)) or confirmation.active(review) and prompt or status
-                drawn = directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waiting_map)
-                frame.render(drawn, menu, preferences)
-                rows = drawn.rows
-            elseif opening and launching then
-                local shown = restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc back")
-                frame.render(shown, menu, preferences)
-                rows = shown.rows
-            else
-                drawn = view.draw(width, height, preferences, listed, selected, status, opening, show_unavailable, query, sort, searching)
-                frame.render(drawn, menu, preferences)
-                rows = drawn.rows
-            end
-            assert(output:present(rows, {cursor = {x = 1, y = 1, visible = false}}))
+            shown = draw()
+            frame.render(shown, menu, preferences)
+            assert(output:present(shown.rows, {cursor = {x = 1, y = 1, visible = false}}))
             if not announced then client.ready(launch, {negotiate_close = true}); announced = true end
             dirty = false
         end
-        if load_serial == 0 then load() end
-        local cases = {input = input:case_receive(), lifecycle = lifecycle:case_receive(), closes = closes:case_receive(),
-            states = states:case_receive(), navigation = navigation:case_receive(), loads = loads:case_receive(),
-            opens = opens:case_receive(), progress = progress:case_receive()}
-        cases.peers = peers_changed:case_receive()
-        cases.attention = attention_changed:case_receive()
         seam.call("bee.harness.app.picker.waiting", {barrier = barrier, loading = loading, busy = session_busy})
-        local event = channel.select(cases)
-        if not event.ok then return finish(nil, nil) end
-        local refresh = false
-        local edit, duplicate, choose = false, false, false
-        local open = false
+        local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive(), states:case_receive(), navigation:case_receive(),
+            results:case_receive(), peers_changed:case_receive(), attention_changed:case_receive()})
+        if not event.ok then break end
         if event.channel == lifecycle then
-            if event.value.kind == process.event.CANCEL then return finish(nil, nil) end
+            if event.value.kind == process.event.CANCEL then ending = {} end
         elseif event.channel == closes then
             local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
-            if close then client.close_reply(launch, close.request_id, {action = "accept"}); return finish(nil, nil) end
+            if close then client.close_reply(launch, close.request_id, {action = "accept"}); ending = {} end
         elseif event.channel == navigation then
             local args = client.navigation(launch, tostring(event.value:from()), event.value:payload():data())
             local target = args and args[1] == "--session" and sessions_protocol.ref("session", args[2]) or nil
-            if target then open_target_session(target) end
+            if target then open_session(target) end
         elseif event.channel == states then
-            if event.value:from() == launch.broker_pid then
-                local payload: unknown = event.value:payload():data()
-                local decoded = type(payload) == "table" and appearance.decode(payload.appearance) or nil
-                if decoded then preferences = decoded; dirty = true end
-            end
-        elseif event.channel == loads then
-            local serial = event.value
-            if type(serial) ~= "number" then error("invalid completion identity") end
-            local result = assert(loads_pending[math.floor(serial)], "missing completion")
-            loads_pending[math.floor(serial)] = nil
-            if result.partial then
-                if result.serial == load_serial and not catalog_open then
-                    if result.directory then show_rows(result.directory) end
-                    if result.waiting then waiting_map = result.waiting end
-                    workspace_names = result.workspaces or workspace_names
-                    status = applied ~= "" and applied or "Reading other bees…"
-                    dirty = true
-                end
-            elseif result.serial == load_serial then
-                loading = false
-                local selected_ref = catalog_open and listed.items[selected] and listed.items[selected].ref or nil
-                listed = no_agents()
-                if result.listing then
-                    driver_choices = result.drivers or {}
-                    listed = result.listing
-                    if result.request and result.error == nil then known_catalog = {request = result.request, listing = listed, drivers = driver_choices} end
-                    for index, entry in ipairs(listed.items) do
-                        if entry.ref == selected_ref then selected = index end
-                    end
-                end
-                if result.directory then
-                    if catalog_open then directory = result.directory else show_rows(result.directory) end
-                end
-                if result.waiting then waiting_map = result.waiting end
-                if conversation and conversation.node then
-                    local found = false
-                    for _, row in ipairs(directory) do
-                        if row.node == conversation.node and row.session == conversation.session:ref() then
-                            conversation.peer_scope = row.peer_scope
-                            conversation.read_only = row.peer_scope == "list"
-                            found = true
-                        end
-                    end
-                    if not found then conversation.read_only = true; conversation.peer_scope = nil end
-                end
-                workspace_names = result.workspaces or workspace_names
-                local count = catalog_open and #listed.items or #directory
-                selected = math.floor(math.min(math.max(1, selected), count))
-                status = result.error or attachment_error or (applied ~= "" and applied or listed.notes[1]) or ""
-                dirty = true
-                if reload_pending then reload_pending = false; load() end
-            end
-        elseif event.channel == opens then
-            local result = event.value
-            if result.serial == open_serial then
-                opening = false
-                if launching and not result.conversation then client.title(launch, "Agents") end
-                launching = nil
-                if result.conversation then
-                    if result.conversation.session.snapshot.terminal == true and not result.conversation.node then
-                        output:close()
-                        client.title(launch, text.bound(agents.label(result.conversation.session.snapshot.provider, result.conversation.title), 76))
-                        local closing, view_error = terminal_view.run(launch, result.conversation.session:ref(), input, lifecycle, closes)
-                        if closing then return finish(nil, view_error) end
-                        client.title(launch, "Agents")
-                        output = assert(tty.surface())
-                        leave_session()
-                        attachment_error = view_error
-                        status = view_error or ""
-                        goto next_iteration
-                    end
-                    open_target = ""
-                    conversation, status, close_key, session_busy = result.conversation, "", nil, false
-                    message_draft.clear(draft)
-                    local ref = result.conversation.session:ref()
-                    remembered[ref] = result.conversation
-                    local found = false
-                    for index, row in ipairs(directory) do
-                        if row.session == ref then directory[index] = result.conversation.session.snapshot; found = true; break end
-                    end
-                    if not found then directory[#directory + 1] = result.conversation.session.snapshot end
-                    client.title(launch, text.bound(agents.label(conversation.session.snapshot.provider, conversation.title), 76))
-                else
-                    status = result.error or "Agent session did not open"
-                end
-                dirty = true
-            end
-        elseif event.channel == progress then
-            local result = event.value
-            if conversation and result.conversation == conversation then
-                session_busy = false; dirty = true
-                if refresh_pending then
-                    refresh_pending = false
-                    table.insert(queued_tasks, 1, function(current: agents.Conversation) agents.refresh(current) end)
-                end
-                for index, row in ipairs(directory) do
-                    if row.session == conversation.session:ref() then directory[index] = conversation.session.snapshot end
-                end
-                client.title(launch, text.bound(agents.label(conversation.session.snapshot.provider, conversation.title), 76))
-                if result.error then status = "Session operation failed: " .. result.error end
-                if removed then
-                    removed = false
-                    leave_session()
-                else
-                    local next_task = table.remove(queued_tasks, 1)
-                    if next_task then start_task(next_task) end
-                end
-            end
+            local payload = event.value:from() == launch.broker_pid and bounds.object(event.value:payload():data())
+            preferences, dirty = payload and appearance.decode(payload.appearance) or preferences, true
+        elseif event.channel == results then event.value()
         elseif event.channel == attention_changed then
-            local announced = bounds.object(event.value)
-            if announced and (announced.kind == "approval.requested" or announced.kind == "approval.changed")
-                and not catalog_open and not editing and not allowances and not spawning then
-                load(true)
-            end
+            local raised = bounds.object(event.value)
+            if raised and bounds.member(raised.kind, {"approval.requested", "approval.changed"}) and not (catalog_open or editing or allowances or starting) then load(true) end
         elseif event.channel == peers_changed then
             local kind, source = event.value.kind, event.value.path
-            if kind == "barrier" then barrier = bounds.id(source) end
-            if not catalog_open and not editing then
-                if kind == "changed" then load()
-                elseif kind == "local" then load(true)
-                elseif kind == "peer" then load() end
-            end
-            local shown = conversation
-            if shown and ((kind == "local" and not shown.node) or (kind == "peer" and shown.node == source)) then
-                if session_busy then refresh_pending = true
-                else start_task(function(current: agents.Conversation) agents.refresh(current) end) end
+            if kind == "barrier" then barrier = bounds.id(source)
+            elseif not catalog_open and not editing then load(kind == "local") end
+            local current = conversation
+            if current and (kind == "local" and not current.node or kind == "peer" and current.node == source) then
+                if session_busy then refresh_pending = true else start_task(refresh) end
             end
         else
-            local data = input_event.decode(event.value)
-            if data then
-                local routed, handled = frame.route(menu, data, spawning ~= nil or editing ~= nil or renaming ~= nil or conversation ~= nil)
-                if handled then dirty = true end
-                data = routed
-            end
-            if data then
-                if applied ~= "" and data.type == "key" and data.action == "press" then applied = ""; status = "" end
-                if data.type == "close" then return finish(nil, nil)
-                elseif data.type == "start" or data.type == "resize" then
-                    width, height = assert(data.width), assert(data.height); dirty = true
-                elseif spawning then
-                    local action = spawn_form.input(spawning, data, spawning_frame)
-                    if action == "cancel" then spawning = nil
-                    elseif action == "open" then launch_options = spawn_form.value(spawning); spawning = nil; open = true end
-                    dirty = true
-                elseif allowances then
-                    local opened_form = allowances
-                    local action = allowance_form.input(opened_form, data, allowance_frame)
-                    if action == "cancel" then allowances = nil; load()
-                    elseif action == "submit" then
-                        local intent, err = allowance_form.intent(opened_form)
-                        if intent then
-                            local raw, call_error = funcs.call(intent.target, intent.request)
-                            local reply = bounds.object(raw)
-                            if call_error or not reply or reply.ok ~= true then opened_form.status = tostring(call_error or (reply and reply.error) or "Allowance did not apply")
-                            else allowances = nil; applied = allowance_form.confirmation(opened_form); status = applied; load() end
-                        else opened_form.status = err or "Invalid allowance" end
-                    end
-                    dirty = true
-                elseif editing then
-                    local action = profile_view.input(editing, data, edit_frame)
-                    if action == "cancel" then editing = nil
-                    elseif action == "driver" and editing.fields.driver_choice then
-                        local form, err = nil, fields.commit(editing.fields, false)
-                        if not err then form, err = forms.change_driver(editing.fields.form, editing.fields.driver_choice) end
-                        if form then
-                            local advanced, row = editing.fields.advanced, editing.selected
-                            editing = profile_view.new(form, ask, driver_choices, review.context.origin)
-                            editing.fields.advanced, editing.selected = advanced, row
-                        else editing.fields.driver_choice, editing.status = nil, err or "Driver could not be selected" end
-                    elseif action == "copy" then
-                        local ok, err = forms.copy(editing.fields.form)
-                        if ok then ok, err = forms.save(editing.fields.form) end
-                        if ok then editing = nil; refresh = true else editing.status = err or "Copy failed" end
-                    elseif action == "reload" then
-                        local form, err = forms.reload(editing.fields.form)
-                        if form then editing = profile_view.new(form, ask, driver_choices, review.context.origin) else editing.status = err or "Reload failed" end
-                    elseif action == "save" or action == "remove" then
-                        local ok: boolean = false
-                        local err: string? = nil
-                        if action == "save" then ok, err = forms.save(editing.fields.form)
-                        else ok, err = forms.remove(editing.fields.form) end
-                        if ok then editing = nil; refresh = true
-                        else editing.status = err or "Profile operation failed" end
-                    end
-                    dirty = true
-                elseif renaming and not catalog_open then rename_input(data)
-                elseif confirmation.active(review) and not catalog_open and (pressed(data) == "enter" or pressed(data) == "esc") then
-                    if pressed(data) == "enter" then carry_on() else withdraw() end
-                elseif conversation then
-                    local snapshot, key, hit = conversation.session.snapshot, pressed(data), under_click(data, session_frame.hits)
-                    local kind = hit and hit.kind or SESSION_KEYS[key]
-                    if message_draft.preview_input(draft, data) then dirty = true
-                    elseif key == "esc" or kind == "back" then leave_session()
-                    elseif key == "enter" then
-                        if conversation.lifecycle == "closed" then start_from_session()
-                        elseif message_draft.open(draft) then dirty = true
-                        else submit() end
-                    elseif kind then
-                        if hit and ROW_ACTIONS[kind] and directory[hit.index] then selected = hit.index end
-                        if kind == "sidebar_select" and hit and directory[hit.index] then
-                            selected, sidebar_mark = hit.index, directory[hit.index].session; dirty = true
-                        elseif hit and (kind == "sidebar_session" or kind == "open" and hit.index > 0) and not session_busy then
-                            selected, sidebar_mark = hit.index, nil; open_existing(selected)
-                        elseif act_listed(kind) then
-                        elseif kind == "details" then toggle_details()
-                        elseif kind == "new_from_session" then start_from_session()
-                        elseif kind == "send" then submit()
-                        elseif kind == "close_session" then ask_control("close", "Close session? Accepted work finishes; new work is refused. Enter confirms · Esc keeps it")
-                        elseif kind == "remove_session" then ask_control("remove", agents.removal_message(conversation.title, conversation.lifecycle, snapshot.thread_shared == true))
-                        elseif kind == "rename_session" then start_rename(snapshot, false)
-                        elseif kind == "stop_work" then ask_control("stop", "Stop current work? Session stays available. Enter confirms · Esc keeps it") end
-                    elseif not hit and not conversation.read_only then
-                        local changed, refused = message_draft.edit(draft, data)
-                        if refused then status = refused end
-                        dirty = dirty or changed or refused ~= nil
-                    end
-                elseif listed_details and not catalog_open then
-                    if bounds.member(pressed(data), {"esc", "enter", "ctrl+d"}) or data.type == "mouse" and data.action == "press" and data.button == "left" then listed_details = nil; dirty = true end
-                elseif not catalog_open then
-                    local hit = under_click(data, drawn.hits)
-                    local kind = hit and hit.kind or LIST_KEYS[pressed(data)] or ""
-                    if hit and ROW_ACTIONS[kind] and directory[hit.index] then selected = hit.index end
-                    if kind == "finish" then return finish(nil, nil)
-                    elseif kind == "up" or kind == "down" then
-                        selected = math.floor(math.max(1, math.min(#directory, selected + (kind == "up" and -1 or 1)))); dirty = true
-                    elseif kind == "session" and hit then
-                        selected = hit.index; dirty = true
-                        open = frame.double_click(clicks, kind, hit.index, time.now():unix_nano() // 1000000)
-                    elseif kind == "open" then open = true
-                    elseif kind == "refresh" then refresh = true
-                    elseif kind == "new_session" or kind == "profiles" then catalog_open = true; client.title(launch, "Agents"); selected = 0; refresh = true
-                    elseif act_listed(kind) then
-                    elseif kind == "allowances" then allowances = allowance_form.new(launch.workspace_id); dirty = true
-                    elseif kind == "mcp_clients" then client.navigate(launch, "bee.gateway.app:app", {})
-                    elseif kind == "closed" then show_closed = not show_closed; refresh = true
-                    elseif kind == "workspace" then filtered = not filtered; refresh = true end
-                elseif searching and data.type == "key" and data.action == "press" then
-                    local key = pressed(data)
-                    if key == "esc" or key == "enter" then searching = false; dirty = true
-                    elseif key == "backspace" then query = query:gsub("[%z\1-\127\194-\244][\128-\191]*$", ""); refresh = true
-                    elseif not data.ctrl and not data.alt and (data.key_type == "char" or data.key_type == "rune" or data.key_type == "runes") and #query + #data.key <= 256 then query = query .. data.key; refresh = true end
-                else
-                    local hit = under_click(data, drawn.hits)
-                    local kind = hit and hit.kind or CATALOG_KEYS[pressed(data)] or ""
-                    if data.type == "mouse" and data.action == "wheel" then kind = (data.button == "wheel_up" or data.button == "up") and "up" or "down" end
-                    if kind == "close" then catalog_open = false; client.title(launch, "Agents"); refresh = true
-                    elseif kind == "search" then searching = true; dirty = true
-                    elseif kind == "sort" then sort = sort == "name" and "driver" or "name"; refresh = true
-                    elseif opening then
-                    elseif (kind == "up" or kind == "down") and selected > 0 then
-                        selected = math.floor(math.max(1, math.min(#listed.items, selected + (kind == "up" and -1 or 1)))); dirty = true
-                    elseif kind == "choice" and hit and listed.items[hit.index] then
-                        selected = hit.index; dirty = true
-                        if frame.double_click(clicks, kind, hit.index, time.now():unix_nano() // 1000000) then choose = true end
-                    elseif kind == "choose" or kind == "open" then choose = true
-                    elseif kind == "setup" then setup_agent()
-                    elseif kind == "unavailable" then show_unavailable = not show_unavailable; refresh = true
-                    elseif kind == "refresh" then refresh = true
-                    elseif kind == "edit" or kind == "new" then edit, duplicate = true, kind == "new" end
-                    local entry = choose and listed.items[selected]
-                    if entry and (not entry.ready or entry.needs_setup) then setup_agent() elseif choose then open = true end
-                end
-            end
+            local data, handled = frame.route(menu, event.value, starting ~= nil or editing ~= nil or renaming ~= nil or conversation ~= nil)
+            if data then screen_input(data) end
+            dirty = dirty or handled or data ~= nil and data.action ~= "release" and data.action ~= "motion"
         end
-        if open and not catalog_open and not conversation and idle() then open_existing(selected) end
-        if edit and catalog_open and not conversation then
-            local entry = listed.items[selected]
-            if entry and (not duplicate or entry.ready or entry.status == "unconfigured") then
-                local subject: forms.Subject = {title = entry.title}
-                if entry.kind == "definition" then subject.definition_ref = entry.ref
-                else subject.saved_profile_id, subject.saved_profile_revision = entry.ref, entry.revision end
-                local opened, open_error = forms.load(launch.workspace_id, subject, duplicate)
-                if opened then editing = profile_view.new(opened, ask, driver_choices, review.context.origin)
-                else status = open_error or "Profile could not be opened" end
-                dirty = true
-            elseif duplicate then status = "Choose an installed driver for a new profile"; dirty = true end
-        end
-        if setup_open then open = true; setup_open = false end
-        if open and not launch_options and catalog_open and not conversation then
-            local chosen = listed.items[selected]
-            spawning = spawn_form.new(chosen and agents.label(chosen.driver, chosen.title) or ""); open = false; dirty = true
-        end
-        if open and catalog_open and not conversation and not loading and idle() and drawn.capacity > 0 then
-            local entry = listed.items[selected]
-            if entry and entry.ready then
-                local target = entry.kind .. ":" .. entry.ref .. ":" .. tostring(entry.revision) .. ":" .. assert(canonical.encode(launch_options))
-                if open_target ~= target then open_key, open_target = assert(uuid.v7()), target end
-                local key, options = open_key, launch_options
-                launch_options = nil
-                launching = agents.label(entry.driver, entry.title)
-                client.title(launch, text.bound(launching, 76))
-                begin("Opening session…", function(): (agents.Conversation?, string?)
-                    if entry.kind ~= "profile" then return agents.open(sessions.client(), entry.ref, nil, key, launch.workspace_id, options) end
-                    local revision = entry.revision or 0
-                    local saved, saved_error = forms.saved(launch.workspace_id, entry.ref, revision)
-                    if not saved then return nil, saved_error end
-                    return agents.open(sessions.client(), saved.definition_ref, {id = entry.ref, revision = revision}, key, launch.workspace_id, options)
-                end)
-            end
-        end
-        if refresh then
-            load()
-        end
-        ::next_iteration::
     end
+    confirmation.cancel(review)
+    running = false
+    load_serial = load_serial + 1
+    process.unlisten(states)
+    process.unlisten(navigation)
+    peers:close()
+    attention:close()
+    local closed, close_error = output:close()
+    return nil, not closed and ("Close profile screen: " .. tostring(close_error)) or ending and ending.error or nil
 end
 return M

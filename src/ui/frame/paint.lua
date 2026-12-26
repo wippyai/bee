@@ -230,6 +230,11 @@ function M.controls(painter: Painter): Controls
     return painter.controls
 end
 
+-- The painted screen with its targets and controls.
+function M.view(painter: Painter): View
+    return {rows = M.rows(painter), hits = painter.hits, controls = painter.controls}
+end
+
 local function button_width(button: Button): integer
     return tty.text.width(" " .. (button.key and (button.key .. " ") or "") .. button.label .. " ") + 1
 end

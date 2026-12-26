@@ -15,85 +15,86 @@ local waiting = require("waiting")
 local M = {}
 type Snapshot = sessions_protocol.SessionSnapshot
 type Workspace = {label: string, folder: string}
+type Object = {[string]: unknown}
 type Ask = (string, {[string]: unknown}) -> caller.Reply
 
 M.MAX_PAGES = 16
 M.MAX_HISTORY_ITEMS = 64
+M.UNCONTROLLED = "Session control is not allowed by this bee"
 
 type Fault = {code: string, message: string, retry: string, operation_key: string?}
 type Entry = {ref: string, kind: "definition" | "profile", revision: integer?, title: string,
     status: string, ready: boolean, needs_setup: boolean?, reason: string, driver: string?}
-type EntrySortKey = {ref: string, title: string, ready: boolean, driver: string?}
+type Ranked = {ref: string, title: string, ready: boolean, driver: string?}
+type Order = "name" | "driver"
 type Listing = {items: {Entry}, unavailable: integer, notes: {string}}
 type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "blocked" | "uncertain" | "budget_exceeded"
 type Turn = {work: sessions.Work, input: string, state: TurnState, text: string, progress: string?, cancel_key: string?, segments: {[string]: string}?, tools: {[string]: string}?, diagnostics: string?}
+type Verb = "close" | "remove" | "rename"
 type Unsent = {text: string, key: string}
-type Conversation = {review: waiting.Review?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, title: string, lifecycle: string, activity: string, queued: integer,
-    activity_evidence: sessions_protocol.ActivityEvidence?, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?}
+type Conversation = {review: waiting.Review?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?, keys: {[string]: string}?}
 
 local function describe(fault: Fault?): string
     if not fault then return "sessions contract returned no reason" end
     return fault.message
 end
-M.describe = describe
 
--- Ready entries first, then title order. include_unavailable adds the
--- candidates the catalog could not confirm, each with its reason.
-function M.list(client: sessions.Client, include_unavailable: boolean, query: string?, sort: "name" | "driver"?): (Listing?, string?)
-    local listing: Listing = {items = {}, unavailable = 0, notes = {}}
-    local cursor: string? = nil
-    for _ = 1, M.MAX_PAGES do
-        local page, fault = client:catalog({include_unavailable = true, cursor = cursor, query = query ~= "" and query or nil, sort = sort})
-        if not page then return nil, describe(fault) end
-        for _, candidate in ipairs(page.items) do
-            local person_launchable = false
-            for _, feature in ipairs(candidate.features) do if feature == "presentation:start_menu" then person_launchable = true end end
-            if person_launchable then
-                local ready = candidate.status == "ready"
-                local needs_setup, login_refused, diagnostic = false, false, false
-                local provider = ""
-                for _, feature in ipairs(candidate.features) do
-                    if feature == "configuration:needs_setup" then needs_setup = true end
-                    if feature == "login:refused" then login_refused = true end
-                    if feature == "reason:diagnostic" then diagnostic = true end
-                    provider = feature:match("^driver:(.+)$") or provider
-                end
-                local reason = candidate.reasons[1] or (ready and "" or candidate.status)
-                if not needs_setup and not ready then
-                    if login_refused then reason = "Login needed · " .. reason
-                    elseif provider ~= "" and candidate.status == "missing" then reason = provider .. " was not found in PATH. Install it, then refresh."
-                    elseif provider ~= "" and candidate.status == "unconfigured" then reason = "Run " .. provider .. " to sign in, then refresh."
-                    elseif diagnostic and provider ~= "" then reason = "This agent cannot run with the current setup. Check its folder and permissions."
-                    elseif diagnostic then reason = "This agent's setup is unavailable. Check installation, folder and permissions." end
-                end
-                if not ready then listing.unavailable = listing.unavailable + 1 end
-                if ready or include_unavailable then
-                listing.items[#listing.items + 1] = {ref = candidate.ref, kind = candidate.kind, revision = candidate.revision,
-                    title = candidate.title, status = candidate.status, ready = ready, needs_setup = needs_setup, reason = reason, driver = provider ~= "" and provider or nil}
-                end
-            end
-        end
-        for _, diagnostic in ipairs(page.diagnostics) do listing.notes[#listing.notes + 1] = describe(diagnostic) end
-        if not page.next then break end
-        cursor = page.next
+-- explain words why an entry cannot open, from the kind of refusal the
+-- catalog reports.
+local function explain(candidate: sessions_protocol.Candidate, driver: string?, has: {[string]: boolean}): string
+    local reason = candidate.reasons[1] or (candidate.status == "ready" and "" or candidate.status)
+    if candidate.status == "ready" or has["configuration:needs_setup"] then return reason end
+    if has["login:refused"] then return "Login needed · " .. reason end
+    if driver and candidate.status == "missing" then return driver .. " was not found in PATH. Install it, then refresh." end
+    if driver and candidate.status == "unconfigured" then return "Run " .. driver .. " to sign in, then refresh." end
+    if not has["reason:diagnostic"] then return reason end
+    return driver and "This agent cannot run with the current setup. Check its folder and permissions."
+        or "This agent's setup is unavailable. Check installation, folder and permissions."
+end
+
+-- visible_profiles is the entries a search shows: ready ones first, then in title or
+-- driver order. include_unavailable adds those that cannot open.
+function M.visible_profiles(listing: Listing, include_unavailable: boolean, query: string, sort: Order?): Listing
+    local shown: Listing = {items = {}, unavailable = listing.unavailable, notes = listing.notes}
+    local search = query:lower()
+    for _, entry in ipairs(listing.items) do
+        if (entry.ready or include_unavailable) and (entry.title .. "\n" .. (entry.driver or "")):lower():find(search, 1, true) then shown.items[#shown.items + 1] = entry end
     end
-    table.sort(listing.items, function(left: EntrySortKey, right: EntrySortKey): boolean
+    table.sort(shown.items, function(left: Ranked, right: Ranked): boolean
         if left.ready ~= right.ready then return left.ready end
         if sort == "driver" and left.driver ~= right.driver then return (left.driver or "") < (right.driver or "") end
         if left.title ~= right.title then return left.title < right.title end
         return left.ref < right.ref
     end)
-    return listing, nil
+    return shown
 end
 
-function M.visible_profiles(listing: Listing, include_unavailable: boolean, query: string): Listing
-    local shown: Listing = {items = {}, unavailable = listing.unavailable, notes = listing.notes}
-    local search = query:lower()
-    for _, entry in ipairs(listing.items) do
-        if (entry.ready or include_unavailable) and (search == "" or entry.title:lower():find(search, 1, true) or
-            (entry.driver or ""):lower():find(search, 1, true)) then shown.items[#shown.items + 1] = entry end
+-- list reads every agent a person may start.
+function M.list(client: sessions.Client, include_unavailable: boolean): (Listing?, string?)
+    local listing: Listing = {items = {}, unavailable = 0, notes = {}}
+    local cursor: string? = nil
+    for _ = 1, M.MAX_PAGES do
+        local page, fault = client:catalog({include_unavailable = true, cursor = cursor})
+        if not page then return nil, describe(fault) end
+        for _, candidate in ipairs(page.items) do
+            local has: {[string]: boolean} = {}
+            local driver: string? = nil
+            for _, feature in ipairs(candidate.features) do
+                has[feature] = true
+                driver = feature:match("^driver:(.+)$") or driver
+            end
+            if has["presentation:start_menu"] then
+                local ready = candidate.status == "ready"
+                if not ready then listing.unavailable = listing.unavailable + 1 end
+                listing.items[#listing.items + 1] = {ref = candidate.ref, kind = candidate.kind, revision = candidate.revision, title = candidate.title,
+                    status = candidate.status, ready = ready, needs_setup = has["configuration:needs_setup"] == true, reason = explain(candidate, driver, has), driver = driver}
+            end
+        end
+        for _, diagnostic in ipairs(page.diagnostics) do listing.notes[#listing.notes + 1] = describe(diagnostic) end
+        cursor = page.next
+        if not cursor then break end
     end
-    return shown
+    return M.visible_profiles(listing, include_unavailable, ""), nil
 end
 
 function M.profile_drivers(listing: Listing): {{definition_ref: string, title: string}}
@@ -113,11 +114,8 @@ function M.label(driver: string?, title: string): string
 end
 
 local function conversation(session: sessions.Session): Conversation
-    local snapshot = session.snapshot
     local turns: {Turn} = {}
-    return {session = session, title = snapshot.title, lifecycle = snapshot.lifecycle, activity = snapshot.activity,
-        queued = snapshot.queue_count, activity_evidence = snapshot.activity_evidence,
-        turns = turns, unsent = nil, notice = "", thread_cursor = 0}
+    return {session = session, turns = turns, notice = "", thread_cursor = 0}
 end
 
 -- The key identifies one open operation: retrying the same key returns the
@@ -152,30 +150,18 @@ function M.submit(conv: Conversation, text: string, new_key: () -> string): bool
     return true
 end
 
--- control runs one operation on a session this bee lets the person control;
--- its refusal is the conversation's notice.
-local function control(conv: Conversation, operation: () -> (unknown, Fault?)): boolean
-    if conv.node and conv.peer_scope ~= "open" then conv.notice = "Session control is not allowed by this bee"; return false end
-    local done, fault = operation()
-    conv.notice = done and "" or describe(fault)
-    return done ~= nil and done ~= false
-end
--- Seals intake and lets accepted work finish. The key makes a retry resolve
--- the same close.
-function M.close(conv: Conversation, key: string): boolean
-    return control(conv, function(): (unknown, Fault?) return conv.session:close({operation_key = key}) end)
-end
-
--- Removes the session, stopping its agent first; its thread stays unless
--- history removes it too. The key makes a retry resolve the same removal.
-function M.remove(conv: Conversation, key: string, history: boolean): boolean
-    return control(conv, function(): (unknown, Fault?) return conv.session:remove({operation_key = key, history = history or nil}) end)
-end
-
--- Names the session, or returns it to its automatic title with an empty
--- name. The key makes a retry resolve the same rename.
-function M.rename(conv: Conversation, key: string, name: string): boolean
-    return control(conv, function(): (unknown, Fault?) return conv.session:rename({operation_key = key, name = name}) end)
+-- controls says whether a session's bee lets the person control it.
+function M.controls(node: string?, scope: string?): boolean return not node or scope == "open" end
+-- control closes, removes or renames one session and returns why it was
+-- refused. Removing stops its agent first and takes its history along unless
+-- its thread is shared; an empty name returns the automatic title. The key
+-- makes a retry resolve the same operation.
+function M.control(client: sessions.Client, verb: Verb, target: Snapshot, key: string, name: string?): string?
+    local done: unknown, fault: Fault? = nil, nil
+    if verb == "close" then done, fault = client:close({session = target.session, incarnation = target.incarnation, operation_key = key})
+    elseif verb == "remove" then done, fault = client:remove({session = target.session, history = target.thread_shared ~= true or nil, operation_key = key})
+    else done, fault = client:rename({session = target.session, name = name or "", operation_key = key}) end
+    return not done and describe(fault) or nil
 end
 
 -- removal_message asks to delete a session and its history, on two lines:
@@ -248,78 +234,84 @@ function M.preparation_progress(raw: unknown): ({state: "starting", detail: stri
     if not detail then return nil, "executor preparation progress has invalid detail" end
     return {state = "starting", detail = detail}, nil
 end
+-- observe adds what a session event reports to its turn and returns why it
+-- could not be read.
+local function observe(turn: Turn, kind: unknown, data: Object): string?
+    local running = turn.state == "queued" or turn.state == "starting" or turn.state == "working"
+    if kind == "text" and data.segment_id == "executor-stderr" and type(data.text) == "string" then
+        turn.diagnostics = ((turn.diagnostics or "") .. data.text):sub(-4096)
+    elseif kind == "extension" and data.event_name == "bee.placement.attempt" and data.event_revision == "1" and type(data.payload_json) == "string" then
+        local payload, parse_error = json.decode(data.payload_json)
+        if parse_error then return "placement observation: " .. tostring(parse_error) end
+        local progress, progress_error = M.placement_progress(payload)
+        if not progress then return progress_error end
+        if not running then return nil end
+        turn.state = progress.state
+        if progress.state ~= "starting" then turn.progress = nil end
+        turn.text = progress.cause or turn.text
+    elseif kind == "text" and running and data.channel == "progress" then
+        if data.segment_id ~= "executor-progress" then return nil end
+        local progress, progress_error = M.preparation_progress(data)
+        if not progress then return progress_error end
+        turn.state, turn.progress = progress.state, progress.detail
+    elseif kind == "text" and running and type(data.text) == "string" and #data.text <= 65536 then
+        local segment = bounds.id(data.segment_id) or "answer"
+        local pieces = turn.segments or {}
+        pieces[segment] = (data.operation == "append" and pieces[segment] or "") .. data.text
+        turn.segments = pieces
+        local keys: {string}, values: {string} = {}, {}
+        for key in pairs(pieces) do keys[#keys + 1] = key end
+        table.sort(keys)
+        for index, key in ipairs(keys) do values[index] = pieces[key] end
+        turn.text = table.concat(values, "\n"):sub(-65536)
+    elseif type(data.call_id) == "string" and (kind == "tool.call" or kind == "tool.result") then
+        local tools = turn.tools or {}
+        if kind == "tool.call" and type(data.tool_name) == "string" then tools[data.call_id] = "Tool: " .. data.tool_name
+        elseif kind == "tool.result" and type(data.outcome) == "string" then tools[data.call_id] = (tools[data.call_id] or "Tool") .. " · " .. data.outcome end
+        turn.tools = tools
+    end
+    return nil
+end
 local function observe_thread(conv: Conversation)
-    if conv.node then return end
     local thread = conv.session.snapshot.thread_ref
-    if not thread then return end
-    local reply = caller.new(funcs.call):invoke("bee.threads.binding:read_after", {thread_id = thread,
-        cursor = conv.thread_cursor or 0, limit = 64})
-    if not reply or not reply.ok then return end
-    local page = bounds.object(reply.value)
+    if conv.node or not thread then return end
+    local reply = caller.new(funcs.call):invoke("bee.threads.binding:read_after", {thread_id = thread, cursor = conv.thread_cursor or 0, limit = 64})
+    local page = reply and reply.ok and bounds.object(reply.value)
     local rows = page and bounds.array(page.records, 64)
     local cursor = page and bounds.count(page.scanned_through)
     if not rows or not cursor then return end
     for _, raw in ipairs(rows) do
         local envelope = thread_record.decode(raw)
-        if envelope and envelope.kind == "observation" and envelope.body.type == "extension" then
-            local extension = envelope.body.data
-            if extension.event_name == "bee.sessions.event" then
-                local decoded = json.decode(extension.payload_json)
-                local event = bounds.object(decoded)
-                local detail = event and bounds.object(event.data)
-                local observation = detail and bounds.object(detail.observation)
-                local data = observation and bounds.object(observation.data)
-                if event and event.kind == "turn.observation" and observation and data then
-                    for _, turn in ipairs(conv.turns) do
-                        if detail and event.subject == turn.work:ref() then
-                            if observation.type == "text" and data.segment_id == "executor-stderr" and type(data.text) == "string" then
-                                turn.diagnostics = ((turn.diagnostics or "") .. data.text):sub(-4096)
-                            elseif observation.type == "extension" and data.event_name == "bee.placement.attempt" and data.event_revision == "1" and type(data.payload_json) == "string" then
-                                local payload, parse_error = json.decode(data.payload_json)
-                                if parse_error then conv.notice = "placement observation: " .. tostring(parse_error)
-                                else
-                                    local progress, progress_error = M.placement_progress(payload)
-                                    if not progress then conv.notice = assert(progress_error)
-                                    elseif turn.state == "queued" or turn.state == "starting" or turn.state == "working" then
-                                        turn.state = progress.state
-                                        if progress.state ~= "starting" then turn.progress = nil end
-                                        if progress.cause then turn.text = progress.cause end
-                                    end
-                                end
-                            elseif observation.type == "text" and data.channel == "progress" and data.segment_id == "executor-progress"
-                                and (turn.state == "queued" or turn.state == "starting" or turn.state == "working") then
-                                local progress, progress_error = M.preparation_progress(data)
-                                if not progress then conv.notice = assert(progress_error)
-                                else turn.state, turn.progress = progress.state, progress.detail end
-                            elseif observation.type == "text" and (turn.state == "queued" or turn.state == "starting" or turn.state == "working")
-                                and data.channel ~= "progress" and type(data.text) == "string" and #data.text <= 65536 then
-                                local segment = bounds.id(data.segment_id) or "answer"
-                                turn.segments = turn.segments or {}
-                                local pieces = turn.segments
-                                pieces[segment] = data.operation == "append" and ((pieces[segment] or "") .. data.text) or data.text
-                                local keys: {string} = {}
-                                for key in pairs(pieces) do keys[#keys + 1] = key end
-                                table.sort(keys)
-                                local values: {string} = {}
-                                for _, key in ipairs(keys) do values[#values + 1] = pieces[key] end
-                                turn.text = table.concat(values, "\n"):sub(-65536)
-                            elseif observation.type == "tool.call" and type(data.call_id) == "string" and type(data.tool_name) == "string" then
-                                turn.tools = turn.tools or {}
-                                turn.tools[data.call_id] = "Tool: " .. data.tool_name
-                            elseif observation.type == "tool.result" and type(data.call_id) == "string" and type(data.outcome) == "string" then
-                                turn.tools = turn.tools or {}
-                                local previous = turn.tools[data.call_id] or "Tool"
-                                turn.tools[data.call_id] = previous .. " · " .. data.outcome
-                            end
-                        end
-                    end
-                end
-            end
+        local extension = envelope and envelope.kind == "observation" and envelope.body.type == "extension" and envelope.body.data
+        local event = extension and extension.event_name == "bee.sessions.event" and bounds.object((json.decode(extension.payload_json)))
+        local detail = event and event.kind == "turn.observation" and bounds.object(event.data)
+        local observation = detail and bounds.object(detail.observation)
+        local data = observation and bounds.object(observation.data)
+        for _, turn in ipairs(conv.turns) do
+            if event and observation and data and event.subject == turn.work:ref() then conv.notice = observe(turn, observation.type, data) or conv.notice end
         end
     end
     conv.thread_cursor = cursor
 end
 
+-- look reads one turn without waiting and returns why it could not. A bee that only lets the person read
+-- answers its state; await would take part in the work.
+local function look(turn: Turn, read_only: boolean?): string?
+    if not read_only then
+        local observed, fault = turn.work:await({timeout_ms = 0})
+        if not observed then return describe(fault) end
+        if observed.tag ~= "pending" then settle(turn, observed); return nil end
+    end
+    local state, fault = turn.work:state()
+    if not read_only then
+        if turn.state ~= "starting" then turn.state = state and state.phase == "queued" and "queued" or "working" end
+    elseif not state then return describe(fault)
+    elseif state.phase == "settled" then settle(turn, {tag = "ready", result = state.result})
+    elseif state.blocker then settle(turn, {tag = "blocked", blocker = state.blocker})
+    elseif state.uncertainty then settle(turn, {tag = "uncertain", evidence = state.uncertainty})
+    else turn.state = state.phase == "queued" and "queued" or state.phase == "reserved" and "starting" or "working" end
+    return nil
+end
 -- Reads the session snapshot and observes each unsettled turn without waiting.
 function M.refresh(conv: Conversation): boolean
     local current, fault = conv.session:get()
@@ -327,51 +319,20 @@ function M.refresh(conv: Conversation): boolean
         conv.notice = describe(fault)
         return false
     end
-    local snapshot = current.snapshot
-    conv.session = current
-    conv.title, conv.lifecycle, conv.activity, conv.queued = snapshot.title, snapshot.lifecycle, snapshot.activity, snapshot.queue_count
-    conv.activity_evidence = snapshot.activity_evidence
-    conv.notice = ""
+    conv.session, conv.notice = current, ""
     for _, turn in ipairs(conv.turns) do
-        if turn.state == "queued" or turn.state == "starting" or turn.state == "working" or turn.state == "blocked" or turn.state == "uncertain" then
-            if conv.read_only then
-                local state, fault = turn.work:state()
-                if not state then conv.notice = describe(fault)
-                elseif state.phase == "settled" then
-                    settle(turn, {tag = "ready", result = state.result})
-                elseif state.blocker then turn.state, turn.text = "blocked", state.blocker.message
-                elseif state.uncertainty then turn.state, turn.text = "uncertain", state.uncertainty.summary
-                else turn.state = state.phase == "queued" and "queued" or state.phase == "reserved" and "starting" or "working" end
-            else
-                local observed, await_fault = turn.work:await({timeout_ms = 0})
-                if not observed then
-                    conv.notice = describe(await_fault)
-                elseif observed.tag == "pending" then
-                    local state = turn.work:state()
-                    if turn.state ~= "starting" then turn.state = state and state.phase == "queued" and "queued" or "working" end
-                else
-                    settle(turn, observed)
-                end
-            end
+        if bounds.member(turn.state, {"queued", "starting", "working", "blocked", "uncertain"}) then
+            conv.notice = look(turn, conv.read_only) or conv.notice
         end
     end
     observe_thread(conv)
-    if not conv.node then
-        local thread_id = conv.session.snapshot.thread_ref
-        if thread_id then
-            local review, err = waiting.read(thread_id)
-            if err then conv.notice = err else conv.review = review end
-        end
-        local refusal = conv.session.snapshot.admission_refusal
-        if refusal and conv.notice == "" then conv.notice = refusal end
+    local thread = conv.session.snapshot.thread_ref
+    if not conv.node and thread then
+        local review, err = waiting.read(thread)
+        if err then conv.notice = err else conv.review = review end
     end
+    if not conv.node and conv.notice == "" then conv.notice = conv.session.snapshot.admission_refusal or "" end
     return true
-end
-
-function M.remember(current: Conversation, saved: Conversation): Conversation
-    return {session = current.session, title = current.title, lifecycle = current.lifecycle, activity = current.activity,
-        queued = current.queued, activity_evidence = current.activity_evidence, turns = saved.turns,
-        unsent = saved.unsent, notice = current.notice, thread_cursor = saved.thread_cursor, node = current.node, read_only = current.read_only, peer_scope = current.peer_scope}
 end
 
 function M.resume(client: sessions.Client, ref: string, node: string?, scope: string?): (Conversation?, string?)
@@ -453,11 +414,12 @@ function M.stop(conv: Conversation, new_key: () -> string, expected_work: string
     local chosen = stop_turn(conv)
     if expected_work and (not chosen or chosen.work:ref() ~= expected_work) then conv.notice = "Current work changed; review it again"; return false end
     if not chosen then conv.notice = "No current work to stop"; return false end
+    if not M.controls(conv.node, conv.peer_scope) then conv.notice = M.UNCONTROLLED; return false end
     chosen.cancel_key = chosen.cancel_key or new_key()
     local key = chosen.cancel_key
-    if not control(conv, function(): (unknown, Fault?) return chosen.work:cancel({operation_key = key, reason = "Stopped from Agents"}) end) then return false end
-    conv.notice = "Stop requested; waiting for the recorded outcome"
-    return true
+    local done, fault = chosen.work:cancel({operation_key = key, reason = "Stopped from Agents"})
+    conv.notice = done and "Stop requested; waiting for the recorded outcome" or describe(fault)
+    return done ~= nil
 end
 
 function M.pending(conv: Conversation): boolean

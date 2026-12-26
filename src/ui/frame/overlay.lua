@@ -200,7 +200,8 @@ local function coordinate(value: unknown): integer?
     if type(value) ~= "number" or value ~= value or value < 1 or value > 2147483647 or value ~= math.floor(value) then return nil end
     return math.floor(value)
 end
-local function input_event(value: unknown): tty.TTYEvent?
+-- decode narrows an untyped value back to the terminal event it holds.
+function M.decode(value: unknown): tty.TTYEvent?
     if type(value) ~= "table" then return nil end
     if value.ctrl ~= nil and type(value.ctrl) ~= "boolean" then return nil end
     if value.alt ~= nil and type(value.alt) ~= "boolean" then return nil end
@@ -227,7 +228,7 @@ end
 -- Returns nil for consumed input. Selected actions reuse the app's mouse path.
 -- text_entry preserves letters and '?' while a form or editor owns input.
 function M.route(menu: Menu, value: unknown, text_entry: boolean?): (tty.TTYEvent?, boolean)
-    local event = input_event(value)
+    local event = M.decode(value)
     if not event then return nil, false end
     if event.type == "start" or event.type == "resize" or event.type == "close" then return event, false end
     if menu.mode == "context" then
@@ -305,6 +306,22 @@ function M.route(menu: Menu, value: unknown, text_entry: boolean?): (tty.TTYEven
             ctrl = event.ctrl, alt = event.alt, shift = event.shift}, false
     end
     return event, false
+end
+
+local KEYS = {up = "up", down = "down", left = "left", right = "right", enter = "enter", tab = "tab", backtab = "backtab", space = "space", backspace = "backspace",
+    backspace2 = "backspace", pgup = "pgup", pgdown = "pgdown", esc = "esc", escape = "esc"}
+-- pressed names a key press: its key, or its letter with ctrl+ before it.
+-- Any other event, and a letter typed with Alt, has no name.
+function M.pressed(event: tty.TTYEvent): string
+    if event.type ~= "key" or event.action ~= "press" then return "" end
+    local named = event.key == " " and "space" or KEYS[event.key_type]
+    if named or event.alt then return named or "" end
+    return (event.ctrl and "ctrl+" or "") .. event.key:lower()
+end
+-- clicked is the target under a left press.
+function M.clicked(event: tty.TTYEvent, hits: {Hit}): Hit?
+    if event.type ~= "mouse" or event.action ~= "press" or event.button ~= "left" then return nil end
+    return paint.hit(hits, event.x, event.y)
 end
 
 -- A double click is a second press on the same target within

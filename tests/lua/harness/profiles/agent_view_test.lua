@@ -17,8 +17,7 @@ local function conversation(activity: string, turns: {agents.Turn}, ref: string?
     local session_ref = ref or "bs:n:w:worker"
     local snapshot = fixtures.fixture_snapshot(session_ref, "Worker", activity, 1, nil, evidence)
     snapshot.provider = "claude"
-    return {session = fixtures.fixture_session(snapshot, {}), title = "Worker", lifecycle = "active",
-        activity = activity, queued = 1, activity_evidence = evidence, turns = turns, notice = ""}
+    return {session = fixtures.fixture_session(snapshot, {}), turns = turns, notice = ""}
 end
 local function define_tests()
     test.describe("Permission ownership", function()
@@ -155,7 +154,7 @@ local function define_tests()
             local listed = screen(directory_view.draw(120, 20, appearance.defaults(), {row}, 1, "", false).rows)
             test.is_true(listed:find("agy · unsafe agy", 1, true) ~= nil)
             local conv = conversation("idle", {}, "bs:n:w:unsafe")
-            conv.title, conv.session.snapshot.title, conv.session.snapshot.provider = "unsafe agy", "unsafe agy", "agy"
+            conv.session.snapshot.title, conv.session.snapshot.provider = "unsafe agy", "agy"
             local opened = screen(session_view.draw(120, 36, appearance.defaults(), conv, typed(""), "", {row}).rows)
             test.is_true(opened:find("SESSION", 1, true) ~= nil)
             local _, count = opened:gsub("agy · unsafe agy", "")
@@ -285,7 +284,7 @@ local function define_tests()
         end)
         test.it("offers a new session from closed history instead of a composer", function()
             local conv = conversation("idle", {{input = "hello", state = "ready", text = "done", work = fixtures.fixture_work("bw:1", {})}})
-            conv.lifecycle = "closed"
+            conv.session.snapshot.lifecycle = "closed"
             for _, size in ipairs({{120, 36}, {80, 24}}) do
                 local shown = session_view.draw(size[1], size[2], appearance.defaults(), conv, typed(""), "")
                 test.is_true(screen(shown.rows):find("Start agent", 1, true) ~= nil)

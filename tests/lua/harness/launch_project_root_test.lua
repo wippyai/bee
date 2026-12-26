@@ -141,12 +141,19 @@ local function define_tests()
         end)
 
         test.it("fails closed for invalid facts, custom roots, outside workspaces, request overrides, and cross-workspace callers", function()
-            with_project_root_value(nil, function()
-                local dir, err = resources.directory(PROJECT_ROOT)
-                test.is_nil(dir)
-                test.not_nil(err)
-            end)
-            for _, bad in ipairs({".", "relative/dir", "/", "/srv/../etc", "/srv/./dir", "/srv/dir\nbad"}) do
+            -- The runtime refuses to leave the root without a directory, and
+            -- the variable keeps the value it had.
+            local configured = assert(bounds.object(assert(registry.get(PROJECT_ROOT_VAR)).data)).default
+            local applied, refusal = pcall(with_project_root_value, nil, function() end)
+            test.is_false(applied)
+            test.contains(tostring(refusal), PROJECT_ROOT_VAR .. " not found")
+            test.eq(assert(bounds.object(assert(registry.get(PROJECT_ROOT_VAR)).data)).default, configured)
+
+            -- Every one of these directories exists, so only Bee's rule for a
+            -- provisioned root refuses them.
+            local relative = ".wippy/" .. fresh("relative-root")
+            shell("mkdir -p " .. cwd .. "/" .. relative .. " \"" .. root_a .. "/dir\nbad\"")
+            for _, bad in ipairs({".", relative, "/", root_b .. "/../provisioned-a", root_a .. "/./", root_a .. "/dir\nbad"}) do
                 with_project_root_value(bad, function()
                     local dir, err = resources.directory(PROJECT_ROOT)
                     test.is_nil(dir, bad)

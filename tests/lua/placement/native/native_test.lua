@@ -316,12 +316,14 @@ local function home_tests()
             -- A host-home window names HOME by the nested env reference, so the
             -- notice must resolve that same reference; otherwise it inspects the
             -- private attempt home, where the provider never stores evidence.
+            local host_home = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("host-home")
+            native_fixture.shell("mkdir -p " .. quote.posix(host_home .. "/.codex") .. " && printf {} > " .. quote.posix(host_home .. "/.codex/auth.json"))
             local original = registry.get("bee.env:machine_home")
             if not original then error("machine home binding is missing") end
             local changed = registry.get("bee.env:machine_home")
             if not changed then error("machine home binding is missing") end
             changed.data = {storage = "bee.tests.placement.native:sentinel_storage",
-                variable = "BEE_TEST_LOGIN_HOME", default = "/", readonly = true}
+                variable = "BEE_TEST_LOGIN_HOME", default = host_home, readonly = true}
             local changes = registry.snapshot():changes()
             changes:update(changed)
             local applied, apply_error = changes:apply()
@@ -331,9 +333,9 @@ local function home_tests()
                 raw.profile_id = "window"
                 raw.environment_refs = {HOME = "bee.env:machine_home"}
                 local spec = assert(bounds.object(raw.launch))
-                -- etc/hosts exists in the inherited host home and never in the
-                -- private attempt home, so only host-home resolution clears it.
-                spec.login = {provider = "codex", command = "codex login", files = {{variable = "HOME", path = "etc/hosts"}}}
+                -- The login exists in the host home and never in the private
+                -- attempt home, so only host-home resolution clears it.
+                spec.login = {provider = "codex", command = "codex login", files = {{variable = "HOME", path = ".codex/auth.json"}}}
                 local decoded, decode_error = request_codec.decode(raw)
                 if not decoded then error(tostring(decode_error)) end
                 test.is_nil(launch_checks.prepare_login_notice(decoded, "/private-attempt-home", nil))
@@ -342,6 +344,7 @@ local function home_tests()
             restore:update(native_fixture.registry_input(original))
             local restored, restore_error = restore:apply()
             if not restored then error(tostring(restore_error)) end
+            native_fixture.shell("rm -rf " .. quote.posix(host_home))
             if not ok then error(tostring(failure)) end
         end)
         test.it("returns a typed login notice from prepare and its replay", function()

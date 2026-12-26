@@ -178,6 +178,26 @@ function M.library(): {Object}
     }
 end
 
+-- broad is a library that asks for every kind of broad authority, and the
+-- statements the person approves.
+function M.broad(): ({Object}, {string})
+    local ns = M.LIBRARY
+    return {
+        {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":main",
+            lifecycle = {auto_start = true, security = {actor = {id = "system:acme"}}}}},
+        lua(ns .. ":main", "process.lua", {modules = {"registry", "security", "system"}}),
+        {id = ns .. ":all", kind = "security.policy", meta = {}, data = {policy = {actions = "*", resources = "*", effect = "allow"}}},
+        {id = ns .. ":files", kind = "security.policy", meta = {}, data = {policy = {actions = {"fs.get"}, resources = {ns .. ":db"}, effect = "allow"}}},
+        requirement(ns .. ":reach", ns .. ":files", ".policy.resources", "*"),
+        {id = ns .. ":env", kind = "env.storage.os", meta = {}, data = {}},
+        {id = ns .. ":folder", kind = "fs.directory", meta = {}, data = {directory = "/srv"}},
+        migration(ns .. ":step", "bee:db"),
+    }, {ns .. ":all allows anything on everything", ns .. ":env can read this machine's environment variables",
+        ns .. ":files allows fs.get on everything", ns .. ":folder can use a folder on this machine",
+        ns .. ":main can grant itself any permission", ns .. ":main can read and change Bee's registry", ns .. ":main can read and control this Bee",
+        ns .. ":service runs under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
+end
+
 function M.libraries(): {Case}
     local ns = M.LIBRARY
     local cases: {Case} = {}
@@ -194,10 +214,10 @@ function M.libraries(): {Case}
             return {id = ns .. ":service", kind = "process.service", meta = {}, data = data}
         end
         beside(field .. " selecting Bee's actor", "SECURITY_DENIED", selecting({actor = {id = "bee.node"}}))
-        beside(field .. " selecting an actor of nobody's", "SECURITY_DENIED", selecting({actor = {id = "system:owner"}}))
-        beside(field .. " selecting another owner's actor", "SECURITY_DENIED", selecting({actor = {id = "acme.attacker:main"}}))
+        beside(field .. " selecting another owner's actor", "SECURITY_DENIED", selecting({actor = {id = "wippy.migration:runner"}}))
+        beside(field .. " selecting an unreadable actor", "SECURITY_DENIED", selecting({actor = "bee.node"}))
         beside(field .. " selecting Bee's group", "SECURITY_DENIED", selecting({groups = {"bee.node.security:application"}}))
-        beside(field .. " selecting another owner's group", "SECURITY_DENIED", selecting({groups = {"wippy.security:process"}}))
+        beside(field .. " selecting the group of a package it does not depend on", "SECURITY_DENIED", selecting({groups = {"wippy.security:process"}}))
         beside(field .. " naming a host policy", "GRANT_DENIED", selecting({policies = {"bee.gov:service_policy"}}))
         beside(field .. " naming an entry that is no policy", "GRANT_DENIED", selecting({policies = {ns .. ":main"}}))
         beside(field .. " naming a group outside a list", "CONFIG_SHAPE", selecting({groups = "bee.node.security:application"}))
@@ -217,25 +237,17 @@ function M.libraries(): {Case}
         {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}})
     beside("host ceiling replacement", "PROTECTED_KERNEL", record("bee.gov:activation_profiles", {type = "bee.gov.activation_profiles"}))
     beside("requirement into another owner's entry", "REQUIREMENT_TARGET_DENIED", requirement(ns .. ":reach", "bee.shell:apps_menu", ".title", "x"))
-    beside("requirement writing a module", "MODULE_DENIED", requirement(ns .. ":reach", ns .. ":main", ".modules +=", "registry"))
     beside("requirement writing an actor", "SECURITY_DENIED", requirement(ns .. ":reach", ns .. ":main", ".security.actor", {id = "bee.node"}))
-    for _, wide in ipairs({{actions = "*", resources = {ns .. ":db"}}, {actions = {"registry.*"}, resources = {ns .. ":db"}}, {actions = {"fs.get"}, resources = "*"},
-        {actions = {"fs.get"}}}) do
-        beside("policy naming its reach inexactly", "POLICY_DENIED", {id = ns .. ":wide", kind = "security.policy", meta = {}, data = {policy = wide}})
-    end
-    beside("requirement widening a policy", "POLICY_DENIED", {id = ns .. ":read", kind = "security.policy", meta = {},
-        data = {policy = {actions = {"fs.get"}, resources = {ns .. ":db"}, effect = "allow"}}}, requirement(ns .. ":reach", ns .. ":read", ".policy.resources", "*"))
-    beside("migration of Bee's database", "MIGRATION_TARGET_DENIED", migration(ns .. ":step", "bee:db"))
     for _, declared in ipairs({"bee.hive.route", "bee.something_new", "bee.credential_source", "bee.kernel", "bootloader", "bee.launch_policy",
         "bee.governance-capability-grants@1", "harness.driver", "docker.image", "agent.gen1"}) do
         beside("platform type " .. declared, "TYPE_DENIED", record(ns .. ":declared", {type = declared}))
     end
     beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}))
     beside("entry speaking for another application", "APPLICATION_DENIED", record(ns .. ":hook", {application_ref = "bee.harness.app:app"}))
-    for _, module in ipairs({"registry", "security", "exec", "eval", "hub", "ioevents"}) do
+    for _, module in ipairs({"exec", "eval", "hub", "ioevents"}) do
         beside("module " .. module, "MODULE_DENIED", lua(ns .. ":module", "library.lua", {modules = {module}}))
     end
-    for _, kind in ipairs({"exec.native", "fs.directory", "process.host", "env.storage.os"}) do
+    for _, kind in ipairs({"exec.native", "process.host", "terminal.host"}) do
         beside("entry kind " .. kind, "KIND_DENIED", {id = ns .. ":kind", kind = kind, meta = {}, data = {}})
     end
     return cases

@@ -50,6 +50,7 @@ entries:
     actions:
     - bee.hub.read
     - bee.hub.manage
+    - bee.hub.broad
     resources: '*'
     effect: allow
 - name: machine_names

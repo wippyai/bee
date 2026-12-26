@@ -13,4 +13,5 @@ __pycache__/
 
 
 /tests/lua/hub/root_pack_data.lua
+/tests/lua/hub/libraries_data.lua
 

@@ -464,9 +464,15 @@ carry no application. A library may ship services it starts itself, HTTP
 routes, databases, environment variables, contracts and policies, and runs as
 itself: its actors, groups and policies are its own, its bindings, routes and
 services name its own functions, and its entries stay out of `app`, `bee` and
-every namespace another package holds. The install plan the person confirms
-lists what it starts and the policies it adds. A package outside the ceiling
-is refused with its entry, the reason and the remedy.
+every namespace another package holds. Content that claims an identity, group,
+namespace or contract of Bee or another owner is refused with its entry, the
+reason and the remedy, and no approval admits it.
+
+Broad authority is not refused: reading and changing the registry, granting
+itself permissions, wildcard policies, starting by itself, another database,
+the group of a package it depends on. The plan lists each item in plain words
+as `broad`, and only the person approves it: in the Library, or in Needs you
+when an agent asks. No window, batch or `hub.manage` grant covers it.
 
 ### Can a workspace application get its own database?
 

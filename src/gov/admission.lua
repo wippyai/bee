@@ -21,6 +21,7 @@ local cred_format = require("cred_format")
 local agent_tool = require("agent_tool")
 local requirements = require("requirements")
 local store = require("store")
+local hive_operations = require("hive_operations")
 
 local M = {}
 
@@ -61,7 +62,7 @@ type Profile = {
     policies: {Policy}, databases: {Database}, folders: {Folder},
     approval_policy: string, super_edit: boolean?, hive: boolean?,
     expires_at: string?, auto_start: boolean?, subject: "app" | "driver" | "self_edit" | "library",
-    workspace_folder: Object?, launch_fields: Object?,
+    workspace_folder: Object?, launch_fields: Object?, broad: Object?, reserved: {[string]: boolean}?,
 }
 type Follow = boolean
 type EntryFacts = {
@@ -74,7 +75,7 @@ type EntryFacts = {
     auto_start: boolean, migrations: {Migration},
     config_lists: {string}, config_empty: {string},
     application_problem: string?, application_unplaced: boolean,
-    load_error: string?, launch_fields: {string}, launch_refs: {string}, logins: {string}, claims: {string},
+    load_error: string?, launch_fields: {string}, launch_refs: {string}, logins: {string}, executables: {string}, claims: {string},
     policy: Policy?,
 }
 type Review = {
@@ -86,7 +87,7 @@ type Review = {
     applications: {string}, drivers: {string}, roles: {string},
     commands: {string}, replaces: {string}?, executables: {string}?,
     tools: {[string]: string}?, capability_lines: {string}?, follow: Follow?,
-    starts: {string}?,
+    starts: {string}?, broad: {string}?,
 }
 type ProtectedManifest = kernel.ProtectedManifest
 type DriverLogin = {provider: string, format: string, path: string}
@@ -120,12 +121,6 @@ M.protected_kernel_opened_areas = kernel.opened_areas
 
 -- Driver helpers.
 function M.driver_bindings(entries: {Object}): ({string}?, string?)
-    local seen: {[string]: boolean} = {}
-    for _, e in ipairs(entries) do
-        local id = bounds.id(e.id)
-        if not id or seen[id] then return nil, "approved driver definitions are ambiguous" end
-        seen[id] = true
-    end
     local bindings = driver_resolver.driver_refs(entries)
     if #bindings > 64 then return nil, "approved driver bindings exceed their bound" end
     return bindings, nil
@@ -149,25 +144,6 @@ function M.driver_logins(entries: {Object}): ({DriverLogin}?, string?)
     end
     table.sort(logins, function(a: DriverLogin, b: DriverLogin): boolean return a.provider < b.provider end)
     return logins, nil
-end
-
-function M.driver_executables(entries: {Object}): {string}
-    local seen: {[string]: boolean} = {}
-    local out: {string} = {}
-    for _, e in ipairs(entries) do
-        local meta = bounds.object(e.meta)
-        local data = bounds.object(e.data)
-        if meta and meta.type == "bee.launch_policy" and data then
-            local execs = bounds.object(data.executables)
-            if execs then
-                for _, path in pairs(execs) do
-                    if type(path) == "string" and not seen[path] then seen[path] = true; out[#out + 1] = path end
-                end
-            end
-        end
-    end
-    table.sort(out)
-    return out
 end
 
 -- Optional Lua syntax check via bee.gov:source_load (eval_runner).
@@ -360,7 +336,7 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
 
     -- What a launch declares: the fields it sets, the entries it runs under
     -- and the logins it asks for.
-    local launch_fields: {string}, launch_refs: {string}, logins: {string} = {}, {}, {}
+    local launch_fields: {string}, launch_refs: {string}, logins: {string}, executables: {string} = {}, {}, {}, {}
     if LAUNCH_TYPES[inc.meta_type or ""] then
         for field, value in pairs(data) do
             if value ~= false then launch_fields[#launch_fields + 1] = field end
@@ -369,6 +345,7 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
         for _, field in ipairs({"binding_ref", "policy_ref"}) do
             if data[field] ~= nil then launch_refs[#launch_refs + 1] = tostring(data[field]) end
         end
+        for _, path in pairs(bounds.object(data.executables) or {}) do executables[#executables + 1] = tostring(path) end
         for _, field in ipairs({"credentials", "private_credentials", "docker_credentials"}) do
             local named, named_err = authority_names(entry.id, field, data[field])
             if not named then return nil, named_err end
@@ -393,7 +370,7 @@ function M.extract_facts(entry: artifact.Entry, pkg: string, check_source: boole
         config_lists = cfg_lst, config_empty = cfg_emp,
         application_problem = artifact.application_problem(entry),
         application_unplaced = artifact.application_unplaced(entry),
-        load_error = load_err, launch_fields = launch_fields, launch_refs = launch_refs, logins = logins, claims = identity_claims(meta, data),
+        load_error = load_err, launch_fields = launch_fields, launch_refs = launch_refs, logins = logins, executables = executables, claims = identity_claims(meta, data),
         policy = policy_groups.KINDS[entry.kind] and policy_from_generated(entry) or nil,
     }, nil
 end
@@ -426,46 +403,41 @@ function M.resolve_owner(slot: Slot, rev_a: Object?, rev_b: Object?): string?
     return nil
 end
 
-local function strict_ids(raw: unknown, label: string): ({string}?, Refusal?)
-    if raw == nil then return {}, nil end
-    local list, err = bounds.ids(raw, true)
-    if not list then
-        return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. "): " .. tostring(err))
+type Ceiling = {rule: Object, kinds: {string}, modules: {string}, types: {string}, approval_policy: string, hive: boolean}
+
+type Lists = {kinds: {string}, modules: {string}, types: {string}, namespaces: {string}, reserved_namespaces: {string}}
+
+-- A host list decodes whole or the profile is refused.
+local function host_lists(raw: Object, label: string): (Lists?, Refusal?)
+    local lists: Lists = {kinds = {}, modules = {}, types = {}, namespaces = {}, reserved_namespaces = {}}
+    for field in pairs(lists) do
+        local list, err = bounds.ids(raw[field] == nil and {} or raw[field], true)
+        if not list then
+            return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. "." .. field .. "): " .. tostring(err))
+        end
+        (lists :: {[string]: {string}})[field] = list
     end
-    return list, nil
+    return lists, nil
 end
 
-local function decode_ceiling(raw: unknown, label: string): (Object?, {string}?, {string}?, {string}?, string?, boolean?, Refusal?)
-    if raw == nil then return nil, nil, nil, nil, nil, nil, nil end
-    local obj = bounds.object(raw)
-    if not obj then return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. label .. ")") end
-    local kinds, kerr = strict_ids(obj.kinds, label .. ".kinds")
-    local mods, merr = kinds and strict_ids(obj.modules, label .. ".modules") or nil, nil
-    local types, terr = mods and strict_ids(obj.types, label .. ".types") or nil, nil
-    if not kinds or not mods or not types then return nil, nil, nil, nil, nil, nil, kerr or merr or terr end
-    local apol = "workspace-application-delivery"
-    if obj.approval_policy ~= nil then
-        local valid = bounds.id(obj.approval_policy)
-        if not valid then return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid approval_policy") end
-        apol = valid
+local function ceiling_of(data: Object, name: string, target: string): (Ceiling?, Refusal?)
+    if data[name] == nil then return nil, M.refusal("DENIED", target, "host admits no " .. name:gsub("_", " ")) end
+    local rule = bounds.object(data[name])
+    local policy = rule and bounds.id(rule.approval_policy == nil and "workspace-application-delivery" or rule.approval_policy) or nil
+    if not rule or not policy or (rule.hive ~= nil and type(rule.hive) ~= "boolean") then
+        return nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority is malformed (" .. name .. ")")
     end
-    if obj.hive ~= nil and type(obj.hive) ~= "boolean" then
-        return nil, nil, nil, nil, nil, nil, M.refusal("INVALID", M.ACTIVATION_PROFILES_ID, "activation profiles authority has invalid hive flag")
-    end
-    return obj, kinds, mods, types, apol, obj.hive == true, nil
+    local lists, err = host_lists(rule, name)
+    if not lists then return nil, err end
+    return {rule = rule, kinds = lists.kinds, modules = lists.modules, types = lists.types, approval_policy = policy, hive = rule.hive == true}, nil
 end
 
-local function make_profile(id: string, workspace: string, slot_name: string, owner: string, comp: string,
-    kinds: {string}, mods: {string}, types: {string}, names: {string}, apol: string,
-    hive: boolean, subject: "app" | "driver" | "self_edit" | "library", ws_folder: Object?,
-    super_edit: boolean?, expires_at: string?, auto_start: boolean?): Profile
-    return {
-        id = id, slot = {workspace = workspace, name = slot_name}, owner = owner, component = comp,
-        kinds = kinds, modules = mods, types = types, names = names,
-        policies = {}, databases = {}, folders = {}, approval_policy = apol,
-        super_edit = super_edit == true, hive = hive, expires_at = expires_at,
-        auto_start = auto_start == true, subject = subject, workspace_folder = ws_folder,
-    }
+local function make_profile(id: string, slot: Slot, owner: string, component: string, ceiling: Ceiling, names: {string},
+    subject: "app" | "driver" | "self_edit" | "library", folder: Object?): Profile
+    return {id = id, slot = slot, owner = owner, component = component, kinds = ceiling.kinds, modules = ceiling.modules,
+        types = ceiling.types, names = names, policies = {}, databases = {}, folders = {}, approval_policy = ceiling.approval_policy,
+        super_edit = false, hive = ceiling.hive, auto_start = false, subject = subject, workspace_folder = folder,
+        launch_fields = bounds.object(ceiling.rule.launch_fields)}
 end
 
 function M.profile_for(workspace: string, slot_name: string, source_node: string, opts: {workspace_folder: Object?, local_node: string?}?): (Profile?, Refusal?)
@@ -476,6 +448,7 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     local data = entry and bounds.object(entry.data) or nil
     if not data then return nil, M.refusal("UNAVAILABLE", M.ACTIVATION_PROFILES_ID, "host activation profiles are unavailable") end
     local cfg = opts or {}
+    local slot: Slot = {workspace = workspace, name = slot_name}
     local local_node = source_node
     if cfg.local_node ~= nil then
         local checked = bounds.id(cfg.local_node)
@@ -503,54 +476,45 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
             end
             local allow = bounds.object(p.allow)
             if not allow then return nil, M.refusal("INVALID", slot_name, "explicit activation profile allow section is malformed") end
-            local kinds, kerr = strict_ids(allow.kinds, "profile.kinds")
-            local modules, merr = kinds and strict_ids(allow.modules, "profile.modules") or nil, nil
-            local types, terr = modules and strict_ids(allow.types, "profile.types") or nil, nil
-            local names, nerr = types and strict_ids(allow.namespaces, "profile.namespaces") or nil, nil
-            if not kinds or not modules or not types or not names then return nil, kerr or merr or terr or nerr end
+            local lists, invalid = host_lists(allow, "profile")
+            if not lists then return nil, invalid end
             local owner, comp, apol = bounds.id(p.overlay_owner), bounds.text(p.component, 160), bounds.id(p.approval_policy)
             if not owner or not comp or not apol then return nil, M.refusal("INVALID", slot_name, "explicit activation profile is malformed") end
-            local is_se = p.expires_at ~= nil
-            return make_profile("profile:" .. owner, workspace, slot_name, owner, comp, kinds, modules, types, names, apol,
-                false, is_se and "self_edit" or "app", cfg.workspace_folder, is_se,
-                type(p.expires_at) == "string" and (p.expires_at :: string) or nil, allow.auto_start == true), nil
+            local expires = p.expires_at :: string?
+            local profile = make_profile("profile:" .. owner, slot, owner, comp, {rule = {}, kinds = lists.kinds, modules = lists.modules,
+                types = lists.types, approval_policy = apol, hive = false}, lists.namespaces, expires and "self_edit" or "app", cfg.workspace_folder)
+            profile.super_edit, profile.expires_at, profile.auto_start = expires ~= nil, expires, allow.auto_start == true
+            return profile, nil
         end
     end
 
     -- Driver slot: driver.<name>
     if slot_name:sub(1, 7) == "driver." then
-        local wd, kinds, mods, types, apol, hive, wd_err = decode_ceiling(data.workspace_drivers, "workspace_drivers")
-        if wd_err then return nil, wd_err end
-        if not wd then return nil, M.refusal("DENIED", slot_name, "host admits no workspace drivers") end
-        if source_node ~= local_node and hive ~= true then return nil, M.refusal("DENIED", slot_name, "remote drivers are not admitted on this host") end
-        local dname = slot_name:sub(8)
+        local ceiling, denied = ceiling_of(data, "workspace_drivers", slot_name)
+        if not ceiling then return nil, denied end
+        if source_node ~= local_node and not ceiling.hive then return nil, M.refusal("DENIED", slot_name, "remote drivers are not admitted on this host") end
         local owner, oerr = M.overlay_owner(workspace, slot_name)
         if not owner then return nil, M.refusal("INVALID", slot_name, oerr or "invalid driver name") end
-        local base_ns = "bee.driver." .. dname
-        local profile = make_profile("workspace_drivers:" .. dname, workspace, slot_name, owner, base_ns,
-            assert(kinds), assert(mods), assert(types),
-            {base_ns, base_ns .. ".binding", base_ns .. ".descriptor", base_ns .. ".profiles",
-                base_ns .. ".security", base_ns .. ".types", base_ns .. ".credentials"},
-            assert(apol), hive == true, "driver", cfg.workspace_folder)
-        profile.launch_fields = bounds.object(wd.launch_fields)
-        return profile, nil
+        local base_ns = "bee." .. slot_name
+        local names: {string} = {base_ns}
+        for _, part in ipairs({"binding", "descriptor", "profiles", "security", "types", "credentials"}) do names[#names + 1] = base_ns .. "." .. part end
+        return make_profile("workspace_drivers:" .. slot_name:sub(8), slot, owner, base_ns, ceiling, names, "driver", cfg.workspace_folder), nil
     end
 
     -- Application slot (local, hive-shared, or Hub governed app hub:<owner>/<name>).
-    local wa, kinds, mods, types, apol, hive, wa_err = decode_ceiling(data.workspace_applications, "workspace_applications")
-    if wa_err then return nil, wa_err end
-    if not wa then return nil, M.refusal("DENIED", slot_name, "host admits no workspace applications") end
+    local ceiling, denied = ceiling_of(data, "workspace_applications", slot_name)
+    if not ceiling then return nil, denied end
     if slot_name:sub(1, 4) == "hub:" then
         if source_node ~= local_node then return nil, M.refusal("DENIED", slot_name, "Hub applications install from this node's Hub catalog") end
         local comp = slot_name:sub(5)
         local owner, oerr = M.overlay_owner(workspace, slot_name)
         if not owner then return nil, M.refusal("INVALID", slot_name, oerr or "invalid Hub component") end
-        local short = comp:match("/([a-z0-9][a-z0-9_.-]*)$") or comp
-        return make_profile("hub_application:" .. comp, workspace, slot_name, owner, comp,
-            assert(kinds), assert(mods), assert(types), {"app." .. short}, assert(apol), false, "app", cfg.workspace_folder), nil
+        local profile = make_profile("hub_application:" .. comp, slot, owner, comp, ceiling, {"app." .. (comp:match("/(.+)$") or comp)}, "app", cfg.workspace_folder)
+        profile.hive = false
+        return profile, nil
     end
 
-    if source_node ~= local_node and hive ~= true then return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host") end
+    if source_node ~= local_node and not ceiling.hive then return nil, M.refusal("DENIED", slot_name, "remote applications are not admitted on this host") end
     local owner, oerr = M.overlay_owner(workspace, slot_name)
     if not owner then
         if slot_name:find(".", 1, true) and slot_name:match("^[a-z][a-z0-9_.]*$") then
@@ -573,8 +537,7 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
         return nil, M.refusal("INVALID", slot_name, oerr or "invalid application slot")
     end
     local root_ns = "app." .. slot_name
-    return make_profile("workspace_applications:" .. slot_name, workspace, slot_name, owner, root_ns,
-        assert(kinds), assert(mods), assert(types), {root_ns}, assert(apol), hive == true, "app", cfg.workspace_folder), nil
+    return make_profile("workspace_applications:" .. slot_name, slot, owner, root_ns, ceiling, {root_ns}, "app", cfg.workspace_folder), nil
 end
 
 local MODULE_REMEDIES: {[string]: string} = {
@@ -594,19 +557,20 @@ end
 -- THE SINGLE ADMISSION AUTHORITY: admission(artifact, profile) -> Review | Refusal.
 function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     check_source: boolean?, snapshot: registry.Snapshot?, dependencies: {Dependency}?,
-    workspace_folder: Object?, check_folder: ((string, string) -> boolean)?, resident: {unknown}?,
+    workspace_folder: Object?, check_folder: ((string, string) -> boolean)?, resident: {unknown}?, entries: {artifact.Entry}?,
 }?): (Review?, Refusal?)
     local cfg = opts or {}
-    local entries, entries_err = M.content(art)
+    local entries, entries_err = cfg.entries, nil
+    if not entries then entries, entries_err = M.content(art) end
     if not entries then return nil, entries_err end
 
     -- Read live host registry state for protected kernel & collision checks.
     local snap = cfg.snapshot or registry.snapshot()
     local state = cfg.resident and {entries = cfg.resident} or (snap and snap:state()) or nil
     local base_entries: {[string]: {id: string, kind: string, package: string}} = {}
+    local ns_owner: {[string]: string} = {}
     local raw_by_id: {[string]: Object} = {}
     local members: {[string]: {string}} = {}
-    local raw_state_entries: {Object} = {}
     local host_claims: {[string]: string} = {}
     local installed_overlay_ids: {[string]: boolean} = {}
     if snap and not cfg.resident then
@@ -622,11 +586,11 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             local e = bounds.object(raw)
             local id = e and bounds.id(e.id) or nil
             if e and id then
-                raw_state_entries[#raw_state_entries + 1] = e
                 if not installed_overlay_ids[id] then
                     local prov = bounds.object(e.registry)
                     local pkg = prov and type(prov.owner) == "string" and (prov.owner :: string) or ""
                     base_entries[id] = {id = id, kind = tostring(e.kind), package = pkg}
+                    ns_owner[namespace_of(id)] = pkg
                     raw_by_id[id] = e
                     local data = bounds.object(e.data) or {}
                     for _, claim in ipairs(identity_claims(bounds.object(e.meta) or {}, data)) do host_claims[claim] = pkg end
@@ -642,7 +606,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     end
 
     -- Build protected kernel & transitive dependency closure.
-    local manifest, _, manifest_err = kernel.build(raw_state_entries)
+    local manifest, _, manifest_err = kernel.build(state and state.entries or {})
     if not manifest then return nil, M.refusal("UNAVAILABLE", M.PROTECTED_KERNEL_ID, manifest_err or "protected kernel is unavailable") end
     local kernel_names = set_of(manifest.entries)
     local kernel_set: {[string]: boolean} = {}
@@ -746,15 +710,25 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local function own_namespace(ns: string): boolean
         return own_namespaces[ns] == true and not shared_ns[ns]
     end
-    local function own_identity(actor: string): boolean
-        for ns in pairs(own_namespaces) do
-            if own_namespace(ns) and (actor == ns or actor:sub(1, #ns + 1) == ns .. ":" or actor:sub(1, #ns + 1) == ns .. ".") then return true end
+    -- holds reports whether an owner of the namespaces answers to the identity.
+    local function holds(namespaces: {[string]: any}, identity: string): boolean
+        for ns in pairs(namespaces) do
+            if identity == ns or identity:sub(1, #ns + 1) == ns .. ":" or identity:sub(1, #ns + 1) == ns .. "." then return true end
         end
         return false
     end
+    -- Broad authority is not refused to a library: the Review names each item
+    -- in plain words and the person approves the list.
+    local broad: {string} = {}
+    local function widen(id: string, words: string) broad[#broad + 1] = id .. " " .. words end
+    local words = {modules = bounds.object(profile.broad and profile.broad.modules) or {}, kinds = bounds.object(profile.broad and profile.broad.kinds) or {}}
+    local depends: {[string]: boolean} = {}
 
     local library = profile.subject == "library"
     local own_logins: {[string]: boolean} = {}
+    for _, entry in ipairs(library and entries or {}) do
+        if entry.kind == "ns.dependency" then depends[tostring((bounds.object(entry.data) or {}).component)] = true end
+    end
     for _, f in ipairs(facts_list) do
         for _, claim in ipairs(f.claims) do
             local provider = claim:match("^login (.+)$")
@@ -773,7 +747,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             return nil, M.refusal("NAMESPACE_DENIED", f.id, "entry namespace " .. ns .. " is outside host profile",
                 "use the admitted namespace for this slot")
         end
-        if not kind_set[f.kind] then
+        if not kind_set[f.kind] and words.kinds[f.kind] then widen(f.id, tostring(words.kinds[f.kind]))
+        elseif not kind_set[f.kind] then
             return nil, M.refusal("KIND_DENIED", f.id, "entry kind " .. f.kind .. " is outside host ceiling",
                 "remove this entry or use admitted entry kinds")
         end
@@ -788,18 +763,24 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             return nil, M.refusal("APPLICATION_MENU", f.id, "application names no menu",
                 "list a bee.menu entry such as bee.shell:apps_menu in meta.application.menus")
         end
-        -- A library runs as itself: its own actor, groups and policies.
+        -- Content names no identity of the host's or another owner's. A library
+        -- runs as itself, and may join a group of a package it depends on.
         for _, actor in ipairs(f.actors) do
-            if not library or not own_identity(actor) then
+            local own = holds(own_namespaces, actor)
+            if not library or actor == "" or (not own and (holds(ns_owner, actor) or holds(profile.reserved or {}, actor))) then
                 return nil, M.refusal("SECURITY_DENIED", f.id, "content selects security.actor " .. actor, library
                     and "name an actor in the package's own namespace" or "remove security.actor; the host selects identity")
             end
+            if not own then widen(f.id, "runs under the identity " .. actor) end
         end
         for _, group in ipairs(f.security_groups) do
-            if not library or not own_namespace(namespace_of(group)) then
+            local owner = ns_owner[namespace_of(group)]
+            local own = own_namespace(namespace_of(group))
+            if not library or (not own and (not owner or not depends[owner] or holds(profile.reserved or {}, group))) then
                 return nil, M.refusal("SECURITY_DENIED", f.id, "content selects security.groups " .. group, library
-                    and "select only groups in the package's own namespaces" or "remove security.groups; the host selects identity")
+                    and "select only groups of the package or of a package it depends on" or "remove security.groups; the host selects identity")
             end
+            if not own then widen(f.id, "has every permission of the group " .. group .. " of " .. owner) end
         end
         for _, pol in ipairs(f.policies) do
             local owned = by_id[pol]
@@ -809,13 +790,15 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             end
         end
         for _, mod in ipairs(f.modules) do
-            if not mod_set[mod] then
+            if not mod_set[mod] and words.modules[mod] then widen(f.id, tostring(words.modules[mod]))
+            elseif not mod_set[mod] then
                 local remedy = MODULE_REMEDIES[mod]
                     or ("No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities")
                 return nil, M.refusal("MODULE_DENIED", f.id, "unadmitted runtime module " .. mod, remedy)
             end
         end
-        if f.auto_start and profile.auto_start ~= true then
+        if f.auto_start and library then widen(f.id, "starts by itself")
+        elseif f.auto_start and profile.auto_start ~= true then
             return nil, M.refusal("AUTO_START_DENIED", f.id, "entry declares lifecycle.auto_start",
                 "remove lifecycle.auto_start; view applications start when opened")
         end
@@ -824,7 +807,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             for _, field in ipairs(f.config_lists) do
                 if wants_obj[field] then return nil, M.refusal("CONFIG_SHAPE", f.id, "field " .. field .. " must be an object, not a list") end
             end
-            for _, field in ipairs(f.config_empty) do
+            for _, field in ipairs(library and {} or f.config_empty) do
                 if wants_obj[field] then return nil, M.refusal("CONFIG_SHAPE", f.id, "configuration field " .. field .. " is empty; omit it") end
             end
         end
@@ -846,12 +829,13 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             end
         end
         if library and f.policy then
-            for field, names in pairs({actions = f.policy.actions, resources = f.policy.resources}) do
-                local wide = #names == 0
-                for _, name in ipairs(names) do wide = wide or name:find("*", 1, true) ~= nil end
-                if wide then
-                    return nil, M.refusal("POLICY_DENIED", f.id, "policy " .. field .. " are not named exactly", "name each of the policy's " .. field)
-                end
+            local reach: {string} = {}
+            for index, names in ipairs({f.policy.actions, f.policy.resources}) do
+                local shown = table.concat(names, ", ")
+                if shown == "" or shown:find("*", 1, true) then reach[index] = (shown == "" or shown == "*") and (index == 1 and "anything" or "everything") or shown end
+            end
+            if next(reach) then
+                widen(f.id, "allows " .. (reach[1] or table.concat(f.policy.actions, ", ")) .. " on " .. (reach[2] or table.concat(f.policy.resources, ", ")))
             end
         end
         for _, claim in ipairs(f.claims) do
@@ -1007,10 +991,9 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         local db_rec = db_by_name[mig.database]
         local shipped = by_id[mig.database]
         if library then
-            if not shipped or not shipped.kind:match("^db%.sql%.") then
-                return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id, "migration targets database '" .. mig.database .. "', which its package does not ship",
-                    "target a database entry of the package")
-            end
+            if mig.database == "" then
+                return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id, "migration names no database", "name the database in meta.target_db")
+            elseif not shipped or not shipped.kind:match("^db%.sql%.") then widen(mig.id, "changes the database " .. mig.database) end
         elseif not db_rec then
             return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id,
                 "migration targets database '" .. mig.database .. "', which is not an admitted dedicated app.database",
@@ -1039,23 +1022,24 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
 
     -- Driver-specific admission rules.
     local drivers_list: {string} = {}
-    local executables: {string}? = nil
     if profile.subject == "driver" then
         local dbs, derr = M.driver_bindings(entries :: {Object})
         if not dbs then return nil, M.refusal("DRIVER_INVALID", profile.slot.name, derr or "driver definitions are invalid") end
         local logins, lerr = M.driver_logins(entries :: {Object})
         if not logins then return nil, M.refusal("DRIVER_INVALID", profile.slot.name, lerr or "driver credential format is invalid") end
         drivers_list = dbs
-        executables = M.driver_executables(entries :: {Object})
     end
 
     -- The Review names every policy the content ships and every entry it starts.
-    local starts: {string} = {}
+    local starts: {string}, executables: {string}, listed: {[string]: boolean} = {}, {}, {}
     for _, f in ipairs(facts_list) do
+        for _, path in ipairs(f.executables) do
+            if not listed[path] then listed[path] = true; executables[#executables + 1] = path end
+        end
         if f.policy then gen_policies[#gen_policies + 1] = f.policy end
         if f.auto_start then starts[#starts + 1] = f.id end
     end
-    table.sort(starts)
+    table.sort(starts); table.sort(executables)
 
     table.sort(applications); table.sort(drivers_list); table.sort(replaces)
     table.sort(databases, function(a: Database, b: Database): boolean return a.name < b.name end)
@@ -1083,55 +1067,71 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         roles = {},
         commands = {},
         replaces = #replaces > 0 and replaces or nil,
-        executables = executables and #executables > 0 and executables or nil,
+        executables = #executables > 0 and executables or nil,
         tools = next(tool_aliases) ~= nil and tool_aliases or nil,
         capability_lines = #cap_lines > 0 and cap_lines or nil,
         starts = #starts > 0 and starts or nil,
+        broad = #broad > 0 and broad or nil,
     }
     return review, nil
 end
 
--- libraries admits every package of a Hub library plan that changes. Each is
--- judged as its own owner, beside the resident entries and the other packages.
-function M.libraries(resident: {unknown}, packages: {{component: string, version: string, entries: {unknown}}}, changed: {[string]: boolean}): Refusal?
-    local host: Object? = nil
+-- libraries admits every package of a Hub plan that changes, each as its own
+-- owner beside the resident entries and the other packages, and returns the
+-- broad authority the person approves. A Bee release replaces the host itself:
+-- it answers only for entries another owner holds.
+function M.libraries(resident: {unknown}, packages: {{component: string, version: string, digest: string, entries: {artifact.Entry}}},
+    changed: {[string]: boolean}, release: boolean): ({string}?, Refusal?)
+    local host: Object = {}
+    local owners: {[string]: string} = {}
     for _, raw in ipairs(resident) do
-        local entry = bounds.object(raw)
-        if entry and entry.id == M.ACTIVATION_PROFILES_ID then host = bounds.object(entry.data) end
+        local entry = bounds.object(raw) or {}
+        owners[tostring(entry.id)] = tostring((bounds.object(entry.registry) or {}).owner or "")
+        if entry.id == M.ACTIVATION_PROFILES_ID then host = bounds.object(entry.data) or {} end
     end
-    local rule, kinds, mods, types, apol, _, rule_err = decode_ceiling(host and host.libraries, "libraries")
-    if rule_err then return rule_err end
-    local reserved_list = strict_ids(rule and rule.reserved_namespaces, "libraries.reserved_namespaces")
-    local reserved = set_of(reserved_list)
-    if not rule or not next(reserved) then return M.refusal("UNAVAILABLE", M.ACTIVATION_PROFILES_ID, "host admits no Hub libraries") end
+    if release then
+        for _, pkg in ipairs(packages) do
+            for _, entry in ipairs(pkg.entries) do
+                if owners[entry.id] and owners[entry.id] ~= pkg.component then
+                    return nil, M.refusal("ENTRY_COLLISION", entry.id, "package would replace another owner's entry", "remove or rename the entry")
+                end
+            end
+        end
+        return {}, nil
+    end
+    local ceiling, denied = ceiling_of(host, "libraries", M.ACTIVATION_PROFILES_ID)
+    if not ceiling then return nil, denied end
+    local lists, invalid = host_lists(ceiling.rule, "libraries")
+    if not lists then return nil, invalid end
+    local reserved, broad: {string} = set_of(lists.reserved_namespaces), {}
     for _, pkg in ipairs(packages) do
         if changed[pkg.component] then
-            local content: {Object}, names: {string}, beside: {unknown} = {}, {}, {}
-            for _, raw in ipairs(pkg.entries) do
-                local entry = bounds.object(raw) or {}
-                content[#content + 1] = {id = entry.id, kind = entry.kind, meta = entry.meta, data = entry.data or {}}
-                local ns = namespace_of(tostring(entry.id))
+            local names: {string}, beside: {unknown} = {}, {}
+            for _, entry in ipairs(pkg.entries) do
+                local ns = namespace_of(entry.id)
                 if not reserved[ns:match("^[^.]*") or ""] then names[#names + 1] = ns end
             end
             for _, raw in ipairs(resident) do
-                local owned = bounds.object((bounds.object(raw) or {}).registry)
-                if not owned or owned.owner ~= pkg.component then beside[#beside + 1] = raw end
+                if owners[tostring((raw :: Object).id)] ~= pkg.component then beside[#beside + 1] = raw end
             end
             for _, other in ipairs(packages) do
-                for _, raw in ipairs(other.component ~= pkg.component and changed[other.component] and other.entries or {}) do
-                    local entry = bounds.object(raw) or {}
+                for _, entry in ipairs(other.component ~= pkg.component and changed[other.component] and other.entries or {}) do
                     beside[#beside + 1] = {id = entry.id, kind = entry.kind, meta = entry.meta, data = entry.data, registry = {owner = other.component}}
                 end
             end
-            local art, art_err = artifact.create(content, {node = "hub", component = pkg.component, version = pkg.version, maker = "Hub"})
-            if not art then return art_err end
-            local profile = make_profile("libraries:" .. pkg.component, "hub", pkg.component, M.HUB_OWNER_PREFIX .. pkg.component, pkg.component,
-                assert(kinds), assert(mods), assert(types), names, assert(apol), false, "library", nil, false, nil, rule.auto_start == true)
-            local _, refusal = M.admission(art, profile, {resident = beside})
-            if refusal then return refusal end
+            local exposure = hive_operations.validate(pkg.entries)
+            if exposure then return nil, M.refusal("INVALID", pkg.component, exposure) end
+            local profile = make_profile("libraries:" .. pkg.component, {workspace = "hub", name = pkg.component}, M.HUB_OWNER_PREFIX .. pkg.component,
+                pkg.component, ceiling, names, "library", nil)
+            profile.broad, profile.reserved = bounds.object(ceiling.rule.broad), reserved
+            local review, refusal = M.admission({digest = pkg.digest, bytes = "", title = pkg.component,
+                origin = {node = "hub", component = pkg.component, version = pkg.version, maker = "Hub"}}, profile, {resident = beside, entries = pkg.entries})
+            if not review then return nil, refusal end
+            for _, item in ipairs(review.broad or {}) do broad[#broad + 1] = item end
         end
     end
-    return nil
+    table.sort(broad)
+    return broad, nil
 end
 
 -- Canonical encoding + digest for Review (ONLY artifact and approved Review get canonical bytes).
@@ -1220,7 +1220,6 @@ function M.widens(installed: Review, other: Review): boolean
 end
 
 M.hub_configuration = hub_expand.configuration
-M.expand_hub = hub_expand.expand
 M.read_hub = hub_expand.read
 
 return M

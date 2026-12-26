@@ -18,21 +18,6 @@ local function component(raw: unknown): string?
     if not org or not module or org == "." or org == ".." or module == "." or module == ".." then return nil end
     return name
 end
-local function rows(raw: unknown, maximum: integer): ({unknown}?, string?)
-    if type(raw) ~= "table" then return nil, "expected a list" end
-    local count = 0
-    for key in pairs(raw) do
-        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then return nil, "expected a dense list" end
-        count = count + 1
-    end
-    if count > maximum then return nil, "inventory exceeds its bound" end
-    local result: {unknown} = {}
-    for i = 1, count do
-        if raw[i] == nil then return nil, "expected a dense list" end
-        result[i] = raw[i]
-    end
-    return result, nil
-end
 local function optional_text(raw: unknown): string?
     if raw == nil or raw == "" then return "" end
     return bounds.line(raw, 160)
@@ -57,7 +42,7 @@ end
 function M.conversion(raw: unknown): (Conversion?, string?)
     local value = bounds.object(raw)
     if not value or value.version ~= 1 or bounds.fields(value, {"version", "roots"}) then return nil, "invalid root conversion evidence" end
-    local supplied, problem = rows(value.roots, 128)
+    local supplied, problem = bounds.array(value.roots, 128)
     if not supplied then return nil, problem end
     local selected: {Selection} = {}
     local ids: {[string]: boolean} = {}
@@ -112,7 +97,7 @@ function M.decode(raw: unknown, revision: unknown): (Result?, string?)
     local state = bounds.object(raw)
     local version = bounds.integer(revision)
     if not state or not version or version < 0 then return nil, "invalid registry inventory snapshot" end
-    local entries, entry_error = rows(state.entries, limits.MAX_STATE_ENTRIES)
+    local entries, entry_error = bounds.array(state.entries, limits.MAX_STATE_ENTRIES)
     if not entries then return nil, entry_error end
     local by_name: {[string]: Module} = {}
     local function module(name: string): Module
@@ -127,7 +112,7 @@ function M.decode(raw: unknown, revision: unknown): (Result?, string?)
     if state.resolution ~= nil then
         local resolution = bounds.object(state.resolution)
         if not resolution then return nil, "invalid registry resolution" end
-        local resolved, resolve_error = rows(resolution.modules, 512)
+        local resolved, resolve_error = bounds.array(resolution.modules, 512)
         if not resolved then return nil, resolve_error end
         for _, raw_item in ipairs(resolved) do
             local item = bounds.object(raw_item)
@@ -147,7 +132,7 @@ function M.decode(raw: unknown, revision: unknown): (Result?, string?)
                 deployment = component(lock.root_module)
                 if not deployment then return nil, "invalid deployment root" end
             end
-            local pins, pins_error = rows(lock.modules, 512)
+            local pins, pins_error = bounds.array(lock.modules, 512)
             if not pins then return nil, pins_error end
             local pinned: {[string]: boolean} = {}
             for _, raw_pin in ipairs(pins) do

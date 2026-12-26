@@ -543,16 +543,18 @@ function M.save_databases(slot_raw: Slot, databases: {DatabaseRow}, resource: st
     return err == nil, err
 end
 
--- save_applied_migrations records the body of migrations that ran; the first
--- record of a migration stands.
-function M.save_applied_migrations(slot_raw: Slot, checksums: {[string]: string}, resource: string?): (boolean, Refusal?)
+-- record_migrations writes the body a migration runs with, or false to forget
+-- one that did not run.
+function M.record_migrations(slot_raw: Slot, bodies: {[string]: string | false}, resource: string?): (boolean, Refusal?)
     local slot = valid_slot(slot_raw)
     if not slot then return false, refuse("INVALID", "slot identifier is invalid") end
     local _, err = in_write_tx(resource, slot.name, function(tx: sql.Transaction): transaction.Result
-        for id, checksum in pairs(checksums) do
-            local _, ierr = tx:execute("INSERT OR IGNORE INTO gov_applied_migration(workspace, slot, id, checksum) VALUES (?, ?, ?, ?)",
-                {slot.workspace, slot.name, id, checksum})
-            if ierr then return transaction.sql_failure(ierr, "save applied migrations") end
+        for id, checksum in pairs(bodies) do
+            local _, ierr = tx:execute("DELETE FROM gov_applied_migration WHERE workspace = ? AND slot = ? AND id = ?", {slot.workspace, slot.name, id})
+            if checksum and not ierr then
+                _, ierr = tx:execute("INSERT INTO gov_applied_migration(workspace, slot, id, checksum) VALUES (?, ?, ?, ?)", {slot.workspace, slot.name, id, checksum})
+            end
+            if ierr then return transaction.sql_failure(ierr, "record migrations") end
         end
         return transaction.success(true, false)
     end)

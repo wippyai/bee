@@ -37,10 +37,7 @@ local function timestamp(raw: unknown): string?
     return bounds.line(raw, 160)
 end
 
-local function digest(raw: unknown): string?
-    if type(raw) ~= "string" or #raw ~= 64 or not raw:match("^[0-9a-f]+$") then return nil end
-    return raw
-end
+local digest = bounds.digest_hex
 
 local function measure(kind: string, meta: {[string]: unknown}, data: unknown): (string?, string?)
     local encoded, encode_error = canonical.encode({kind = kind, meta = meta, data = data})

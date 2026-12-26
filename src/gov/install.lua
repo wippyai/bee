@@ -303,6 +303,7 @@ local function admit_hub(workspace: string, node_id: string, req: Object): (HubA
     local expanded, herr = admission.read_hub({component = comp, version = ver, parameters = (req.parameters :: {any}) or {}}, node_id)
     if not expanded then return nil, transaction.failure("BLOCKED", herr or "cannot resolve Hub package") end
     local art = expanded.artifact
+    if not art then return nil, transaction.failure("BLOCKED", "package carries no application; the Library installs it as a library") end
     if expected_digest and art.digest ~= expected_digest then
         return nil, transaction.failure("CONFLICT",
             "Hub package artifact changed since review (expected " .. expected_digest .. ", found " .. art.digest .. ")",

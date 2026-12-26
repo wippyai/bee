@@ -50,10 +50,10 @@ local function define_tests()
             end
             for _, kind in ipairs({"exec.native", "fs.directory", "process.host"}) do test.is_false(contains(wide_kinds, kind), kind) end
             local wide_mods = assert(bounds.array(wide.modules, 64)) :: {string}
-            for _, mod in ipairs({"tty", "process", "channel", "json", "time", "uuid", "system", "http"}) do
+            for _, mod in ipairs({"tty", "process", "channel", "json", "time", "uuid", "http"}) do
                 test.is_true(contains(wide_mods, mod), mod)
             end
-            for _, mod in ipairs({"registry", "security", "exec", "eval", "hub"}) do test.is_false(contains(wide_mods, mod), mod) end
+            for _, mod in ipairs({"registry", "security", "system", "exec", "eval", "hub"}) do test.is_false(contains(wide_mods, mod), mod) end
         end)
     end)
 end

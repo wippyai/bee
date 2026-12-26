@@ -298,38 +298,10 @@ local function process_policy_for(ex_id: string, cmd: string, pid: string): Obje
         data = {policy = {actions = {"funcs.call", "exec.get", "exec.run"}, resources = "*", expression = expr, effect = "allow"}}}
 end
 
-function M.file_policy(app_raw: unknown, folder_raw: unknown, subpath_raw: unknown, writable_raw: unknown, pid: unknown): (Object?, string?)
-    local vol, err = M.volume(app_raw, folder_raw, subpath_raw, writable_raw)
-    local id = bounds.id(pid)
-    if not vol or not id then return nil, err or "file grant policy identity is invalid" end
-    return plain_policy(id, {"fs.get"}, {tostring(vol.id)}), nil
-end
-
-function M.watch_policy(app_raw: unknown, folder_raw: unknown, subpath_raw: unknown, pid: unknown): (Object?, string?)
-    local vol, err = M.volume(app_raw, folder_raw, subpath_raw, false)
-    local id = bounds.id(pid)
-    if not vol or not id then return nil, err or "watch grant policy identity is invalid" end
-    return plain_policy(id, {"fs.get", "ioevents.watch"}, {tostring(vol.id)}), nil
-end
-
-function M.database_policy(owner_raw: unknown, name_raw: unknown, pid: unknown): (Object?, string?)
-    local db, err = M.database(owner_raw, name_raw)
-    local id = bounds.id(pid)
-    if not db or not id then return nil, err or "database grant policy identity is invalid" end
-    return plain_policy(id, {"db.get", "funcs.call"}, {tostring(db.id), M.GRANTED_RESOURCES}), nil
-end
-
-function M.process_policy(owner_raw: unknown, folder_raw: unknown, subpath_raw: unknown, cmd_raw: unknown, pid: unknown): (Object?, string?)
-    local ex, err = M.executor(owner_raw, folder_raw, subpath_raw, cmd_raw)
-    local id, cmd = bounds.id(pid), literal_command(cmd_raw)
-    if not ex or not id or not cmd then return nil, err or "process grant policy identity is invalid" end
-    return process_policy_for(tostring(ex.id), cmd, id), nil
-end
-
 -- Realize one resolved capability grant into host entries.
 type Generated = {policy: Object, volumes: {Object}?, database: Object?, executor: Object?}
 
-local function realize_grant(owner: string, grant: capability_model.Grant, id: string, folder: unknown, app: string): (Generated?, string?)
+function M.realize(owner: string, grant: capability_model.Grant, id: string, folder: unknown, app: string): (Generated?, string?)
     local scope = grant.scope
     local cap, op, res = grant.capability, grant.operation, grant.resource
     if cap == "threads.read" and op == "threads.read" and res == "threads" and scope.scope == "owned" then
@@ -393,7 +365,7 @@ end
 function M.installable(operations: {capability_model.Grant}): (boolean?, string?)
     if #operations ~= 1 then return nil, "capability template needs unsupported policy count" end
     local folder: FolderRoot = {root_ref = "bee.resources:capability_check", directory = ".", subpath = ""}
-    local gen, err = realize_grant("capability_check", operations[1], M.PREFIX .. "policy.check", folder, "capability_check:app")
+    local gen, err = M.realize("capability_check", operations[1], M.PREFIX .. "policy.check", folder, "capability_check:app")
     if not gen then return nil, err or "capability has no application-installable enforcement" end
     return true, nil
 end
@@ -538,7 +510,7 @@ function M.propose(vocabulary: capability_model.Vocabulary, owner_raw: unknown, 
         local pid = policy_id(owner, app, cap, resolved[1].parameters)
         if not pid then return nil, "measure generated policy identity" end
         if pairs_by_id[pid] then return nil, "application " .. app .. " lists capability " .. cap .. " twice with the same parameters" end
-        local gen, gerr = realize_grant(owner, resolved[1], pid, folder, app)
+        local gen, gerr = M.realize(owner, resolved[1], pid, folder, app)
         if not gen then return nil, gerr end
         pairs_by_id[pid] = {grant = resolved[1], policy = gen.policy}
         ids[#ids + 1] = pid

@@ -405,6 +405,10 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
             changes[#changes + 1] = align(model.text(entry.change, 12), 8) .. "  " .. name .. "  " .. version
         end
     end
+    if #plan.broad > 0 then
+        heading("Broad authority you approve")
+        for _, text in ipairs(plan.broad) do item(text) end
+    end
     if #changes > 0 or unchanged > 0 then
         heading("Packages", unchanged > 0 and (tostring(unchanged) .. " installed modules unchanged") or nil)
         for _, text in ipairs(changes) do item(text) end

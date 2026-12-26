@@ -282,16 +282,4 @@ function M.linked(raw: unknown, selected: Result): ({Entry}?, string?)
     return entries, nil
 end
 
-function M.frozen_parameters(raw: unknown): ({Parameter}?, string?)
-    local declarations, problem = M.read(raw, {})
-    if not declarations then return nil, problem end
-    local parameters: {Parameter} = {}
-    for _, requirement in ipairs(declarations.requirements) do
-        if requirement.has_default then
-            parameters[#parameters + 1] = {name = requirement.id, value = requirement.default}
-        end
-    end
-    table.sort(parameters, function(a: Parameter, b: Parameter): boolean return a.name < b.name end)
-    return parameters, nil
-end
 return M

@@ -28,17 +28,11 @@ type Row = {id: string, target_db: string, module: string, status: string, reaso
 type Result = {operation: string, rows: {Row}}
 
 local function dense_strings(raw: unknown, label: string, maximum: integer): ({string}?, string?)
-    if type(raw) ~= "table" then return nil, label .. " must be a dense list" end
-    local count = 0
-    for key in pairs(raw) do
-        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then return nil, label .. " must be a dense list" end
-        count = count + 1
-    end
-    if count > maximum or count ~= #raw then return nil, label .. " exceeds its bound or is sparse" end
+    local rows, invalid = bounds.array(raw, maximum, label)
+    if not rows then return nil, invalid end
     local result: {string} = {}
     local seen: {[string]: boolean} = {}
-    for index = 1, count do
-        local value = raw[index]
+    for index, value in ipairs(rows) do
         if type(value) ~= "string" or value == "" or #value > 256 then return nil, label .. " contains an invalid identifier" end
         if seen[value] then return nil, label .. " contains a duplicate identifier" end
         seen[value] = true

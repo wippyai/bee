@@ -21,10 +21,8 @@ entries:
 - name: installation
   kind: library.lua
   source: file://installation.lua
-  modules:
-  - hash
   imports:
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
+    approved: bee.hub.types:approved
     semver: bee.hub.package:semver
     requirements: bee.hub.package:requirements

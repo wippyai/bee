@@ -22,7 +22,7 @@ type PolicyChange = {id: string, component: string, change: string, actions: {st
     groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
     modules: {Module}, missing: {string}, migrations: {Migration}, starts: {string}, capabilities: {string},
-    policy_changes: {PolicyChange}, ready: boolean, conversion: inventory.Conversion?}
+    policy_changes: {PolicyChange}, broad: {string}, ready: boolean, conversion: inventory.Conversion?}
 type Prepared = {plan: Plan, resolved: graph.Result, installed: inventory.Result, baseline: unknown}
 
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange
@@ -99,6 +99,17 @@ local function installer_error(packages: {{component: string, entries: {{id: str
             end
         end
     end
+    return nil
+end
+
+-- seal measures the plan the person confirms, once it is complete.
+function M.seal(plan: Plan): string?
+    plan.digest = ""
+    local encoded, encode_error = canonical.encode(plan, 1048576)
+    local digest, digest_error = nil, encode_error
+    if encoded then digest, digest_error = hash.sha256(encoded) end
+    if not digest then return tostring(digest_error) end
+    plan.digest = digest
     return nil
 end
 
@@ -476,12 +487,9 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
     local plan: Plan = {request = request, base_revision = revision, root_id = root_id, root_operation = root_operation,
         digest = "", modules = modules,
         missing = missing, migrations = migrations, starts = starts, capabilities = capabilities,
-        policy_changes = policy_changes, ready = #missing == 0, conversion = installed.conversion}
-    local encoded, encode_error = canonical.encode(plan, 1048576)
-    if not encoded then return nil, encode_error end
-    local digest, digest_error = hash.sha256(encoded)
-    if not digest then return nil, tostring(digest_error) end
-    plan.digest = digest
+        policy_changes = policy_changes, broad = {}, ready = #missing == 0, conversion = installed.conversion}
+    local sealed = M.seal(plan)
+    if sealed then return nil, sealed end
     return {plan = plan, resolved = resolved, installed = installed, baseline = state}, nil
 end
 function M.rebase(prepared: Prepared, state: unknown, revision: integer,

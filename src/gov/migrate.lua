@@ -137,19 +137,37 @@ function M.run(art: artifact.Artifact, review: admission.Review, opts: {clear_st
     local ok_stage, stage_err = materialize.reconcile_entries(stage, staged_entries)
     if not ok_stage then return false, stage_err end
 
+    -- The body is recorded before the ledger can name it, so a crash leaves a
+    -- record without a run and never a run without its record; the next
+    -- reconcile of the installation settles it.
+    local present: {[string]: boolean} = {}
+    local function record(before: boolean): Refusal?
+        local bodies: {[string]: string | false} = {}
+        for _, id in ipairs(db_ids) do
+            local applied, applied_err = M.applied_ids(id)
+            if not applied then return applied_err end
+            local ran: {[string]: boolean} = {}
+            for _, mig_id in ipairs(applied) do ran[mig_id] = true end
+            for _, mig in ipairs(review.migrations) do
+                if mig.database_id == id then
+                    if before then present[mig.id] = ran[mig.id] end
+                    if not present[mig.id] and (before or not ran[mig.id]) then bodies[mig.id] = before and mig.checksum end
+                end
+            end
+        end
+        local _, save_err = store.record_migrations(review.slot, bodies)
+        return save_err
+    end
+    local intent_err = record(true)
+    if intent_err then materialize.clear(stage); return false, intent_err end
+
     local ok_call, exec_res, exec_err = pcall(function()
         local src = migration_runner.source(runner_entries, bindings, {pid})
         return hub_migrations.execute(src, {operation = "up", entry_ids = mig_ids, components = {review.origin.component}})
     end)
 
-    -- Record what ran, also when a later migration of the set failed.
-    local checksums: {[string]: string} = {}
-    for _, mig in ipairs(review.migrations) do checksums[mig.id] = mig.checksum end
-    local ran: {[string]: string} = {}
-    for _, row in ipairs(ok_call and exec_res and exec_res.rows or {}) do
-        if row.status == "applied" then ran[row.id] = checksums[row.id] end
-    end
-    local _, record_err = store.save_applied_migrations(review.slot, ran)
+    -- What did not run after all loses its record.
+    local record_err = record(false)
 
     -- Always clear the migration staging overlay and fail closed if cleanup fails.
     local clear_fn = (opts and opts.clear_stage) or materialize.clear

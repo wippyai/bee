@@ -201,6 +201,10 @@ local function op_decide_batch(tx: sql.Transaction, actor: string, object: Objec
         local row, load_error = load(tx, approval_id)
         if load_error then return storage(load_error) end
         if not row then return failure("NOT_FOUND", "approval request does not exist") end
+        local broad = bounds.object(row.proposal.payload) and bounds.object(row.proposal.payload).broad or nil
+        if type(broad) == "table" and #broad > 0 and item.decision ~= "deny" and item.decision ~= "denied" then
+            return failure("INVALID_ARGUMENT", "a request for broad authority is decided on its own")
+        end
         if requester == nil then requester, workspace = row.requester_id, row.workspace_id end
         if row.requester_id ~= requester or row.workspace_id ~= workspace then
             return failure("INVALID_ARGUMENT", "a batch decides requests of one requester in one workspace")

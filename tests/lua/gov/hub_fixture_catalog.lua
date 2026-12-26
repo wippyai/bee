@@ -106,7 +106,8 @@ local function package(component: string, version: string, content: {{[string]: 
         next_offset = nil, eof = true, metadata = metadata}, nil
 end
 -- attacks serves each hostile application as one version of bee/attack and
--- each hostile library as one of acme/attack, whose 1.1.0 is legitimate.
+-- each hostile library as one of acme/attack, whose 1.1.0 is
+-- legitimate and whose 1.2.0 asks for broad authority.
 local function attacks(): graph.Source
     return {versions = function(component: string, _page: integer): ({string}?, boolean?, string?)
         if component == "acme/dependency" then return {"1.0.0"}, false, nil end
@@ -116,6 +117,7 @@ local function attacks(): graph.Source
             return package(component, version, {{id = "acme.dependency:main", kind = "registry.entry", meta = {}, data = {value = "x"}}})
         end
         if component == "acme/attack" and version == "1.1.0" then return package(component, version, cases.library()) end
+        if component == "acme/attack" and version == "1.2.0" then return package(component, version, (cases.broad())) end
         local application = component == "bee/attack"
         local list = application and cases.applications("app.attack") or cases.libraries()
         local case = list[tonumber(version:match("^1%.0%.(%d+)$")) or 0]

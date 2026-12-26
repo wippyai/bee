@@ -8,6 +8,10 @@ local registry = require("registry")
 local system = require("system")
 local uuid = require("uuid")
 local funcs = require("funcs")
+local json = require("json")
+local installation = require("installation")
+local libraries = require("libraries")
+local requirements = require("requirements")
 local security = require("security")
 local artifact = require("artifact")
 local admission = require("admission")
@@ -166,8 +170,91 @@ local function define_tests()
             end)
             local shown = harness.value(hub("plan", "1.1.0"))
             test.eq(shown.ready, true)
+            test.eq(table.concat(shown.broad :: {string}, "\n"), "acme.attack:service starts by itself")
             test.eq(table.concat(shown.starts :: {string}, ","), "acme.attack:service")
             test.eq(assert(bounds.object((shown.policy_changes :: {unknown})[1])).id, "acme.attack:read")
+        end)
+
+        test.it("lists a library's broad authority in plain words and lets only the person approve it", function()
+            local function caller(policy: string): funcs.Executor
+                return funcs.new():with_actor(assert(security.new_actor("bee.tests.gov.caller"))):with_scope(security.new_scope({
+                    assert(security.policy("bee.apps.library:hub_client")), assert(security.policy(policy))}))
+            end
+            local request = {action = "install", component = "acme/attack", version = "1.2.0"}
+            local planned = harness.value(harness.reply(caller("bee.apps.library:hub_operations"):call("bee.hub.binding:call", {operation = "plan", request = request})))
+            local _, statements = cases.broad()
+            test.eq(table.concat(planned.broad :: {string}, "\n"), table.concat(statements, "\n"))
+            -- An application the person let manage packages cannot confirm it.
+            local managed = refused(harness.reply(caller("bee.tests.gov:hub_manage_policy"):call("bee.hub.binding:call", {operation = "apply", request = request,
+                expected_digest = planned.digest})))
+            test.eq(assert(managed).code, "DENIED")
+            test.contains(assert(managed).message, "only the person approves this package")
+            -- The approval an agent asks for names each statement.
+            assert(bounds.object(planned.request)).migration_policy = "up"
+            local proposal, prompt = installation.proposal(planned, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
+            local payload = assert(bounds.object(assert(proposal).payload))
+            test.eq(table.concat(payload.broad :: {string}, "\n"), table.concat(statements, "\n"))
+            for _, statement in ipairs(statements) do test.contains(assert(prompt), statement) end
+        end)
+
+        test.it("installs Wippy's own libraries with the review each one needs", function()
+            local broad_of: {[string]: string} = {}
+            -- phrases drops the entry each statement names, leaving every kind of
+            -- authority the library asks for once.
+            local function phrases(package: any, broad: {string}): string
+                local seen: {[string]: boolean}, found: {string} = {}, {}
+                for _, item in ipairs(broad) do
+                    local id, phrase = item:match("^(%S+) (.+)$")
+                    test.eq(assert(id):sub(1, 6), "wippy.", package.component)
+                    if not seen[assert(phrase)] then seen[assert(phrase)] = true; found[#found + 1] = assert(phrase) end
+                end
+                table.sort(found)
+                return #found == 0 and "narrow" or table.concat(found, "; ")
+            end
+            local values: {[string]: unknown} = {["wippy.embeddings:target_db"] = "bee:db", ["wippy.usage:target_db"] = "bee:db",
+                ["wippy.facade:server"] = "bee:server", ["wippy.facade:router"] = "bee:router", ["wippy.session_util:api_router"] = "bee:router",
+                ["wippy.views:api_router"] = "bee:router", ["wippy.views:env_storage"] = "bee:os", ["wippy.relay:application_host"] = "bee:workers",
+                ["wippy.relay:user_security_scope"] = "wippy.relay.security:users"}
+            local packages: any = json.decode(libraries.encoded)
+            local resident = assert(assert(registry.snapshot()):state()).entries
+            for _, raw in ipairs(packages) do
+                local package: any = raw
+                local parameters: {requirements.Parameter} = {}
+                for _, entry in ipairs(package.entries) do
+                    if values[entry.id] ~= nil then parameters[#parameters + 1] = {name = entry.id, value = values[entry.id]} end
+                    -- A published package carries its source, past an application's bound.
+                    if entry.id == "wippy.llm:llm" then entry.data.source = string.rep("-", 600000) end
+                end
+                local selected = assert((requirements.read(package.entries, parameters)))
+                test.eq(#selected.missing, 0, package.component)
+                package.entries = assert((requirements.linked(package.entries, selected)))
+                local broad, refusal = admission.libraries(resident, {package}, {[package.component] = true}, false)
+                broad_of[package.component] = broad and phrases(package, broad) or assert(refusal).code .. " " .. tostring(assert(refusal).target)
+            end
+            -- wippy/usage makes itself the default of another package's contract,
+            -- which no approval admits.
+            local expected: {[string]: string} = {
+                ["wippy/actor"] = "narrow",
+                ["wippy/agent"] = "can grant itself any permission; can read and change Bee's registry",
+                ["wippy/docs"] = "narrow",
+                ["wippy/embeddings"] = "can read and change Bee's registry; changes the database bee:db",
+                ["wippy/facade"] = "allows contract.open on everything; allows env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; allows fs.get on everything; allows funcs.call on everything; allows registry.find on everything; allows registry.get on everything; can read and change Bee's registry; can use a folder on this machine",
+                ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; has every permission of the group wippy.security:process of wippy/security; starts by itself",
+                ["wippy/relay"] = "allows anything on everything; allows process.registry.register, process.registry.unregister on user.*; allows process.send on everything; can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; runs under the identity relay.central; starts by itself",
+                ["wippy/session-util"] = "can grant itself any permission; can read and change Bee's registry",
+                ["wippy/usage"] = "BINDING_DENIED wippy.usage:usage_tracker_binding",
+                ["wippy/views"] = "allows env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; allows fs.get on everything; allows funcs.call on *.views:*; allows http_client.private_ip on everything; allows http_client.request on http://*, https://*; allows registry.find, registry.get on everything; can grant itself any permission; can read and change Bee's registry"}
+            for component, text in pairs(expected) do test.eq(broad_of[component], text, component) end
+            test.eq(#packages, 10)
+        end)
+
+        test.it("keeps a Bee release from replacing another owner's entry", function()
+            local resident: {unknown} = {{id = "acme.lib:main", kind = "library.lua", meta = {}, data = {}, registry = {owner = "acme/lib"}}}
+            local release: any = {component = "bee/bee", version = "9.0.0", digest = string.rep("0", 64), entries = {{id = "acme.lib:main", kind = "library.lua", meta = {}, data = {}}}}
+            local _, refusal = admission.libraries(resident, {release}, {["bee/bee"] = true}, true)
+            test.eq(assert(refusal).code, "ENTRY_COLLISION")
+            release.component = "acme/lib"
+            test.not_nil((admission.libraries(resident, {release}, {["acme/lib"] = true}, true)))
         end)
 
         test.it("starts without stored content the rules refuse, restores the rest and shows what was left out", function()

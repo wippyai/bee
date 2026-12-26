@@ -30,10 +30,7 @@ type Receipt = {actor_id: string, digest: string, request_digest: string?, compo
     migration_work: migration_work.Work?, request: {[string]: unknown}?, removal: Removal?, root_id: string?, conversion: inventory.Conversion?, lifecycle_work: lifecycle.Work?, effect_digest: string?}
 
 local function receipt_id(digest: string): string return "bee.hub.operations:" .. digest end
-local function digest(raw: unknown): string?
-    if type(raw) ~= "string" or #raw ~= 64 or not raw:match("^[0-9a-f]+$") then return nil end
-    return raw
-end
+local digest = bounds.digest_hex
 
 local function captured_state(): (unknown?, integer?, string?)
     local fixed = bounds.object(seam.call("bee.hub.binding.publication.captured"))
@@ -47,17 +44,21 @@ local function captured_state(): (unknown?, integer?, string?)
     return state, revision, nil
 end
 
--- admitted passes a prepared plan whose changing packages the host admits. A
--- Bee release replaces the host itself and is not content the host judges.
+-- admitted passes a prepared plan whose packages the host admits, with the
+-- broad authority they ask for as part of what the person confirms.
 local function admitted(prepared: plan.Prepared?, problem: string?): (plan.Prepared?, string?, admission.Refusal?)
     if not prepared then return nil, problem, nil end
     local request = prepared.plan.request
-    if request.component == "bee/bee" or request.action == "uninstall" then return prepared, nil, nil end
+    if request.action == "uninstall" then return prepared, nil, nil end
     local changed: {[string]: boolean} = {}
     for _, item in ipairs(prepared.plan.modules) do changed[item.component] = item.change == "install" or item.change == "update" end
     local state = bounds.object(prepared.baseline)
-    local refusal = admission.libraries((state and state.entries or {}) :: {unknown}, prepared.resolved.packages, changed)
-    if refusal then return nil, refusal.message .. "; " .. refusal.remedy, refusal end
+    local broad, refusal = admission.libraries((state and state.entries or {}) :: {unknown}, prepared.resolved.packages :: any, changed,
+        request.component == "bee/bee")
+    if not broad then return nil, refusal and refusal.message .. "; " .. refusal.remedy, refusal end
+    prepared.plan.broad = broad
+    local unsealed = plan.seal(prepared.plan)
+    if unsealed then return nil, unsealed, nil end
     return prepared, nil, nil
 end
 
@@ -88,16 +89,11 @@ local function rebase(prepared: plan.Prepared): (plan.Prepared?, string?)
 end
 
 local function expected_modules(raw: unknown): {ExpectedModule}?
-    if type(raw) ~= "table" then return nil end
-    local count = 0
-    for key in pairs(raw) do
-        if type(key) ~= "number" or key < 1 or key ~= math.floor(key) then return nil end
-        count = count + 1
-    end
-    if count ~= #raw or count > 512 then return nil end
+    local rows = bounds.array(raw, 512)
+    if not rows then return nil end
     local result: {ExpectedModule} = {}
     local seen: {[string]: boolean} = {}
-    for _, item in ipairs(raw) do
+    for _, item in ipairs(rows) do
         local value = bounds.object(item)
         if not value then return nil end
         local component = bounds.line(value.component, 160)
@@ -480,7 +476,7 @@ local function effect(displayed: plan.Plan): string?
     end
     local encoded = canonical.encode({request = displayed.request, root_id = displayed.root_id, root_operation = displayed.root_operation,
         modules = modules, missing = displayed.missing, migrations = displayed.migrations, starts = displayed.starts,
-        capabilities = displayed.capabilities, policy_changes = displayed.policy_changes}, 1048576)
+        capabilities = displayed.capabilities, policy_changes = displayed.policy_changes, broad = displayed.broad}, 1048576)
     return encoded and hash.sha256(encoded) or nil
 end
 -- Native linking supplies the candidate definitions, including host requirement
@@ -653,7 +649,7 @@ local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Resul
 end
 
 -- Called only inside the named publication worker after facade authorization.
-function M.apply(raw: unknown, expected: unknown): Result
+function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
     if not security.can("bee.hub.execute", "bee.hub.service:worker") then return hub_result.failure("DENIED", "Hub worker authority required") end
     local measured = digest(expected)
     if not measured then return hub_result.failure("INVALID", "confirmation requires the displayed plan digest") end
@@ -713,6 +709,9 @@ function M.apply(raw: unknown, expected: unknown): Result
     if not prepared then return hub_result.failure(refusal and refusal.code or "INVALID", prepare_error or "cannot prepare installation", refusal) end
     local displayed = prepared.plan
     if displayed.digest ~= measured then return hub_result.failure("STALE", "the install plan changed; refresh and confirm it again") end
+    if #displayed.broad > 0 and approved ~= true then
+        return hub_result.failure("DENIED", "only the person approves this package; it " .. table.concat(displayed.broad, "; "))
+    end
     if not displayed.ready then return hub_result.failure("INCOMPLETE", "fill the missing package requirements") end
     local baseline, baseline_error = registry.snapshot()
     if not baseline then return hub_result.failure("UNAVAILABLE", tostring(baseline_error)) end

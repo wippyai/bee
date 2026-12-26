@@ -35,7 +35,7 @@ function M.payload_lines(value: unknown): {string}
     return lines
 end
 local MAX_REVIEW_ITEMS = 128
-type Review = {capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
+type Review = {broad: {string}, capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
 
 local function review_strings(raw: unknown, label: string): ({string}?, string?)
     local result: {string} = {}
@@ -65,6 +65,8 @@ end
 -- The lists an install proposal shows the person, decoded once for the
 -- summary and the card; a malformed list is an error the renderers show.
 local function review(payload: Object): (Review?, string?)
+    local broad, broad_error = review_strings(payload.broad, "broad")
+    if not broad then return nil, broad_error end
     local capabilities, capabilities_error = review_strings(payload.resolved_capabilities, "resolved_capabilities")
     if not capabilities then return nil, capabilities_error end
     local changes, changes_error = review_strings(payload.permission_changes, "permission_changes")
@@ -73,7 +75,7 @@ local function review(payload: Object): (Review?, string?)
     if not migrations then return nil, migrations_error end
     local replaces, replaces_error = review_strings(payload.replaces, "replaces")
     if not replaces then return nil, replaces_error end
-    return {capabilities = capabilities, changes = changes, migrations = migrations, replaces = replaces}, nil
+    return {broad = broad, capabilities = capabilities, changes = changes, migrations = migrations, replaces = replaces}, nil
 end
 
 function M.permission_lines(value: unknown): {string}
@@ -112,6 +114,8 @@ function M.permission_lines(value: unknown): {string}
         lines[#lines + 1] = "Review unavailable: " .. wire.text(review_error, wire.LINE_LIMIT)
         return lines
     end
+    -- Every broad item is shown, whatever the bound on the other lines.
+    for _, item in ipairs(shown.broad) do lines[#lines + 1] = "Broad authority: " .. wire.text(item, limit) end
     if view.proposal.ref ~= "bee.gov:grant-lease" then append(shown.changes, "Change: ") end
     append(shown.capabilities, "Allows: ")
     -- A migration changes the application's database for good; the person

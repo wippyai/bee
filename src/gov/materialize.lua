@@ -114,8 +114,9 @@ local function open_overlay_map(owner: string): (registry.Snapshot?, {[string]: 
     return snap, current, nil
 end
 
--- Reconcile exact entry list into registry overlay `owner`.
-function M.reconcile_entries(owner: string, desired: {Object}): (boolean, Refusal?)
+-- Reconcile exact entry list into registry overlay `owner`; `keep` leaves its
+-- other entries in place.
+function M.reconcile_entries(owner: string, desired: {Object}, keep: boolean?): (boolean, Refusal?)
     local snap, current, err = open_overlay_map(owner)
     if not snap or not current then return false, err end
     local changes = snap:changes()
@@ -137,7 +138,7 @@ function M.reconcile_entries(owner: string, desired: {Object}): (boolean, Refusa
         end
     end
     for id in pairs(current) do
-        if not wanted[id] then
+        if not wanted[id] and not keep then
             local ok, derr = changes:delete(id)
             if not ok then return false, refuse("APPLY_FAILED", tostring(derr or "delete overlay entry"), id) end
             changed = true
@@ -172,33 +173,17 @@ end
 
 -- Ensure dedicated app SQLite databases exist in the registry (survives removal & boot).
 function M.provide_databases(owner: string, databases: {admission.Database}): (boolean, Refusal?)
-    if #databases == 0 then return true, nil end
-    local snap, current, err = open_overlay_map(owner)
-    if not snap or not current then return false, err end
-    local changes = snap:changes()
-    if not changes then return false, refuse("UNAVAILABLE", "open overlay changes", owner) end
-    local changed = false
+    local entries: {Object} = {}
     for _, db_rec in ipairs(databases) do
         local db_entry, derr = capabilities.database(owner, db_rec.name)
         if not db_entry then return false, refuse("INVALID", derr or "invalid database entry", db_rec.id) end
-        local id = tostring(db_entry.id)
-        if id ~= db_rec.id then
+        if tostring(db_entry.id) ~= db_rec.id then
             return false, refuse("INVALID", "database identity does not match owner database", db_rec.id)
         end
-        if not current[id] then
-            local ok, cerr = changes:create(db_entry :: any)
-            if not ok then return false, refuse("APPLY_FAILED", tostring(cerr), id) end
-            changed = true
-        elseif canonical_entry(current[id]) ~= canonical_entry(db_entry) then
-            local ok, uerr = changes:update(db_entry :: any)
-            if not ok then return false, refuse("APPLY_FAILED", tostring(uerr), id) end
-            changed = true
-        end
+        entries[#entries + 1] = db_entry
     end
-    if not changed then return true, nil end
-    local _, aerr = changes:apply()
-    if aerr then return false, refuse("APPLY_FAILED", tostring(aerr), owner) end
-    return true, nil
+    if #entries == 0 then return true, nil end
+    return M.reconcile_entries(owner, entries, true)
 end
 
 -- Materialize an approved Artifact + Review into the slot's overlay.

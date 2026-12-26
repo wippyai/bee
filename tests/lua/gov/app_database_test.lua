@@ -21,9 +21,10 @@ local sessions = require("stock_session")
 local registry = require("registry")
 local time = require("time")
 local cdc = require("cdc")
+local counter = require("counter")
 local workspace_applications = require("workspace_applications")
 
--- The suite delivers the guide's example under an overlay of its own, so no
+-- The suite delivers the counter example under an overlay of its own, so no
 -- other suite's copy of the example shares its owner.
 local OVERLAY = "countdb"
 local NAMESPACE = "app." .. OVERLAY
@@ -33,12 +34,11 @@ local APP = NAMESPACE .. ":app"
 local MENU = "bee.tests.gov:unplaced_menu"
 type Object = {[string]: unknown}
 
--- The guide's own example: the counter with its counts database, first
--- migration and agent tools, exactly as an agent reads it.
+-- The counter with its counts database, first migration and agent tools.
 local function first_version(): {Object}
     local entries: {Object} = {}
-    for _, entry in ipairs(guide.database_example()) do entries[#entries + 1] = entry end
-    for _, entry in ipairs(guide.test_example()) do entries[#entries + 1] = entry end
+    for _, entry in ipairs(counter.database_example()) do entries[#entries + 1] = entry end
+    for _, entry in ipairs(counter.test_example()) do entries[#entries + 1] = entry end
     local encoded = assert(json.encode(entries))
     -- The node's test runner finds application tests by app_test in the
     -- suites' composition, so the suites' own runner leaves them alone.
@@ -49,8 +49,8 @@ end
 
 -- A later version appends ordinal 2 and lists the column it adds.
 local NOTE = {id = NAMESPACE .. ":add_note", kind = "function.lua",
-    meta = {type = "migration", target_db = guide.DATABASE_NAME, ordinal = 2},
-    data = {source = (guide.MIGRATION_SOURCE:gsub("CREATE TABLE counts %(value INTEGER NOT NULL%)",
+    meta = {type = "migration", target_db = counter.DATABASE_NAME, ordinal = 2},
+    data = {source = (counter.MIGRATION_SOURCE:gsub("CREATE TABLE counts %(value INTEGER NOT NULL%)",
         "ALTER TABLE counts ADD COLUMN note TEXT NOT NULL DEFAULT 'kept'"):gsub("DROP TABLE IF EXISTS counts", "SELECT 1")),
         method = "run", imports = {migration = "wippy.migration:migration"}}}
 local function revised(entries: {Object}, revision: string): {Object}
@@ -70,7 +70,7 @@ local function second_version(): {Object}
         if entry.id == NAMESPACE .. ":count_list" then
             local data: Object = {}
             for key, value in pairs(assert(bounds.object(entry.data))) do data[key] = value end
-            data.source = (guide.COUNTS_SOURCE:gsub("SELECT value FROM counts", "SELECT value, note FROM counts")
+            data.source = (counter.COUNTS_SOURCE:gsub("SELECT value FROM counts", "SELECT value, note FROM counts")
                 :gsub("values%[index%] = row.value", "values[index] = tostring(row.value) .. \":\" .. tostring(row.note)"))
             entry.data = data
         end
@@ -187,9 +187,9 @@ local function define_tests()
             local proposal = assert(bounds.object((assert(bounds.object(shown.proposal))).payload))
             local migrations = assert(bounds.array(proposal.migrations, 8))
             test.eq((assert(bounds.object(migrations[1]))).id, NAMESPACE .. ":create_counts")
-            test.eq((assert(bounds.object(migrations[1]))).target_db, guide.DATABASE_NAME)
+            test.eq((assert(bounds.object(migrations[1]))).target_db, counter.DATABASE_NAME)
             local prompt = tostring((assert(bounds.object(shown.prompt))).text)
-            test.contains(prompt, guide.TITLE)
+            test.contains(prompt, counter.TITLE)
             test.contains(prompt, NAMESPACE .. ":create_counts")
             local first_status = harness.installed(writer, OVERLAY, workspace, "1.0.0", first.generation)
             harness.close_presented(before)
@@ -215,7 +215,7 @@ local function define_tests()
             local app_trait: string? = nil
             for _, raw in ipairs(assert(bounds.array(discovered.traits, 64))) do
                 local trait = assert(bounds.object(raw))
-                if trait.title == guide.TITLE then app_trait = assert(bounds.id(trait.id)) end
+                if trait.title == counter.TITLE then app_trait = assert(bounds.id(trait.id)) end
             end
             test.not_nil(app_trait, "installed application must appear as its own trait")
             local delegated = structured(tool_call(other, "session", {operation = "read"}))
@@ -232,7 +232,7 @@ local function define_tests()
                 idempotency_key = "notesdb-access", traits = {assert(app_trait)}, reason = "Use the counter's tools"}))
             local approval_id = assert(bounds.id(requested.approval_id), tostring(json.encode(requested)))
             local asked_person = harness.approve(workspace, approval_id)
-            test.is_true(tostring(assert(bounds.object(asked_person.prompt)).text):find(guide.TITLE, 1, true) ~= nil)
+            test.is_true(tostring(assert(bounds.object(asked_person.prompt)).text):find(counter.TITLE, 1, true) ~= nil)
             local granted = structured(tool_call(asking, "session", {operation = "access_status", approval_id = approval_id}))
             test.eq(granted.status, "granted")
             local after_access = listed(asking)
@@ -390,7 +390,7 @@ local function define_tests()
     end)
 end)
 ]==]
-            local encoded = assert(json.encode(guide.database_example()))
+            local encoded = assert(json.encode(counter.database_example()))
             local entries = assert(json.decode((encoded:gsub(guide.NAMESPACE:gsub("%p", "%%%0"), namespace)
                 :gsub("bee%.shell:apps_menu", MENU)))) :: {Object}
             for _, entry in ipairs(entries) do

@@ -7,6 +7,7 @@ local corpus = require("corpus")
 local resources = require("resources")
 local incoming = require("incoming")
 local guide = require("guide")
+local counter = require("counter")
 
 local function ceiling(name: string): {[string]: boolean}
     local entry = assert(registry.get("bee.gov:activation_profiles"))
@@ -39,7 +40,7 @@ local function define_tests()
         test.it("admits every type the application guide and docs ship, in workspace and Hub applications", function()
             local named = documented("docs/session_traits")
             for _, name in ipairs(documented("docs/storage")) do named[#named + 1] = name end
-            for _, example in ipairs({guide.example(), guide.database_example(), guide.test_example()}) do
+            for _, example in ipairs({guide.example(), counter.database_example(), counter.test_example()}) do
                 for _, entry in ipairs(example) do
                     local meta = bounds.object(entry.meta)
                     local name = meta and bounds.id(meta.type) or nil

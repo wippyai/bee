@@ -68,7 +68,7 @@ function M.status(reply_raw: unknown, done: {[string]: boolean}, failed: string)
     local replayed = reply.replayed == true
     if reply.ok == true and done[state or ""] then return {status = "applied", state = state, message = message, replayed = replayed} end
     if reply.ok ~= true and (code == "UNCERTAIN" or code == "UNAVAILABLE" or code == "NOT_FOUND") then
-        return {status = "approved", code = code, message = message, replayed = replayed}
+        return {status = "approved", code = code, state = state, message = message, replayed = replayed}
     end
     return {status = "failed", code = code or "FAILED", state = state, message = message or failed, replayed = replayed}
 end
@@ -76,15 +76,10 @@ end
 -- effect_result: keep the status receipt the agent needs without copying the
 -- effect's own output, such as package definitions, into durable records.
 function M.effect_result(reply_raw: unknown, done: {[string]: boolean}): Object
-    local reply = bounds.object(reply_raw) or {}
     local outcome = M.status(reply_raw, done, "")
-    local applied = outcome.status == "applied"
-    local message = outcome.message ~= "" and outcome.message or nil
-    local result: Object = {ok = applied, replayed = outcome.replayed, message = message}
-    if not applied then result.code = bounds.line(reply.code, 160) or "FAILED" end
-    local state = bounds.line((bounds.object(reply.value) or {}).state, 80)
-    if state then result.value = {state = state, message = message} end
-    return result
+    local applied, message = outcome.status == "applied", outcome.message ~= "" and outcome.message or nil
+    return {ok = applied, replayed = outcome.replayed, message = message, code = not applied and (outcome.code or "FAILED") or nil,
+        value = outcome.state and {state = outcome.state, message = message} or nil}
 end
 
 return M

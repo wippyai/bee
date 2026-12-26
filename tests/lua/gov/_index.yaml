@@ -153,6 +153,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide
     artifact: bee.gov:artifact
     admission: bee.gov:admission
@@ -640,6 +641,7 @@ entries:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     application: bee.node:application
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide
     harness: bee.tests.gov:delivery_harness
     workspace_applications: bee.gov:admission
@@ -714,6 +716,9 @@ entries:
     library: bee.apps.library.app:model
     principals: bee.tests.support.principals:bound
     test_fixtures: bee.tests.support:fixtures
+- name: counter_example
+  kind: library.lua
+  source: file://counter_example.lua
 - name: hub_fixture_catalog
   kind: library.lua
   source: file://hub_fixture_catalog.lua
@@ -939,4 +944,5 @@ entries:
     corpus: bee.docs.binding:corpus
     resources: bee.docs.env:resources
     incoming: bee.hub.package:incoming
+    counter: bee.tests.gov:counter_example
     guide: bee.gov:guide

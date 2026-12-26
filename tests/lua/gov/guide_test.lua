@@ -4,6 +4,7 @@
 local test = require("test")
 local bounds = require("bounds")
 local guide = require("guide")
+local counter = require("counter")
 local artifact = require("artifact")
 local admission = require("admission")
 local json = require("json")
@@ -35,7 +36,7 @@ local function define_tests()
         end)
 
         test.it("provides valid starter, database, and test examples that pass artifact creation", function()
-            for _, sample in ipairs({guide.example(), guide.database_example(), guide.test_example()}) do
+            for _, sample in ipairs({guide.example(), counter.database_example(), counter.test_example()}) do
                 local art, err = artifact.create(sample, {node = "local", component = "app.hello", version = "1.0.0", maker = "guide"})
                 test.not_nil(art, tostring(err and err.message))
             end

@@ -238,13 +238,19 @@ entries:
     store: bee.placement.native.persist:store
     operations: bee.placement.native.service:operations
     resources: bee.placement.native.env:resources
-- name: raising_runner
-  kind: process.lua
-  source: file://start_outcome_fixture.lua
-  method: raising_runner
+- name: raising_executor
+  kind: library.lua
+  source: file://raising_executor.lua
   meta:
     type: test_support
-  modules: [process, channel, time, exec, tty]
+  imports:
+    executor: bee.placement.native.service:executor
+- name: raising_runner
+  kind: process.lua
+  source: file://raising_runner.lua
+  method: main
+  meta:
+    type: test_support
   security:
     policies:
     - bee.placement.native.security:placement_store_policy
@@ -255,35 +261,24 @@ entries:
     - bee.security.gateway:gateway_materialize_policy
     - bee.process:client_policy
   imports:
-    bounds: bee.drivers.values:bounds
-    store: bee.placement.native.persist:store
     runner: bee.placement.native.service:process_runner
-    run: bee.placement.native.service:run
-    window: bee.placement.native.service:window
-    executor: bee.placement.native.service:executor
-    operations: bee.placement.native.service:operations
+    raising: bee.tests.placement.native:raising_executor
 - name: claimed_runner
   kind: process.lua
-  source: file://start_outcome_fixture.lua
-  method: claimed
+  source: file://claimed_runner.lua
+  method: main
   meta:
     type: test_support
-  modules: [process, channel, time, exec, tty]
+  modules: [process]
   imports:
-    bounds: bee.drivers.values:bounds
-    store: bee.placement.native.persist:store
-    runner: bee.placement.native.service:process_runner
     run: bee.placement.native.service:run
-    window: bee.placement.native.service:window
     executor: bee.placement.native.service:executor
-    operations: bee.placement.native.service:operations
 - name: fixture_start_raising
   kind: function.lua
-  source: file://start_outcome_fixture.lua
-  method: start
+  source: file://start_raising.lua
+  method: run
   meta:
     type: test_support
-  modules: [process, channel, time, exec, tty]
   security:
     policies:
     - bee.placement.native.security:placement_store_policy
@@ -291,12 +286,6 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
   imports:
-    bounds: bee.drivers.values:bounds
-    store: bee.placement.native.persist:store
-    runner: bee.placement.native.service:process_runner
-    run: bee.placement.native.service:run
-    window: bee.placement.native.service:window
-    executor: bee.placement.native.service:executor
     operations: bee.placement.native.service:operations
 - name: fixture_reconcile
   kind: function.lua
@@ -336,11 +325,10 @@ entries:
     service: bee.placement.native.service:service
 - name: fixture_open_window
   kind: function.lua
-  source: file://start_outcome_fixture.lua
-  method: open_window
+  source: file://open_window.lua
+  method: run
   meta:
     type: test_support
-  modules: [process, channel, time, exec, tty]
   security:
     policies:
     - bee.placement.native.security:placement_store_policy
@@ -349,13 +337,10 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
-    bounds: bee.drivers.values:bounds
-    store: bee.placement.native.persist:store
-    runner: bee.placement.native.service:process_runner
-    run: bee.placement.native.service:run
     window: bee.placement.native.service:window
-    executor: bee.placement.native.service:executor
-    operations: bee.placement.native.service:operations
+    raising: bee.tests.placement.native:raising_executor
+    store: bee.placement.native.persist:store
+    bounds: bee.drivers.values:bounds
 - name: log_watch_policy
   kind: security.policy
   meta:
@@ -372,7 +357,7 @@ entries:
   meta:
     type: test
     suite: bee
-  modules: [process, channel, time, funcs, security, events, logger, json, registry]
+  modules: [process, channel, time, funcs, security, events, logger, json, registry, cdc]
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -383,6 +368,7 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
+    await: bee.tests.support:await
     shared_authority: bee.tests.support:authority
     sweeper_hold: bee.tests.placement.native:sweeper_hold
     arrange: bee.tests.placement:arrange

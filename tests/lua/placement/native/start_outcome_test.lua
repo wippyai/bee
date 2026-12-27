@@ -16,6 +16,7 @@ local principals = require("principals")
 local decode = require("decode")
 local protocol = require("protocol")
 local bounds = require("bounds")
+local await = require("await")
 local sweeper_hold = require("sweeper_hold")
 local shared_authority = require("shared_authority")
 local registry = require("registry")
@@ -26,7 +27,7 @@ local OWNER = "bee.test.start-outcome"
 local ENDED_UNSTARTED = "the runner ended before it started the agent"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
-local function intend(gateway: boolean?): string
+local function intend(gateway: boolean?, environment: {[string]: string}?): string
     counter = counter + 1
     local id = "outcome-" .. tostring(time.now():unix_nano()) .. "-" .. tostring(counter)
     local launch = spec_fixture.spec({idempotency_key = id, owner_id = OWNER, owner_incarnation = 1,
@@ -37,6 +38,7 @@ local function intend(gateway: boolean?): string
         resources = {{name = "project", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
+    for name, value in pairs(environment or {}) do launch.environment[name] = value end
     if gateway then launch.gateway = {endpoint = "127.0.0.1:1", tools = {"thread_read"}, destination = "BEE_MCP_TOKEN", hooks = {}} end
     local db = assert(store.open())
     assert(arrange.intend(db, launch, assert(spec_codec.digest(launch)),
@@ -159,7 +161,9 @@ local ORDERS = {reconcile_first = true, exit_first = false}
 local function define_tests()
     test.describe("A start that ends before its child runs", function()
         test.it("is recorded by the runner that raises, which tells its carrier", function()
-            local id = intend()
+            -- The runner waits after its claim until the start has answered.
+            local id = intend(false, {BEE_TEST_CLAIM_CONTROLLER = process.pid()})
+            local held = assert(process.listen("bee.test.claim.held", {message = true}))
             local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
             local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy")), assert(security.policy("bee.harness.security:attempt_run_policy"))}))
             local raw, call_error = client:call("bee.tests.placement.native:fixture_start_raising", {attempt_id = id})
@@ -167,12 +171,22 @@ local function define_tests()
             local reply = principals.reply(raw)
             assert(reply.ok, tostring(reply.error and reply.error.message))
             local runner = assert(assert(decode.attempt(reply.value)).runner)
+            assert((held:receive()))
+            process.unlisten(held)
+            assert(process.send(runner, "bee.test.claim.release", {}))
             local first = assert((told:receive()))
             process.unlisten(told)
             test.eq(tostring(first:from()), runner, "the runner tells its carrier itself")
+            local hint = assert(bounds.object(first:payload():data()))
+            test.eq(hint.attempt_id, id)
+            test.eq(hint.generation, 1)
             local failure = failed_once(id)
             test.contains(failure, ENDED_UNSTARTED)
             test.contains(failure, CRASH)
+            test.is_true(await.until_changed({"bee_attempts"}, function()
+                local _, row = read(id)
+                return row.runner_pid == nil
+            end, 20000), "the runner is not released after it ended")
             reconcile(id)
             test.eq(failed_once(id), failure)
         end)

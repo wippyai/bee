@@ -96,7 +96,7 @@ entries:
   source: file://catalog_service_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: '120s'}
-  modules: [funcs, registry, json, env]
+  modules: [funcs, registry, json, env, hash, system]
   security:
     policies: [bee.tests.threads.sessions:catalog_service_test_policy, bee.harness.security:launch_locate_probe_policy, bee.harness.security:carrier_environment_policy, bee.tests.harness.profiles:test_read, bee.tests.harness.profiles:test_write]
   imports:
@@ -106,6 +106,7 @@ entries:
     readiness: bee.harness.launch:readiness
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
+    sync: bee.sync.persist:store
     catalog: bee.threads.sessions.binding:catalog_service
     machine: bee.harness.carrier:machine
     planning: bee.harness.carrier:planning

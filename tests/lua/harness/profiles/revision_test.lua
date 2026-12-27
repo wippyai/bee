@@ -144,6 +144,36 @@ local function define_tests()
             test.is_nil(copied)
             test.eq(reason, stored_refusal("bee.agent-profile@2"))
         end)
+        test.it("refuses a schema revision that is not a readable line", function()
+            for _, revision in ipairs({{}, 3, "bee.agent-profile@3\27[31m", string.rep("x", 200), ""}) do
+                local value = other(nil)
+                value.schema_revision = revision
+                local profile, err = protocol.profile(value)
+                test.is_nil(profile)
+                test.eq(err, refusal(nil))
+            end
+        end)
+        test.it("keeps an oversized invalid field intact and replaces the diagnosed profile with one compare-and-set", function()
+            local workspace, profile_id = "profile-revision-" .. fresh(), fresh()
+            local broken = other("bee.agent-profile@3")
+            broken.provider = {system_prompt_append = string.rep("x", 8000)}
+            record(workspace, profile_id, broken)
+            local read = call({operation = "get", workspace_id = workspace, profile_id = profile_id})
+            test.eq(read.revision, 1)
+            local diagnostic = assert(bounds.object(read.diagnostic))
+            local source = assert(bounds.object(assert(bounds.object(diagnostic.source)).provider))
+            test.eq(source.system_prompt_append, string.rep("x", 8000))
+            test.not_nil(diagnostic.draft)
+            test.eq(diagnostic.title, "Coding")
+            local repaired = other("bee.agent-profile@3")
+            local put = {operation = "put", workspace_id = workspace, profile_id = profile_id, expected_revision = 1,
+                idempotency_key = fresh(), profile = repaired}
+            test.eq(call(put).revision, 2)
+            put.idempotency_key = fresh()
+            local stale = assert(bounds.object(assert(funcs.call("bee.harness.binding:call", put))))
+            test.eq(stale.ok, false)
+            test.eq(call({operation = "get", workspace_id = workspace, profile_id = profile_id}).revision, 2)
+        end)
     end)
 end
 return test.run_cases(define_tests)

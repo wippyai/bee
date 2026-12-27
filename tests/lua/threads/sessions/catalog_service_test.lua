@@ -1,5 +1,8 @@
 -- MIT. The Sessions catalog delegates route availability to host driver locate.
 local test = require("test")
+local hash = require("hash")
+local system = require("system")
+local sync = require("sync")
 local carrier_fixtures = require("carrier_fixtures")
 local principals = require("principals")
 local bounds = require("bounds")
@@ -73,6 +76,24 @@ local function define_tests()
                 end
             end
             test.is_true(seen)
+        end)
+        test.it("lists a stored profile of another revision as unreadable and only to be removed", function()
+            local workspace = "unreadable-workspace"
+            local store = assert(sync.open({owner = assert(system.node.id())}))
+            local written = store:append({feed = "harness.profiles:" .. assert(hash.sha256(workspace)), projection_key = "old-profile",
+                event_id = "old-profile", idempotency_key = "old-profile", event_type = "harness.profile.changed", expected_revision = 0,
+                projection_value = {schema_revision = "bee.agent-profile@2", name = "Recorded"}, payload = {}})
+            assert(store:close())
+            test.is_true(written.ok)
+            local page, failure = catalog.list({kind = "profile", include_unavailable = true}, workspace)
+            if not page then error(failure and failure.message or "catalog unavailable") end
+            test.eq(#page.items, 1)
+            test.eq(page.items[1].ref, "old-profile")
+            test.eq(page.items[1].title, "Unreadable profile")
+            test.eq(page.items[1].reasons[1], "profile has schema_revision bee.agent-profile@2; Bee reads bee.agent-profile@3. Remove it and create it again.")
+            local offered, offered_failure = catalog.list({kind = "profile"}, workspace)
+            if not offered then error(offered_failure and offered_failure.message or "catalog unavailable") end
+            test.eq(#offered.items, 0)
         end)
         test.it("explains unsupported permission transport and admits provider answers", function()
             local workspace = "edited-profile-workspace"

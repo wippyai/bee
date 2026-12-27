@@ -16,16 +16,26 @@ type HubConfig = {route: string, component: string, version: string, digest: str
 -- artifact is present for a package that carries an application.
 type HubExpanded = {artifact: artifact.Artifact?, governed: boolean}
 
-function M.configuration(root: graph.Edge, resolved: graph.Result): HubConfig?
-    if #resolved.missing == 0 then return nil end
-    local declared: {requirements_pkg.Requirement} = {}
+-- stays holds the packages the change leaves as they are installed.
+type Stays = {[string]: boolean}
+
+-- configuration is what a package still asks the person to fill, nil when
+-- nothing is missing. An installed package that stays keeps the values it was
+-- installed with and asks nothing.
+function M.configuration(root: graph.Edge, resolved: graph.Result, stays: Stays): HubConfig?
+    local declared: {requirements_pkg.Requirement}, missing: {string} = {}, {}
     local dig = ""
     for _, pkg in ipairs(resolved.packages) do
         if pkg.component == root.component then dig = pkg.digest end
-        for _, hole in ipairs(pkg.requirements.requirements) do declared[#declared + 1] = hole end
+        if not stays[pkg.component] then
+            for _, hole in ipairs(pkg.requirements.requirements) do declared[#declared + 1] = hole end
+            for _, id in ipairs(pkg.requirements.missing) do missing[#missing + 1] = id end
+        end
     end
+    if #missing == 0 then return nil end
+    table.sort(missing)
     return {route = "requirements", component = root.component, version = root.version, digest = dig,
-        requirements = {requirements = declared, missing = resolved.missing}}
+        requirements = {requirements = declared, missing = missing}}
 end
 
 function M.read(root: graph.Edge, local_node: string?): (HubExpanded?, string?, HubConfig?)
@@ -52,12 +62,16 @@ function M.read(root: graph.Edge, local_node: string?): (HubExpanded?, string?, 
     end
     local resolved, rerr = graph.resolve({root}, source, versions)
     if not resolved then return nil, rerr end
-    local config = M.configuration(root, resolved)
-    if config then return nil, "package has missing dependency parameters: " .. table.concat(resolved.missing, ", "), config end
+    local stays: Stays = {}
+    for _, pkg in ipairs(resolved.packages) do
+        stays[pkg.component] = pkg.component ~= root.component and resident[pkg.component] == true and versions[pkg.component] == pkg.version
+    end
+    local config = M.configuration(root, resolved, stays)
+    if config then return nil, "package has missing dependency parameters: " .. table.concat(config.requirements.missing, ", "), config end
     local entries: {artifact.Entry} = {}
     local governed = false
     for _, pkg in ipairs(resolved.packages) do
-        if pkg.component == root.component or not resident[pkg.component] or versions[pkg.component] ~= pkg.version then
+        if not stays[pkg.component] then
             for _, raw in ipairs(pkg.entries) do
                 if raw.kind ~= "ns.dependency" then
                     entries[#entries + 1] = {id = raw.id, kind = raw.kind, meta = raw.meta, data = raw.data} :: artifact.Entry

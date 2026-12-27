@@ -141,6 +141,10 @@ end
 -- start themselves. The plan digest binds every one of them.
 function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, string?)
     local plan = bounds.object(plan_raw)
+    if plan and plan.route == "requirements" then
+        local missing = bounds.ids((bounds.object(plan.requirements) or {}).missing)
+        return nil, nil, "package needs values for " .. table.concat(missing or {}, ", ") .. "; give each in parameters"
+    end
     local digest = plan and bounds.digest_hex(plan.digest) or nil
     local request = plan and bounds.object(plan.request) or nil
     if not plan or not digest or not request then return nil, nil, "Hub plan is malformed" end

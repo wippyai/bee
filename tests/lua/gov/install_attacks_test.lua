@@ -262,6 +262,22 @@ local function define_tests()
             test.eq(#packages, 10)
         end)
 
+        test.it("asks for no value an installed package already has, and tells an agent which values are missing", function()
+            local function package(component: string, hole: string): any
+                return {component = component, version = "1.0.0", digest = string.rep("0", 64), entries = {}, dependencies = {},
+                    requirements = {requirements = {{id = hole, targets = {}}}, missing = {hole}}}
+            end
+            local root = {component = "acme/store", version = "1.0.0", parameters = {}}
+            local resolved: any = {packages = {package("acme/store", "acme.store:db"), package("wippy/migration", "wippy.migration:app_db")},
+                missing = {"acme.store:db", "wippy.migration:app_db"}}
+            local asked = assert(admission.hub_configuration(root, resolved, {["wippy/migration"] = true}))
+            test.eq(table.concat(asked.requirements.missing, ","), "acme.store:db")
+            test.eq(#asked.requirements.requirements, 1)
+            test.is_nil(admission.hub_configuration(root, resolved, {["wippy/migration"] = true, ["acme/store"] = true}))
+            local _, _, problem = installation.proposal(asked, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
+            test.eq(problem, "package needs values for acme.store:db; give each in parameters")
+        end)
+
         test.it("judges a library beside what the plan leaves installed", function()
             local function entry(id: string, kind: string, data: Object, meta: Object?): any return {id = id, kind = kind, meta = meta or {}, data = data} end
             local function held(owner: string, id: string, kind: string): Object return {id = id, kind = kind, meta = {}, data = {}, registry = {owner = owner}} end

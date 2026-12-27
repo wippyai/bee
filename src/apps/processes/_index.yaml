@@ -8,6 +8,7 @@ entries:
   policy:
     actions:
     - registry.snapshot
+    - registry.get
     resources: '*'
     effect: allow
 - name: observe

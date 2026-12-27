@@ -36,6 +36,7 @@ entries:
   meta:
     type: test
     suite: bee
+  modules: [security]
   imports:
     test: wippy.test:test
     probe: bee.apps.processes.app:probe

@@ -1,5 +1,6 @@
 local history_values = require("history_values")
 local test = require("test")
+local security = require("security")
 local probe = require("probe")
 local viz = require("viz")
 
@@ -34,6 +35,13 @@ local function define_tests()
             })
             test.eq(sample.services[1].owner,"bee/bee")
             test.eq(sample.services[1].title,"Worker")
+        end)
+        test.it("may read the declaration that titles a service", function()
+            local policy = assert(security.policy("bee.apps.processes:service_titles"))
+            local app = assert(security.new_actor("bee.application:w:processes"))
+            for _, action in ipairs({"registry.snapshot", "registry.get"}) do
+                test.eq(policy:evaluate(app, action, "bee.threads.service:service"), "allow", action)
+            end
         end)
         test.it("records the first sample as a rate gap", function()
             local history = history_values.new_history()

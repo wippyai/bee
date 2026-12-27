@@ -29,12 +29,15 @@ local function define_tests()
                     {id = "bee:db", state = "running", desired = "running", restarts = 0},
                     {id = "wippy.terminal:host", state = "running", desired = "running", restarts = 0},
                     {id = "wippy.bootloader:bootloader.service", state = "exited", desired = "running", restarts = 0},
+                    {id = "wippy.relay:central.service", owner = "wippy/relay", state = "failed", desired = "running", restarts = 2, detail = "the relay cannot register"},
                 }}
             local rows = view.items(listed, true)
             local labels: {string} = {}
             for _, row in ipairs(rows) do labels[#labels + 1] = row.source .. "=" .. row.state end
-            test.eq(table.concat(labels, "|"), "Approvals · delivery=running|bee.sync.service:service=exited|Library · boot recovery=done|Threads · owner=running|Runtime=2 running · 1 done")
+            test.eq(table.concat(labels, "|"), "Approvals · delivery=running|bee.sync.service:service=exited|Library · boot recovery=done|Threads · owner=running|wippy.relay:central.service=failed|Runtime=2 running · 1 done")
             test.eq(rows[#rows].steps, 0)
+            local drawn = view.draw(120, 24, listed, history_values.new_history(), appearance.defaults(), "wippy.relay:central.service", 0, false, "", false, true, rows, false)
+            test.contains(tty.text.plain(table.concat(drawn.rows, "\n")), "wippy.relay:central.service · the relay cannot register")
         end)
         test.it("classifies services by their registry owner", function()
             local sample = snapshot()

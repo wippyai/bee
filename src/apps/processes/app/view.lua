@@ -6,7 +6,7 @@ local probe = require("probe")
 local text = require("text")
 local viz = require("viz")
 local hive = require("hive")
-type Row = {pid: string, source: string, state: string, steps: integer?}
+type Row = {pid: string, source: string, state: string, steps: integer?, detail: string?}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer}
 local M = {}
 -- A service that exited without an error finished its work, as a boot gate
@@ -15,8 +15,9 @@ local function service_state(item: probe.Service): string
     if item.state == "exited" and not item.detail then return "done" end
     return item.state
 end
--- Bee's own services are listed by title in title order; the runtime's
--- services fold into one row that counts them by state.
+-- Bee's own services are listed by title in title order, and so is every
+-- service that stopped with an error, with the reason; the others fold into
+-- one row that counts them by state.
 function M.items(snapshot: probe.Snapshot, services: boolean): {Row}
     local rows: {Row} = {}
     if services then
@@ -25,8 +26,9 @@ function M.items(snapshot: probe.Snapshot, services: boolean): {Row}
         local runtime_count = 0
         for _, item in ipairs(snapshot.services) do
             local state = service_state(item)
-            if item.owner == "bee/bee" then
-                rows[#rows + 1] = {pid = item.id, source = item.title or item.id, state = state, steps = item.restarts}
+            local broken = state == "failed" or state == "exited"
+            if item.owner == "bee/bee" or broken then
+                rows[#rows + 1] = {pid = item.id, source = item.title or item.id, state = state, steps = item.restarts, detail = broken and item.detail or nil}
             else
                 runtime[state] = (runtime[state] or 0) + 1
                 runtime_restarts = runtime_restarts + (item.restarts or 0)
@@ -106,6 +108,7 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
     local cells: {{string}} = {}
     local keys: {string} = {}
     local selected_index = 0
+    local reason = ""
     for index, item in ipairs(rows) do
         local label = text.bound(item.source ~= "" and item.source or item.pid, 512)
         if item.source ~= "" and (source_counts[item.source] or 0) > 1 then
@@ -113,7 +116,7 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
         end
         cells[index] = {label, text.bound(item.state, 64), number(item.steps)}
         keys[index] = item.pid
-        if item.pid == selected then selected_index = index end
+        if item.pid == selected then selected_index, reason = index, item.detail and " · " .. item.detail or "" end
     end
     local detail_y = height >= 10 and height - 2 or 0
     local last = (detail_y > 0 and detail_y or height - 1) - 1
@@ -126,7 +129,7 @@ function M.draw(width: integer, height: integer, snapshot: probe.Snapshot, histo
         frame.fill(painter, detail_y)
         local label = services and "Service" or "PID"
         frame.put(painter, 2, detail_y, label, 8, theme.muted)
-        frame.put(painter, 11, detail_y, text.bound(selected, 512), width - 11, theme.text)
+        frame.put(painter, 11, detail_y, text.bound(selected .. reason, 512), width - 11, theme.text)
     end
     if height >= 3 then
         footer_buttons = {

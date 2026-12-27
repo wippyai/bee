@@ -141,7 +141,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
             if facts.exposure and facts.exposure ~= "" then source[#source + 1] = facts.exposure end
             local command = item.proposal.payload.command
             if type(command) == "string" then source[#source + 1] = "Command: " .. wire.text(command, 8192) end
-            for _, line in ipairs(review_lines.permission_lines(item)) do source[#source + 1] = line end
+            for _, line in ipairs(review_lines.permission_lines(item, "card")) do source[#source + 1] = line end
             source[#source + 1] = "Lasts: " .. model.duration(item, state.displays)
         end
         source[#source + 1] = timing(item, state)
@@ -222,7 +222,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local assurance = model.assurance(open)
         if assurance then lines[#lines + 1] = "Confirmed gesture: " .. assurance end
         if open.requesting_session then lines[#lines + 1] = "Source session: " .. open.requesting_session end
-        for _, value in ipairs(review_lines.permission_lines(open, true)) do lines[#lines + 1] = value end
+        for _, value in ipairs(review_lines.permission_lines(open, "details")) do lines[#lines + 1] = value end
         for _, value in ipairs(review_lines.payload_lines(open)) do lines[#lines + 1] = value end
         local wrapped: {string} = {}
         for _, value in ipairs(lines) do for _, row in ipairs(prompt_lines(value, width, "")) do wrapped[#wrapped + 1] = row end end
@@ -267,7 +267,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local review = model.review(row.view)
         local is_agent_question = not card and row.view.proposal.ref == model.QUESTION and row.view.proposal.payload.review == nil
         local title = card and card.title or (is_agent_question and ("Question: " .. model.prompt(row.view)) or review.title)
-        local facts = review_lines.permission_lines(row.view)
+        local facts = review_lines.permission_lines(row.view, "row")
         if card then
             facts = {}
             for _, section in ipairs(card.sections) do

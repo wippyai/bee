@@ -87,6 +87,8 @@ local function define_tests()
                 payload = {action = "install", component = "wippy/llm", version = "0.5.32", permission_changes = {}, broad = items,
                     review = {title = "Install wippy/llm 0.5.32 from the Hub?"}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            local listed = tty.text.plain(table.concat(view.draw(88, 30, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
+            test.contains(listed, "◆ Can grant itself any permission (2 parts) · ◆ Runs in Bee's own worker group")
             model.select(state, "llm")
             model.apply_read(state, "llm", reply({ok = true, value = item}))
             local lines: {string} = {}

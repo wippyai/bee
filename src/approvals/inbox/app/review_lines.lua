@@ -90,20 +90,23 @@ local function fact(text: string): string
     local indent = text:match("^ *")
     return indent .. (indent == "" and glyphs.capability .. " " or "  ") .. wire.text(text:sub(#indent + 1), broad_authority.MAX_BYTES)
 end
+-- Where the lines of a request show: on its list row, which has room for the
+-- facts alone, on its opened card, or in its details, which name every part.
+type Place = "row" | "card" | "details"
 -- broad_lines puts the broad authority of a request above its other lines.
-local function broad_lines(broad: {broad_authority.Item}, rest: {string}, named: boolean): {string}
+local function broad_lines(broad: {broad_authority.Item}, rest: {string}, place: Place): {string}
     if #broad == 0 then return rest end
-    local lines: {string} = {BROAD .. (named and "" or " · Details names each part")}
-    for _, text in ipairs(named and broad_authority.details(broad) or broad_authority.lines(broad)) do
+    local lines: {string} = {}
+    if place ~= "row" then lines[1] = BROAD .. (place == "card" and " · Details names each part" or "") end
+    for _, text in ipairs(place == "details" and broad_authority.details(broad) or broad_authority.lines(broad)) do
         lines[#lines + 1] = fact(text)
     end
     for _, line in ipairs(rest) do lines[#lines + 1] = line end
     return lines
 end
 
--- permission_lines lists what a request asks for: broad authority grouped by
--- what it lets the package do or, when named is set, with every entry.
-function M.permission_lines(value: unknown, named: boolean?): {string}
+-- permission_lines lists what a request asks for, for the place it shows.
+function M.permission_lines(value: unknown, place: Place): {string}
     local view = wire.decode_view(value)
     if not view then return {} end
     local payload = view.proposal.payload
@@ -128,10 +131,10 @@ function M.permission_lines(value: unknown, named: boolean?): {string}
         lines[#lines + 1] = "Migration: " .. wire.text(row.id, 160) .. " on " .. wire.text(row.target_db, 160)
             .. ", changes the database for good"
     end
-    local owned = named and own_data.details or own_data.lines
+    local owned = place == "details" and own_data.details or own_data.lines
     for _, text in ipairs(owned(shown.databases, payload.component, payload.action == "uninstall")) do lines[#lines + 1] = fact(text) end
     -- Broad authority leads, whole, whatever the bound on the other lines.
-    return broad_lines(shown.broad, lines, named == true)
+    return broad_lines(shown.broad, lines, place)
 end
 -- One section of the install card: its heading and its statements.
 type CardSection = {heading: string, lines: {string}}

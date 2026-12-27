@@ -435,7 +435,7 @@ local function define_tests()
             item.proposal = {kind = "operation", ref = model.ACTIVATION, revision = "r1", payload = {source_workspace = "notes", version = "1.0.0",
                 permission_changes = {"added: Use an isolated application database named notes"},
                 migrations = {{id = "app.notes:create_notes", target_db = "notes"}}}}
-            local text = table.concat(review_lines.permission_lines(assert(wire.decode_view(item))), "\n")
+            local text = table.concat(review_lines.permission_lines(assert(wire.decode_view(item)), "card"), "\n")
             test.contains(text, "Change: added: Use an isolated application database named notes")
             test.contains(text, "Migration: app.notes:create_notes on notes, changes the database for good")
         end)

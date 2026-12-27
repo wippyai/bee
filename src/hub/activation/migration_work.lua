@@ -12,8 +12,8 @@ local M = {}
 local MAX_WORK = migrations.MAX_MIGRATIONS
 
 type Definition = {id: string, component: string, target_db: string, timestamp: string, digest: string}
-type Database = {id: string, owner: string, kind: string, digest: string, new: boolean}
-type Work = {entries: {Definition}, rows: {migrations.Row}, databases: {Database}?, ledger_checked: boolean?}
+type Database = {id: string, owner: string, kind: string, digest: string}
+type Work = {entries: {Definition}, rows: {migrations.Row}, databases: {Database}?}
 
 local function component(raw: unknown): string?
     local value = bounds.line(raw, bounds.MAX_ID_BYTES)
@@ -98,7 +98,7 @@ end
 function M.decode(raw: unknown): (Work?, string?)
     local value = bounds.object(raw)
     if not value then return nil, "migration work must be an object" end
-    local extra = bounds.fields(value, {"entries", "rows", "databases", "ledger_checked"})
+    local extra = bounds.fields(value, {"entries", "rows", "databases"})
     if extra then return nil, extra end
     local supplied, list_error = bounds.dense_list(value.entries, MAX_WORK, "migration work entries")
     if not supplied then return nil, list_error end
@@ -118,27 +118,24 @@ function M.decode(raw: unknown): (Work?, string?)
     if value.databases ~= nil then
         local raw_databases, database_error = bounds.dense_list(value.databases, MAX_WORK, "migration databases")
         if not raw_databases or #raw_databases == 0 then return nil, database_error or "migration databases must not be empty" end
-        if type(value.ledger_checked) ~= "boolean" then return nil, "migration databases need a ledger checkpoint" end
-        if not value.ledger_checked and #rows > 0 then return nil, "migration results precede the ledger checkpoint" end
         local targets: {[string]: boolean}, seen: {[string]: boolean} = {}, {}
         for _, entry in ipairs(entries) do targets[entry.target_db] = true end
         databases = {}
         for _, raw_database in ipairs(raw_databases) do
             local item = bounds.object(raw_database)
-            if not item or bounds.fields(item, {"id", "owner", "kind", "digest", "new"}) then return nil, "invalid migration database definition" end
+            if not item or bounds.fields(item, {"id", "owner", "kind", "digest"}) then return nil, "invalid migration database definition" end
             local id, measured = target(item.id), digest(item.digest)
             local owner = item.owner == "" and "" or component(item.owner)
             local kind = bounds.member(item.kind, {"db.sql.sqlite", "db.sql.postgres", "db.sql.mysql"})
-            if not id or not targets[id] or seen[id] or owner == nil or not measured or not kind or type(item.new) ~= "boolean"
-                or (item.new and owner == "") then return nil, "invalid migration database definition" end
-            databases[#databases + 1] = {id = id, owner = owner, kind = kind, digest = measured, new = item.new}
+            if not id or not targets[id] or seen[id] or owner == nil or not measured or not kind then return nil, "invalid migration database definition" end
+            databases[#databases + 1] = {id = id, owner = owner, kind = kind, digest = measured}
             seen[id] = true
         end
         for id in pairs(targets) do
             if not seen[id] then return nil, "missing migration database definition: " .. id end
         end
-    elseif value.ledger_checked ~= nil then return nil, "ledger checkpoint has no database definitions" end
-    return {entries = entries, rows = rows, databases = databases, ledger_checked = value.ledger_checked}, nil
+    end
+    return {entries = entries, rows = rows, databases = databases}, nil
 end
 
 function M.capture(prepared: plan.Prepared): (Work?, string?)
@@ -201,7 +198,7 @@ function M.capture(prepared: plan.Prepared): (Work?, string?)
         entries[#entries + 1] = {id = id, component = package_entry.component, target_db = target_db,
             timestamp = at, digest = measured}
     end
-    local work: Work = {entries = entries, rows = {}, databases = nil, ledger_checked = nil}
+    local work: Work = {entries = entries, rows = {}, databases = nil}
     return work, nil
 end
 
@@ -243,17 +240,17 @@ function M.applied(work: Work): {migrations.Row}
     return rows
 end
 
--- Capture existing target definitions too: replacing a resource must not turn
--- recovery into a skip against a different, empty database.
-function M.capture_databases(work: Work, prepared: plan.Prepared?, state: unknown): (Work?, string?)
+-- Capture the definitions of the databases a rollback changes too: replacing a
+-- resource must not turn recovery into a skip against a different, empty one.
+local function capture_databases(work: Work, state: unknown): (Work?, string?)
     local snapshot = bounds.object(state)
     if not snapshot then return nil, "invalid database baseline" end
     local resident, state_error = bounds.dense_list(snapshot.entries, limits.MAX_STATE_ENTRIES, "database baseline entries")
     if not resident then return nil, state_error end
     local candidates: {[string]: Database} = {}
-    local present: {[string]: boolean}, wanted: {[string]: boolean} = {}, {}
+    local wanted: {[string]: boolean} = {}
     for _, entry in ipairs(work.entries) do wanted[entry.target_db] = true end
-    local function database(raw: unknown, owner: string, is_new: boolean): (Database?, string?)
+    local function database(raw: unknown, owner: string): (Database?, string?)
         local entry = bounds.object(raw)
         local id = entry and target(entry.id) or nil
         local kind = entry and bounds.member(entry.kind, {"db.sql.sqlite", "db.sql.postgres", "db.sql.mysql"}) or nil
@@ -261,44 +258,30 @@ function M.capture_databases(work: Work, prepared: plan.Prepared?, state: unknow
         local meta = bounds.object(entry.meta) or {}
         local measured, measure_error = measure(kind, meta, entry.data)
         if not measured then return nil, measure_error end
-        return {id = id, owner = owner, kind = kind, digest = measured, new = is_new}, nil
+        return {id = id, owner = owner, kind = kind, digest = measured}, nil
     end
     for _, raw_entry in ipairs(resident) do
         local entry = bounds.object(raw_entry)
         local id = entry and bounds.id(entry.id) or nil
         if id and wanted[id] then
-            present[id] = true
             local ownership = entry and bounds.object(entry.registry) or nil
             local owner = ownership and ownership.owner or ""
             if type(owner) ~= "string" then return nil, "invalid database ownership" end
-            local captured, problem = database(entry, owner, false)
+            local captured, problem = database(entry, owner)
             if problem then return nil, problem end
             if captured then candidates[id] = captured end
         end
     end
-    if prepared then
-        for _, package in ipairs(prepared.resolved.packages) do
-            for _, entry in ipairs(package.entries) do
-                if wanted[entry.id] and not present[entry.id] then
-                    local captured, problem = database(entry, package.component, true)
-                    if problem then return nil, problem end
-                    if captured then candidates[entry.id] = captured end
-                end
-            end
-        end
-    end
     local databases: {Database}, seen: {[string]: boolean} = {}, {}
-    local checked = true
     for _, entry in ipairs(work.entries) do
         if not seen[entry.target_db] then
             local captured = candidates[entry.target_db]
-            if not captured then return nil, "migration database is not an existing or planned SQL resource: " .. entry.target_db end
+            if not captured then return nil, "migration database is not an installed SQL resource: " .. entry.target_db end
             databases[#databases + 1] = captured
-            if captured.new then checked = false end
             seen[entry.target_db] = true
         end
     end
-    return M.decode({entries = work.entries, rows = work.rows, databases = databases, ledger_checked = checked})
+    return M.decode({entries = work.entries, rows = work.rows, databases = databases})
 end
 
 -- Removal captures installed definitions, including orphaned dependencies.
@@ -326,7 +309,7 @@ function M.capture_removed(state: unknown, components: {[string]: boolean}): (Wo
     if #entries == 0 then return nil, nil end
     local work, problem = M.decode({entries = entries, rows = {}})
     if not work then return nil, problem end
-    return M.capture_databases(work, nil, state)
+    return capture_databases(work, state)
 end
 
 -- command runs every captured migration of the work in one direction.

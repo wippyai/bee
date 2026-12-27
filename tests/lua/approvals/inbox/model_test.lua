@@ -69,14 +69,14 @@ local function define_tests()
             local card = assert(review_lines.card(sparse))
             test.eq(card.sections[1].heading, "Review unavailable")
             test.eq(card.sections[1].lines[1], "resolved_capabilities must be a dense list")
-            local lines = review_lines.permission_lines(sparse)
+            local lines = review_lines.permission_lines(sparse, "card")
             test.eq(lines[1], "Review unavailable: resolved_capabilities must be a dense list")
             local foreign = install({title = "Notes", version = "1.0.0", migrations = {"app.notes:create"}})
-            test.eq(review_lines.permission_lines(foreign)[1], "Review unavailable: migrations item 1 must be an object")
+            test.eq(review_lines.permission_lines(foreign, "card")[1], "Review unavailable: migrations item 1 must be an object")
             local long: {string} = {}
             for index = 1, 129 do long[index] = "Change " .. tostring(index) end
             local bounded = install({title = "Notes", version = "1.0.0", permission_changes = long})
-            test.eq(review_lines.permission_lines(bounded)[1], "Review unavailable: permission_changes exceeds 128 items")
+            test.eq(review_lines.permission_lines(bounded, "card")[1], "Review unavailable: permission_changes exceeds 128 items")
         end)
         test.it("names the part of Bee a self-edit replaces instead of an app's screen", function()
             local edit = view("self-edit-1", 1, "pending", {proposal = {kind = "operation", ref = "bee.gov:establish-overlay",

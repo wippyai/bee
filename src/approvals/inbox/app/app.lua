@@ -405,7 +405,7 @@ local function main(value: unknown)
                 if request then
                     lines[#lines + 1] = model.prompt(request)
                     lines[#lines + 1] = "Lasts: " .. model.duration(request, state.displays)
-                    for _, line in ipairs(review_lines.permission_lines(request)) do lines[#lines + 1] = line end
+                    for _, line in ipairs(review_lines.permission_lines(request, "details")) do lines[#lines + 1] = line end
                 end
             end
             lines[#lines + 1] = "History"

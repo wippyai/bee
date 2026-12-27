@@ -356,7 +356,7 @@ local function remove_with_migrations(receipt: Receipt): Result
     if not allowed then return incomplete_removal(receipt, grant_error or "migration permissions changed") end
     local source = migration_runner.source(entries)
     local result, migration_error = migrations.execute(source, migration_work.command(work, "down"))
-    if result then receipt.migration_work = {entries = work.entries, rows = result.rows, databases = work.databases, ledger_checked = work.ledger_checked} end
+    if result then receipt.migration_work = {entries = work.entries, rows = result.rows, databases = work.databases} end
     if migration_error then return incomplete_removal(receipt, migration_error) end
     -- Recheck after package functions have run, before deleting definitions.
     local current, current_error = registry.snapshot()

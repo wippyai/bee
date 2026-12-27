@@ -108,6 +108,7 @@ local function define_tests()
                 local proposal, prompt = installation.proposal(prepared.plan, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
                 local payload = assert(bounds.object(assert(proposal).payload))
                 test.eq(#assert(own_data.items(payload.databases)), 1)
+                test.eq(#(payload.migrations :: {unknown}), 0)
                 test.contains(tostring(prompt), "Keeps its own database, which stays after removal (" .. tostring(migrations) .. (migrations == 1 and " migration)" or " migrations)"))
             end
             test.neq(database_of("wippy/usage"), database_of("wippy/embeddings"))

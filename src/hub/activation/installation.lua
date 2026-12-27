@@ -187,12 +187,18 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
         if not shown then return nil, nil, "Hub plan policy change is malformed" end
         policies[#policies + 1] = shown
     end
+    local databases = own_data.items(plan.databases)
+    if not databases then return nil, nil, "Hub plan databases are malformed" end
+    -- A database lists the migrations its package runs there; what remains
+    -- changes data the package does not keep for itself.
+    local own: {[string]: boolean} = {}
+    for _, database in ipairs(databases) do own[database.id] = true end
     for _, raw in ipairs((plan.migrations or {})) do
         local item = bounds.object(raw)
         local id = item and bounds.line(item.id, 160) or nil
         local target = item and bounds.line(item.target_db, 160) or nil
         if not id or not target then return nil, nil, "Hub plan migration is malformed" end
-        migrations[#migrations + 1] = {id = id, target_db = target}
+        if not own[target] then migrations[#migrations + 1] = {id = id, target_db = target} end
     end
     for _, raw in ipairs((plan.starts or {})) do
         local id = bounds.line(raw, 160)
@@ -203,8 +209,6 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
     -- shares; the proposal carries each power of each entry.
     local broad = broad_authority.items(plan.broad)
     if not broad then return nil, nil, "Hub plan broad authority is malformed" end
-    local databases = own_data.items(plan.databases)
-    if not databases then return nil, nil, "Hub plan databases are malformed" end
     local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
     local question = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
     local proposal: Object = {kind = "operation", ref = M.REF, revision = digest, input_digest = digest,

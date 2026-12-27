@@ -25,6 +25,12 @@ local function maximum(a: integer, b: integer): integer if a > b then return a e
 local function align(value: string, width: integer): string
     return value .. string.rep(" ", maximum(0, width - tty.text.width(value)))
 end
+-- target_name names the database a migration changes: a package's own one is
+-- known to the person as that, by its id in the Data details.
+local function target_name(plan: model.Plan, target: unknown): string
+    for _, database in ipairs(plan.databases) do if database.id == target then return "its own database" end end
+    return model.text(target, 256)
+end
 local function permission_values(raw: unknown): string?
     if type(raw) ~= "table" then return nil end
     local values: {string} = {}
@@ -429,7 +435,7 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
         local runs = plan.migration_runs
         if not runs then item("Ledger status unavailable · open Details")
         elseif #runs == 0 then item("None")
-        else for _, migration in ipairs(runs) do item(model.text(migration.id, 256) .. " → " .. model.text(migration.target_db, 256)) end end
+        else for _, migration in ipairs(runs) do item(model.text(migration.id, 256) .. " → " .. target_name(plan, migration.target_db)) end end
         heading("Permission changes")
         if #(plan.policy_changes or {}) == 0 then item("None") end
         for _, policy in ipairs(plan.policy_changes or {}) do
@@ -446,8 +452,8 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
             or "Updated entry count unavailable · open Details")
     else
         if #plan.migrations > 0 then
-            heading("Migrations", "policy " .. state.policy)
-            for _, migration in ipairs(plan.migrations) do item(model.text(migration.id, 256) .. " → " .. model.text(migration.target_db, 256)) end
+            heading("Migrations", #plan.databases == 0 and "policy " .. state.policy or nil)
+            for _, migration in ipairs(plan.migrations) do item(model.text(migration.id, 256) .. " → " .. target_name(plan, migration.target_db)) end
         end
         if #plan.starts > 0 then
             heading("Automatic starts")

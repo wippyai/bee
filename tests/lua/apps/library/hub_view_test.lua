@@ -69,7 +69,9 @@ local function define_tests()
                 model.set_action(state, "install")
                 model.set_policy(state, "up")
                 model.apply_plan(state, {ok = true, replayed = false, value = {digest = string.rep("a", 64), ready = true, base_revision = 1,
-                    modules = {{component = "acme/lib", version = "1.0.0", change = "install", entries = 1}}, missing = {}, migrations = {},
+                    modules = {{component = "acme/lib", version = "1.0.0", change = "install", entries = 1}}, missing = {},
+                    migrations = {{id = "acme.data:first", target_db = "bee.gov.grants:database.a"}},
+                    databases = {{component = "acme/lib", id = "bee.gov.grants:database.a", migrations = {"acme.data:first"}}},
                     starts = {}, capabilities = {}, policy_changes = {}, broad = broad,
                     request = {action = "install", component = "acme/lib", version = "1.0.0", parameters = {}, migration_policy = "up"}}})
                 return state
@@ -83,6 +85,10 @@ local function define_tests()
             local named = tty.text.plain(table.concat(view.draw(100, 50, appearance.defaults(), state, 0, "", false, nil, nil,
                 {tabs = CHROME.tabs, active = CHROME.active, technical = true}).rows, "")):gsub("%s+", "")
             for _, entry in ipairs({"rulesisallowed", "onecangrantitself", "twocangrantitself"}) do test.contains(named, "acme.lib:" .. entry) end
+            test.contains(text, "DATAKeepsitsowndatabase,whichstaysafterremoval(1migration)")
+            test.contains(text, "acme.data:first→itsowndatabase")
+            test.is_nil((text:find("bee.gov.grants:", 1, true)))
+            test.contains(named, "bee.gov.grants:database.a")
             local unreadable = planned({count = 1})
             test.is_nil(unreadable.plan)
             test.neq(unreadable.notice, "")

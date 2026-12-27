@@ -149,7 +149,9 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     local data = bounds.object(entry.data)
     if not data then return nil, ref .. " has no data" end
     if data.schema_revision ~= nil and data.schema_revision ~= M.SCHEMA then
-        return nil, ref .. ": has schema_revision " .. tostring(data.schema_revision) .. "; Bee reads " .. M.SCHEMA
+        local held = bounds.line(data.schema_revision, 128)
+        local found = held and held ~= "" and "schema_revision " .. held or "no readable schema_revision"
+        return nil, ref .. ": has " .. found .. "; Bee reads " .. M.SCHEMA
             .. ". Declare the policy in that revision."
     end
     local unknown_field = bounds.fields(data, {"schema_revision", "required_cleanup", "required_exit_observation", "stop_grace_ms", "drain_ms", "runner_drain_ms", "retain_ms", "executables", "executable_env", "environment", "environment_refs", "allow_host_home", "fixture", "permission_exchange", "provider_ref", "instructions", "instruction_builder", "prepare_options", "profile_restrictions", "option_constraints", "profile_instructions", "gateway_tools", "gateway_surface", "agent_model_map", "agent_delegates", "gateway_hooks", "hook_command_ref", "placement_binding", "placement_options", "placement_profiles", "allowed_overrides"})

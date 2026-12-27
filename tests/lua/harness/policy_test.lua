@@ -68,6 +68,12 @@ local function define_tests()
                 test.eq(reason, "test:policy: has schema_revision " .. revision
                     .. "; Bee reads bee.launch-policy@3. Declare the policy in that revision.")
             end
+            for _, revision in ipairs({{}, 3, "bee\27[31m", string.rep("x", 200), ""}) do
+                data.schema_revision = revision
+                local refused, reason = policy.decode("test:policy", raw)
+                test.is_nil(refused)
+                test.eq(reason, "test:policy: has no readable schema_revision; Bee reads bee.launch-policy@3. Declare the policy in that revision.")
+            end
             data.schema_revision = policy.SCHEMA
             local rejected, reason = policy.decode("test:policy", raw)
             test.is_nil(rejected)

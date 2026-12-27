@@ -101,8 +101,10 @@ local function handle(raw: unknown): Result
         end
         local result, problem, refusal = publication.prepare(value.request)
         if not result then return hub_result.failure(refusal and refusal.code or "INVALID", problem or "package plan unavailable", refusal) end
+        local stays: {[string]: boolean} = {}
+        for _, item in ipairs(result.plan.modules) do stays[item.component] = item.change == "keep" and item.component ~= request.component end
         local configuration = admission.hub_configuration({component = request.component, version = request.version,
-            parameters = request.parameters}, result.resolved, {})
+            parameters = request.parameters}, result.resolved, stays)
         if configuration then return hub_result.success(configuration, false) end
         local summary, review_error = publication.review(result)
         if not summary then return hub_result.failure("UNAVAILABLE", review_error or "review unavailable") end

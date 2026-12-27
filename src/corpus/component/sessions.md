@@ -53,7 +53,7 @@ Refs are qualified strings: `bs:` session, `bw:` work, `bo:` operation, `bj:` jo
 
 ## Application client
 
-`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. Replies are decoded against closed schemas; a deviation is a Fault.
+`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. The owner validates each request. A peer bee's reply is decoded once where it enters this bee; a deviation is a Fault.
 
 ```lua
 local sessions = require("sessions") -- imports: sessions: bee.threads.sessions.client:sessions

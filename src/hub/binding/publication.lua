@@ -348,7 +348,7 @@ local function complete_services(receipt: Receipt): Result
     -- supervisor and its restart policy, and the person reads why.
     local failed = service_lifecycle.start(work)
     if failed then receipt.message = "The packages are installed, but " .. failed
-    else work.phase, receipt.message = "ready", "Dependency change completed and its services are running" end
+    else work.phase, receipt.message = "ready", "Dependency change completed and its services started" end
     return save(receipt)
 end
 

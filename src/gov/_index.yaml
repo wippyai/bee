@@ -169,15 +169,19 @@ entries:
     actions: [fs.get, process.registry.lookup, process.send, db.get, registry.get, registry.snapshot, registry.preview, hub.versions.open, hub.versions.list, system.read, funcs.call, funcs.security, security.actor.get, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.shadow, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
-- name: install_effect_facade_policy
+- name: destination_facade_policy
+  kind: security.policy.expr
+  policy:
+    expression: (action == "security.policy_group.get" && resource == "bee.gov:destination_scope") || (action == "funcs.security" && resource == "security") || (action == "funcs.call" && resource == "bee.gov:destination_execute") || (action == "security.actor.get" && resource == "*")
+    actions: [security.policy_group.get, funcs.security, funcs.call, security.actor.get]
+    resources: [bee.gov:destination_scope, security, bee.gov:destination_execute, '*']
+    effect: allow
+- name: destination_scope_policy
   kind: security.policy
-  policy: {actions: [security.policy_group.get], resources: [bee.gov:install_effect_scope], effect: allow}
-- name: install_effect_policy
-  kind: security.policy
-  groups: [install_effect_scope]
+  groups: [destination_scope]
   meta:
-    comment: The install owner's own scope, entered only after the destination facade authorized who removes, takes back or recovers an application
-  policy: {actions: [bee.gov.install.execute], resources: '*', effect: allow}
+    comment: The install owner's own scope, entered only after the destination facade authorized the caller's operation on the workspace
+  policy: {actions: [bee.gov.destination.execute, bee.gov.delivery.read], resources: '*', effect: allow}
 - name: driver_bindings_policy
   kind: security.policy.expr
   policy:
@@ -443,14 +447,11 @@ entries:
   modules: [security, system, registry, funcs]
   imports: *install_imports
   security:
-    policies:
-    - bee.gov:service_policy
-    - bee.gov:install_effect_facade_policy
-    - bee.security.approvals:approval_request_policy
-- name: install_effect
+    policies: [bee.gov:destination_facade_policy]
+- name: destination_execute
   kind: function.lua
   source: file://install.lua
-  method: install_effect
+  method: destination_execute
   modules: [security, system, registry, funcs]
   imports: *install_imports
   meta: {type: internal}

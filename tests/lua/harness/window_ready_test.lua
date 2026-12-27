@@ -86,6 +86,38 @@ local function define_tests()
             apply(original_policy)
             assert(ok, tostring(failure))
         end)
+        test.it("ends the attempt of a window that is closed while its agent is being started", function()
+            local view = assert(tty.viewport({width = 120, height = 16}))
+            local events = assert(process.events())
+            local ready = assert(process.listen("bee.app.ready", {message = true}))
+            local replies = assert(process.listen("bee.app.close.reply", {message = true}))
+            local instance = "window-closed-" .. assert(uuid.v7())
+            local principal = assert(application.actor(WORKSPACE, instance, assert(application.definition("bee.harness.app:app")), 1))
+            local self = tostring(process.pid())
+            local pid = tostring(assert(process.with_options({terminal = assert(view:grant())}):with_actor(principal):spawn_monitored(
+                "bee.tests.harness:window_ready_probe", "bee:workers", {version = 1, broker_pid = self, workspace_pid = self, workspace_id = WORKSPACE,
+                    instance_id = instance, view_id = instance, definition_id = "bee.harness.app:app", execution_generation = 1, definition_revision = "1", registry_revision = "1",
+                    launch_token = assert(uuid.v7()), resume_schema = recovery.SCHEMA, resume_state = "", arguments = {DEFINITION}}, self)))
+            local deadline = time.after("30s")
+            local accepted, exited = false, false
+            while not exited do
+                local selected = channel.select({ready:case_receive(), replies:case_receive(), events:case_receive(), deadline:case_receive()})
+                assert(selected.ok and selected.channel ~= deadline, "the closed window did not end")
+                if selected.channel == ready then assert(process.send(pid, "bee.app.close", {version = 1, request_id = "close-1", id = instance, instance_id = instance}))
+                elseif selected.channel == replies then accepted = true
+                elseif selected.channel == events then exited = selected.value.kind == process.event.EXIT and tostring(selected.value.from) == pid end
+            end
+            test.is_true(accepted)
+            local db = assert(sql.get("bee:db"))
+            local rows = assert(db:query("SELECT execution_state, spawn FROM bee_attempts WHERE owner_id = ?", {principal:id()}))
+            db:release()
+            test.eq(#rows, 1)
+            test.eq(rows[1].execution_state, "exited")
+            test.eq(rows[1].spawn, "none")
+            process.unlisten(ready)
+            process.unlisten(replies)
+            view:close()
+        end)
         local screen = "\nLast screen lines:\nProvider owns the terminal\npanic: provider lost its session\ngoodbye"
         local scenarios: {{owned: boolean, exit: {code: integer, signal: integer?}?, retained: boolean?, expected: {string}?}} = {
             {owned = false}, {owned = true},

@@ -4,10 +4,10 @@
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
-local funcs = require("funcs")
-local uuid = require("uuid")
+local transport = require("transport")
 local machine = require("machine")
 local part_gateway = require("part_gateway")
+local part_hints = require("part_hints")
 local placement_protocol = require("placement_protocol")
 local eventbus = require("events")
 local commits = require("commits")
@@ -17,46 +17,31 @@ local gateway_hooks = require("gateway_hooks")
 type Mode = "open" | "resume"
 local REOPEN_FIRST_MS = 1000
 local REOPEN_LAST_MS = 30000
-local function io_for(after: ((string) -> ())?, controller: string?): machine.IO
-    return {
-        call = function(target: string, request: unknown): (unknown, string?)
-            local result, err = funcs.call(target, request)
-            if err then return nil, tostring(err) end
-            return result, nil
-        end,
-        send = function(pid: string, topic: string, payload: unknown)
-            process.send(pid, topic, payload)
-        end,
-        self_pid = function(): string return process.pid() end,
-        now_ms = function(): integer return math.floor(time.now():unix_nano() / 1000000) end,
-        key = function(): string
-            local id, err = uuid.v7()
-            if err or not id then error("uuid: " .. tostring(err)) end
-            return id
-        end,
-        after = function(step: string)
-            seam.call("bee.harness.service.carrier.step", {step = step, controller = controller})
-            if after then after(step) end
-        end,
-    }
-end
 local TOPIC_INPUT = "bee.carrier.input"
 -- run drives one attempt; the test harness passes hooks, production none.
 -- controller is the only process whose input requests are honoured.
+type Subscription = {channel: channel.Channel<process.Message>, handle: ((string, unknown) -> ())?}
 local function drive(attempt_id: string, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
-    local io = io_for(after, controller)
+    local io = transport.io(function(step: string)
+        seam.call("bee.harness.service.carrier.step", {step = step, controller = controller})
+        if after then after(step) end
+    end)
     -- Subscriptions come first: the runner announces itself and may emit
     -- output the moment placement starts it.
-    local outputs = assert(process.listen(placement_protocol.TOPIC_OUTPUT, {message = true}))
-    local exits = assert(process.listen(placement_protocol.TOPIC_EXIT, {message = true}))
-    local states = assert(process.listen(placement_protocol.TOPIC_STARTED, {message = true}))
-    local acks = assert(process.listen(placement_protocol.TOPIC_ACK, {message = true}))
-    local inputs = assert(process.listen(TOPIC_INPUT, {message = true}))
-    local permission_hooks = assert(process.listen("bee.carrier.permission.hook", {message = true}))
-    local extension_hooks = assert(process.listen("bee.carrier.extension.hook", {message = true}))
-    local attached = assert(process.listen(placement_protocol.TOPIC_ATTACHED, {message = true}))
-    local statuses = assert(process.listen(placement_protocol.TOPIC_WRITE_STATUS, {message = true}))
+    local function listen(topic: string): Subscription
+        return {channel = assert(process.listen(topic, {message = true})), handle = nil}
+    end
+    local states, outputs, exits, acks = listen(placement_protocol.TOPIC_STARTED), listen(placement_protocol.TOPIC_OUTPUT), listen(placement_protocol.TOPIC_EXIT), listen(placement_protocol.TOPIC_ACK)
+    local attached, statuses = listen(placement_protocol.TOPIC_ATTACHED), listen(placement_protocol.TOPIC_WRITE_STATUS)
+    local inputs, permission_hooks, extension_hooks = listen(TOPIC_INPUT), listen("bee.carrier.permission.hook"), listen("bee.carrier.extension.hook")
+    local runner_topics = {states, outputs, exits, acks, attached, statuses}
+    local topics = {states, outputs, exits, acks, attached, statuses, inputs, permission_hooks, extension_hooks}
     local events = assert(process.events())
+    -- A step that fails ends this carrier; the next one starts from the
+    -- stored checkpoint.
+    local function check(what: string, ok: boolean, err: string?)
+        if not ok then error(what .. ": " .. tostring(err)) end
+    end
     local spec, spec_error = machine.load(io, attempt_id)
     if not spec then error("load: " .. tostring(spec_error)) end
     local session: machine.Session?
@@ -64,16 +49,9 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     if mode == "resume" then session, open_error = machine.resume(io, spec) else session, open_error = machine.open(io, spec) end
     if not session then error(mode .. ": " .. tostring(open_error)) end
     if session.runner then assert(process.monitor(session.runner)) end
-    if mode == "resume" then
-        local reconciled, reconcile_error = machine.reconcile_writes(io, session)
-        if not reconciled then error("reconcile writes: " .. tostring(reconcile_error)) end
-    end
-    local function advance(poll: boolean)
-        local ok, err = machine.advance_permissions(io, session, poll)
-        if not ok then error("permission: " .. tostring(err)) end
-    end
+    if mode == "resume" then check("reconcile writes", machine.reconcile_writes(io, session)) end
+    local function advance(poll: boolean) check("permission", machine.advance_permissions(io, session, poll)) end
     advance(false)
-    local function now_ms(): integer return math.floor(time.now():unix_nano() / 1000000) end
     -- The owner is read again at the earliest instant a requested permission
     -- expires, and while no hint subscription is open, at a doubling delay
     -- until one is.
@@ -85,7 +63,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             if permission.phase == "requested" and deadline and (not at or deadline < at) then at = deadline end
         end
         if not session.checkpoint.hint_subscription then
-            local reopen = now_ms() + reopen_ms
+            local reopen = io.now_ms() + reopen_ms
             if not at or reopen < at then at = reopen end
         end
         return at
@@ -98,40 +76,34 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     -- One coalesced refresh: page the hints, read the owner when a hint or
     -- the tick asks for it, then acknowledge the page.
     local function refresh(poll: boolean)
-        local hinted, hints_error = machine.take_hints(io, session)
-        if hints_error then error("hints: " .. hints_error) end
+        local hinted, hints_error = part_hints.take_hints(io, session)
+        check("hints", hints_error == nil, hints_error)
         if hinted or poll then advance(true) end
-        local _, acknowledgment_error = machine.acknowledge_hints(io, session)
-        if acknowledgment_error then error("hints: " .. acknowledgment_error) end
-        if poll and not session.checkpoint.hint_subscription and spec.exchange then machine.open_hints(io, session) end
+        check("hints", part_hints.acknowledge_hints(io, session))
+        if poll and not session.checkpoint.hint_subscription and spec.exchange then part_hints.open_hints(io, session) end
     end
     if spec.exchange then
-        local hints_error = machine.open_hints(io, session)
-        if hints_error then error("hints: " .. tostring(hints_error)) end
+        local hints_error = part_hints.open_hints(io, session)
+        check("hints", hints_error == nil, hints_error)
         refresh(true)
     end
     -- Hook intake: the gateway signals each hook it queues for this binding,
     -- and the queue is drained at start and on every signal; nothing it
     -- holds decides anything.
-    local hooking = spec.gateway ~= nil and #(spec.gateway).hooks > 0 and session.checkpoint.gateway_binding ~= nil
-    local hook_signals = hooking and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
+    local hook_signals = part_gateway.takes_hooks(session) and assert(eventbus.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
     local hook_queue = hook_signals and hook_signals:channel() or nil
     if hook_signals and io.after then io.after("hooks_subscribed") end
     local function drain_hooks()
-        if not hooking then return end
-        local drained = part_gateway.DRAIN_BOUND
-        while drained >= part_gateway.DRAIN_BOUND do
-            local hooks_error: string?
-            drained, hooks_error = part_gateway.drain_hooks(io, session)
-            if hooks_error then error("hooks: " .. tostring(hooks_error)) end
-        end
+        local _, hooks_error = part_gateway.drain_hooks(io, session)
+        check("hooks", hooks_error == nil, hooks_error)
     end
     drain_hooks()
     -- Held permission hooks: the carrier answers each pending hook once, when
     -- its exchange writes the response or the attempt ends.
-    local held: {{to: string, topic: string, event_id: string}} = {}
+    type Held = {to: string, topic: string, event_id: string}
+    local held: {Held} = {}
     local function answer_held()
-        local waiting: {{to: string, topic: string, event_id: string}} = {}
+        local waiting: {Held} = {}
         for _, hook in ipairs(held) do
             local line, err = part_gateway.permission_hook_response(io, session, hook.event_id)
             if line or err then
@@ -147,10 +119,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         if not session.runner or session.placement_state == "starting" then return end
         local pending = queued
         queued = {}
-        for _, item in ipairs(pending) do
-            local ok, err = machine.write(io, session, item.write_id, item.data)
-            if not ok then error("write: " .. tostring(err)) end
-        end
+        for _, item in ipairs(pending) do check("write", machine.write(io, session, item.write_id, item.data)) end
     end
     -- The declared session end runs once the outcome is decided and before
     -- the settlement records end the attempt: close stdin where the launch
@@ -162,20 +131,80 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         if ended then return end
         ended = true
         local ending, end_error = machine.end_session(io, session, record)
-        if end_error then error("end session: " .. tostring(end_error)) end
+        check("end session", end_error == nil, end_error)
         if ending == "closed" and not session.exit then
             close_grace = time.after(tostring(spec.timeouts.stop_grace_ms) .. "ms")
         end
     end
+    states.handle = function(_: string, value: unknown)
+        local hint = placement_protocol.decode_state_hint(value)
+        if hint and hint.attempt_id == spec.attempt_id and hint.generation == session.epoch then
+            check("startup state", machine.on_startup(io, session))
+            flush_queued()
+        end
+    end
+    outputs.handle = function(sender: string, value: unknown)
+        if session.placement_state == "starting" then check("startup state before output", machine.on_startup(io, session)) end
+        local data = placement_protocol.decode_output(value)
+        if data then check("output", machine.on_output(io, session, sender, data)) end
+    end
+    local function take_exit(sender: string, value: unknown)
+        local data = placement_protocol.decode_exit(value)
+        if data then machine.on_exit(io, session, sender, data) end
+    end
+    exits.handle = take_exit
+    acks.handle = function(sender: string, value: unknown)
+        local data = placement_protocol.decode_input_ack(value)
+        if data then check("write ack", machine.on_write_ack(io, session, sender, data)) end
+    end
+    attached.handle = function(sender: string, value: unknown)
+        local data = placement_protocol.decode_state_hint(value)
+        if not data or not machine.on_attached(session, sender, data) then return end
+        check("reconcile writes", machine.reconcile_writes(io, session))
+        flush_queued()
+        advance(false)
+    end
+    statuses.handle = function(sender: string, value: unknown)
+        local data = placement_protocol.decode_write_status(value)
+        if data then check("write status", machine.on_write_status(io, session, sender, data)) end
+    end
+    -- reply_topic is where a hook's caller waits for its answer.
+    local function reply_topic(value: unknown, kind: string): string?
+        local data = bounds.object(value)
+        local topic = data and bounds.text(data.reply_topic, 128)
+        return topic and topic:match("^bee%.carrier%." .. kind .. "%.reply/[a-zA-Z0-9%-]+$")
+    end
+    permission_hooks.handle = function(sender: string, value: unknown)
+        local data, topic = bounds.object(value), reply_topic(value, "permission")
+        if not data or not topic then return end
+        local answer, err = part_gateway.permission_hook(io, session, data)
+        local event_id = bounds.id(data.event_id)
+        if answer and answer.pending == true and event_id then held[#held + 1] = {to = sender, topic = topic, event_id = event_id}
+        else process.send(sender, topic, {ok = answer ~= nil, value = answer and {permission_response = answer.permission_response} or nil, error = err}) end
+    end
+    extension_hooks.handle = function(sender: string, value: unknown)
+        local topic = reply_topic(value, "extension")
+        if not topic then return end
+        local answer, err = part_gateway.extension_hook(io, session, value)
+        process.send(sender, topic, {ok = answer ~= nil, value = answer, error = err})
+    end
+    inputs.handle = function(sender: string, value: unknown)
+        local data = bounds.object(value)
+        if controller and sender == controller and data and type(data.write_id) == "string" and type(data.data) == "string" then
+            queued[#queued + 1] = {write_id = data.write_id, data = data.data}
+            flush_queued()
+        end
+    end
     while true do
-        local cases = {states:case_receive(), outputs:case_receive(), exits:case_receive(), acks:case_receive(), inputs:case_receive(), attached:case_receive(), statuses:case_receive(), events:case_receive(), permission_hooks:case_receive(), extension_hooks:case_receive()}
+        local cases = {events:case_receive()}
+        for _, topic in ipairs(topics) do cases[#cases + 1] = topic.channel:case_receive() end
         if close_grace then cases[#cases + 1] = close_grace:case_receive() end
         local wake: time.Timer? = nil
         local wake_channel: channel.Channel<time.Time>? = nil
         if hints then
             local due = exchange_due()
             if due then
-                wake = assert(time.timer(tostring(math.max(1, due - now_ms())) .. "ms"))
+                wake = assert(time.timer(tostring(math.max(1, due - io.now_ms())) .. "ms"))
                 wake_channel = wake:channel()
                 cases[#cases + 1] = wake_channel:case_receive()
             end
@@ -185,8 +214,9 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         -- A supervised EXIT seals delivery; consume its queued messages before settlement.
         local selected
         if session.runner_ended or session.settled or (session.exit and not session.runner) then
-            selected = channel.select({states:case_receive(), outputs:case_receive(), exits:case_receive(), acks:case_receive(),
-                attached:case_receive(), statuses:case_receive(), default = true})
+            local remaining = {default = true}
+            for _, topic in ipairs(runner_topics) do remaining[#remaining + 1] = topic.channel:case_receive() end
+            selected = channel.select(remaining)
             if selected.default then
                 if session.placement_state == "starting" then
                     -- The startup owner publishes the refusal after it observes
@@ -204,99 +234,18 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         elseif hints and selected.channel == hints:channel() then woken = "hint"
         elseif hook_queue and selected.channel == hook_queue then woken = "hook" end
         seam.call("bee.harness.service.carrier.wake", {controller = controller, reason = woken})
-        if selected.channel == states then
-            local message = selected.value
-            local hint = placement_protocol.decode_state_hint(message:payload():data())
-            if hint and hint.attempt_id == spec.attempt_id and hint.generation == session.epoch then
-                local ok, err = machine.on_startup(io, session)
-                if not ok then error("startup state: " .. tostring(err)) end
-                flush_queued()
-            end
-        elseif selected.channel == outputs then
-            if session.placement_state == "starting" then
-                local ok, err = machine.on_startup(io, session)
-                if not ok then error("startup state before output: " .. tostring(err)) end
-            end
-            local message = selected.value
-            local data = placement_protocol.decode_output(message:payload():data())
-            if data then
-                local ok, err = machine.on_output(io, session, tostring(message:from()), data)
-                if not ok then error("output: " .. tostring(err)) end
-            end
-        elseif selected.channel == exits then
-            local message = selected.value
-            local data = placement_protocol.decode_exit(message:payload():data())
-            if data then
-                machine.on_exit(io, session, tostring(message:from()), data)
-            end
-        elseif selected.channel == acks then
-            local message = selected.value
-            local data = placement_protocol.decode_input_ack(message:payload():data())
-            if data then
-                local ok, err = machine.on_write_ack(io, session, tostring(message:from()), data)
-                if not ok then error("write ack: " .. tostring(err)) end
-            end
-        elseif selected.channel == attached then
-            local message = selected.value
-            local data = message:payload():data()
-            if machine.on_attached(session, tostring(message:from()), data) then
-                local ok, err = machine.reconcile_writes(io, session)
-                if not ok then error("reconcile writes: " .. tostring(err)) end
-                flush_queued()
-                advance(false)
-            end
-        elseif selected.channel == statuses then
-            local message = selected.value
-            local data = placement_protocol.decode_write_status(message:payload():data())
-            if data then
-                local ok, err = machine.on_write_status(io, session, tostring(message:from()), data)
-                if not ok then error("write status: " .. tostring(err)) end
-            end
-        elseif selected.channel == permission_hooks then
-            local message = selected.value
-            local data = bounds.object(message:payload():data())
-            local topic = data and bounds.text(data.reply_topic, 128)
-            if topic and topic:match("^bee%.carrier%.permission%.reply/[a-zA-Z0-9%-]+$") then
-                local answer, err = part_gateway.permission_hook(io, session, data)
-                local event_id = data and bounds.id(data.event_id)
-                if answer and answer.pending == true and event_id then
-                    held[#held + 1] = {to = tostring(message:from()), topic = topic, event_id = event_id}
-                else
-                    process.send(tostring(message:from()), topic, {ok = answer ~= nil,
-                        value = answer and {permission_response = answer.permission_response} or nil, error = err})
-                end
-            end
-        elseif selected.channel == extension_hooks then
-            local message = selected.value
-            local data = bounds.object(message:payload():data())
-            local topic = data and bounds.text(data.reply_topic, 128)
-            if topic and topic:match("^bee%.carrier%.extension%.reply/[a-zA-Z0-9%-]+$") then
-                local answer, err = part_gateway.extension_hook(io, session, data)
-                process.send(tostring(message:from()), topic, {ok = answer ~= nil, value = answer, error = err})
-            end
-        elseif selected.channel == inputs then
-            local message = selected.value
-            local data = message:payload():data()
-            if controller and tostring(message:from()) == controller and type(data) == "table" and type(data.write_id) == "string" and type(data.data) == "string" then
-                queued[#queued + 1] = {write_id = data.write_id, data = data.data}
-                flush_queued()
-            end
-        elseif close_grace and selected.channel == close_grace then
+        if close_grace and selected.channel == close_grace then
             close_grace = nil
-            local queued_exit = channel.select({exits:case_receive(), default = true})
-            if not queued_exit.default and queued_exit.ok then
-                local message = queued_exit.value
-                local data = placement_protocol.decode_exit(message:payload():data())
-                if data then machine.on_exit(io, session, tostring(message:from()), data) end
-            end
+            local queued_exit = channel.select({exits.channel:case_receive(), default = true})
+            if not queued_exit.default and queued_exit.ok then take_exit(tostring(queued_exit.value:from()), queued_exit.value:payload():data()) end
             if not session.exit then
                 local _, stop_error = machine.stop_session(io, session)
-                if stop_error then error("stdin-close grace elapsed before exit: " .. tostring(stop_error)) end
+                check("stdin-close grace elapsed before exit", stop_error == nil, stop_error)
             end
-        elseif wake_channel and selected.channel == wake_channel then
+        elseif woken == "deadline" then
             refresh(true)
             reopen_ms = session.checkpoint.hint_subscription and REOPEN_FIRST_MS or math.min(reopen_ms * 2, REOPEN_LAST_MS)
-        elseif hints and selected.channel == hints:channel() then
+        elseif hints and woken == "hint" then
             -- Commits announced meanwhile are covered by this one page.
             local queued_commit = channel.select({hints:channel():case_receive(), default = true})
             while queued_commit.ok and not queued_commit.default do queued_commit = channel.select({hints:channel():case_receive(), default = true}) end
@@ -304,8 +253,13 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         elseif selected.channel == events then
             if selected.value.kind == process.event.CANCEL then break end
             if selected.value.kind == process.event.EXIT then machine.on_runner_exit(session, tostring(selected.value.from)) end
+        else
+            for _, topic in ipairs(topics) do
+                local handle = topic.handle
+                if handle and selected.channel == topic.channel then handle(tostring(selected.value:from()), selected.value:payload():data()) end
+            end
         end
-        if not (wake_channel and selected.channel == wake_channel) and not (hints and selected.channel == hints:channel()) then advance(false) end
+        if woken ~= "deadline" and woken ~= "hint" then advance(false) end
         drain_hooks()
         answer_held()
         if not ended and not session.terminal then
@@ -316,22 +270,16 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         if spec.launch.session_end == "stdin_close" and not session.exit and session.runner and not ended and machine.ready_to_settle(session, drain_elapsed) then
             -- Every exchange is closed on record before input closes.
             local closed_all, close_error = machine.close_exchanges(io, session, drain_elapsed)
-            if close_error then error("close exchanges: " .. tostring(close_error)) end
+            check("close exchanges", close_error == nil, close_error)
             if closed_all then end_session(true) end
         end
-        local decision: unknown = nil
-        local settle_error: string? = nil
-        local output_pending = session.runner ~= nil and not drain_elapsed
-            and (not machine.drained(session) or not session.exit)
-        if output_pending then
+        if session.runner ~= nil and not drain_elapsed and (not machine.drained(session) or not session.exit) then
             if not ended and machine.ready_to_settle(session, drain_elapsed) then end_session(false) end
         else
-            decision, settle_error = machine.settle(io, session, drain_elapsed)
-        end
-        if settle_error then error("settle: " .. tostring(settle_error)) end
-        if decision then
+            local decision, settle_error = machine.settle(io, session, drain_elapsed)
+            check("settle", settle_error == nil, settle_error)
             settlement = decision
-            break
+            if decision then break end
         end
     end
     if settlement then end_session(false) end
@@ -339,27 +287,19 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         process.send(hook.to, hook.topic, {ok = false, error = "the attempt ended before the permission was answered"})
     end
     if session.runner then process.unmonitor(session.runner) end
-    process.unlisten(outputs)
-    process.unlisten(exits)
-    process.unlisten(acks)
-    process.unlisten(inputs)
-    process.unlisten(permission_hooks)
-    process.unlisten(extension_hooks)
-    process.unlisten(attached)
-    process.unlisten(statuses)
+    for _, topic in ipairs(topics) do process.unlisten(topic.channel) end
     if hook_signals then hook_signals:close() end
     if hints then
-        machine.close_hints(io, session)
+        part_hints.close_hints(io, session)
         hints:close()
     end
-    process.unlisten(states)
     local attempt = machine.close(io, session)
     return {settlement = settlement, placement = attempt, epoch = session.epoch, revision = session.revision}
 end
 local function main(attempt_id: string, mode: string, controller: string?): {[string]: unknown}
     local chosen: Mode = "open"
     if mode == "resume" then chosen = "resume" end
-    local name = machine.CARRIER_REGISTRY_PREFIX .. attempt_id
+    local name = transport.CARRIER .. attempt_id
     local registered, register_error = process.registry.register(name)
     if not registered then error("register carrier: " .. tostring(register_error)) end
     local ok, result = pcall(drive, attempt_id, chosen, controller, nil)

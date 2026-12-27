@@ -88,6 +88,11 @@ end
 function M.claim_attempt(tx: sql.Transaction, thread_id: string, attempt_id: string): string?
     return execute(tx, "UPDATE bee_attempts SET carrier_epoch = carrier_epoch + 1 WHERE thread_id = ? AND attempt_id = ?", {thread_id, attempt_id}, "claim thread attempt")
 end
+-- The provider conversation an attempt's agent is in, as its hooks report it,
+-- and whether a turn of it reported another.
+function M.name_conversation(tx: sql.Transaction, attempt_id: string, conversation: string?, conflict: boolean): string?
+    return execute(tx, "UPDATE bee_attempts SET conversation = ?, conversation_conflict = ? WHERE attempt_id = ?", {conversation or sql.NULL, conflict and 1 or 0, attempt_id}, "name attempt conversation")
+end
 -- The checkpoint is a text of the attempt, so output a carrier commits
 -- changes no attempt row.
 function M.save_checkpoint(tx: sql.Transaction, attempt_id: string, revision: integer, checkpoint_json: string): string?

@@ -37,6 +37,8 @@ local STATEMENTS = {
   is_window INTEGER NOT NULL DEFAULT 0 CHECK (is_window IN (0, 1)),
   exit_reported INTEGER NOT NULL DEFAULT 0 CHECK (exit_reported IN (0, 1)),
   home_key TEXT,
+  conversation TEXT,
+  conversation_conflict INTEGER NOT NULL DEFAULT 0 CHECK (conversation_conflict IN (0, 1)),
   pid INTEGER,
   pgid INTEGER,
   boot_id TEXT,

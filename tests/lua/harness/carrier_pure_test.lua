@@ -1,14 +1,12 @@
--- MIT. The carrier's pure rules: provenance round-trips and keys ignore
--- chunking; checkpoints decode exactly and only move forward; settlement
+-- MIT. The carrier's pure rules: a checkpoint keeps a driver's terminal; settlement
 -- follows the terminal envelope and never process exit alone.
 local test = require("test")
 local hash = require("hash")
 local bounds = require("bounds")
-local provenance = require("provenance")
 local checkpoint = require("checkpoint")
 local settle = require("settle")
 local driver_types = require("driver_types")
-local hook_records = require("hook_records")
+local hook_records = require("records")
 local gateway_hooks = require("gateway_hooks")
 local gateway_protocol = require("gateway_protocol")
 local canonical = require("canonical")
@@ -69,81 +67,6 @@ end
 
 local function define_tests()
     test.describe("Carrier rules", function()
-        test.it("encodes provenance once and derives keys that ignore chunking", function()
-            local value = {stream_id = "stdout", source_first_sequence = 12, source_last_sequence = 13, envelope_index = 7, event_index = 0}
-            local encoded, err = provenance.encode(value)
-            if not encoded then error(tostring(err)) end
-            test.eq(encoded, "bee.carrier.provenance@1:stdout:12-13:7:0")
-            local decoded = provenance.decode(encoded)
-            if not decoded then error("decode") end
-            test.eq(decoded.source_last_sequence, 13)
-            local rechunked = {stream_id = "stdout", source_first_sequence = 13, source_last_sequence = 13, envelope_index = 7, event_index = 0}
-            test.eq(provenance.event_key("t1", value), provenance.event_key("t1", rechunked))
-            test.neq(provenance.event_key("t1", value), provenance.event_key("t1", {stream_id = "stdout", source_first_sequence = 12, source_last_sequence = 13, envelope_index = 7, event_index = 1}))
-            test.is_nil(provenance.decode("bee.carrier.provenance@2:stdout:1-1:0:0"))
-            test.is_nil(provenance.encode({stream_id = "std out", source_first_sequence = 1, source_last_sequence = 1, envelope_index = 0, event_index = 0}))
-            test.is_nil(provenance.encode({stream_id = "stdout", source_first_sequence = 2, source_last_sequence = 1, envelope_index = 0, event_index = 0}))
-        end)
-        test.it("decodes checkpoints exactly and refuses backwards continuation", function()
-            local pinned = {binding_ref = "b", binding_digest = "d", profile_id = "batch", profile_digest = "p"}
-            local first = checkpoint.new(pinned, 1)
-            test.eq(first.consumed.stdout, 0)
-            local decoded, err = checkpoint.decode(first)
-            if not decoded then error(tostring(err)) end
-            test.eq(decoded.attachment_generation, 1)
-            local next_point = checkpoint.new(pinned, 1)
-            next_point.consumed.stdout = 4
-            next_point.envelope_index = 2
-            next_point.carry.stdout = '{"partial'
-            next_point.normalizer_state = {answer = "so far"}
-            local redecoded = checkpoint.decode(next_point)
-            if not redecoded then error("redecode") end
-            test.eq(redecoded.carry.stdout, '{"partial')
-            test.is_nil(checkpoint.continues(first, redecoded))
-            test.eq(checkpoint.continues(redecoded, first), "consumed positions moved backwards")
-            local repinned = checkpoint.new({binding_ref = "b", binding_digest = "other", profile_id = "batch", profile_digest = "p"}, 1)
-            repinned.consumed.stdout = 9
-            test.eq(checkpoint.continues(redecoded, repinned), "pinned measurements changed")
-            local kept = assert(bounds.object(checkpoint.new(pinned, 1)))
-            kept.output = "truncated"
-            local decoded_kept, kept_error = checkpoint.decode(kept)
-            if not decoded_kept then error(tostring(kept_error)) end
-            test.eq(decoded_kept.output, "truncated")
-            kept.output = "unobserved"
-            local _, conclusion_error = checkpoint.decode(kept)
-            test.eq(conclusion_error, "output must be open, complete or truncated")
-            local ended = assert(bounds.object(checkpoint.new(pinned, 1)))
-            ended.stream_ended = true
-            local decoded_ended, ended_error = checkpoint.decode(ended)
-            if not decoded_ended then error(tostring(ended_error)) end
-            test.eq(decoded_ended.stream_ended, true)
-            ended.stream_ended = "yes"
-            local _, flag_error = checkpoint.decode(ended)
-            test.eq(flag_error, "stream_ended must be a boolean")
-            local loose = assert(bounds.object(checkpoint.new(pinned, 1)))
-            loose.extra = true
-            test.is_nil(checkpoint.decode(loose))
-            local wrong = checkpoint.new(pinned, 1)
-            wrong.schema_revision = "bee.carrier.checkpoint@0"
-            test.is_nil(checkpoint.decode(wrong))
-            local sparse = assert(bounds.object(checkpoint.new(pinned, 1)))
-            sparse.pending_writes = {[1] = {}, [3] = {}}
-            local sparse_decoded, sparse_error = checkpoint.decode(sparse)
-            test.is_nil(sparse_decoded)
-            test.eq(sparse_error, "pending_writes must be a bounded dense list: list keys must be dense")
-            local keyed = assert(bounds.object(checkpoint.new(pinned, 1)))
-            keyed.pending_writes = {unexpected = {}}
-            local keyed_decoded, keyed_error = checkpoint.decode(keyed)
-            test.is_nil(keyed_decoded)
-            test.eq(keyed_error, "pending_writes must be a bounded dense list: list keys must be dense")
-            local too_many = assert(bounds.object(checkpoint.new(pinned, 1)))
-            local writes: {[integer]: unknown} = {}
-            for index = 1, checkpoint.MAX_PENDING_WRITES + 1 do writes[index] = {} end
-            too_many.pending_writes = writes
-            local bounded, bounded_error = checkpoint.decode(too_many)
-            test.is_nil(bounded)
-            test.eq(bounded_error, "pending_writes must be a bounded dense list: list exceeds 8 items")
-        end)
         test.it("preserves extended driver terminals across checkpoint recovery", function()
             local raw = {outcome = "succeeded", usage = {cache_write_tokens = 3, reasoning_tokens = 2,
                 cost_usd = 0.25, models = {fixture = {input_tokens = 7}}},
@@ -151,10 +74,15 @@ local function define_tests()
                     overage_status = "allowed", is_using_overage = false}}
             local terminal, failure = checkpoint.decode_terminal(raw)
             assert(terminal, tostring(failure))
-            local point = checkpoint.new({binding_ref = "b", binding_digest = "d", profile_id = "batch", profile_digest = "p"}, 1)
+            local point = checkpoint.new(nil)
             point.terminal = terminal
-            local restored = assert(checkpoint.decode(point))
+            local claimed = assert(checkpoint.claimed({attempt_id = "a", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running"}, "a"))
+            local restored = assert(claimed.checkpoint)
             test.eq(canonical.encode(restored.terminal), canonical.encode(assert(driver_types.decode_terminal(raw))))
+            test.is_nil(checkpoint.claimed({attempt_id = "b", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point}, "a"))
+            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 0, checkpoint_revision = 1, checkpoint = point}, "a"))
+            point.schema_revision = "bee.carrier.checkpoint@0"
+            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point}, "a"))
             local malformed = {outcome = "succeeded", rate_limits = {windows = {{window = "five_hour", status = "warning", utilization = 2}}}}
             test.is_nil(checkpoint.decode_terminal(malformed))
             test.is_nil(checkpoint.decode_terminal({outcome = "failed"}))

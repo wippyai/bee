@@ -10,7 +10,7 @@ local resolution = require("resolution")
 local planning = require("planning")
 local part_launch = require("part_launch")
 local checkpoint = require("checkpoint")
-local hook_records = require("hook_records")
+local hook_records = require("records")
 local placement_store = require("placement_store")
 local arrange = require("arrange")
 local bounds = require("bounds")
@@ -150,42 +150,36 @@ local function define_tests()
             local planned, plan_error = planning.plan(transport, carrier_fixtures.request(first.request))
             if not planned then error(tostring(plan_error)) end
             value(call("bee.tests.harness:record_attempt", first.request))
-            local prepared, prepare_error = part_launch.prepare(transport, planned)
-            if not prepared then error(tostring(prepare_error)) end
+            local prepared, prepare_error = part_launch.prepare(transport, planned, {})
+            if not prepared or prepare_error then error(tostring(prepare_error)) end
             assert(type(first.attempt_id) == "string" and type(first.thread_id) == "string")
-            local point = checkpoint.new({binding_ref = planned.binding_ref, binding_digest = planned.binding_digest,
-                profile_id = planned.profile_id, profile_digest = planned.profile_digest, gateway_binding = "recorded-binding"}, prepared.epoch)
-            point.retained_session_ref = first.session_ref
             local records, records_error = hook_records.batch("recorded-binding", nil, {{event_id = "session-start", event = "SessionStart",
                 occurrence = "session:provider-session", ambiguous = false, provenance = "fixture", sequence = 1,
                 fields = {event = "SessionStart", session_id = "provider-session", source = "startup"}}})
             if not records then error(tostring(records_error)) end
             value(call("bee.threads.binding:commit", {thread_id = first.thread_id, attempt_id = first.attempt_id,
-                idempotency_key = fresh("commit"), carrier_epoch = prepared.epoch, expected_revision = 0, checkpoint = point, records = records.records}))
+                idempotency_key = fresh("commit"), carrier_epoch = prepared.epoch, expected_revision = prepared.revision, checkpoint = checkpoint.new("recorded-binding"), records = records.records}))
             local request: admission.Request = {request_id = fresh("resume"), definition_ref = RETAINED_DEFINITION, workspace_id = workspace,
                 brief = "",
                 continuation = {origin_request_id = origin, previous_attempt_id = first.attempt_id, thread_id = first.thread_id}}
+            local db, db_error = placement_store.open()
+            if not db then error(tostring(db_error)) end
+            test.is_true(arrange.put(db, first.attempt_id, {execution = "uncertain", spawn = "intended", evidence = {kind = "fixture", detail = "a process was asked for"}}).ok)
             local refused_resume = call("bee.tests.harness.launch:admit", request)
             test.eq(code(refused_resume), "HELD", tostring(refused_resume.error and refused_resume.error.message))
             value(call("bee.threads.binding:receipt", {thread_id = first.thread_id, action_id = first.action_id, attempt_id = first.attempt_id,
                 idempotency_key = fresh("receipt"), carrier_epoch = prepared.epoch, receipt = {scope = "attempt", outcome = "cancelled", evidence_refs = {},
                     error = {code = "fixture_closed", message = "predecessor fixture closed", retryable = false}}}))
             local refused_resume = call("bee.tests.harness.launch:admit", request)
-            test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
-            local db, db_error = placement_store.open()
-            if not db then error(tostring(db_error)) end
-            test.is_true(arrange.put(db, first.attempt_id, {execution = "starting", spawn = "intended", evidence = {kind = "fixture", detail = "a process was asked for"}}).ok)
-            test.is_true(arrange.put(db, first.attempt_id, {execution = "exited", evidence = {kind = "fixture", detail = "no process exists"}}).ok)
-            local refused_resume = call("bee.tests.harness.launch:admit", request)
-            test.eq(code(refused_resume), "CONFLICT", tostring(refused_resume.error and refused_resume.error.message))
-            test.is_true(arrange.put(db, first.attempt_id, {cleanup = "complete", evidence = {kind = "fixture", detail = "no home materialized"}}).ok)
+            test.eq(code(refused_resume), "HELD", "a settled thread proves no exit")
+            test.is_true(arrange.put(db, first.attempt_id, {execution = "exited", cleanup = "complete", evidence = {kind = "fixture", detail = "no home materialized"}}).ok)
             db:release()
             local resumed = value(call("bee.tests.harness.launch:admit", request))
             test.eq(resumed.action_id, first.action_id)
             test.eq(resumed.thread_id, first.thread_id)
             test.eq(resumed.session_ref, first.session_ref)
             test.eq(resumed.attempt_id, "attempt:" .. request.request_id)
-            test.eq(resumed.request.previous_attempt_id, first.attempt_id)
+            test.eq(resumed.request.resume.attempt_id, first.attempt_id)
             test.eq(resumed.request.brief, "")
             test.eq(resumed.request.resources[1].name, first.request.resources[1].name)
             local replay = value(call("bee.tests.harness.launch:admit", request))

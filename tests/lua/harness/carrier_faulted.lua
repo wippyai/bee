@@ -90,6 +90,11 @@ local function request(raw: unknown): Request
         assert(type(view.view_id) == "string" and type(view.instance_id) == "string")
         origin_view = {view_id = view.view_id, instance_id = view.instance_id}
     end
+    local resume: {attempt_id: string, conversation: string?, private_home: boolean}? = nil
+    if value.resume ~= nil then
+        local given = assert(bounds.object(value.resume))
+        resume = {attempt_id = assert(bounds.id(given.attempt_id)), conversation = bounds.id(given.conversation), private_home = given.private_home == true}
+    end
     local choice, fault = resolution.choose(assert(catalog.pin()), {binding_ref = value.binding_ref, profile_id = value.profile_id, policy_ref = value.policy_ref,
         placement_profile_ref = optional_text(value.placement_profile_ref), preferences = preferences})
     if not choice then error("plan: " .. tostring(fault and fault.message), 0) end
@@ -97,7 +102,7 @@ local function request(raw: unknown): Request
         owner_id = value.owner_id, owner_incarnation = owner_incarnation, choice = choice,
         brief = value.brief, resources = resources, environment = environment,
         profile_grants = profile_grants, secrets = secrets, options = options, origin_view = origin_view,
-        session_ref = optional_text(value.session_ref), previous_attempt_id = optional_text(value.previous_attempt_id), working_directory = optional_text(value.working_directory),
+        session_ref = optional_text(value.session_ref), resume = resume, working_directory = optional_text(value.working_directory),
         workspace_id = optional_text(value.workspace_id), parent_action_id = optional_text(value.parent_action_id)}
 end
 -- attempt records what a case's request runs, once, under the client that will

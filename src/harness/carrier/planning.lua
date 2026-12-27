@@ -2,7 +2,6 @@
 -- spec its attempt runs.
 local gateway_configuration = require("gateway_configuration")
 local bounds = require("bounds")
-local continuation = require("continuation")
 local driver_types = require("driver_types")
 local placement_types = require("placement_types")
 local placement_decode = require("placement_decode")
@@ -74,12 +73,18 @@ local function executable_measurement(value: unknown, expected_path: string): (p
     local decoded: placement_types.ExecutableMeasurement = {revision = revision, kind = decoded_kind, digest = digest, identity = identity}
     return decoded, nil
 end
-local function must(io: IO, target: string, request: unknown): (unknown, string?)
+-- ask is one owner's answer, or its refusal in its own words and its code; no
+-- code means that nobody answered. must also names who refused.
+local function ask(io: IO, target: string, request: unknown): (unknown, string?, string?)
     local raw, call_error = io.call(target, request)
     local reply, reply_error = reply_of(raw, call_error)
-    if not reply then return nil, target .. ": " .. tostring(reply_error) end
-    if reply.ok == false then return nil, target .. ": " .. reply.error.code .. ": " .. reply.error.message end
+    if not reply then return nil, tostring(reply_error) end
+    if reply.ok == false then return nil, reply.error.code .. ": " .. reply.error.message, reply.error.code end
     return reply.value, nil
+end
+local function must(io: IO, target: string, request: unknown): (unknown, string?, string?)
+    local value, err, code = ask(io, target, request)
+    return value, err and target .. ": " .. err, code
 end
 -- measure_executable: the host-selected executable is measured by placement,
 -- read-only, and the runner verifies the measurement again before exec. An
@@ -192,35 +197,22 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         hooks = input.hooks, hook_destination = input.hook_token_environment} or nil
     local prepare_target, normalize_target = binding.methods.prepare, binding.methods.normalize
     if not prepare_target or not normalize_target then return nil, "binding " .. binding.binding_id .. " binds no prepare or normalize" end
-    local resume_ref: string? = nil
-    local previous_private_home: boolean? = nil
-    if request.previous_attempt_id then
-        if not request.session_ref then return nil, "continuation needs a retained session" end
-        if profile.mode == "window" and request.brief ~= "" then return nil, "window continuation cannot replay a brief" end
-        local resolver = profile.mode == "window" and continuation.resolve_window or continuation.resolve
-        local resumed, resume_error, private_home = resolver(io.call, {thread_id = request.thread_id, action_id = request.action_id, attempt_id = request.attempt_id,
-            owner_id = request.owner_id, previous_attempt_id = request.previous_attempt_id, session_ref = request.session_ref,
-            binding_ref = binding.binding_id, binding_digest = binding.binding_digest.entry, profile_id = profile.id, profile_digest = binding.profile_digest.entry,
-            placement_binding_ref = placement_binding.binding_id, placement_binding_digest = placement_binding.binding_digest, placement_methods = placement_binding.methods})
-        -- A window whose previous agent began no conversation starts a new
-        -- one in the same session and its home.
-        if not resumed and not (profile.mode == "window" and resume_error == continuation.NO_CONVERSATION) then return nil, resume_error end
-        previous_private_home = private_home
-        if resumed then
-            resume_ref = resumed
-            local dispatch = binding.methods.dispatch
-            if not dispatch then return nil, "driver has no continuation method" end
-            prepare_target = dispatch
-        end
-    end
-    if not resume_ref and request.resume_ref ~= nil then
+    -- A resumed conversation is dispatched into, never told its first prompt
+    -- again. A session whose earlier agent began none starts a new one.
+    local resume = request.resume
+    if resume and profile.mode == "window" and request.brief ~= "" then return nil, "window continuation cannot replay a brief" end
+    local resume_ref = resume and resume.conversation or nil
+    if resume_ref then
+        prepare_target = binding.methods.dispatch
+        if not prepare_target then return nil, "driver has no continuation method" end
+    elseif request.resume_ref then
         if profile.mode ~= "window" then return nil, "initial resume_ref requires a window profile" end
         resume_ref = request.resume_ref
     end
     configuration.context = profile.mode == "window" and "window" or (resume_ref and "resume" or "first_turn")
-    local private_home = previous_private_home
-    if private_home == nil then
-        private_home = profile.private_home
+    local private_home = profile.private_home
+    if resume then private_home = resume.private_home
+    else
         local preferences = choice.selection.preferences
         if preferences and preferences.home then private_home = preferences.home == "private" end
     end
@@ -289,7 +281,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         -- A resumed session keeps the configuration root in which its provider
         -- recorded the conversation. Fresh sessions still inherit every
         -- host-selected override from the current profile.
-        if previous_private_home ~= true or launch_policy.host_environment[name] == nil then environment[name] = value end
+        if not (resume and resume.private_home) or launch_policy.host_environment[name] == nil then environment[name] = value end
     end
     if placement_binding.placement_kind == "docker" then
         environment.HOME = nil
@@ -315,7 +307,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         timeouts = {stop_grace_ms = launch_policy.stop_grace_ms, drain_ms = launch_policy.runner_drain_ms, retain_ms = launch_policy.retain_ms, hook_drain_ms = launch_policy.drain_ms},
         rules = {policy_ref = launch_policy.ref, policy = choice.policy_data, descriptor = choice.descriptor, placement = choice.placement, options = preferences and preferences.options or {}},
         configuration = {target = assert(binding.methods.configure), writable_roots = choice.writable_roots, request = configuration},
-        thread_id = request.thread_id, parent_action_id = request.parent_action_id, previous_attempt_id = request.previous_attempt_id, origin_view = request.origin_view,
+        thread_id = request.thread_id, parent_action_id = request.parent_action_id, previous_attempt_id = resume and resume.attempt_id or nil, origin_view = request.origin_view,
         title = request.title, mode = profile.mode, protocol = profile.protocol, brief = request.brief, driver_id = binding.driver_id, driver_title = binding.title,
         descriptor_ref = binding.descriptor_ref, normalize_target = normalize_target, conversation = resume_ref, selection = choice.selection,
         prepare_options = launch_policy.prepare_options, profile_grants = request.profile_grants or {}, gateway_surface = launch_policy.gateway_surface,
@@ -327,4 +319,5 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
 end
 M.reply_of = reply_of
 M.must = must
+M.ask = ask
 return M

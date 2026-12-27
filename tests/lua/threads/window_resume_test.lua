@@ -4,13 +4,13 @@ local test = require("test")
 local host = require("host")
 local harness = require("harness")
 local bounds = require("bounds")
-local hook_records = require("hook_records")
+local hook_records = require("records")
 local events = require("events")
 local channel = require("channel")
 local time = require("time")
 local gateway_hooks = require("gateway_hooks")
 local checkpoint = require("checkpoint")
-local continuation = require("continuation")
+local sql = require("sql")
 local claude = require("claude")
 local codex = require("codex")
 local agy = require("agy")
@@ -29,38 +29,6 @@ end
 local function conversation_fields(driver: string, conversation: string): {[string]: unknown}
     if driver == "agy" then return {conversationId = conversation} end
     return {session_id = conversation, source = "startup"}
-end
-local DIGEST = string.rep("a", 64)
-local METHODS: {[string]: string} = {}
-for _, method in ipairs({"prepare", "start", "status", "stop", "reconcile", "cleanup", "evidence", "attach", "capabilities", "measure_executable", "close_stdin"}) do
-    METHODS[method] = "bee.tests.placement:" .. method
-end
--- The previous window as its owner reports it: ended, its process exited
--- and cleaned up, its checkpoint pinned to the hook binding it used, and the
--- thread holding the records its carrier committed.
-type Call = (string, unknown) -> (unknown, string?)
-local function owner(binding_id: string, records: {{[string]: unknown}}): Call
-    local point = checkpoint.new({binding_ref = "driver:binding", binding_digest = "binding-digest", profile_id = "window",
-        profile_digest = "profile-digest", gateway_binding = binding_id}, 1)
-    point.retained_session_ref = "session"
-    local rows: {unknown} = {}
-    for index, item in ipairs(records) do
-        rows[index] = {schema_revision = "bee.thread-record@1", record_id = "record:" .. tostring(index), thread_id = "thread",
-            sequence = index, recorded_at = "2026-11-05T10:00:00.000Z", kind = "observation", producer_id = "alice", source = item.source,
-            action_id = "action", attempt_id = "previous", body = item.body}
-    end
-    return function(target: string, _input: unknown): (unknown, string?)
-        if target == "bee.threads.binding:checkpoint" then
-            return {ok = true, value = {attempt_id = "previous", action_id = "action", attempt_state = "ended", attempt_outcome = "cancelled",
-                placement_binding = "bee.tests.placement:binding", placement_binding_digest = DIGEST, checkpoint = point}}, nil
-        end
-        if target == METHODS.status then
-            return {ok = true, value = {private_home = false, attempt = {attempt_id = "previous", action_id = "action", owner_id = "alice",
-                session_ref = "session", execution_state = "exited", cleanup_state = "complete"}}}, nil
-        end
-        test.eq(target, "bee.threads.binding:read_after")
-        return {ok = true, value = {records = rows, scanned_through = #rows, has_more = false}}, nil
-    end
 end
 local function define_tests(driver: string)
     test.describe("Window resume through hook records", function()
@@ -82,12 +50,15 @@ local function define_tests(driver: string)
             test.eq(#claimed_hooks, 1, "the delivered hook waits for its carrier")
             test.eq(signalled.path, assert(bounds.object(claimed_hooks[1])).event_id, "the gateway signals the carrier with the queued hook")
             local batch = assert(hook_records.batch(session.binding.binding_id, nil, claimed_hooks))
-            local request: continuation.Request = {thread_id = "thread", action_id = "action", attempt_id = "next", owner_id = "alice",
-                previous_attempt_id = "previous", session_ref = "session", binding_ref = "driver:binding", binding_digest = "binding-digest",
-                profile_id = "window", profile_digest = "profile-digest", placement_binding_ref = "bee.tests.placement:binding",
-                placement_binding_digest = DIGEST, placement_methods = METHODS}
-            local resumed, resume_error = continuation.resolve_window(owner(session.binding.binding_id, batch.records), request)
-            test.is_nil(resume_error)
+            local carrier = harness.principal("sessions-owner", {"bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle", "bee.threads.security:carrier"}, host.WORKSPACE)
+            local attempt = {thread_id = session.thread, attempt_id = session.binding.attempt_id}
+            local taken = harness.value(carrier:call("carrier_claim", {thread_id = attempt.thread_id, attempt_id = attempt.attempt_id, idempotency_key = harness.key()}))
+            harness.value(carrier:call("carrier_commit", {thread_id = attempt.thread_id, attempt_id = attempt.attempt_id, idempotency_key = harness.key(),
+                carrier_epoch = taken.carrier_epoch, expected_revision = taken.checkpoint_revision, checkpoint = checkpoint.new(session.binding.binding_id), records = batch.records}))
+            local db = assert(sql.get(harness.RESOURCE))
+            local rows = assert(db:query("SELECT conversation FROM bee_attempts WHERE attempt_id = ?", {session.binding.attempt_id}))
+            db:release()
+            local resumed = bounds.id(rows[1].conversation)
             test.eq(resumed, conversation)
             local argv = resume_argv(driver, assert(resumed))
             local flags = {claude = "-r ", codex = "resume ", agy = "--conversation ", muse = "resume "}

@@ -213,19 +213,6 @@ end
 function M.spec(row: Row): (types.Spec?, string?)
     return spec_codec.decode(row.spec_json, row)
 end
--- The retained session's HOME choice, never a physical path.
-function M.private_home(row: Row): (boolean?, string?)
-    if text(row.session_ref) == nil then return nil, nil end
-    local request, request_error = M.spec(row)
-    if not request then return nil, request_error end
-    if request.session_ref ~= text(row.session_ref) or not request.launch.home_ref then
-        return nil, "retained placement request has another session home"
-    end
-    local selected = request.environment_refs.HOME
-    if selected == nil then return true, nil end
-    if selected == "bee.env:machine_home" then return false, nil end
-    return nil, "retained placement request has an unsupported HOME selection"
-end
 -- log is an attempt's log with one more line, of which the last are kept, and
 -- that line's number.
 local function log(row: Row, kind: string, detail: string, at: string): (string?, integer?)

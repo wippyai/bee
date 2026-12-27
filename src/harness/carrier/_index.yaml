@@ -1,11 +1,6 @@
 version: '1.0'
 namespace: bee.harness.carrier
 entries:
-- name: provenance
-  kind: library.lua
-  source: file://provenance.lua
-  imports:
-    bounds: bee.drivers.values:bounds
 - name: checkpoint
   kind: library.lua
   source: file://checkpoint.lua
@@ -13,29 +8,18 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     driver_types: bee.drivers:types
-    vocabulary: bee.harness:checkpoint_types
-- name: prestart
-  kind: library.lua
-  source: file://prestart.lua
-  imports:
-    placement_decode: bee.placement:decode
-    service_reply: bee.drivers.values:reply
 - name: hints
   kind: library.lua
   source: file://hints.lua
   imports:
     bounds: bee.drivers.values:bounds
-    thread_record: bee.drivers.records:record
-    checkpoint: bee.harness.carrier:checkpoint
     service_reply: bee.drivers.values:reply
-    carrier_types: bee.harness:types
-    placement_types: bee.placement:types
+    part_output: bee.harness.carrier:output
 - name: settle
   kind: library.lua
   source: file://settle.lua
   imports:
     driver_types: bee.drivers:types
-    vocabulary: bee.harness:settlement_types
 - name: policy
   kind: library.lua
   source: file://policy.lua
@@ -60,18 +44,17 @@ entries:
 - name: continuation
   kind: library.lua
   source: file://continuation.lua
-  modules:
-  - json
   imports:
-    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    placement_types: bee.placement:types
+    transitions: bee.placement:transitions
     checkpoint: bee.harness.carrier:checkpoint
-    record: bee.drivers.records:record
-    hooks: bee.gateway.hooks:hooks
-    record_bounds: bee.drivers.records:bounds
-    checkpoint_types: bee.harness:checkpoint_types
-- name: hook_records
+    part_output: bee.harness.carrier:output
+    part_launch: bee.harness.carrier:launch
+    part_gateway: bee.harness.carrier:gateway
+- name: records
   kind: library.lua
-  source: file://hook_records.lua
+  source: file://records.lua
   modules:
   - hash
   imports:
@@ -81,24 +64,19 @@ entries:
 - name: machine
   kind: library.lua
   source: file://machine.lua
-  modules:
-  - json
   imports:
     bounds: bee.drivers.values:bounds
     checkpoint: bee.harness.carrier:checkpoint
+    records: bee.harness.carrier:records
     settle: bee.harness.carrier:settle
     placement_types: bee.placement:types
-    prestart: bee.harness.carrier:prestart
-    placement_decode: bee.placement:decode
     placement_protocol: bee.placement.native:protocol
-    hints: bee.harness.carrier:hints
+    placement_decode: bee.placement:decode
     permission_exchange: bee.harness.permission:exchange
-    part_planning: bee.harness.carrier:planning
     part_output: bee.harness.carrier:output
+    part_planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     part_gateway: bee.harness.carrier:gateway
-    checkpoint_types: bee.harness:checkpoint_types
-    settle_types: bee.harness:settlement_types
 - name: gateway
   kind: library.lua
   source: file://gateway.lua
@@ -108,7 +86,7 @@ entries:
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     gateway_protocol: bee.gateway:protocol
-    hook_records: bee.harness.carrier:hook_records
+    records: bee.harness.carrier:records
     hook_exchange: bee.harness.permission:hook_exchange
     permission_exchange: bee.harness.permission:exchange
     gateway_hooks_catalog: bee.gateway.hooks:hooks
@@ -117,50 +95,13 @@ entries:
 - name: launch
   kind: library.lua
   source: file://launch.lua
-  modules:
-  - json
   imports:
-    bounds: bee.drivers.values:bounds
-    checkpoint: bee.harness.carrier:checkpoint
-    prestart: bee.harness.carrier:prestart
     stream_json: bee.drivers.transport:stream_json
     placement_types: bee.placement:types
-    hints: bee.harness.carrier:hints
-    checkpoint_types: bee.harness:checkpoint_types
+    checkpoint: bee.harness.carrier:checkpoint
+    records: bee.harness.carrier:records
     part_output: bee.harness.carrier:output
     part_gateway: bee.harness.carrier:gateway
-- name: hooks
-  kind: library.lua
-  source: file://hooks.lua
-  imports:
-    checkpoint: bee.harness.carrier:checkpoint
-    bounds: bee.drivers.values:bounds
-    checkpoint_types: bee.harness:checkpoint_types
-- name: delivery
-  kind: library.lua
-  source: file://delivery.lua
-  modules:
-  - funcs
-  - channel
-  imports:
-    hooks: bee.harness.carrier:hooks
-- name: interrupted
-  kind: library.lua
-  source: file://interrupted.lua
-  modules:
-  - funcs
-  - channel
-  - time
-  - uuid
-  imports:
-    continuation: bee.harness.carrier:continuation
-    prestart: bee.harness.carrier:prestart
-    checkpoint: bee.harness.carrier:checkpoint
-    bounds: bee.drivers.values:bounds
-    hooks: bee.harness.carrier:hooks
-    delivery: bee.harness.carrier:delivery
-    records: bee.harness.carrier:hook_records
-    checkpoint_types: bee.harness:checkpoint_types
 - name: planning
   kind: library.lua
   source: file://planning.lua
@@ -171,7 +112,6 @@ entries:
     effective_schema: bee.drivers.descriptor:effective
     gateway_configuration: bee.gateway.env:configuration
     bounds: bee.drivers.values:bounds
-    continuation: bee.harness.carrier:continuation
     driver_types: bee.drivers:types
     placement_types: bee.placement:types
     placement_decode: bee.placement:decode
@@ -181,16 +121,13 @@ entries:
 - name: output
   kind: library.lua
   source: file://output.lua
-  modules:
-  - json
   imports:
     catalog: bee.harness.catalog:catalog
     resolution: bee.harness.launch:resolve
-    permission: bee.harness.permission:adapter
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
-    provenance: bee.harness.carrier:provenance
     checkpoint: bee.harness.carrier:checkpoint
+    records: bee.harness.carrier:records
     stream_json: bee.drivers.transport:stream_json
     driver_types: bee.drivers:types
     placement_decode: bee.placement:decode
@@ -201,5 +138,13 @@ entries:
     placement_types: bee.placement:types
     permission_exchange: bee.harness.permission:exchange
     part_planning: bee.harness.carrier:planning
-    permission_types: bee.harness:permission_types
-    checkpoint_types: bee.harness:checkpoint_types
+- name: transport
+  kind: library.lua
+  source: file://transport.lua
+  modules:
+  - funcs
+  - process
+  - time
+  - uuid
+  imports:
+    carrier_types: bee.harness:types

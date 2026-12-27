@@ -23,8 +23,6 @@ entries:
 - name: exchange
   kind: library.lua
   source: file://exchange.lua
-  modules:
-  - json
   imports:
     preferences: bee.drivers.descriptor:effective
     bounds: bee.drivers.values:bounds
@@ -33,7 +31,7 @@ entries:
     checkpoint: bee.harness.carrier:checkpoint
     service_reply: bee.drivers.values:reply
     permission_types: bee.harness:permission_types
-    checkpoint_types: bee.harness:checkpoint_types
+    records: bee.harness.carrier:records
 - name: hook_exchange
   kind: library.lua
   source: file://hook_exchange.lua
@@ -42,3 +40,4 @@ entries:
     canonical: bee.drivers.values:canonical
     hooks: bee.gateway.hooks:hooks
     exchange: bee.harness.permission:exchange
+    permission_types: bee.harness:permission_types

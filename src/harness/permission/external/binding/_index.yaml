@@ -39,6 +39,8 @@ entries:
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     exchange: bee.harness.permission:exchange
+    hook_exchange: bee.harness.permission:hook_exchange
+    records: bee.harness.carrier:records
     checkpoint: bee.harness.carrier:checkpoint
     resolution: bee.harness.launch:resolve
     profiles: bee.harness.profiles:protocol

@@ -137,7 +137,7 @@ end
 function M.status(value: unknown): (types.Status?, string?)
     local object = bounds.object(value)
     if not object then return nil, "status must be an object" end
-    local unknown_field = bounds.fields(object, {"attempt", "liveness", "private_home"})
+    local unknown_field = bounds.fields(object, {"attempt", "liveness"})
     if unknown_field then return nil, "status: " .. unknown_field end
     local attempt, attempt_error = M.attempt(object.attempt)
     if not attempt then return nil, attempt_error end
@@ -153,12 +153,7 @@ function M.status(value: unknown): (types.Status?, string?)
         if type(liveness_object.alive) ~= "boolean" then return nil, "status liveness alive flag is malformed" end
         alive = liveness_object.alive
     end
-    local private_home: boolean? = nil
-    if object.private_home ~= nil then
-        if type(object.private_home) ~= "boolean" then return nil, "status private_home flag is malformed" end
-        private_home = object.private_home
-    end
-    return {attempt = attempt, liveness = {observed = observed, alive = alive, at = at, detail = detail}, private_home = private_home}, nil
+    return {attempt = attempt, liveness = {observed = observed, alive = alive, at = at, detail = detail}}, nil
 end
 
 type StdinClosure = {attempt: types.Attempt, closed: boolean, reason: string?}

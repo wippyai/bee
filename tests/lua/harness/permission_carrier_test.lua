@@ -580,9 +580,9 @@ local function define_tests()
                     decide(pending_request(workspace), "approved")
                 end
                 local resumed = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "resume", nil,
-                    crash == "permission_intended" and "checkpoint_read,approval_created" or nil)
+                    crash == "permission_intended" and "resuming,approval_created" or nil)
                 if crash == "permission_intended" then
-                    await_paused(paused, resumed, "checkpoint_read")
+                    await_paused(paused, resumed, "resuming")
                     test.eq(approvals_in(workspace), 0)
                     process.send(resumed, "bee.carrier.continue", {go = true})
                     await_paused(paused, resumed, "approval_created")

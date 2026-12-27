@@ -31,7 +31,7 @@ entries:
     fixture: bee.tests.support.driver:opencode_hooks
     principals: bee.tests.support.principals:bound
     gateway_hooks: bee.gateway.hooks:hooks
-    hook_records: bee.harness.carrier:hook_records
+    records: bee.harness.carrier:records
 - name: carrier_test
   kind: function.lua
   source: file://carrier_test.lua

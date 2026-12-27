@@ -2,7 +2,8 @@
 --
 -- The process entry supplies a constructor returning a process-local window. The broker grants
 -- the terminal to that caller, so executor:terminal() runs in the actual app actor.
--- Gateway hooks are claimed, committed and acknowledged one future at a time.
+-- The window is its agent's carrier: it claims the attempt, commits the hooks the agent
+-- reports and settles the attempt when the window ends.
 local tty = require("tty")
 local logger = require("logger")
 local exec = require("exec")
@@ -10,70 +11,49 @@ local process = require("process")
 local channel = require("channel")
 local json = require("json")
 local time = require("time")
-local funcs = require("funcs")
 local uuid = require("uuid")
+local events = require("events")
+local bounds = require("bounds")
 local client = require("client")
 local confirmation = require("confirmation")
 local admission = require("admission")
 local part_request = require("part_request")
 local resolution = require("resolution")
+local transport = require("transport")
 local machine = require("machine")
-local placement_window = require("placement_window")
+local part_output = require("part_output")
 local part_launch = require("part_launch")
-local picker = require("picker")
+local part_gateway = require("part_gateway")
+local carrier_records = require("carrier_records")
+local placement_window = require("placement_window")
 local direct_launch = require("direct")
 local recovery = require("recovery")
 local terminal_view = require("terminal_view")
+local launch_screen = require("launch_screen")
+local restore_view = require("restore_view")
 local window_end = require("window_end")
 local agents = require("agents")
 local sessions = require("sessions")
-local hooks = require("hooks")
 local text = require("text")
-local delivery = require("delivery")
 local gateway_hooks = require("gateway_hooks")
-local events = require("events")
-local records = require("records")
 local appearance = require("appearance")
-local restore_view = require("restore_view")
 local frame_ui = require("frame")
-local bounds = require("bounds")
 local waiting = require("waiting")
 local placement_decode = require("placement_decode")
 
-local THREADS = "bee.threads.binding"
 local CLEAR = "bee.placement.native.binding:clear"
--- What this window runs: the ids its start answered with, and the spec it
--- reads by them.
-type Admitted = {thread_id: string, action_id: string, attempt_id: string, session_ref: string?, spec: machine.Spec}
-local function placement_target(admitted: Admitted, method: string): string?
-    return admitted.spec.placement_binding.methods[method]
-end
-
-local function io(): machine.IO
-    return {
-        call = function(target: string, value: unknown): (unknown, string?)
-            local reply, call_error = funcs.call(target, value)
-            if call_error then return nil, tostring(call_error) end
-            return reply, nil
-        end,
-        send = function(target: string, topic: string, value: unknown)
-            process.send(target, topic, value)
-        end,
-        self_pid = function(): string return process.pid() end,
-        now_ms = function(): integer return math.floor(time.now():unix_nano() / 1000000) end,
-        key = function(): string
-            local key, key_error = uuid.v7()
-            if not key then error("allocate request key: " .. tostring(key_error)) end
-            return key
-        end,
-    }
-end
-
-local function failure(reply: resolution.Reply?): string
-    local fault = reply and reply.error
-    if not fault then return "launch admission did not return a result" end
-    return fault.code .. ": " .. fault.message
-end
+type Object = {[string]: unknown}
+type Started = direct_launch.Started
+type Screen = launch_screen.Screen
+type Window = {
+    send: (Window, tty.TTYEvent) -> (boolean, string?),
+    done: (Window) -> exec.TerminalResultChannel,
+    status: (Window) -> ("running" | "done", string?),
+    close: (Window) -> (boolean, string?),
+    finish: (Window, exec.TerminalResult?) -> (boolean, string?),
+    acknowledge_exit: ((Window) -> (boolean, string?))?,
+}
+type Open = (string, unknown) -> (Window?, string?)
 
 -- The open session of the workspace whose thread a saved window continues.
 local function owning_session(workspace: string, thread_id: string): (string?, string?)
@@ -83,41 +63,6 @@ local function owning_session(workspace: string, thread_id: string): (string?, s
         if row.thread_ref == thread_id then return row.session, nil end
     end
     return nil, nil
-end
-
-local function call(target: string, value: unknown): (boolean, string?)
-    local raw, call_error = funcs.call(target, value)
-    if call_error then return false, tostring(call_error) end
-    if type(raw) ~= "table" then return false, target .. " returned no reply" end
-    local reply = raw
-    if reply.ok ~= true then
-        local fault = type(reply.error) == "table" and reply.error or {}
-        return false, tostring(fault.code or "INTERNAL") .. ": " .. tostring(fault.message or "operation refused")
-    end
-    return true, nil
-end
-
-local function now_ms(): integer
-    return math.floor(time.now():unix_nano() / 1000000)
-end
-
-local function start_intent(intent: hooks.Intent): (funcs.Future?, string?)
-    local future, err = funcs.async(intent.target, intent.request)
-    if err then return nil, tostring(err) end
-    return future, nil
-end
-
--- A PTY only says the native UI completed. It never proves an agent turn
--- succeeded, so completion becomes an explicit uncertain receipt. An explicit
--- application close is the one case that truthfully records cancellation.
-local function receipt_request(admitted: Admitted, epoch: integer, outcome: "cancelled" | "uncertain", reason: string): {[string]: unknown}
-    local code = outcome == "cancelled" and "native_window_closed" or "native_window_unobserved"
-    return {thread_id = admitted.thread_id, idempotency_key = "launch:" .. admitted.attempt_id .. ":window:receipt",
-        action_id = admitted.action_id, attempt_id = admitted.attempt_id, carrier_epoch = epoch,
-        receipt = {scope = "attempt", outcome = outcome, evidence_refs = {}, error = {code = code, message = reason, retryable = false}}}
-end
-local function receipt(admitted: Admitted, epoch: integer, outcome: "cancelled" | "uncertain", reason: string): (boolean, string?)
-    return call(THREADS .. ":receipt", receipt_request(admitted, epoch, outcome, reason))
 end
 
 -- exit_report states how the window process ended, from the runtime's
@@ -137,68 +82,6 @@ local function exit_report(result: exec.TerminalResult?): string
     return table.concat(parts, ", ")
 end
 
--- A claimed attempt that never got its window still has durable work to close:
--- its placement, its gateway binding and its receipt, through the same owner
--- paths as a normal window shutdown.
-local function settle_failure(admitted: Admitted, epoch: integer, reason: string, gateway_binding: string?): string
-    local details: {string} = {}
-    for _, method in ipairs({"stop", "cleanup"}) do
-        local target = placement_target(admitted, method)
-        local done, failed = false, "selected placement binds no " .. method
-        if target then done, failed = call(target, {attempt_id = admitted.attempt_id}) end
-        if not done then details[#details + 1] = "placement " .. method .. ": " .. tostring(failed) end
-    end
-    if gateway_binding then
-        local revoked, revoke_error = call("bee.gateway.binding:revoke", {binding_id = gateway_binding})
-        if not revoked then details[#details + 1] = "gateway revoke: " .. tostring(revoke_error) end
-    end
-    local settled, settlement_error = receipt(admitted, epoch, "uncertain", reason)
-    if not settled then details[#details + 1] = "settlement: " .. tostring(settlement_error) end
-    if #details == 0 then return reason end
-    return reason .. " (" .. table.concat(details, "; ") .. ")"
-end
-
-
-local function persist_checkpoint(state: hooks.State, records: {{[string]: unknown}}?): (boolean, string?)
-    local intent = hooks.next_intent(state, "launch:" .. state.attempt_id .. ":window:checkpoint", now_ms())
-    if not intent then return false, "window checkpoint intent is missing" end
-    if records then intent.request.records = records end
-    if not hooks.begin(state, "checkpoint", intent) then return false, "window checkpoint is already in flight" end
-    local raw, call_error = funcs.call(intent.target, intent.request)
-    if call_error then
-        hooks.lost(state, "checkpoint")
-        return false, tostring(call_error)
-    end
-    local reply = hooks.decode(raw)
-    if not reply then
-        hooks.lost(state, "checkpoint")
-        return false, "window checkpoint reply is unknown"
-    end
-    if not hooks.apply(state, "checkpoint", reply) then return false, "window checkpoint identity mismatch" end
-    if not hooks.may_start(state) then return false, "window checkpoint did not persist" end
-    return true, nil
-end
-
-local function drain_hooks(driver: delivery.Driver)
-    local pending = delivery.advance(driver, now_ms())
-    while not hooks.finished(driver.state) do
-        local cases = {}
-        if pending then cases[#cases + 1] = pending.response:case_receive() end
-        local wait = math.max(1, delivery.due(driver) - now_ms())
-        local timer = assert(time.timer(tostring(wait) .. "ms"))
-        cases[#cases + 1] = timer:channel():case_receive()
-        local selected = channel.select(cases)
-        timer:stop()
-        if pending and selected.channel == pending.response then
-            delivery.complete(driver, pending, now_ms())
-        end
-        hooks.expire(driver.state, now_ms())
-        if hooks.finished(driver.state) then break end
-        pending = delivery.advance(driver, now_ms())
-    end
-    delivery.cancel(driver)
-end
-
 -- image_progress is what the image owner says about the image being prepared.
 local function image_progress(message: process.Message): string?
     local data = placement_decode.preparation_progress(message:payload():data())
@@ -206,658 +89,340 @@ local function image_progress(message: process.Message): string?
     return data.detail
 end
 
-type Window = {
-    send: (Window, tty.TTYEvent) -> (boolean, string?),
-    done: (Window) -> exec.TerminalResultChannel,
-    status: (Window) -> ("running" | "done", string?),
-    close: (Window) -> (boolean, string?),
-    finish: (Window, exec.TerminalResult?) -> (boolean, string?),
-    acknowledge_exit: ((Window) -> (boolean, string?))?,
-}
-type Open = (string, unknown) -> (Window?, string?)
+-- failed shows why no agent runs here. What the attempt still needs is done
+-- meanwhile; the person need not wait for it.
+local function failed(screen: Screen, status: string, settle: (() -> string)?)
+    logger:warn("Agent terminal did not start", {reason = status})
+    local waits: {launch_screen.Wait} = {}
+    local pending = settle ~= nil
+    if settle then
+        local settled = channel.new(1)
+        coroutine.spawn(function() settled:send(settle()) end)
+        status = status .. " · settlement pending; closing leaves its result unconfirmed"
+        waits[1] = {channel = settled, take = function(message: unknown): string? status, pending = tostring(message), false; return nil end}
+    end
+    launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
+        return restore_view.draw(width, height, preferences, status, "Agent launch failed", pending and "Cleanup pending; Esc closes without waiting" or "Esc or Ctrl+Q closes")
+    end, waits)
+end
 
--- The component-owned process supplies constructors keyed by placement binding.
--- Request data cannot supply executable callbacks or choose a constructor outside
--- the host-admitted placement plan.
-local function main(value: unknown, constructors: {[string]: Open}, retained: boolean?, session_operation_key: string?, supplied: part_request.Request?): window_end.Result?
-    local launch = client.launch(value)
-    if not launch then error("Invalid application launch") end
-    local input = assert(tty.events())
-    local lifecycle = assert(process.events())
-    local closes = assert(process.listen("bee.app.close", {message = true}))
-    local checkpoint_results = assert(process.listen("bee.app.checkpoint_result", {message = true}))
-    assert(tty.start())
-    if launch.resume_schema ~= recovery.SCHEMA then
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        error("Managed window resume schema is unsupported")
+-- withdraw ends an attempt whose window was closed while it was being started.
+local function withdraw(io: machine.IO, started: Started)
+    if started.carrier then process.cancel(started.carrier, "window closed"); return end
+    local spec = machine.load(io, started.attempt_id)
+    if spec then part_output.placed(io, spec, "stop") end
+end
+
+-- progress_wait shows on the current screen how a container image is prepared.
+local function progress_wait(show: (string) -> ()): launch_screen.Wait
+    return {channel = assert(process.listen("bee.placement.image_progress", {message = true})), take = function(message: process.Message): string?
+        local detail = image_progress(message)
+        if detail then show(detail) end
+        return nil
+    end}
+end
+
+type Answer = {started: Started?, refused: resolution.Reply?}
+type Restored = {started: Started?, refused: resolution.Reply?, stuck: boolean}
+-- start starts a new agent and answers with its attempt, or shows why there is
+-- none. A window closed meanwhile ends what the start made.
+local function start(screen: Screen, io: machine.IO, request: part_request.Request): Started?
+    local status = "Preparing the Agent launch…"
+    local progress = progress_wait(function(detail: string) status = detail end)
+    request.progress_recipient = tostring(process.pid())
+    local completed = channel.new(1)
+    coroutine.spawn(function()
+        local started, refused = direct_launch.start(request)
+        completed:send({started = started, refused = refused})
+    end)
+    local answer: Answer? = nil
+    launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
+        return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc or Ctrl+Q closes")
+    end, {progress, {channel = completed, take = function(value: Answer): string? answer = value; return "answered" end}})
+    process.unlisten(progress.channel)
+    if not answer then
+        local late = completed:receive()
+        if late and late.started then withdraw(io, late.started) end
+        return nil
     end
-    local restoring = launch.resume_state ~= ""
-    local selected = not restoring and not supplied and (#launch.arguments == 0 or launch.arguments[1] == "--session")
-    local direct_flags = false
-    local direct_overrides: {[string]: unknown}? = nil
-    if not restoring and not supplied and #launch.arguments >= 3 and #launch.arguments % 2 == 1 and launch.arguments[1]:sub(1, 1) ~= "{" then
-        local names: {[string]: string} = {["--resume"] = "resume_ref", ["--account"] = "account"}
-        local chosen: {[string]: unknown} = {}
-        direct_flags = true
-        for index = 2, #launch.arguments, 2 do
-            local name = names[launch.arguments[index]]
-            if not name or chosen[name] ~= nil then direct_flags = false; break end
-            chosen[name] = launch.arguments[index + 1]
-        end
-        if direct_flags then direct_overrides = chosen end
-    end
-    local direct = not restoring and not supplied and ((#launch.arguments == 1 or #launch.arguments == 2) or direct_flags) and launch.arguments[1]:sub(1, 1) ~= "{"
-    local saved: recovery.Saved? = nil
-    local started: direct_launch.Started? = nil
-    local requested: part_request.Request? = supplied
-    local ready_announced = false
-    local phase_name = ""
-    local phase_started = now_ms()
-    local launch_records: {{[string]: unknown}} = {}
-    local function record_phase(name: string)
-        local at = now_ms()
-        if phase_name ~= "" then
-            launch_records[#launch_records + 1] = {source = "bee", body = {type = "extension",
-                event_key = "startup:" .. launch.instance_id .. ":" .. tostring(#launch_records + 1),
-                data = {type = "extension", event_name = "bee.carrier.startup", event_revision = "1",
-                    payload_json = assert(json.encode({phase = phase_name, started_ms = phase_started, ended_ms = at}))}}}
-        end
-        phase_name, phase_started = name, at
-    end
-    local function phase(name: string, title: string?)
-        record_phase(name)
-        local output = assert(tty.surface())
-        local width, height = tty.screen_size()
-        local frame = restore_view.draw(width, height, launch.appearance, name .. "…", title or "Starting Agent", "")
-        assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-        assert(output:close())
-    end
-    local function show_failure(status: string, settle: (() -> string)?)
-        logger:warn("Agent terminal did not start", {reason = status})
-        local output = assert(tty.surface())
-        local width, height = tty.screen_size()
-        local preferences: appearance.Preferences = launch.appearance
-        local states = assert(process.listen(appearance.TOPIC, {message = true}))
-        local dirty = true
-        local menu = frame_ui.menu()
-        local dismissed = false
-        local settlement = settle and channel.new(1) or nil
-        local settlement_done = false
-        if settle then
-            local pending = assert(settlement)
-            coroutine.spawn(function()
-                pending:send(settle())
+    if answer.started then return answer.started end
+    local fault = answer.refused and answer.refused.error
+    failed(screen, "Managed window admission: " .. (fault and fault.code .. ": " .. fault.message or "launch admission did not return a result"))
+    return nil
+end
+
+-- restore starts the agent that continues a saved window. Its earlier agent may
+-- hold the session, and the person can answer for it: that it is gone, or that
+-- what it left may end or stay. A cancelled restore hands nothing on.
+local function restore(screen: Screen, io: machine.IO, request: part_request.Request, saved: recovery.Saved): Started?
+    local status = "Restoring Agent…"
+    local progress = progress_wait(function(detail: string) status = detail end)
+    request.progress_recipient = tostring(process.pid())
+    local completed = channel.new(1)
+    local function attempt(answered: restore_view.Held?)
+        coroutine.spawn(function()
+            local answer: Restored = {started = nil, refused = nil, stuck = false}
+            local ok, unexpected = pcall(function()
+                if answered then
+                    local gone, clear_error = part_output.ask(io, CLEAR, {attempt_id = saved.previous_attempt_id, leave = answered == "stuck"})
+                    if not gone then
+                        answer.refused, answer.stuck = resolution.fail("CONFLICT", tostring(clear_error)), answered == "leftovers"
+                        return
+                    end
+                end
+                local reason = resolution.resumable(saved.definition_ref, request.workspace_id, saved.saved_profile_id)
+                if reason then answer.refused = resolution.fail("DENIED", reason)
+                else answer.started, answer.refused = direct_launch.start(request) end
             end)
-            status = status .. " · settlement pending; closing leaves its result unconfirmed"
-        end
-        local function render()
-            if not dirty then return end
-            local hint = settlement and not settlement_done and "Cleanup pending; Esc closes without waiting" or "Esc or Ctrl+Q closes"
-            local frame = restore_view.draw(width, height, preferences, status, "Agent launch failed", hint)
-            frame_ui.render(frame, menu, preferences)
-            assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-            dirty = false
-        end
-        if not ready_announced then
-            client.ready(launch, {negotiate_close = true})
-            ready_announced = true
-        end
-        while not dismissed do
-            render()
-            local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), states:case_receive()}
-            if settlement and not settlement_done then cases[#cases + 1] = settlement:case_receive() end
-            local event = channel.select(cases)
-            if not event.ok then
-                dismissed = true
-            elseif event.channel == lifecycle then
-                if event.value.kind == process.event.CANCEL then dismissed = true end
-            elseif event.channel == closes then
-                local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
-                if close then
-                    client.close_reply(launch, close.request_id, {action = "accept"})
-                    dismissed = true
-                end
-            elseif event.channel == states then
-                if event.value:from() == launch.broker_pid then
-                    local payload: unknown = event.value:payload():data()
-                    local decoded = type(payload) == "table" and appearance.decode(payload.appearance) or nil
-                    if decoded then
-                        preferences = decoded
-                        dirty = true
-                    end
-                end
-            elseif settlement and not settlement_done and event.channel == settlement then
-                status = tostring(event.value)
-                settlement_done = true
-                dirty = true
-            else
-                local data = frame_ui.decode(event.value)
-                if data then
-                    local routed, handled = frame_ui.route(menu, data)
-                    if handled then dirty = true end
-                    data = routed
-                end
-                if data then
-                    if data.type == "close" then
-                        dismissed = true
-                    elseif data.type == "resize" or data.type == "start" then
-                        width, height = data.width, data.height
-                        dirty = true
-                    elseif data.type == "key" and data.action == "press"
-                        and (data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q")) then
-                        dismissed = true
-                    end
-                end
-            end
-        end
-        process.unlisten(states)
-        output:close()
+            if not ok then answer.refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
+            completed:send(answer)
+        end)
     end
-    local function show_login(notice: {code: "LOGIN_REQUIRED", provider: string, command: string}): boolean
-        local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
-        local target = {instance_id = launch.instance_id, definition_id = launch.definition_id, provider = notice.provider}
-        local opened, err = confirmation.open(review, "login.acknowledge", target, "inline", "Login complete?", "Continue after signing in with " .. notice.provider)
-        if not opened then error(err) end
-        local output = assert(tty.surface())
-        local width, height = tty.screen_size()
-        local preferences = launch.appearance
-        local states = assert(process.listen(appearance.TOPIC, {message = true}))
-        local dirty = true
-        local menu = frame_ui.menu()
-        client.title(launch, notice.provider .. " · Login needed")
-        while true do
-            if dirty then
-                local frame = restore_view.login(width, height, preferences, notice)
-                frame_ui.render(frame, menu, preferences)
-                assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-                dirty = false
-            end
-            local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive(), states:case_receive()})
-            if not event.ok then break end
-            if event.channel == lifecycle then
-                if event.value.kind == process.event.CANCEL then break end
-            elseif event.channel == closes then
-                local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
-                if close then
-                    client.close_reply(launch, close.request_id, {action = "accept"})
-                    break
-                end
-            elseif event.channel == states then
-                if event.value:from() == launch.broker_pid then
-                    local payload: unknown = event.value:payload():data()
-                    local decoded = type(payload) == "table" and appearance.decode(payload.appearance) or nil
-                    if decoded then
-                        preferences = decoded
-                        dirty = true
-                    end
-                end
-            else
-                local data = frame_ui.decode(event.value)
-                if data then
-                    local routed, handled = frame_ui.route(menu, data)
-                    if handled then dirty = true end
-                    data = routed
-                end
-                if data then
-                    if data.type == "close" then break end
-                    if data.type == "resize" or data.type == "start" then
-                        width, height = data.width, data.height
-                        dirty = true
-                    elseif data.type == "key" and data.action == "press" then
-                        if data.key_type == "enter" or data.key_type == "return" then
-                            local accepted, err = confirmation.accept(review, target, "enter")
-                            if not accepted then error(err) end
-                            process.unlisten(states)
-                            output:close()
-                            return true
-                        end
-                        if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then break end
-                    end
-                end
-            end
+    attempt(nil)
+    local started: Started? = nil
+    local refused: string? = nil
+    local held: restore_view.Held? = nil
+    launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
+        if refused then return restore_view.refused(width, height, preferences, refused, held) end
+        return restore_view.draw(width, height, preferences, status)
+    end, {progress, {channel = completed, take = function(answer: Restored): string?
+        started = answer.started
+        if started then return "answered" end
+        -- A person reads why the restore was refused; its code stays in the log.
+        local fault = answer.refused and answer.refused.error
+        local code = fault and fault.code
+        refused = fault and fault.message or "launch admission did not return a result"
+        held = code == admission.HELD and "agent" or code == admission.LEFTOVERS and "leftovers" or answer.stuck and "stuck" or nil
+        logger:warn("Agent terminal cannot resume", {reason = refused, code = code, definition = request.definition_ref})
+        return nil
+    end}}, function(key: string): string?
+        if held and key == "c" then
+            local answered = held
+            refused, held = nil, nil
+            attempt(answered)
         end
-        confirmation.cancel(review)
-        process.unlisten(states)
-        output:close()
-        return false
-    end
-    if not selected and not restoring then
-        -- Resolution, setup, admission, preparation and the native open are
-        -- durable work of unbounded length. Keep the broker's readiness
-        -- deadline independent of it, as the restore path does: the surface
-        -- is ready as soon as it says what it is doing.
-        local output = assert(tty.surface())
-        local width, height = tty.screen_size()
-        local frame = restore_view.draw(width, height, appearance.defaults(), "Preparing the Agent launch…", "Starting Agent", "")
-        assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-        client.ready(launch, {negotiate_close = true})
-        ready_announced = true
-        local output_closed, output_error = output:close()
-        if not output_closed then
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            error("Managed window launch surface: " .. tostring(output_error))
+        return nil
+    end)
+    process.unlisten(progress.channel)
+    return started
+end
+
+-- login asks the person to sign in at the provider before its agent starts.
+local function login(screen: Screen, notice: {code: "LOGIN_REQUIRED", provider: string, command: string}): boolean
+    local launch = screen.launch
+    local review = confirmation.new({workspace_id = launch.workspace_id, origin = {app_id = launch.definition_id, instance_id = launch.instance_id, attempt_id = launch.execution_id}})
+    local target = {instance_id = launch.instance_id, definition_id = launch.definition_id, provider = notice.provider}
+    local opened, err = confirmation.open(review, "login.acknowledge", target, "inline", "Login complete?", "Continue after signing in with " .. notice.provider)
+    if not opened then error(err) end
+    client.title(launch, notice.provider .. " · Login needed")
+    local ended = launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
+        return restore_view.login(width, height, preferences, notice)
+    end, {}, function(key: string): string?
+        if key ~= "enter" then return nil end
+        local accepted, accept_error = confirmation.accept(review, target, "enter")
+        if not accepted then error(accept_error) end
+        return "accepted"
+    end)
+    if ended ~= "accepted" then confirmation.cancel(review) end
+    return ended == "accepted"
+end
+
+-- batch shows a batch agent's window: how its carrier fares, until it is
+-- closed.
+local function batch(screen: Screen, carrier: string)
+    assert(process.monitor(carrier))
+    local status, completed = "Running batch…", false
+    launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
+        return restore_view.draw(width, height, preferences, status, "Batch Agent", "Esc or Ctrl+Q closes")
+    end, {{channel = screen.lifecycle, take = function(event: process.Event): string?
+        if event.kind == process.event.EXIT and tostring(event.from) == carrier then
+            completed = true
+            status = event.result and event.result.error and "Batch failed: " .. tostring(event.result.error) or "Batch completed"
         end
+        return nil
+    end}})
+    if not completed then assert(process.cancel(carrier, "batch window closed")) end
+    process.unmonitor(carrier)
+end
+
+-- requested reads what the window is asked to run: its owner's request, or
+-- the definition the application was opened with.
+local function requested(launch: client.Launch, supplied: part_request.Request?): part_request.Request?
+    if supplied then return supplied end
+    local arguments = launch.arguments
+    local definition = arguments[1]
+    if not definition or definition:sub(1, 1) == "{" then return nil end
+    local brief, overrides = arguments[2] or "", nil
+    if #arguments > 2 then
+        local names: {[string]: string} = {["--resume"] = "resume_ref", ["--account"] = "account"}
+        local chosen: Object = {}
+        for index = 2, #arguments, 2 do
+            local name = names[arguments[index]]
+            if not name or chosen[name] ~= nil or not arguments[index + 1] then return nil end
+            chosen[name] = arguments[index + 1]
+        end
+        brief, overrides = "", chosen :: part_request.Overrides
     end
-    if selected then
-        local _, choice_error = picker.run(launch, input, lifecycle, closes)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        if choice_error then error(choice_error) end
-        return
-    elseif restoring then
+    return {request_id = assert(uuid.v7()), definition_ref = definition, workspace_id = launch.workspace_id, thread_id = launch.thread_id, brief = brief, overrides = overrides,
+        origin_view = {view_id = launch.view_id, instance_id = launch.instance_id}}
+end
+
+-- run is the window from its first screen to its agent's end. Request data
+-- cannot supply executable callbacks or choose a constructor outside the
+-- host-admitted placement plan.
+local function run(screen: Screen, checkpoint_results: channel.Channel<process.Message>, constructors: {[string]: Open}, retained: boolean, session_operation_key: string?, supplied: part_request.Request?): window_end.Result?
+    local launch, input, lifecycle, closes = screen.launch, screen.input, screen.lifecycle, screen.closes
+    if launch.resume_schema ~= recovery.SCHEMA then error("Managed window resume schema is unsupported") end
+    local io = transport.io()
+    local saved: recovery.Saved? = nil
+    local request: part_request.Request?
+    if launch.resume_state ~= "" and not supplied then
         local decoded, decode_error = json.decode(launch.resume_state)
         local restored, restore_error = recovery.decode(decoded)
-        if not restored then
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            error("Managed window restore: " .. tostring(restore_error or decode_error))
-        end
+        if not restored then error("Managed window restore: " .. tostring(restore_error or decode_error)) end
         saved = restored
         -- A session has one owner, which restores it once for every viewer. A
         -- desktop window holding a session's checkpoint shows the session
         -- through that owner instead of admitting a second continuation.
         if not retained then
-            local session, lookup_error = owning_session(launch.workspace_id, restored.thread_id)
-            if lookup_error then
-                show_failure("Managed window restore: " .. lookup_error)
-                tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-                return
-            end
+            local session, view_error = owning_session(launch.workspace_id, restored.thread_id)
+            local closing = false
             if session then
                 client.ready(launch, {negotiate_close = true})
-                ready_announced = true
-                local closing, view_error = terminal_view.run(launch, session, input, lifecycle, closes)
-                if view_error and not closing then show_failure("Managed window restore: " .. view_error) end
-                tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-                return
+                screen.ready = true
+                closing, view_error = terminal_view.run(launch, session, input, lifecycle, closes)
             end
-        end
-        local request_id, request_error = uuid.v7()
-        if not request_id then
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            error("Managed window restore request: " .. tostring(request_error))
+            if view_error and not closing then failed(screen, "Managed window restore: " .. view_error) end
+            if session or view_error then return nil end
         end
         -- The continuation identity stays the checkpoint's; the plan is the one a
         -- new session of this definition and saved profile starts under today.
-        local request: part_request.Request = {request_id = request_id, definition_ref = restored.definition_ref, workspace_id = launch.workspace_id,
+        request = {request_id = assert(uuid.v7()), definition_ref = restored.definition_ref, workspace_id = launch.workspace_id,
             brief = "", mode = "window", saved_profile_id = restored.saved_profile_id, overrides = restored.overrides,
             continuation = {origin_request_id = restored.origin_request_id, previous_attempt_id = restored.previous_attempt_id, thread_id = restored.thread_id},
-            origin_view = {view_id = launch.view_id, instance_id = launch.instance_id},
-            session_key = session_operation_key, progress_recipient = tostring(process.pid())}
-        requested = request
-
-        -- Admission may reconcile a dead native process and drain gateway
-        -- hooks. Keep the broker's readiness deadline independent of that
-        -- work: the surface is ready as soon as it can explain what it is
-        -- doing and accept cancellation.
-        local output = assert(tty.surface())
-        local width, height = tty.screen_size()
-        local preferences: appearance.Preferences = launch.appearance
-        local status = "Restoring Agent…"
-        local dirty = true
-        local menu = frame_ui.menu()
-        local cancelled = false
-        local states = assert(process.listen(appearance.TOPIC, {message = true}))
-        local progress_events = assert(process.listen("bee.placement.image_progress", {message = true}))
-        type Completion = {choice: direct_launch.Started?, refused: resolution.Reply?}
-        local completed = channel.new(1)
-        local completion: Completion? = nil
-        local ended = false
-        local held: restore_view.Held? = nil
-
-        local function render()
-            if not dirty then return end
-            local frame = ended and restore_view.refused(width, height, preferences, status, held)
-                or restore_view.draw(width, height, preferences, status)
-            frame_ui.render(frame, menu, preferences)
-            assert(output:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-            dirty = false
-        end
-        local function cancel_restore()
-            cancelled = true
-            dirty = false
-        end
-        render()
-        client.ready(launch, {negotiate_close = true})
-        ready_announced = true
-        local unended = false
-        local function attempt_restore(answered: restore_view.Held?)
-            coroutine.spawn(function()
-                local choice: direct_launch.Started? = nil
-                local refused: resolution.Reply? = nil
-                local ok, unexpected = pcall(function()
-                    if answered then
-                        local gone, clear_error = call(CLEAR, {attempt_id = restored.previous_attempt_id, leave = answered == "stuck"})
-                        unended = not gone and answered == "leftovers"
-                        if not gone then refused = resolution.fail("CONFLICT", tostring(clear_error)); return end
-                    end
-                    local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
-                    if reason then refused = resolution.fail("DENIED", reason)
-                    else choice, refused = direct_launch.start(request) end
-                end)
-                if not ok then refused = resolution.fail("UNAVAILABLE", tostring(unexpected)) end
-                -- A cancelled continuation may finish reconciliation after the UI
-                -- has gone away. It never hands an admitted request to the native
-                -- preparation path in that case.
-                if cancelled then return end
-                completion = {choice = choice, refused = refused}
-                completed:send(true)
-            end)
-        end
-        attempt_restore(nil)
-
-        while not started and not cancelled do
-            render()
-            local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), states:case_receive(), completed:case_receive(), progress_events:case_receive()}
-            local event = channel.select(cases)
-            if not event.ok then
-                cancel_restore()
-            elseif event.channel == lifecycle then
-                if event.value.kind == process.event.CANCEL then cancel_restore() end
-            elseif event.channel == closes then
-                local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
-                if close then
-                    client.close_reply(launch, close.request_id, {action = "accept"})
-                    cancel_restore()
-                end
-            elseif event.channel == states then
-                if event.value:from() == launch.broker_pid then
-                    local payload: unknown = event.value:payload():data()
-                    local next_preferences = type(payload) == "table" and appearance.decode(payload.appearance) or nil
-                    if next_preferences then
-                        preferences = next_preferences
-                        dirty = true
-                    end
-                end
-            elseif event.channel == progress_events then
-                status, dirty = image_progress(event.value) or status, true
-            elseif event.channel == completed then
-                local result = assert(completion, "missing completion")
-                started = result.choice
-                if not started then
-                    -- A person reads why the restore was refused; its code
-                    -- stays in the log.
-                    local fault = result.refused and result.refused.error
-                    status, ended, dirty = fault and fault.message or "launch admission did not return a result", true, true
-                    local why = fault and fault.code
-                    held = why == admission.HELD and "agent" or why == admission.LEFTOVERS and "leftovers" or unended and "stuck" or nil
-                    logger:warn("Agent terminal cannot resume", {reason = status, code = fault and fault.code, definition = request.definition_ref})
-                end
-            else
-                local data = frame_ui.decode(event.value)
-                if data then
-                    local routed, handled = frame_ui.route(menu, data)
-                    if handled then dirty = true end
-                    data = routed
-                end
-                if data then
-                    if data.type == "close" then
-                        cancel_restore()
-                    elseif data.type == "resize" or data.type == "start" then
-                        width, height = data.width, data.height
-                        dirty = true
-                    elseif data.type == "key" and data.action == "press" then
-                        if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then
-                            cancel_restore()
-                        elseif held and (data.key == "c" or data.key == "C") then
-                            local answered = held
-                            status, ended, held, dirty = "Restoring Agent…", false, nil, true
-                            attempt_restore(answered)
-                        end
-                    end
-                end
-            end
-        end
-        process.unlisten(states)
-        process.unlisten(progress_events)
-        if not started then
-            output:close()
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            return
-        end
-        local output_closed, output_error = output:close()
-        if not output_closed then
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            error("Managed window recovery surface: " .. tostring(output_error))
-        end
-    elseif supplied or direct then
-        if supplied then assert(retained and supplied.request_id == launch.instance_id and supplied.workspace_id == launch.workspace_id, "Invalid retained admission") end
-        local request: part_request.Request = supplied or {request_id = assert(uuid.v7()), definition_ref = launch.arguments[1], workspace_id = launch.workspace_id,
-            thread_id = launch.thread_id, brief = not direct_flags and launch.arguments[2] or "", overrides = direct_overrides :: part_request.Overrides?,
-            origin_view = {view_id = launch.view_id, instance_id = launch.instance_id}}
-        requested = request
-        -- An image may be built before the attempt is recorded; its progress
-        -- shows here while the start runs.
-        request.progress_recipient = tostring(process.pid())
-        local progress_events = assert(process.listen("bee.placement.image_progress", {message = true}))
-        local completed = channel.new(1)
-        local answer: {value: direct_launch.Started?, refused: resolution.Reply?} = {}
-        coroutine.spawn(function()
-            answer.value, answer.refused = direct_launch.start(request)
-            completed:send(true)
-        end)
-        while true do
-            local event = channel.select({progress_events:case_receive(), completed:case_receive()})
-            if event.channel == completed then break end
-            local detail = image_progress(event.value)
-            if detail then
-                local surface = assert(tty.surface())
-                local width, height = tty.screen_size()
-                local frame = restore_view.draw(width, height, appearance.defaults(), detail, "Preparing Docker image", "")
-                assert(surface:present(frame.rows, {cursor = {x = 1, y = 1, visible = false}}))
-                surface:close()
-            end
-        end
-        process.unlisten(progress_events)
-        started = answer.value
-        if not started then
-            show_failure("Managed window admission: " .. failure(answer.refused))
-            tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-            return
-        end
+            origin_view = {view_id = launch.view_id, instance_id = launch.instance_id}, session_key = session_operation_key}
     else
-        show_failure("Invalid managed window launch")
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+        if supplied then assert(retained and supplied.request_id == launch.instance_id and supplied.workspace_id == launch.workspace_id, "Invalid retained admission") end
+        request = requested(launch, supplied)
     end
-    if not started or not requested then tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results); return end
-    local transport = io()
-    local spec, spec_error = machine.load(transport, started.attempt_id)
-    if not spec then
-        show_failure("Managed window attempt: " .. tostring(spec_error))
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
-    end
-    local admitted: Admitted = {thread_id = started.thread_id, action_id = started.action_id, attempt_id = started.attempt_id, session_ref = started.session_ref, spec = spec}
+    if not request then failed(screen, "Invalid managed window launch"); return nil end
+    local started: Started? = nil
+    if saved then started = restore(screen, io, request, saved) else started = start(screen, io, request) end
+    if not started then return nil end
+    local spec, spec_error = machine.load(io, started.attempt_id)
+    if not spec then failed(screen, "Managed window attempt: " .. tostring(spec_error)); return nil end
     if spec.mode == "batch" then
-        phase("Starting batch", "Batch Agent")
-        local carrier = started.carrier
-        if not carrier then
-            show_failure("Batch launch: no carrier runs it")
-        else
-            assert(process.monitor(carrier))
-            local batch_status = "Running batch"
-            phase(batch_status, "Batch Agent")
-            local completed = false
-            local closed = false
-            while not closed do
-                local event = channel.select({input:case_receive(), lifecycle:case_receive(), closes:case_receive()})
-                if not event.ok then closed = true
-                elseif event.channel == lifecycle then
-                    if event.value.kind == process.event.CANCEL then closed = true
-                    elseif event.value.kind == process.event.EXIT and tostring(event.value.from) == carrier then
-                        completed = true
-                        if event.value.result and event.value.result.error then
-                            batch_status = "Batch failed: " .. tostring(event.value.result.error)
-                        else batch_status = "Batch completed" end
-                        phase(batch_status, "Batch Agent")
-                    end
-                elseif event.channel == closes then
-                    local close = client.close_request(launch, tostring(event.value:from()), event.value:payload():data())
-                    if close then client.close_reply(launch, close.request_id, {action = "accept"}); closed = true end
-                else
-                    local data = frame_ui.decode(event.value)
-                    if data then
-                        if data.type == "close" then closed = true
-                        elseif data.type == "key" and data.action == "press"
-                            and (data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q")) then closed = true
-                        elseif data.type == "resize" then phase(batch_status, "Batch Agent") end
-                    end
-                end
-            end
-            if not completed then assert(process.cancel(carrier, "batch window closed")) end
-            process.unmonitor(carrier)
-        end
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+        if started.carrier then batch(screen, started.carrier) else failed(screen, "Batch launch: no carrier runs it") end
+        return nil
     end
-    local application_saved: recovery.Saved = {overrides = requested.overrides, definition_ref = requested.definition_ref,
-        saved_profile_id = requested.saved_profile_id, origin_request_id = saved and saved.origin_request_id or requested.request_id,
-        previous_attempt_id = admitted.attempt_id, thread_id = admitted.thread_id}
     local open = constructors[spec.placement_binding.binding_id]
     local unfit = (spec.mode ~= "window" or spec.protocol ~= "pty") and "Managed window requires a PTY window profile"
         or not open and "window component does not support the selected placement binding" or nil
     if unfit then
-        call(assert(placement_target(admitted, "stop")), {attempt_id = admitted.attempt_id})
-        show_failure(unfit)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+        part_output.placed(io, spec, "stop")
+        failed(screen, unfit)
+        return nil
     end
-    local unwatched = placement_window.await(admitted.attempt_id)
-    if unwatched then logger:warn("Attempt not watched for this window", {attempt_id = admitted.attempt_id, cause = unwatched}) end
-    phase("Preparing process")
-    local prepared, preparation_error, claimed = part_launch.prepare(transport, spec)
-    if not prepared then
-        local reason = "Managed window preparation: " .. tostring(preparation_error)
-        if claimed then
-            local epoch: integer = claimed
-            show_failure(reason, function(): string return settle_failure(admitted, epoch, reason, nil) end)
-        else show_failure(reason) end
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+
+    -- Each step of a start is recorded with its duration.
+    local steps: {Object} = {}
+    local step_name, step_started = "", 0
+    local function step_done()
+        if step_name == "" then return end
+        steps[#steps + 1] = carrier_records.control("bee.carrier.startup", "startup:" .. launch.instance_id .. ":" .. tostring(#steps + 1),
+            {phase = step_name, started_ms = step_started, ended_ms = io.now_ms()})
+        step_name = ""
     end
-    if spec.notice then phase("Waiting for login-screen confirmation") end
-    if spec.notice and not show_login(spec.notice) then
-        settle_failure(admitted, prepared.epoch, "the login notice was closed before the provider started",
-            prepared.gateway_binding)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+    local function step(name: string)
+        step_done()
+        step_name, step_started = name, io.now_ms()
+        launch_screen.paint(screen, name .. "…", "Starting Agent")
     end
-    local gateway = spec.gateway
-    local state = hooks.new({
-        thread_id = admitted.thread_id,
-        attempt_id = admitted.attempt_id,
-        epoch = prepared.epoch,
-        binding_ref = spec.binding_ref,
-        binding_digest = spec.binding_digest,
-        profile_id = spec.profile_id,
-        profile_digest = spec.profile_digest,
-        plan_digest = spec.plan_digest,
-        session_ref = spec.session_ref,
-        conversation_ref = spec.conversation,
-        gateway_binding = prepared.gateway_binding,
-        hooks_enabled = gateway ~= nil and #gateway.hooks > 0,
-        drain_ms = spec.timeouts.hook_drain_ms,
-        decoder = records.batch,
-    })
-    local driver = delivery.new(state, start_intent, transport.key)
-    phase("Saving launch checkpoint")
-    local checkpointed, checkpoint_error = persist_checkpoint(state, launch_records)
-    if not checkpointed then
-        local reason = "native window checkpoint did not persist: " .. tostring(checkpoint_error)
-        show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
-        end)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+    local unwatched = placement_window.await(spec.attempt_id)
+    if unwatched then logger:warn("Attempt not watched for this window", {attempt_id = spec.attempt_id, cause = unwatched}) end
+    step("Preparing process")
+    local prepared, preparation_error = part_launch.prepare(io, spec, steps)
+    if not prepared then failed(screen, "Managed window preparation: " .. tostring(preparation_error)); return nil end
+    local session: machine.Session = prepared
+    local function abandon(reason: string): nil
+        failed(screen, reason, function(): string return part_launch.abandon(io, session, reason) end)
+        return nil
     end
-    phase("Attaching process output")
-    local attach_target = machine.placement_target(spec, "attach")
-    local attached = false
-    local attachment_error: string? = "selected placement binds no attach"
-    if attach_target then
-        attached, attachment_error = call(attach_target, {
-            attempt_id = admitted.attempt_id, recipient = process.pid(), generation = prepared.epoch,
-        })
+    if preparation_error then return abandon("Managed window preparation: " .. preparation_error) end
+    if spec.notice then
+        step("Waiting for login-screen confirmation")
+        if not login(screen, spec.notice) then
+            part_launch.abandon(io, session, "the login notice was closed before the provider started")
+            return nil
+        end
     end
-    if not attached then
-        local reason = "native placement attachment was not confirmed: " .. tostring(attachment_error)
-        show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
-        end)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
-    end
+    step("Starting process")
     local width, height = tty.screen_size()
-    phase("Starting process")
-    local terminal, terminal_error = open(admitted.attempt_id, {width = width, height = height,
-        term = "xterm-256color", expected_binding = prepared.gateway_binding, 
-        generation = prepared.epoch})
-    if not terminal then
-        local reason = "managed window did not open: " .. tostring(terminal_error)
-        show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
+    local terminal, terminal_error = open(spec.attempt_id, {width = width, height = height, term = "xterm-256color",
+        expected_binding = session.checkpoint.gateway_binding, generation = session.epoch})
+    if not terminal then return abandon("managed window did not open: " .. tostring(terminal_error)) end
+
+    -- Hooks are taken from the gateway while the terminal is used: one drain
+    -- at a time, again when the gateway signalled another meanwhile.
+    type Drained = {complete: boolean, problem: string?, retry: boolean}
+    local drained = channel.new(1)
+    local draining, again, refused = false, false, false
+    local retry: channel.Channel<time.Time>? = nil
+    local function drain()
+        again = draining
+        if draining or refused then return end
+        draining, retry = true, nil
+        coroutine.spawn(function()
+            local complete, problem, passes = part_gateway.drain_hooks(io, session)
+            drained:send({complete = complete, problem = problem, retry = passes})
         end)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
     end
-    record_phase("Recording supervised process start")
-    local recorded_start, started_error = call(THREADS .. ":start_attempt", {thread_id = admitted.thread_id,
-        idempotency_key = "launch:" .. admitted.attempt_id .. ":window:started", action_id = admitted.action_id,
-        attempt_id = admitted.attempt_id, started = {execution_kind = "process", execution_ref = admitted.attempt_id,
-            owner_epoch = transport.now_ms()}})
-    if not recorded_start then
+    -- last_hooks collects what the ended agent still reported, within the
+    -- host's drain budget.
+    local function last_hooks(limit_ms: integer): boolean
+        local collected = channel.new(1)
+        coroutine.spawn(function()
+            if draining then drained:receive() end
+            collected:send((part_gateway.last_hooks(io, session)))
+        end)
+        local selected = channel.select({collected:case_receive(), time.after(tostring(math.max(1, limit_ms)) .. "ms"):case_receive()})
+        return selected.channel == collected and selected.value == true
+    end
+    local started_error = part_launch.ran(io, session)
+    if not started_error then
+        step_done()
+        local recorded, commit_error = part_output.commit(io, session, steps)
+        if not recorded then started_error = commit_error or "commit" end
+    end
+    if started_error then
         terminal:close()
         local result = terminal:done():receive()
-        delivery.shutdown(driver, now_ms(), false)
-        drain_hooks(driver)
+        last_hooks(spec.timeouts.hook_drain_ms)
         terminal:finish(result)
-        local reason = "native window started but thread start was refused: " .. tostring(started_error)
-        show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
-        end)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
+        return abandon("native window started but its start was not recorded: " .. started_error)
     end
-    record_phase("Running")
-    local recorded, record_error = funcs.call(hooks.COMMIT, {thread_id = state.thread_id,
-        idempotency_key = "launch:" .. state.attempt_id .. ":window:startup", attempt_id = state.attempt_id,
-        carrier_epoch = state.epoch, expected_revision = state.revision, checkpoint = state.checkpoint, records = launch_records})
-    local launch_receipt = not record_error and bounds.object(recorded)
-    local revision = launch_receipt and launch_receipt.ok == true and bounds.object(launch_receipt.value)
-    if not revision or revision.checkpoint_revision ~= state.revision + 1 then
-        local reason = "Launch phase records did not persist: " .. tostring(record_error or "unexpected checkpoint revision")
-        terminal:close()
-        local result = terminal:done():receive()
-        terminal:finish(result)
-        show_failure(reason, function(): string
-            return settle_failure(admitted, prepared.epoch, reason, prepared.gateway_binding)
-        end)
-        tty.stop(); process.unlisten(closes); process.unlisten(checkpoint_results)
-        return
-    end
-    state.revision = state.revision + 1
-    local encoded, encode_error = recovery.encode(application_saved)
+
+    local encoded, checkpoint_error = recovery.encode({overrides = request.overrides, definition_ref = request.definition_ref, saved_profile_id = request.saved_profile_id,
+        origin_request_id = saved and saved.origin_request_id or request.request_id, previous_attempt_id = spec.attempt_id, thread_id = spec.thread_id})
     local checkpoint_id: string? = nil
-    local checkpoint_error: string? = encode_error
     if encoded and not retained then checkpoint_id, checkpoint_error = client.checkpoint(launch, encoded) end
-    local checkpoint_deadline = now_ms() + 6000
-    local published_activity: string? = nil
+    local checkpoint_deadline = checkpoint_id and time.after("6s") or nil
     local published_title: string? = nil
     local function publish_title()
         local suffix = spec.notice and " · Login needed" or ""
-        if published_activity then suffix = suffix .. " · " .. published_activity end
+        if session.activity then suffix = suffix .. " · " .. session.activity end
         if checkpoint_error then suffix = suffix .. " · Save unconfirmed" end
         local title = text.bound(agents.label(spec.driver_id, spec.title), 77 - #suffix) .. suffix
         if title ~= published_title and client.title(launch, title) then published_title = title end
     end
     publish_title()
-    if not selected and not ready_announced then client.ready(launch, {negotiate_close = true}) end
 
     local review_events = not retained and assert(events.subscribe("bee.attention")) or nil
     local reviews = review_events and review_events:channel()
     local review_key = ""
     local function publish_review()
         if retained then return end
-        local review, err = waiting.read(admitted.thread_id)
+        local review, err = waiting.read(spec.thread_id)
         if err then logger:warn("Waiting request lookup failed", {error = err}); return end
         local key = review and (review.approval_id .. review.title) or ""
         if key ~= review_key then
@@ -869,78 +434,55 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
     publish_review()
     local done = terminal:done()
     local terminal_result: exec.TerminalResult? = nil
-    local closing = false
-    local cancelled = false
-    -- Hooks queued before the subscription are taken by the first claim; each
-    -- later one wakes the carrier as the gateway queues it.
-    local signals = nil
-    if state.hooks_enabled then
-        local subscribed, subscribe_error = events.subscribe(gateway_hooks.signal(assert(state.binding_id)), gateway_hooks.QUEUED)
-        if not subscribed then error("Managed window hook signal: " .. tostring(subscribe_error)) end
-        signals = subscribed
-    end
+    local closing, cancelled = false, false
+    -- Hooks queued before the subscription are taken by the first drain; each
+    -- later one wakes this window as the gateway queues it.
+    local signals = part_gateway.takes_hooks(session) and assert(events.subscribe(gateway_hooks.signal(assert(session.checkpoint.gateway_binding)), gateway_hooks.QUEUED)) or nil
     local queued = signals and signals:channel()
-    local pending = delivery.advance(driver, now_ms())
+    if queued then drain() end
     while true do
-        local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), done:case_receive(), checkpoint_results:case_receive()}
+        local cases = {input:case_receive(), lifecycle:case_receive(), closes:case_receive(), done:case_receive(), checkpoint_results:case_receive(), drained:case_receive()}
         if queued then cases[#cases + 1] = queued:case_receive() end
         if reviews then cases[#cases + 1] = reviews:case_receive() end
-        if pending then cases[#cases + 1] = pending.response:case_receive() end
-        local timer: time.Timer? = nil
-        if (state.hooks_enabled and not hooks.finished(state)) or pending or checkpoint_id then
-            local due = checkpoint_deadline
-            if (state.hooks_enabled and not hooks.finished(state)) or pending then
-                due = delivery.due(driver)
-                if checkpoint_id then due = math.min(due, checkpoint_deadline) end
-            end
-            timer = assert(time.timer(tostring(math.max(1, due - now_ms())) .. "ms"))
-            cases[#cases + 1] = timer:channel():case_receive()
-        end
+        if checkpoint_deadline then cases[#cases + 1] = checkpoint_deadline:case_receive() end
+        if retry then cases[#cases + 1] = retry:case_receive() end
         local selected = channel.select(cases)
-        if timer then timer:stop() end
-        if checkpoint_id and now_ms() >= checkpoint_deadline then
-            checkpoint_id = nil
-            checkpoint_error = "application checkpoint acknowledgement timed out"
+        if checkpoint_deadline and selected.channel == checkpoint_deadline then
+            checkpoint_id, checkpoint_deadline, checkpoint_error = nil, nil, "application checkpoint acknowledgement timed out"
             publish_title()
-        end
-        if pending and selected.channel == pending.response then
-            delivery.complete(driver, pending, now_ms())
-            local activity = state.activity
-            if activity then
-                published_activity = activity
-                publish_title()
+        elseif selected.channel == drained then
+            local outcome: Drained = selected.value
+            draining = false
+            if not outcome.complete then
+                logger:warn("Agent hooks not collected", {attempt_id = spec.attempt_id, cause = outcome.problem or "the gateway no longer answers for them"})
+                if outcome.retry then retry = time.after(tostring(part_gateway.RETRY_MS) .. "ms") else refused = true end
             end
-            pending = delivery.advance(driver, now_ms())
+            publish_title()
+            if again and not retry then drain() end
+        elseif retry and selected.channel == retry then
+            drain()
         elseif queued and selected.channel == queued then
-            if selected.ok then
-                hooks.wake(state, now_ms())
-                pending = delivery.advance(driver, now_ms())
-            else
-                queued = nil
-            end
+            if selected.ok then drain() else queued = nil end
         elseif reviews and selected.channel == reviews then
             if not selected.ok then reviews = nil
-            elseif waiting.concerns(selected.value, admitted.thread_id) then publish_review() end
-        elseif selected.channel == checkpoint_results and selected.ok then
-            if checkpoint_id then
-                local acknowledged, result_error = recovery.acknowledged(launch, tostring(selected.value:from()),
-                    selected.value:payload():data(), checkpoint_id)
-                if acknowledged or result_error then
-                    checkpoint_id = nil
-                    checkpoint_error = result_error
-                    publish_title()
-                end
-            end
+            elseif waiting.concerns(selected.value, spec.thread_id) then publish_review() end
         elseif selected.channel == done then
             if selected.ok then terminal_result = selected.value end
             break
         elseif not selected.ok then
             break
+        elseif selected.channel == checkpoint_results then
+            local acknowledged, result_error = false, nil
+            if checkpoint_id then
+                acknowledged, result_error = recovery.acknowledged(launch, tostring(selected.value:from()), selected.value:payload():data(), checkpoint_id)
+            end
+            if acknowledged or result_error then
+                checkpoint_id, checkpoint_deadline, checkpoint_error = nil, nil, result_error
+                publish_title()
+            end
         elseif selected.channel == lifecycle then
             if selected.value.kind == process.event.CANCEL then
-                closing = true
-                cancelled = true
-                terminal:close()
+                closing, cancelled = true, true
                 break
             end
         elseif selected.channel == closes then
@@ -952,59 +494,71 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                 break
             end
         elseif selected.channel == input then
+            -- An untrusted channel value is not terminal input.
             local event = frame_ui.decode(selected.value)
-            if not event then
-                -- An untrusted channel value is not terminal input.
-            elseif event.type == "close" then
+            if event and event.type == "close" then
                 closing = true
-                terminal:close()
                 break
-            elseif event.type ~= "start" then
-                local sent = terminal:send(event)
-                if not sent then break end
-            end
-        else
-            pending = delivery.advance(driver, now_ms())
+            elseif event and event.type ~= "start" and not terminal:send(event) then break end
         end
     end
     if review_events then review_events:close(); client.review(launch, nil) end
     if signals then signals:close() end
     terminal:close()
     if not terminal_result then terminal_result = done:receive() end
-    if cancelled and state.drain_ms > 1000 then state.drain_ms = 1000 end
-    delivery.shutdown(driver, now_ms(), closing)
-    drain_hooks(driver)
+    local limit_ms = spec.timeouts.hook_drain_ms
+    local complete = last_hooks(cancelled and math.min(limit_ms, 1000) or limit_ms)
     local finished, finish_error = terminal:finish(terminal_result)
     if not finished then error("Managed window finish: " .. tostring(finish_error)) end
-    local outcome: "cancelled" | "uncertain" = hooks.outcome(state)
-    local reason = outcome == "cancelled" and "the managed native window was closed" or "the managed native window completed without a logical turn result"
-    if state.unresolved then reason = "the managed native window ended with unresolved hook delivery" end
-    reason = reason .. " (" .. exit_report(terminal_result) .. ")"
+    -- A PTY only says the native UI completed. It never proves an agent turn
+    -- succeeded, so completion becomes an explicit uncertain receipt. An
+    -- explicit close is the one case that truthfully records cancellation.
+    local outcome: "cancelled" | "uncertain" = closing and complete and "cancelled" or "uncertain"
+    local reason = not complete and "the managed native window ended with unresolved hook delivery"
+        or closing and "the managed native window was closed" or "the managed native window completed without a logical turn result"
+    local fault = {code = outcome == "cancelled" and "native_window_closed" or "native_window_unobserved", message = reason .. " (" .. exit_report(terminal_result) .. ")", retryable = false}
     if not retained then
-        local settled, settlement_error = receipt(admitted, prepared.epoch, outcome, reason)
-        if not settled then error("Managed window receipt: " .. tostring(settlement_error)) end
+        local settle_error = part_launch.settle(io, session, outcome, fault)
+        if settle_error then error("Managed window receipt: " .. settle_error) end
     end
     local detach_error: string? = nil
-    if admitted.session_ref then
-        local detached, refused = call("bee.threads.sessions.binding:detach", {session = admitted.session_ref,
-            attempt_id = admitted.attempt_id, operation_key = "window-detach:" .. admitted.attempt_id})
-        if not detached and not retained then error("Managed Session detach: " .. tostring(refused)) end
-        if not detached then detach_error = tostring(refused) end
+    if started.session_ref then
+        local raw, call_error = io.call("bee.threads.sessions.binding:detach", {session = started.session_ref,
+            attempt_id = spec.attempt_id, operation_key = "window-detach:" .. spec.attempt_id})
+        local detached = bounds.object(raw)
+        if not detached or detached.ok ~= true then
+            local refused = detached and bounds.object(detached.error)
+            detach_error = call_error or refused and tostring(refused.code) .. ": " .. tostring(refused.message) or "Sessions did not answer"
+            if not retained then error("Managed Session detach: " .. detach_error) end
+        end
         local acknowledge_exit = terminal.acknowledge_exit
-        if detached and acknowledge_exit then
+        if not detach_error and acknowledge_exit then
             local acknowledged, acknowledgement_error = acknowledge_exit(terminal)
             if not acknowledged then logger:warn("Session exit acknowledgement deferred", {error = acknowledgement_error}) end
         end
     end
-    process.unlisten(closes)
-    process.unlisten(checkpoint_results)
-    tty.stop()
     -- A retained window's session owner holds its screen: it commits this
     -- receipt with the last screen lines when it observes this process end,
     -- then raises a refused detach.
     if not retained then return nil end
-    if detach_error then reason = reason .. "; session detach refused: " .. detach_error end
-    return window_end.result(receipt_request(admitted, prepared.epoch, outcome, reason), detach_error)
+    if detach_error then fault.message = fault.message .. "; session detach refused: " .. detach_error end
+    return window_end.result(part_launch.receipt(session, outcome, fault), detach_error)
+end
+
+local function main(value: unknown, constructors: {[string]: Open}, retained: boolean?, session_operation_key: string?, supplied: part_request.Request?): window_end.Result?
+    local launch = client.launch(value)
+    if not launch then error("Invalid application launch") end
+    local input = assert(tty.events())
+    local lifecycle = assert(process.events())
+    local closes = assert(process.listen("bee.app.close", {message = true}))
+    local checkpoint_results = assert(process.listen("bee.app.checkpoint_result", {message = true}))
+    assert(tty.start())
+    local ok, result = pcall(run, launch_screen.new(launch, input, lifecycle, closes), checkpoint_results, constructors, retained == true, session_operation_key, supplied)
+    tty.stop()
+    process.unlisten(closes)
+    process.unlisten(checkpoint_results)
+    if not ok then error(result, 0) end
+    return result
 end
 
 return {main = main}

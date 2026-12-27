@@ -29,7 +29,7 @@ entries:
     folders: bee.node:folders
     placement_types: bee.placement:types
     continuation: bee.harness.carrier:continuation
-    interrupted: bee.harness.carrier:interrupted
+    transport: bee.harness.carrier:transport
     identity: bee.security.identity:identity
     resolution: bee.harness.launch:resolve
     part_request: bee.harness.launch:request
@@ -37,7 +37,7 @@ entries:
 - name: starting
   kind: library.lua
   source: file://start.lua
-  modules: &start_modules [funcs, process, registry, security, time, uuid]
+  modules: &start_modules [process, registry, security, time]
   imports: &start_imports
     admission: bee.harness.launch:admission
     setup: bee.harness.launch:setup
@@ -49,6 +49,7 @@ entries:
     native: bee.placement.native.service:preparation
     part_request: bee.harness.launch:request
     planning: bee.harness.carrier:planning
+    transport: bee.harness.carrier:transport
     resolution: bee.harness.launch:resolve
     store: bee.placement.native.persist:store
 - name: start

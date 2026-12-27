@@ -64,7 +64,7 @@ def check_app_namespaces(toolchain, root, workspace, application, environment):
     document = json.loads(identity.read_text())
     for entry in document["entries"]:
         if entry["name"] == "state_writer_version":
-            entry["source"] = 'return {version = "0.2.0-alpha.5", build = "fixture", format_revision = 2}'
+            entry["source"] = 'return {version = "0.2.0-alpha.5", build = "fixture", format_revision = 3}'
     identity.write_text(json.dumps(document))
     shutil.copy2(REPO / "src/node/migrations/_index.yaml", application / "src/node/migrations/_index.yaml")
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",

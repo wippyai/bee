@@ -441,8 +441,8 @@ local function define_tests()
             local old = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "open", nil, nil, "write_intended,write_settled")
             process.send(old, "bee.carrier.input", {write_id = "w5", data = "ping\n"})
             await_paused(paused, old, "write_intended")
-            local replacement_pid = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "resume", nil, nil, "checkpoint_read")
-            await_paused(paused, replacement_pid, "checkpoint_read")
+            local replacement_pid = spawn_carrier("bee.tests.harness:carrier_faulted", launch, "resume", nil, nil, "resuming")
+            await_paused(paused, replacement_pid, "resuming")
             -- The old carrier is not fenced yet: its write is accepted and
             -- committed after the replacement read the checkpoint. It then
             -- holds, so it commits nothing more until the replacement settles.

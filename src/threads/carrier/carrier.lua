@@ -4,7 +4,6 @@
 -- carrier keeps nothing the checkpoint does not hold.
 local sql = require("sql")
 local json = require("json")
-local record = require("record")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local observation = require("observation")
@@ -20,7 +19,7 @@ M.MAX_CHECKPOINT_BYTES = 65536
 M.MAX_RECORDS = 64
 M.CONTROL_EVENTS = {["bee.carrier.startup"] = "1", ["bee.carrier.write"] = "1", ["bee.carrier.permission"] = "1", ["bee.carrier.output"] = "1", ["bee.carrier.input"] = "1", ["bee.placement.attempt"] = "1", ["bee.harness.hook"] = "1", ["bee.carrier.memory"] = "1"}
 type Result = transaction.Result
-type Stored = {carrier_epoch: integer, checkpoint_revision: integer, checkpoint_json: string?}
+type Stored = {carrier_epoch: integer, checkpoint_revision: integer, checkpoint_json: string?, conversation: string?, conflict: boolean}
 type Provenance = {stream_id: string, source_first_sequence: integer, source_last_sequence: integer, envelope_index: integer, event_index: integer}
 type Entry = {source: record_types.Source, decoded: record_types.Observation, turn_id: string?, provenance: Provenance?}
 local function failure(code: string, message: string): Result
@@ -34,7 +33,7 @@ local function integer(value: unknown): integer?
     return math.floor(value)
 end
 local function stored(tx: sql.Transaction, thread_id: string, attempt_id: string): (Stored?, string?)
-    local rows, err = tx:query("SELECT a.carrier_epoch, COALESCE(t.revision, 0) AS checkpoint_revision, t.body AS checkpoint_json FROM bee_attempts a " ..
+    local rows, err = tx:query("SELECT a.carrier_epoch, a.conversation, a.conversation_conflict, COALESCE(t.revision, 0) AS checkpoint_revision, t.body AS checkpoint_json FROM bee_attempts a " ..
         "LEFT JOIN bee_attempt_texts t ON t.attempt_id = a.attempt_id AND t.part = 'checkpoint' WHERE a.thread_id = ? AND a.attempt_id = ?", {thread_id, attempt_id})
     if err or not rows or #rows ~= 1 then return nil, "read carrier" end
     local row = rows[1]
@@ -42,7 +41,7 @@ local function stored(tx: sql.Transaction, thread_id: string, attempt_id: string
     if not epoch or not revision then return nil, "carrier row is corrupt" end
     local checkpoint: string? = nil
     if type(row.checkpoint_json) == "string" then checkpoint = row.checkpoint_json end
-    return {carrier_epoch = epoch, checkpoint_revision = revision, checkpoint_json = checkpoint}, nil
+    return {carrier_epoch = epoch, checkpoint_revision = revision, checkpoint_json = checkpoint, conversation = bounds.id(row.conversation), conflict = row.conversation_conflict == 1}, nil
 end
 local function view(current: Stored): {[string]: unknown}
     local checkpoint: unknown = nil
@@ -94,6 +93,9 @@ function M.claim(db: sql.DB, actor: string, request: unknown): Result
         value.attempt_id = attempt_id
         value.action_id = attempt.action_id
         value.attempt_state = attempt.state
+        local open, open_err = reader.open_turn(tx, head.thread_id, attempt_id)
+        if open_err then return storage(open_err) end
+        value.open_turn_id = open and open.turn_id or nil
         return authority.remember(tx, actor, "carrier_claim", mutation, value)
     end)
 end
@@ -123,6 +125,16 @@ local function control_key(decoded: record_types.Observation): string?
     if not revision then return "control event " .. extension.event_name .. " is not one the carrier may commit" end
     if extension.event_revision ~= revision then return "control event " .. extension.event_name .. " revision must be " .. revision end
     return nil
+end
+-- named is the provider conversation a hook names. A session start, a resume
+-- inside the window too, moves the agent to it; a turn reports the one it ran
+-- in. Tool hooks may belong to a provider's own child session and name none.
+local function named_conversation(decoded: record_types.Observation): (string?, boolean)
+    if decoded.type ~= "extension" or decoded.data.event_name ~= "bee.harness.hook" then return nil, false end
+    local hook = bounds.object((json.decode(tostring(decoded.data.payload_json))))
+    local fields = hook and bounds.object(hook.fields)
+    if not hook or not fields or not bounds.member(hook.event, {"SessionStart", "UserPromptSubmit", "Stop"}) then return nil, false end
+    return bounds.id(fields.session_id), hook.event == "SessionStart"
 end
 local function decode_entries(value: unknown): ({Entry}?, string?)
     if type(value) ~= "table" then return nil, "records must be a list" end
@@ -203,6 +215,7 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
         if current.carrier_epoch ~= epoch then return failure("CONFLICT", "carrier epoch " .. tostring(epoch) .. " is not current; " .. tostring(current.carrier_epoch) .. " holds the attempt") end
         if current.checkpoint_revision ~= expected then return failure("CONFLICT", "checkpoint revision is " .. tostring(current.checkpoint_revision) .. ", not " .. tostring(expected)) end
         local committed: {{record_id: string, sequence: integer, replayed: boolean}} = {}
+        local conversation, conflict = current.conversation, current.conflict
         for index, entry in ipairs(entries) do
             local turn_id: string? = entry.turn_id
             local decoded = entry.decoded
@@ -223,11 +236,19 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
                     {head.thread_id, attempt_id, provenance.stream_id, provenance.envelope_index, provenance.event_index, provenance.source_first_sequence, provenance.source_last_sequence, value.record_id})
                 if map_err then return storage("record provenance") end
             end
+            local reported, moves = named_conversation(decoded)
+            if reported and not result.replayed then
+                if moves or not conversation then conversation = reported elseif conversation ~= reported then conflict = true end
+            end
             committed[index] = {record_id = value.record_id, sequence = value.sequence, replayed = result.replayed}
         end
         local next_revision = current.checkpoint_revision + 1
         local save_err = transaction.save_checkpoint(tx, attempt_id, next_revision, checkpoint)
         if save_err then return storage(save_err) end
+        if conversation ~= current.conversation or conflict ~= current.conflict then
+            local name_err = transaction.name_conversation(tx, attempt_id, conversation, conflict)
+            if name_err then return storage(name_err) end
+        end
         return authority.remember(tx, actor, "carrier_commit", mutation, {attempt_id = attempt_id, carrier_epoch = epoch, checkpoint_revision = next_revision, records = committed})
     end)
 end
@@ -249,27 +270,6 @@ function M.checkpoint(db: sql.DB, actor: string, request: unknown): Result
         value.attempt_id = attempt_id
         value.action_id = attempt.action_id
         value.attempt_state = attempt.state
-        if attempt.state == "ended" then
-            local outcome, outcome_err = reader.attempt_outcome(tx, head.thread_id, attempt_id)
-            if outcome_err then return storage(outcome_err) end
-            if not outcome then return storage("ended attempt has no receipt") end
-            value.attempt_outcome = outcome
-            local settled, settled_err = reader.settled(tx, head.thread_id, "attempt", attempt.action_id, attempt_id)
-            if settled_err then return storage(settled_err) end
-            if not settled then return storage("ended attempt has no settlement record") end
-            local receipt, receipt_error = record.decode_json(settled.record_json)
-            if not receipt or receipt_error or receipt.kind ~= "receipt" or receipt.thread_id ~= head.thread_id
-                or receipt.action_id ~= attempt.action_id or receipt.attempt_id ~= attempt_id then
-                return storage("attempt receipt record is corrupt")
-            end
-            local receipt_body = bounds.object(receipt.body)
-            if receipt_body and receipt_body.error ~= nil then value.attempt_error = receipt_body.error end
-        end
-        local prepared, prepared_error = reader.record(tx, head.thread_id, attempt.prepared_record_id)
-        local plan = prepared and record.decode_json(prepared.record_json)
-        if not plan or plan.kind ~= "attempt.prepared" then return storage(prepared_error or "prepared attempt record is corrupt") end
-        value.placement_binding = plan.body.placement_binding
-        value.placement_binding_digest = plan.body.placement_binding_digest
         local open, open_err = reader.open_turn(tx, head.thread_id, attempt_id)
         if open_err then return storage(open_err) end
         value.open_turn_id = open and open.turn_id or nil

@@ -21,6 +21,18 @@ entries:
   imports:
     frame: bee.ui:frame
     appearance: bee.ui:appearance
+- name: launch_screen
+  kind: library.lua
+  source: file://launch_screen.lua
+  modules:
+  - tty
+  - process
+  - channel
+  imports:
+    client: bee.app:client
+    appearance: bee.ui:appearance
+    frame: bee.ui:frame
+    restore_view: bee.harness.app:restore_view
 - name: window_end
   kind: library.lua
   source: file://window_end.lua
@@ -39,7 +51,6 @@ entries:
   - process
   - channel
   - time
-  - funcs
   - uuid
   - json
   - events
@@ -57,15 +68,16 @@ entries:
     resolution: bee.harness.launch:resolve
     machine: bee.harness.carrier:machine
     part_launch: bee.harness.carrier:launch
-    picker: bee.harness.app:picker
     direct: bee.harness.app:direct
+    launch_screen: bee.harness.app:launch_screen
     recovery: bee.harness.app:recovery
     terminal_view: bee.harness.app:terminal_view
     agents: bee.harness.app:agents
     sessions: bee.threads.sessions.client:sessions
-    hooks: bee.harness.carrier:hooks
-    delivery: bee.harness.carrier:delivery
-    records: bee.harness.carrier:hook_records
+    transport: bee.harness.carrier:transport
+    part_output: bee.harness.carrier:output
+    part_gateway: bee.harness.carrier:gateway
+    carrier_records: bee.harness.carrier:records
     gateway_hooks: bee.gateway.hooks:hooks
     appearance: bee.ui:appearance
     restore_view: bee.harness.app:restore_view

@@ -171,15 +171,15 @@ entries:
     - bee.harness.launch:setup_facade_policy
 - name: permission_hook
   kind: function.lua
-  source: file://permission_hook.lua
-  method: handle
+  source: file://carrier_hook.lua
+  method: permission
   modules: [funcs, security, process, channel, time, uuid]
   imports:
     bounds: bee.drivers.values:bounds
-    prestart: bee.harness.carrier:prestart
+    transport: bee.harness.carrier:transport
+    supervisor: bee.threads.hooks:supervisor
   security:
     policies: [bee.harness.security:permission_hook_policy]
-
 - name: profile_tool
   kind: function.lua
   source: file://profile_tools.lua
@@ -190,11 +190,11 @@ entries:
     protocol: bee.harness.profiles:protocol
 - name: extension_hook
   kind: function.lua
-  source: file://extension_hook.lua
-  method: handle
+  source: file://carrier_hook.lua
+  method: extension
   modules: [funcs, security, process, channel, time, uuid]
   imports:
     bounds: bee.drivers.values:bounds
-    prestart: bee.harness.carrier:prestart
+    transport: bee.harness.carrier:transport
     supervisor: bee.threads.hooks:supervisor
   security: {policies: [bee.harness.security:permission_hook_policy]}

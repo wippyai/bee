@@ -5,11 +5,9 @@
 -- row with everything it runs. The caller receives ids; every later step is
 -- given the attempt id and reads the row.
 local registry = require("registry")
-local funcs = require("funcs")
 local process = require("process")
 local security = require("security")
 local time = require("time")
-local uuid = require("uuid")
 local bounds = require("bounds")
 local canonical = require("canonical")
 local identity = require("identity")
@@ -18,6 +16,7 @@ local setup = require("setup")
 local part_request = require("part_request")
 local resolution = require("resolution")
 local planning = require("planning")
+local transport = require("transport")
 local harness_types = require("harness_types")
 local store = require("store")
 local native = require("native")
@@ -33,19 +32,6 @@ M.CARRIER = "bee.harness.service:carrier"
 M.CARRIER_HOST_REF = "bee.harness.env:carrier_host_ref"
 local fail = resolution.fail
 local call = admission.call
-local function io(): harness_types.IO
-    return {
-        call = function(target: string, input: unknown): (unknown, string?)
-            local reply, err = funcs.call(target, input)
-            if err then return nil, tostring(err) end
-            return reply, nil
-        end,
-        send = function(target: string, topic: string, input: unknown) process.send(target, topic, input) end,
-        self_pid = function(): string return tostring(process.pid()) end,
-        now_ms = function(): integer return math.floor(time.now():unix_nano() / 1000000) end,
-        key = function(): string return tostring(assert(uuid.v7())) end,
-    }
-end
 -- record freezes what admission obtained into the attempt's row, which two
 -- starts under one key share.
 function M.record(caller: harness_types.IO, request: harness_types.Request, digest: string, prompt: string?, progress: string?): Reply?
@@ -79,7 +65,7 @@ local function create(request: Request, digest: string): (Started?, Reply?)
         prompt, refused = waiting(admitted.session_ref)
         if refused then return nil, refused end
     end
-    refused = M.record(io(), admitted.request, digest, prompt, request.progress_recipient)
+    refused = M.record(transport.io(), admitted.request, digest, prompt, request.progress_recipient)
     if refused then return nil, refused end
     return {thread_id = admitted.thread_id, action_id = admitted.action_id, attempt_id = admitted.attempt_id, session_ref = admitted.session_ref, mode = plan.mode}, nil
 end

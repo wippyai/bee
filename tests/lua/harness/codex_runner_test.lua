@@ -250,7 +250,7 @@ local function define_tests()
                 end
                 local second = request(thread_id, second_id, POLICY, {secret_for(workspace)})
                 second.action_id, second.session_ref = first.action_id, session_ref
-                second.previous_attempt_id = first_id
+                second.resume = {attempt_id = first_id, conversation = first_settlement.resume_ref, private_home = true}
                 second.resources = resources
                 second.brief = "Second native prompt"
                 local second_result = await_carrier(spawn_carrier("bee.harness.service:carrier", second, "open", nil), "second native turn")

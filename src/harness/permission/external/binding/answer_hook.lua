@@ -6,6 +6,8 @@ local time = require("time")
 local hash = require("hash")
 local canonical = require("canonical")
 local exchange = require("exchange")
+local hook_exchange = require("hook_exchange")
+local records = require("records")
 local checkpoint = require("checkpoint")
 local resolution = require("resolution")
 local descriptors = require("descriptors")
@@ -108,21 +110,20 @@ local function handle(raw: unknown): Reply
     if pulled.phase ~= "accepted" or pulled.session ~= session then return fail("hook turn is no longer accepted by this session") end
     local saved = bounds.object(pulled.checkpoint)
     if not saved or saved.attempt_id ~= attempt_id then return fail("hook turn belongs to a different native attempt") end
-    local point = checkpoint.new({binding_ref = choice.binding.binding_id, binding_digest = choice.binding.binding_digest.entry,
-        profile_id = choice.profile.id, profile_digest = choice.binding.profile_digest.entry, plan_digest = plan_digest}, 1)
+    -- What the exchange keeps between answers of one turn.
+    local point: {plan_digest: string, permissions: {checkpoint.Permission}} = {plan_digest = plan_digest, permissions = {}}
     if saved.permission_checkpoint ~= nil then
-        local recovered, recovery_error = checkpoint.decode(saved.permission_checkpoint)
-        if not recovered then return fail(tostring(recovery_error)) end
-        if recovered.plan_digest ~= plan_digest then return fail("permission checkpoint admission changed") end
-        point = recovered
+        local kept = bounds.object(saved.permission_checkpoint)
+        if not kept or kept.plan_digest ~= plan_digest then return fail("permission checkpoint admission changed") end
+        point.permissions = (bounds.array(kept.permissions) or {}) :: {checkpoint.Permission}
     end
     local state: exchange.State = {binding_id = binding_id, request = {owner_id = session, session_ref = session, workspace_id = workspace, thread_id = thread_id,
             preferences = profiles.preferences(effective_profile), action_id = action_id, attempt_id = attempt_id}, plan_digest = plan_digest, epoch = 1, permissions = point.permissions, proposal_kind = "operation",
         exchange = {adapter = accepted.adapter, approver_policy = accepted.approver_policy,
             ttl_ms = accepted.ttl_ms, answer_mode = answers}}
     local response: string? = nil
-    local function commit(records: {Object}): (boolean, string?)
-        for _, record in ipairs(records) do
+    local function commit(list: {Object}): (boolean, string?)
+        for _, record in ipairs(list) do
             local body = bounds.object(record.body)
             if not body then return false, "permission record has no body" end
             local key, key_error = digest({turn = turn, event = body.event_key})
@@ -146,35 +147,19 @@ local function handle(raw: unknown): Reply
         settled = function(): boolean return false end,
         write = function(write_id: string, line: string): (boolean, string?)
             response = line
-            return commit({{body = {type = "extension", event_key = "write:" .. write_id .. ":prepared",
-                data = {type = "extension", event_name = "bee.carrier.write", event_revision = "1",
-                    payload_json = canonical.encode({write_id = write_id, phase = "prepared", delivery = "hook", acknowledgment = "unproven"})}}}})
+            return commit({records.hook_write(write_id)})
         end}
-    local fields: Object = {event_id = event_id, tool_name = payload.tool_name, tool_input = payload.tool_input}
-    local records: {Object} = {{body = {type = "extension", event_key = "permission-hook:" .. event_id,
-        data = {type = "extension", event_name = accepted.adapter.event_name, event_revision = accepted.adapter.event_revision,
-            payload_json = canonical.encode(fields)}}}}
-    local detected, detect_error = exchange.detect(ctx, records)
+    local asked: {Object} = {hook_exchange.intent(accepted.adapter, event_id, payload)}
+    local detected, detect_error = exchange.detect(ctx, asked)
     if detect_error then return fail(detect_error) end
     if detected == 0 then
-        for _, item in ipairs(point.permissions) do
-            if item.correlation_id == event_id and item.phase == "written" and item.response then
-                local refusal = revalidate()
-                if refusal then return fail(refusal) end
-                if item.lease_ref then
-                    local _, err = value("bee.approvals.binding:consume", exchange.lease_use(item, workspace))
-                    if err then return fail(err) end
-                end
-                return {ok = true, value = {permission_response = item.response}}
-            end
-        end
-        -- A pending replay continues from the durable intent.
-        local pending = false
-        for _, item in ipairs(point.permissions) do if item.correlation_id == event_id and item.phase ~= "closed" then pending = true end end
-        if not pending then return fail("hook has no current permission request") end
-        records = {}
-    elseif detected ~= 1 then return fail("hook did not carry one permission request") end
-    local committed, commit_error = commit(records)
+        -- A replay answers as before, or continues from the durable intent.
+        local line, refused = hook_exchange.response(ctx, event_id)
+        if refused then return fail(refused) end
+        if line then return {ok = true, value = {permission_response = line}} end
+        asked = {}
+    end
+    local committed, commit_error = commit(asked)
     if not committed then return fail(tostring(commit_error)) end
     -- The decision arrives as an approval transition committed on the
     -- thread, and the request's deadline withdraws it; each commit and the

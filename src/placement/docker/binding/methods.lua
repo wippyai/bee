@@ -239,8 +239,7 @@ end
 function M.status(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply
         local found, find_error, absent = M.find(loaded)
-        return succeed({attempt = loaded.attempt, private_home = loaded.request.session_ref and true or nil,
-            liveness = {observed = find_error == nil, alive = found and found.state == "running" or false,
+        return succeed({attempt = loaded.attempt, liveness = {observed = find_error == nil, alive = found and found.state == "running" or false,
                 at = store.now(), detail = find_error or (absent and "exact container absent" or "exact container observed")}})
     end)
 end

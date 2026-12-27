@@ -6,7 +6,6 @@ local policy = require("policy")
 local checkpoint = require("checkpoint")
 local stream_json = require("stream_json")
 local settle = require("settle")
-local record_types = require("record_types")
 local descriptors = require("descriptors")
 local driver_placement = require("driver_placement")
 local writable_roots = require("writable_roots")
@@ -18,6 +17,7 @@ type IO = {
     send: (string, string, unknown) -> (),
     self_pid: () -> string,
     now_ms: () -> integer,
+    pause: ((integer) -> ())?,
     key: () -> string,
     after: ((string) -> ())?,
 }
@@ -57,7 +57,8 @@ type Request = {
     session_ref: string?,
     account_ref: string?,
     resume_ref: string?,
-    previous_attempt_id: string?,
+    -- What the session's previous attempt leaves to this one.
+    resume: {attempt_id: string, conversation: string?, private_home: boolean}?,
     working_directory: string?,
     secrets: {credential_protocol.Secret},
     workspace_id: string?,
@@ -73,9 +74,11 @@ type Session = {
     turn_open: boolean,
     epoch: integer,
     revision: integer,
+    -- A commit whose answer was lost; its records may already stand.
+    unanswered: {[string]: unknown}?,
     checkpoint: checkpoint.Checkpoint,
     decoder: stream_json.Decoder,
-    normalizer: unknown,
+    normalizer: {[string]: unknown}?,
     terminal: driver_types.Terminal?,
     stream_ended: boolean,
     exit: settle.Exit?,
@@ -90,28 +93,11 @@ type Session = {
     recovered: boolean,
     output: OutputState,
     pending_hint: {page_id: string, scanned_through: integer}?,
-    placement_evidence: integer,
+    -- What the person reads of the last hook its agent reported.
+    activity: string?,
     stderr_sequence: integer,
     last_sequence: {stdout: integer, stderr: integer},
     held_from: integer?,
     dropping_stdout: boolean,
 }
-type Offer = {
-    thread_id: string,
-    action_id: string,
-    record_id: string,
-    inbox_sequence: integer,
-    payload_digest: string,
-    message_id: string,
-    message_kind: "request" | "progress" | "reply" | "notification",
-    sender_action_id: string,
-    sender_thread_id: string,
-    sender_node_id: string,
-    content: record_types.Content,
-    in_reply_to: record_types.Ref?,
-    state: "offered" | "transport_accepted",
-    dispatch: boolean,
-    offer_count: integer,
-}
-
 return M

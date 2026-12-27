@@ -5,10 +5,12 @@
 local test = require("test")
 local bounds = require("bounds")
 local harness = require("harness")
+local sql = require("sql")
+local json = require("json")
 local CARRIER = {"bee.threads.security:create", "bee.threads.security:observe", "bee.threads.security:lifecycle", "bee.threads.security:carrier"}
 local function checkpoint(consumed: integer): {[string]: unknown}
-    return {schema_revision = "bee.carrier.checkpoint@1", consumed = {stdout = consumed, stderr = 0}, carry = {stdout = "", stderr = ""}, envelope_index = consumed,
-        normalizer_state = {answer = "partial"}, binding_ref = "b", binding_digest = "d", profile_id = "batch", profile_digest = "p", attachment_generation = 1}
+    return {schema_revision = "bee.carrier.checkpoint@1", consumed = {stdout = consumed, stderr = 0}, carry = "", envelope_index = consumed,
+        normalizer_state = {answer = "partial"}}
 end
 local function provenance(envelope: integer, event: integer, first: integer, last: integer): {[string]: unknown}
     return {schema_revision = "bee.carrier.provenance@1", stream_id = "stdout", source_first_sequence = first, source_last_sequence = last, envelope_index = envelope, event_index = event}
@@ -32,28 +34,42 @@ local function define_tests()
             harness.value(carrier:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "a1", attempt_id = harness.attempt(thread_id, "t1"), prepared = harness.prepared()}))
             return thread_id
         end
-        test.it("reads placement from preparation even before a checkpoint and ignores checkpoint replacement", function()
-            local thread_id = harness.thread(carrier, "Recorded placement")
-            harness.value(carrier:call("admit_action", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "a1", admitted = harness.admitted()}))
-            local plan = harness.prepared()
-            plan.placement_binding = "fixture.docker:binding"
-            plan.placement_binding_digest = string.rep("a", 64)
-            harness.value(carrier:call("prepare_attempt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "a1", attempt_id = harness.attempt(thread_id, "t1"), prepared = plan}))
+        test.it("answers for a checkpoint only to a member of its thread", function()
+            local thread_id = prepared_attempt()
             local before = harness.value(carrier:call("carrier_checkpoint", {thread_id = thread_id, attempt_id = harness.attempt(thread_id, "t1")}))
             test.is_nil(before.checkpoint)
-            test.eq(before.placement_binding, "fixture.docker:binding")
-            test.eq(before.placement_binding_digest, string.rep("a", 64))
-            harness.value(carrier:call("carrier_claim", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = harness.attempt(thread_id, "t1")}))
-            local point = checkpoint(1)
-            point.placement_binding = "bee.placement.native.binding:binding"
-            point.placement_binding_digest = string.rep("b", 64)
-            point.placement_attempt_id = "another-attempt"
-            harness.value(carrier:call("carrier_commit", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = harness.attempt(thread_id, "t1"), carrier_epoch = 1, expected_revision = 0, checkpoint = point, records = {}}))
-            local after = harness.value(carrier:call("carrier_checkpoint", {thread_id = thread_id, attempt_id = harness.attempt(thread_id, "t1")}))
-            test.eq(after.placement_binding, before.placement_binding)
-            test.eq(after.placement_binding_digest, before.placement_binding_digest)
-            test.eq(after.checkpoint.placement_binding, "bee.placement.native.binding:binding")
             test.eq(harness.code(runner:call("carrier_checkpoint", {thread_id = thread_id, attempt_id = harness.attempt(thread_id, "t1")})), "DENIED")
+        end)
+        test.it("keeps on the attempt the conversation its hooks name", function()
+            local thread_id = prepared_attempt()
+            local attempt_id = harness.attempt(thread_id, "t1")
+            harness.value(carrier:call("carrier_claim", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = attempt_id}))
+            local revision = 0
+            local function reported(hooks: {{event: string, session: string}}): (string?, boolean)
+                local records: {{[string]: unknown}} = {}
+                for index, hook in ipairs(hooks) do
+                    records[index] = {source = "bee", body = {type = "extension", event_key = "hook:" .. tostring(revision) .. ":" .. tostring(index),
+                        data = {type = "extension", event_name = "bee.harness.hook", event_revision = "1",
+                            payload_json = assert(json.encode({event = hook.event, fields = {event = hook.event, session_id = hook.session}}))}}}
+                end
+                harness.value(carrier:call("carrier_commit", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = attempt_id, carrier_epoch = 1,
+                    expected_revision = revision, checkpoint = checkpoint(1), records = records}))
+                revision = revision + 1
+                local db = assert(sql.get(harness.RESOURCE))
+                local rows = assert(db:query("SELECT conversation, conversation_conflict FROM bee_attempts WHERE attempt_id = ?", {attempt_id}))
+                db:release()
+                return bounds.id(rows[1].conversation), rows[1].conversation_conflict == 1
+            end
+            test.is_nil(reported({{event = "PreToolUse", session = "maintenance"}}), "a tool may run in a provider's own child session")
+            test.eq(reported({{event = "UserPromptSubmit", session = "first"}}), "first")
+            test.eq(reported({{event = "PostToolUse", session = "maintenance"}}), "first")
+            test.eq(reported({{event = "SessionStart", session = "second"}, {event = "Stop", session = "second"}}), "second", "a resume inside the window moves it")
+            local named, conflict = reported({{event = "Stop", session = "second"}})
+            test.eq(named, "second")
+            test.is_false(conflict)
+            named, conflict = reported({{event = "UserPromptSubmit", session = "other"}})
+            test.eq(named, "second")
+            test.is_true(conflict, "a turn of another conversation than the one started")
         end)
         test.it("retains launch phase timestamps in the fenced thread checkpoint", function()
             local thread_id = prepared_attempt()
@@ -121,24 +137,19 @@ local function define_tests()
             test.eq(page.records[2].source, "bee")
             test.eq(page.records[2].body.data.event_name, "bee.carrier.write")
         end)
-        test.it("reads the committed attempt outcome independently of the provider checkpoint", function()
+        test.it("ends an attempt by its receipt independently of the provider checkpoint", function()
             for _, outcome in ipairs({"succeeded", "failed", "cancelled", "uncertain"}) do
                 local thread_id = prepared_attempt()
                 harness.value(carrier:call("carrier_claim", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = harness.attempt(thread_id, "t1")}))
                 local point = checkpoint(1)
                 point.terminal = {outcome = "succeeded", resume_ref = "provider-session"}
                 harness.value(carrier:call("carrier_commit", {thread_id = thread_id, idempotency_key = harness.key(), attempt_id = harness.attempt(thread_id, "t1"), carrier_epoch = 1, expected_revision = 0, checkpoint = point, records = {}}))
-                local active = harness.value(carrier:call("carrier_checkpoint", {thread_id = thread_id, attempt_id = harness.attempt(thread_id, "t1")}))
-                test.is_nil(active.attempt_outcome)
                 local receipt: {[string]: unknown} = {scope = "attempt", outcome = outcome, evidence_refs = {}}
                 if outcome ~= "succeeded" then receipt.error = {code = outcome, message = outcome, retryable = false} end
                 harness.value(carrier:call("receipt", {thread_id = thread_id, idempotency_key = harness.key(), action_id = "a1", attempt_id = harness.attempt(thread_id, "t1"), carrier_epoch = 1, receipt = receipt}))
                 local ended = harness.value(carrier:call("carrier_checkpoint", {thread_id = thread_id, attempt_id = harness.attempt(thread_id, "t1")}))
                 test.eq(ended.attempt_state, "ended")
-                test.eq(ended.attempt_outcome, outcome)
                 test.eq(ended.checkpoint.terminal.outcome, "succeeded")
-                if outcome == "succeeded" then test.is_nil(ended.attempt_error)
-                else test.eq((assert(bounds.object(ended.attempt_error))).message, outcome) end
             end
         end)
         test.it("refuses malformed records, foreign turns, ended attempts and callers without carrier authority", function()

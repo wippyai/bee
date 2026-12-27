@@ -340,14 +340,7 @@ function M.status(value: unknown): Reply
     elseif (attempt.execution_state == "running" or attempt.execution_state == "stopping") and row and row.runner_pid then
         liveness = {observed = true, alive = true, at = tostring(row.updated_at), detail = "last published runtime child state"}
     end
-    local private_home: boolean? = nil
-    if attempt.session_ref then
-        if not row then return fail("STORAGE", "retained placement row is unavailable") end
-        local selected, selection_error = store.private_home(row)
-        if selected == nil then return fail("STORAGE", selection_error or "read retained placement HOME selection") end
-        private_home = selected
-    end
-    return succeed({attempt = attempt, liveness = liveness, private_home = private_home})
+    return succeed({attempt = attempt, liveness = liveness})
 end
 -- clear ends an attempt on the word of the person who looked: one whose agent
 -- ended and left processes, by ending those; one whose end nobody can prove,

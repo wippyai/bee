@@ -574,7 +574,6 @@ local function home_tests()
                     local request = native_fixture.retained_launch(native_fixture.OWNER, session_ref, "must-not-run")
                     request.required_cleanup = required
                     local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-                    test.eq(native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).private_home, true)
                     local foreign = native_fixture.call("bee.test.other", "stop", {attempt_id = prepared.attempt_id})
                     test.is_false(foreign.ok)
                     local stopped = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = prepared.attempt_id}))
@@ -642,7 +641,6 @@ local function home_tests()
                 request.launch.argv = {"-c", 'test "$HOME" = /tmp'}
                 request.environment_refs = {HOME = "bee.env:machine_home"}
                 local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-                test.eq(native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).private_home, false)
                 native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
                 test.is_true(native_fixture.wait_for(function()
                     return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt).execution_state == "exited"

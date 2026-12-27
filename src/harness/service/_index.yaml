@@ -187,11 +187,11 @@ entries:
   - process
   - channel
   - time
-  - funcs
-  - uuid
   - events
   imports:
+    transport: bee.harness.carrier:transport
     machine: bee.harness.carrier:machine
+    part_hints: bee.harness.carrier:hints
     part_gateway: bee.harness.carrier:gateway
     bounds: bee.drivers.values:bounds
     placement_protocol: bee.placement.native:protocol

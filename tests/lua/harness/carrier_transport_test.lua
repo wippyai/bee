@@ -39,11 +39,11 @@ local function define_tests()
     test.describe("Carrier transport ownership", function()
         test.it("keeps a session starting until the owner acknowledges running", function()
             local selected = plan("session", "stream-json")
-            local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+            local point = checkpoint.new(nil)
             local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
-                settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
+                settled = nil, recovered = false, output = "open", pending_hint = nil, stderr_sequence = 0,
                 last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false, placement_state = "starting"}
             local attempt = placement_attempt()
             attempt.execution_state = "starting"
@@ -56,7 +56,7 @@ local function define_tests()
                 elseif target == machine.THREADS .. ":start_attempt" then
                     starts = starts + 1
                     return {ok = true, value = {}}, nil
-                elseif target == machine.CARRIER_OPS .. ":commit" then
+                elseif target == machine.THREADS .. ":commit" then
                     revision = revision + 1
                     return commit_reply(value, revision), nil
                 end
@@ -78,17 +78,17 @@ local function define_tests()
         test.it("restores an acknowledged EOF replayed by a surviving runner", function()
             for _, truncated in ipairs({false, true}) do
                 local selected = plan("session", "stream-json")
-                local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+                local point = checkpoint.new(nil)
                 local session: machine.Session = {spec = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
                     checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                     stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
-                    settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
+                    settled = nil, recovered = false, output = "open", pending_hint = nil, stderr_sequence = 0,
                     last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
                 local acknowledged = -1
                 local revision = 0
                 local io: machine.IO = {call = function(target: string, value: unknown): (unknown, string?)
                     if target == "normalize" then return {ok = true, state = {}, observations = {}}, nil end
-                    assert(target == machine.CARRIER_OPS .. ":commit", target)
+                    assert(target == machine.THREADS .. ":commit", target)
                     revision = revision + 1
                     return commit_reply(value, revision), nil
                 end,
@@ -114,16 +114,16 @@ local function define_tests()
         test.it("releases an oversized stdout frame when stderr fills the shared output window", function()
             for _, eof in ipairs({false, true}) do
                 local selected = plan("session", "stream-json")
-                local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+                local point = checkpoint.new(nil)
                 local session: machine.Session = {spec = selected, turn_id = "turn", turn_open = true, epoch = 1, revision = 0,
                     checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                     stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
-                    settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0,
+                    settled = nil, recovered = false, output = "open", pending_hint = nil, stderr_sequence = 0,
                     last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
                 local acknowledged, revision, omitted = 0, 0, 0
                 local io: machine.IO = {call = function(target: string, value: unknown): (unknown, string?)
                     if target == "normalize" then return {ok = true, state = {}, observations = {}, terminal = {outcome = "succeeded", answer = "pong"}}, nil end
-                    test.eq(target, machine.CARRIER_OPS .. ":commit")
+                    test.eq(target, machine.THREADS .. ":commit")
                     local request = assert(bounds.object(value))
                     for _, record in ipairs(assert(bounds.array(request.records, 64))) do
                         local body = assert(bounds.object(assert(bounds.object(record)).body))
@@ -148,7 +148,7 @@ local function define_tests()
                     stream = "stderr", sequence = 17, data = eof and nil or "status", eof = eof}))
                 test.eq(acknowledged, 17)
                 test.eq(omitted, 1)
-                test.eq(point.carry.stdout, "")
+                test.eq(point.carry, "")
                 test.is_true(point.dropping_stdout)
                 assert(machine.on_output(io, session, "runner", {attempt_id = "attempt", generation = 1,
                     stream = "stdout", sequence = 18, data = 'remaining\n{"type":"result"}\n', eof = false}))
@@ -159,12 +159,12 @@ local function define_tests()
         end)
         test.it("does not settle an exited child while its runner still owns unconsumed output", function()
             local selected = plan("session", "stream-json")
-            local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+            local point = checkpoint.new(nil)
             local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = {code = 0, uncertain = false}, eof = {stdout = false, stderr = false},
                 runner = "runner", settled = nil, recovered = false, output = "open", pending_hint = nil,
-                placement_evidence = 0, stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
+                stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
             test.is_false(machine.ready_to_settle(session, true), "a carrier deadline cannot retire output retained by a live runner")
             local io: machine.IO = {
                 call = function(_: string, _: unknown): (unknown, string?) error("settlement must wait for output") end,
@@ -197,13 +197,12 @@ local function define_tests()
         test.it("keeps terminal settlement when stdin closure returns a proven exit", function()
             local selected = plan("session", "stream-json")
             selected.launch.session_end = "stdin_close"
-            local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+            local point = checkpoint.new(nil)
             local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil,
                 terminal = {outcome = "succeeded", answer = "done", resume_ref = "resume"},
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner",
-                settled = nil, recovered = false, output = "open", pending_hint = nil, placement_evidence = 0,
-                stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
+                settled = nil, recovered = false, output = "open", pending_hint = nil, stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0}, held_from = nil, dropping_stdout = false}
             local ended = placement_attempt()
             ended.execution_state = "exited"
             ended.attachment_generation = 1
@@ -212,7 +211,7 @@ local function define_tests()
             local commits = 0
             local closure_succeeded = false
             local io: machine.IO = {call = function(target: string, value: unknown): (unknown, string?)
-                if target == machine.CARRIER_OPS .. ":commit" then
+                if target == machine.THREADS .. ":commit" then
                     commits = commits + 1
                     return commit_reply(value, commits), nil
                 elseif target == "bee.placement.native.binding:close_stdin" then
@@ -247,11 +246,11 @@ local function define_tests()
         end)
         test.it("refuses an unserializable normalizer state before commit or output acknowledgment", function()
             local selected = plan("session", "stream-json")
-            local point = checkpoint.new({binding_ref = "binding", binding_digest = "binding-digest", profile_id = "window", profile_digest = "profile-digest"}, 1)
+            local point = checkpoint.new(nil)
             local session: machine.Session = {spec = selected, turn_id = "turn:attempt:1", turn_open = true, epoch = 1, revision = 0,
                 checkpoint = point, decoder = stream_json.new(machine.MAX_FRAME_BYTES), normalizer = nil, terminal = nil,
                 stream_ended = false, exit = nil, eof = {stdout = false, stderr = false}, runner = "runner", settled = nil, recovered = false,
-                output = "open", pending_hint = nil, placement_evidence = 0, stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0},
+                output = "open", pending_hint = nil, stderr_sequence = 0, last_sequence = {stdout = 0, stderr = 0},
                 held_from = nil, dropping_stdout = false}
             local calls: {string} = {}
             local topics: {string} = {}
@@ -280,13 +279,13 @@ local function define_tests()
         test.it("refuses a required host file in a private home but allows it in the inherited home", function()
             local launch: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached",
                 required_files = {{variable = "CODEX_HOME", path = "fixture-profile.config.toml", default_directory = ".codex"}}}
-            local refusal = machine.required_file_refusal(launch, true)
+            local refusal = planning.required_file_refusal(launch, true)
             test.not_nil(refusal)
             test.is_true(refusal:find("fixture-profile", 1, true) ~= nil)
             test.is_true(refusal:find("only available where Bee inherits the user's home", 1, true) ~= nil)
-            test.is_nil(machine.required_file_refusal(launch, false))
+            test.is_nil(planning.required_file_refusal(launch, false))
             local plain: driver_types.Launch = {executable = "codex", argv = {}, environment = {}, readiness = "terminal:attached"}
-            test.is_nil(machine.required_file_refusal(plain, true))
+            test.is_nil(planning.required_file_refusal(plain, true))
         end)
 
         test.it("refuses malformed driver replies before executable measurement or admission", function()
@@ -322,27 +321,21 @@ local function define_tests()
             local io: machine.IO = {
                 call = function(target: string, value: unknown): (unknown, string?)
                     calls[#calls + 1] = target
-                    if target == "bee.threads.binding:admit_action" then
-                        if type(value) ~= "table" then error("missing action request") end
-                        local admitted = value.admitted
-                        if type(admitted) ~= "table" then error("missing admitted action") end
-                        local input = admitted.input
-                        if type(input) ~= "table" then error("missing action content") end
-                        test.eq(input.text, "Open Codex window")
-                    end
                     if target == "bee.threads.binding:claim" then return claim_reply(7), nil end
-                    return {ok = true, value = {}}, nil
+                    if target == "bee.threads.binding:commit" then return commit_reply(value, 1), nil end
+                    return {ok = true, value = placement_attempt()}, nil
                 end,
                 send = function(target: string, topic: string, value: unknown) error("unexpected transport send") end,
                 self_pid = function(): string return "test" end,
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare(io, plan("window", "pty"))
-            if not prepared then error(tostring(err)) end
+            local prepared, err = part_launch.prepare(io, plan("window", "pty"), {})
+            if not prepared or err then error(tostring(err)) end
             test.eq(prepared.epoch, 7)
-            test.is_nil(prepared.gateway_binding)
-            test.eq(table.concat(calls, ","), "bee.threads.binding:claim")
+            test.is_false(prepared.turn_open)
+            test.is_nil(prepared.checkpoint.gateway_binding)
+            test.eq(table.concat(calls, ","), "bee.threads.binding:claim,bee.threads.binding:commit,bee.placement.native.binding:attach")
         end)
         test.it("ends the recorded attempt through its own placement when the thread refuses it", function()
             local selected = plan("window", "pty")
@@ -359,7 +352,7 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare(io, selected)
+            local prepared, err = part_launch.prepare(io, selected, {})
             test.is_nil(prepared)
             test.eq(err, "bee.threads.binding:claim: INVALID_STATE: attempt has ended")
             test.eq(stopped, "attempt")

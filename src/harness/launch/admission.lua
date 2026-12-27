@@ -15,7 +15,7 @@ local harness_types = require("harness_types")
 local placement_types = require("placement_types")
 local credential_protocol = require("credential_protocol")
 local continuation = require("continuation")
-local interrupted = require("interrupted")
+local transport = require("transport")
 local identity = require("identity")
 local ask = require("ask")
 local M = {}
@@ -225,35 +225,21 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     end
     local resources: {placement_types.ResourceGrant} = {}
     local session_ref: string? = nil
-    -- A previous attempt the thread never recorded was admitted but never
-    -- started: this window is the session's first start, not a continuation.
-    local first_start = false
+    local resume: continuation.Resume? = nil
     if session_resource then
         local session_digest, session_error = digest_of({workspace_id = request.workspace_id,
             request_id = previous and previous.origin_request_id or request.request_id})
         if not session_digest then return nil, resolution.fail("UNAVAILABLE", tostring(session_error or "derive retained session identity")) end
         session_ref = interactive_session or "session:" .. session_digest
         if previous then
-            -- Saved references grant nothing. Existing owner operations verify
-            -- membership, exact producer/session, driver pins and completed
-            -- cleanup before this request obtains any fresh grants.
-            local recovery_request: continuation.Request = {thread_id = previous.thread_id,
-                action_id = ids.action_id, attempt_id = ids.attempt_id, previous_attempt_id = previous.previous_attempt_id,
-                owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.choice.binding.binding_id,
-                binding_digest = plan.choice.binding.binding_digest.entry, profile_id = plan.choice.profile.id, profile_digest = plan.choice.binding.profile_digest.entry,
-                placement_binding_ref = plan.choice.placement_binding.binding_id, placement_binding_digest = plan.choice.placement_binding.binding_digest,
-                placement_methods = plan.choice.placement_binding.methods}
-            local recovered, recovery_error = interrupted.recover(recovery_request)
-            if not recovered then return nil, resolution.fail(recovery_code(recovery_error), "cannot recover saved window: " .. tostring(recovery_error)) end
-            local resume, resume_error = continuation.resolve_window(function(target: string, input: unknown): (unknown, string?)
-                local reply, err = funcs.call(target, input)
-                if err then return nil, tostring(err) end
-                return reply, nil
-            end, recovery_request)
-            first_start = resume_error == continuation.NEVER_RECORDED
-            if not resume and resume_error ~= continuation.NO_CONVERSATION and not first_start then
-                return nil, resolution.fail(recovery_code(resume_error), "cannot resume saved window: " .. tostring(resume_error))
-            end
+            -- Saved references grant nothing: the previous attempt's own row
+            -- and spec say whose it was and what it ran, and it is ended,
+            -- settled and cleaned before this request obtains any grant.
+            local recovery_error: string? = nil
+            resume, recovery_error = continuation.resume(transport.io(), {thread_id = previous.thread_id, action_id = ids.action_id, previous_attempt_id = previous.previous_attempt_id,
+                owner_id = requester, session_ref = assert(session_ref), binding_ref = plan.choice.binding.binding_id, profile_id = plan.choice.profile.id,
+                placement_ref = plan.choice.placement_binding.binding_id})
+            if recovery_error then return nil, resolution.fail(recovery_code(recovery_error), "cannot resume saved window: " .. recovery_error) end
         end
         local typed, grant_refused = resource(request.workspace_id, session_resource, "session")
         if not typed then return nil, grant_refused end
@@ -322,7 +308,7 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
     local carrier_request: harness_types.Request = {title = plan.title, request_key = request.request_id, choice = plan.choice, profile_grants = profile_grants, thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id,
         owner_id = requester, owner_incarnation = 1, parent_action_id = request.parent_action_id, brief = request.brief, resources = resources, environment = {},
         working_directory = working, secrets = secrets, workspace_id = request.workspace_id, session_ref = session_ref, account_ref = account_ref, resume_ref = initial_resume,
-        previous_attempt_id = previous and not first_start and previous.previous_attempt_id or nil, origin_view = request.origin_view, options = launch_opts}
+        resume = resume, origin_view = request.origin_view, options = launch_opts}
     return {plan = plan, request = carrier_request, requester = requester, request_id = request.request_id,
         thread_id = thread_id, action_id = ids.action_id, attempt_id = ids.attempt_id, session_ref = session_ref}, nil
 end

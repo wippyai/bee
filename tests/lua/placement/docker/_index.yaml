@@ -120,7 +120,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -163,7 +162,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -207,7 +205,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -252,7 +249,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -362,7 +358,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -399,7 +394,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
@@ -502,7 +496,6 @@ entries:
     placement_resolver: bee.placement.binding:resolver
     protocol: bee.placement.native:protocol
     materialization: bee.placement.native.service:materialization
-    prestart: bee.harness.carrier:prestart
     bounds: bee.drivers.values:bounds
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home

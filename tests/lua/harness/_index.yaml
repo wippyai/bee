@@ -127,11 +127,10 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    provenance: bee.harness.carrier:provenance
     checkpoint: bee.harness.carrier:checkpoint
     settle: bee.harness.carrier:settle
     driver_types: bee.drivers:types
-    hook_records: bee.harness.carrier:hook_records
+    records: bee.harness.carrier:records
     gateway_hooks: bee.gateway.hooks:hooks
     gateway_protocol: bee.gateway:protocol
     canonical: bee.drivers.values:canonical
@@ -169,11 +168,13 @@ entries:
     type: test
     suite: bee
   imports:
-    principals: bee.tests.support.principals:bound
-    bounds: bee.drivers.values:bounds
     test: wippy.test:test
-    hooks: bee.harness.carrier:hooks
+    spec_fixture: bee.tests.placement:spec_fixture
+    bounds: bee.drivers.values:bounds
     checkpoint: bee.harness.carrier:checkpoint
+    stream_json: bee.drivers.transport:stream_json
+    machine: bee.harness.carrier:machine
+    part_gateway: bee.harness.carrier:gateway
 - name: window_ready_policy
   kind: registry.entry
   meta:
@@ -1497,7 +1498,7 @@ entries:
     preferences: bee.drivers.descriptor:effective
     launch: bee.tests.support.driver:codex_launch
     claude_launch: bee.tests.support.driver:claude_launch
-    machine: bee.harness.carrier:machine
+    planning: bee.harness.carrier:planning
     types: bee.placement:types
     driver_types: bee.drivers:types
     launch_checks: bee.placement.native.service.launch:checks
@@ -2266,27 +2267,30 @@ entries:
   meta:
     type: test
     suite: bee
+    timeout: 600s
   security:
     policies:
-    - bee.harness.security:carrier_policy
-    - bee.harness.security:attempt_run_policy
+    - bee.tests.support:schema_policy
+    - bee.tests.harness:apply_test_policy
+    - bee.tests.harness:carrier_spawn_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
   imports:
+    arrange: bee.tests.placement:arrange
+    spec_fixture: bee.tests.placement:spec_fixture
+    store: bee.placement.native.persist:store
+    fixture: bee.tests.harness:launch_fixture
     carrier_fixtures: bee.tests.harness:carrier_fixtures
-    configuration: bee.drivers.binding:configuration
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     continuation: bee.harness.carrier:continuation
     checkpoint: bee.harness.carrier:checkpoint
     placement_fixture: bee.tests.harness:placement_fixture
-    hook_records: bee.harness.carrier:hook_records
+    records: bee.harness.carrier:records
     codex: bee.tests.support.driver:codex_launch
     claude: bee.tests.support.driver:claude_launch
     machine: bee.harness.carrier:machine
     planning: bee.harness.carrier:planning
-    catalog: bee.harness.catalog:catalog
-    hooks: bee.harness.carrier:hooks
-    interrupted: bee.harness.carrier:interrupted
-    checkpoint_types: bee.harness:checkpoint_types
 - name: saved_profiles_test
   kind: function.lua
   source: file://saved_profiles_test.lua
@@ -2959,7 +2963,7 @@ entries:
     planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     checkpoint: bee.harness.carrier:checkpoint
-    hook_records: bee.harness.carrier:hook_records
+    records: bee.harness.carrier:records
     placement_store: bee.placement.native.persist:store
     bounds: bee.drivers.values:bounds
     fixture: bee.tests.harness:launch_fixture

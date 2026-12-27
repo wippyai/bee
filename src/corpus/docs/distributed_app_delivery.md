@@ -411,7 +411,7 @@ namespace named by its subpath (`docs` of `app.notes.app:app` is `app.notes.app:
 so the application opens it by that name with `fs.get`; one overlay owner
 holds an application namespace on a node, so the name resolves to that
 workspace's folder. An application reads the identities of its databases (by
-name) from `bee.gov.binding:granted_resources`, which answers only for the
+name) from `bee.gov:granted_resources`, which answers only for the
 calling application's live grant; it never embeds a host-generated identity,
 so the same artifact works on every workspace and node. The shipped module ceiling includes `funcs` so the installed policy can
 authorize calls to the Threads owner, which checks the application's actor
@@ -426,8 +426,8 @@ caller's workspace and admits no inherited app grant. The
 runtime authorizes `contract.call` on the bare method name and
 `http_client.request` on the URL alone, so contract and HTTP grants never give
 an application those actions. They authorize `funcs.call` on the host gateway
-(`bee.gov.binding:contract_call` with `{binding, method, arguments}`,
-`bee.gov.binding:http_request` with `{method, url, headers, body, timeout}`).
+(`bee.gov:contract_call` with `{binding, method, arguments}`,
+`bee.gov:http_request` with `{method, url, headers, body, timeout}`).
 The gateway authenticates the broker-created application principal, reads
 that application's own live grant record and admits only the exact binding and
 method, or an approved method under the approved origin and path prefix

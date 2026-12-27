@@ -1,5 +1,6 @@
 """Root vocabulary has no implementation dependencies in its owner tree."""
 from pathlib import Path
+import re
 import unittest
 import yaml
 
@@ -29,3 +30,12 @@ class VocabularyTests(unittest.TestCase):
                     self.assertTrue(foundation or not target.startswith(owner + '.'), (identity, target))
                     if foundation or target.startswith(owner + ':'):
                         pending.append(target)
+
+    def test_the_pages_apps_are_written_from_name_install_entries_that_exist(self):
+        entries = {document['namespace'] + ':' + entry['name']
+                   for path in (ROOT / 'src').rglob('_index.yaml') for document in [yaml.safe_load(path.read_text())]
+                   for entry in document['entries']}
+        pages = [*(ROOT / 'src/corpus/docs').glob('*.md'), ROOT / 'src/corpus/component/capability.md']
+        absent = {name: path.name for path in pages
+                  for name in re.findall(r'\bbee\.gov(?:\.[a-z]+)*:[a-z_]+(?![a-z_]*\.<)', path.read_text()) if name not in entries}
+        self.assertEqual(absent, {})

@@ -109,7 +109,7 @@ A management plan has this request shape:
 
 Install and update require an exact version. An application plan returns a
 `governed` route with the measured artifact digest. The Library stages that
-artifact through `bee.gov.binding:destination_call` and uses the governed
+artifact through `bee.gov:destination_call` and uses the governed
 review and activation flow. Applications receive host-selected grants rather
 than caller-selected capability parameters.
 

@@ -40,7 +40,7 @@ file, 16 MiB total). It is not a filesystem server or an authorization boundary;
 returned Lua values must be remeasured before execution, not treated as immutable
 merely because the helper calls them snapshots.
 
-`bee.gov.binding:overlay_call` and the `bee.gov:overlay_contract` binding `overlay_local`.
+`bee.gov:overlay_call` and the `bee.gov:overlay_contract` binding `overlay_local`.
 This is private authoring, not activation.
 The managed Agent gateway admits `bee.gov.overlay.read` (list/read) and
 `bee.gov.overlay.write` (create/put/append/remove/freeze) only through this
@@ -314,11 +314,11 @@ record and admission in one registry overlay transaction. It reuses a contained
 live grant after measuring and checking a later artifact, while widening
 requests a new permission approval. File grants root in the destination
 workspace's folder from the node catalog; contract and HTTP grants authorize
-only the capability gateway (`bee.gov.binding:contract_call`,
-`bee.gov.binding:http_request`), which checks the caller's own live record. A
+only the capability gateway (`bee.gov:contract_call`,
+`bee.gov:http_request`), which checks the caller's own live record. A
 `process.exec` grant installs a host-created executor fixed to the approved
 folder and the host PATH, and an expression grant that runs only the approved
-command, alone or with further arguments; `bee.gov.binding:granted_resources`
+command, alone or with further arguments; `bee.gov:granted_resources`
 names it under `executors[command][directory]`. A runtime module outside the
 profile's `modules` is admitted for the application only by an approved request
 for a capability whose catalog template names that module (`exec` by
@@ -415,7 +415,7 @@ requirement selecting into `bee.harness.launch:harness_activation` is refused.
 Application overlays activate no driver. The driver's login is each
 `bee.credential_format` entry's `meta.provider` with its file destination;
 admission reads these declared fields and places no requirement on entry
-identifiers. The host selects `bee.gov.binding:driver_bindings` as the
+identifiers. The host selects `bee.gov:driver_bindings` as the
 activation declaration's admission
 reader. The shared driver resolver combines the original host selection with
 bindings derived from consumed desired artifacts in the existing activation

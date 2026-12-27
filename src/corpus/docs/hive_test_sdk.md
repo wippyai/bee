@@ -26,8 +26,8 @@ The shared manifest defines:
 - `app.testsdk:peer`, the `test_sdk_peer` agent tool whose app code calls its copy;
 - `app.testsdk:configuration_test`, an associated, exposed application test.
 
-The guide and two-node fixture use `bee.gov.traits:hive_sdk_example` to produce
-the same five entries. The guide suite freezes that exact example and sends it
+The `hive_sdk` section of the overlay tool's guide carries a complete example.
+The guide suite freezes that exact example and sends it
 through production destination preflight, including all four listed
 capabilities. It asserts readiness and preparation of destination-local
 approval. The e2e fixture installs copies on two independent nodes, runs the

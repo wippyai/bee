@@ -37,7 +37,7 @@ For an application, activation installs a host-created `exec.native` executor
 PATH (`bee.capability:exec_path`), and a `security.policy.expr` grant that
 admits `exec.get` on that executor and `exec.run` only for the approved command
 with no `work_dir` and no environment names. The application finds its executor
-through `bee.gov.binding:granted_resources` under `executors[command][directory]`.
+through `bee.gov:granted_resources` under `executors[command][directory]`.
 
 For an agent attempt, the approval itself is the grant: `process_run` runs the
 command through `bee.gateway.env:process_executor` in the approved folder of
@@ -49,7 +49,7 @@ the bound workspace.
 application under `bee.capability:app_database_root`, outside every readable
 workspace tree. Its migrations name it as `meta.target_db = <name>`; the
 application and its agent tools open it by the id
-`bee.gov.binding:granted_resources` returns under `databases[<name>]`.
+`bee.gov:granted_resources` returns under `databases[<name>]`.
 
 ## Agent tools
 

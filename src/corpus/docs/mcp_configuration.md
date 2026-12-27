@@ -61,7 +61,7 @@ direct call. The gateway does not rewrite a running harness's system prompt.
 
 ## Built-in tools
 
-`overlay` reaches the public `bee.gov.binding:overlay_call` facade. `guide`
+`overlay` reaches the public `bee.gov:overlay_call` facade. `guide`
 names no overlay: without `section` it returns the short index with the
 section list, with `section` one section, and with `include_example` the
 minimal worked example with its entries JSON inline. `create`, `list files

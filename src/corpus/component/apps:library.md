@@ -68,12 +68,12 @@ updates, and Pin keeps the installed version. Each followed version asks for
 its own approval.
 
 Package and activation operations use the public Hub and governance facades.
-`bee.gov.binding:destination_call` runs under `bee.gov.delivery.read`, `manage`,
+`bee.gov:destination_call` runs under `bee.gov.delivery.read`, `manage`,
 `activate` and `follow`; the operations it uses are `available`, `list`,
 `activations`, `stage`, `stage_hub`, `get`, `changes`, `review`, `select`,
 `prepare`, `step`, `status`, `recover`, `revert`, `uninstall` and `follow`.
 The Library shares installed
-versions through `bee.gov.binding:delivery_call`, and opens applications through
+versions through `bee.gov:delivery_call`, and opens applications through
 its `bee.app:client` broker. The public Hub
 facade `bee.hub.binding:call` runs under `bee.hub.read`, `bee.hub.manage` and,
 for the Bee deployment root, `bee.hub.self_update`. The approval decision

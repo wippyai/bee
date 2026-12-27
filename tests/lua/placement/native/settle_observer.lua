@@ -3,7 +3,6 @@
 local bounds = require("bounds")
 local store = require("store")
 local service = require("service")
-local docker = require("docker")
 local M = {}
 function M.reconcile(value: unknown): {ok: boolean, message: string?}
     local object = assert(bounds.object(value))
@@ -23,10 +22,6 @@ end
 -- own.
 function M.sweep(_: unknown): {ok: boolean, message: string?}
     service.sweep()
-    return {ok = true}
-end
-function M.docker_sweep(_: unknown): {ok: boolean, message: string?}
-    docker.sweep()
     return {ok = true}
 end
 return M

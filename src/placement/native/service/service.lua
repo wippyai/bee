@@ -194,14 +194,9 @@ local function unproven_detail(detail: string, unobservable: string?): string
     if unobservable then return detail .. "; " .. unobservable end
     return detail
 end
--- revoke_through retires the gateway bindings an attempt holds at or below its
--- attached carrier epoch; the epoch fence keeps a later carrier's binding
--- alive.
-local function revoke_through(attempt: types.Attempt, why: string)
-    ask_gateway(attempt.attempt_id, resources.GATEWAY_REVOKE_ATTEMPT, {attempt_id = attempt.attempt_id, carrier_epoch = attempt.attachment_generation},
-        "revoked", "revoke_failed", why .. "; bindings through carrier epoch " .. tostring(attempt.attachment_generation))
-end
--- Placement supervision owns retirement independently of any carrier.
+-- Retires the gateway bindings an attempt holds at or below its attached
+-- carrier epoch; the placement supervision owns this independently of any
+-- carrier, and the epoch fence keeps a later carrier's binding alive.
 function M.retire_gateway(attempt: types.Attempt, why: string)
     local db = store.open()
     if not db then return end
@@ -209,32 +204,8 @@ function M.retire_gateway(attempt: types.Attempt, why: string)
     local request = row and store.spec(row) or nil
     db:release()
     if not request or not request.gateway or attempt.attachment_generation < 1 then return end
-    revoke_through(attempt, why)
-end
--- retire_failed_starts retires what starts that failed without a child still
--- hold. Those that observe such a start may not all revoke, so a supervision
--- pass does, from the recorded state.
-function M.retire_failed_starts(kind: "native" | "docker"): Reply?
-    local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "open placement store") end
-    local rows, read_error = supervision.unretired(db, kind, M.SWEEP_BOUND)
-    if read_error or not rows then
-        db:release()
-        return fail("STORAGE", "read unretired bindings")
-    end
-    local held: {types.Attempt} = {}
-    for _, row in ipairs(rows) do
-        local attempt_id = bounds.id(row.attempt_id)
-        local attempt = attempt_id and store.attempt(db, attempt_id) or nil
-        if not attempt then
-            db:release()
-            return fail("STORAGE", "failed start is unreadable")
-        end
-        held[#held + 1] = attempt
-    end
-    db:release()
-    for _, attempt in ipairs(held) do revoke_through(attempt, "the start failed without a child") end
-    return nil
+    ask_gateway(attempt.attempt_id, resources.GATEWAY_REVOKE_ATTEMPT, {attempt_id = attempt.attempt_id, carrier_epoch = attempt.attachment_generation},
+        "revoked", "revoke_failed", why .. "; bindings through carrier epoch " .. tostring(attempt.attachment_generation))
 end
 -- stop_attempt is the owner-independent core shared with supervision.
 function M.stop_attempt(attempt: types.Attempt, mode: types.StopMode): Reply
@@ -411,6 +382,7 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
         -- lives. Once it does not and no child was asked for, nothing started.
         local present = M.runner_present(row)
         if present == false and row.spawn == "none" then
+            M.retire_gateway(attempt, "runtime owner ended before child creation")
             -- A runner's start fails. A window, and a start that names no
             -- runner, end with proof that nothing ran.
             if row.is_window ~= 1 and bounds.id(row.runner_pid) then
@@ -422,7 +394,6 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
                 db:release()
                 return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
             end
-            M.retire_gateway(attempt, "runtime owner ended before child creation")
             return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
         end
         if present then
@@ -596,8 +567,6 @@ function M.sweep(): Reply
         end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
-    local unretired = M.retire_failed_starts("native")
-    if unretired then return unretired end
     return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched})
 end
 

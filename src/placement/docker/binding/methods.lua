@@ -438,7 +438,6 @@ function M.sweep(): Reply
         end
         if result and result.ok then count = count + 1 end
     end
-    failure = failure or local_attempts.retire_failed_starts("docker")
     seam.hold("bee.placement.docker.binding.methods.swept")
     return failure or succeed({reconciled = count})
 end

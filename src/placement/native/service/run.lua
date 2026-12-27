@@ -3,6 +3,7 @@
 -- the claim, the files, the child and its identity, the control messages it
 -- is asked with, and what is left to do once it ended.
 local process = require("process")
+local logger = require("logger")
 local sql = require("sql")
 local bounds = require("bounds")
 local types = require("types")
@@ -73,29 +74,34 @@ function M.refuse(run: Run, reason: string): string
     run.db:release()
     return reason
 end
+-- record_failed_start records a raised cause as the failure of a start that is
+-- still starting and asked for no child, and answers why it could not.
+local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
+    local row, row_error = store.row(db, run.attempt_id)
+    if not row then return row_error or "attempt is not recorded" end
+    if row.execution_state ~= "starting" or row.spawn ~= "none" then return nil end
+    local failed = store.fail_start(db, run.attempt_id, service.UNSTARTED .. ": " .. cause)
+    if not failed.ok then return failed.message or "record failed start" end
+    M.end_binding(run, "revoke", "start failed")
+    service.wake_supervision(db, run.attempt_id, run.executor.kind)
+    service.tell_carrier(run.attempt_id)
+    return nil
+end
 -- settling runs the work of a claimed start. An error that ends the work while
 -- the attempt is still starting and asked for no child is recorded here as the
 -- start's failure, with its cause, and raised again. Once a child was asked
--- for, the rules of its placement decide.
+-- for, the rules of its placement decide. A failure to record is logged, and
+-- the error that ended the work is the one raised.
 function M.settling(run: Run, work: () -> ())
     local completed, failure = pcall(work)
     if completed then return end
     local db, problem = store.open()
     if db then
-        local row = store.row(db, run.attempt_id)
-        if row and row.execution_state == "starting" and row.spawn == "none" then
-            local failed = store.fail_start(db, run.attempt_id, service.UNSTARTED .. ": " .. tostring(failure))
-            if failed.ok then
-                M.end_binding(run, "revoke", "start failed")
-                service.wake_supervision(db, run.attempt_id, run.executor.kind)
-                service.tell_carrier(run.attempt_id)
-            else
-                problem = failed.message
-            end
-        end
+        local ran, unrecorded = pcall(record_failed_start, db, run, tostring(failure))
+        if ran then problem = unrecorded else problem = tostring(unrecorded) end
         db:release()
     end
-    if problem then failure = tostring(failure) .. "; record failed start: " .. problem end
+    if problem then logger:error("A failed start was not recorded", {attempt_id = run.attempt_id, cause = problem}) end
     error(failure, 0)
 end
 -- launch takes a claimed attempt to its child, which open starts, and answers

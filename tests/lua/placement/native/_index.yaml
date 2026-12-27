@@ -318,6 +318,15 @@ entries:
     window: bee.placement.native.service:window
     executor: bee.placement.native.service:executor
     operations: bee.placement.native.service:operations
+- name: log_watch_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A case reads the log entries the code under test writes
+  policy:
+    actions: [events.subscribe]
+    resources: '*'
+    effect: allow
 - name: start_outcome_test
   kind: function.lua
   source: file://start_outcome_test.lua
@@ -325,10 +334,11 @@ entries:
   meta:
     type: test
     suite: bee
-  modules: [process, channel, time, funcs, security]
+  modules: [process, channel, time, funcs, security, events, logger, json]
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
+    - bee.tests.placement.native:log_watch_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy

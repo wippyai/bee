@@ -16,6 +16,9 @@ local principals = require("principals")
 local decode = require("decode")
 local protocol = require("protocol")
 local bounds = require("bounds")
+local events = require("events")
+local json = require("json")
+local logger = require("logger")
 local OWNER = "bee.test.start-outcome"
 local ENDED_UNSTARTED = "the runner ended before it started the agent"
 local CRASH = "fixture executor crashed while it prepared"
@@ -89,6 +92,21 @@ local function failed_once(id: string): string
     test.eq(kinds["child.not_started"], 1)
     test.eq(kinds["child.start_failed"], 1)
     return assert(attempt.start_failure)
+end
+-- logged answers the data of the log entry with the message, among those
+-- written before this call.
+local function logged(logs, message: string): {[string]: unknown}?
+    local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
+    logger:info(marker)
+    local found: {[string]: unknown}? = nil
+    while true do
+        local event = assert(bounds.object((logs:channel():receive())))
+        local data = assert(bounds.object(event.data))
+        local entry = assert(bounds.object(data.entry))
+        if entry.message == marker then return found end
+        if entry.message == message then found = data end
+    end
+    error("unreachable")
 end
 local ORDERS = {reconcile_first = true, exit_first = false}
 local function define_tests()
@@ -176,6 +194,28 @@ local function define_tests()
                 test.eq(read(id).execution_state, "uncertain")
             end)
         end
+        test.it("ends a runner with its own error when its failure cannot be written", function()
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local id, runner = claimed()
+            local db = assert(store.open())
+            assert(db:execute("CREATE TRIGGER bee_test_refused_record BEFORE UPDATE ON bee_attempts WHEN NEW.execution_state = 'start_failed' AND NEW.attempt_id = '"
+                .. id .. "' BEGIN SELECT RAISE(ABORT, 'refused by the case'); END"))
+            local ran, ended = pcall(raise, runner, "the runner's own error")
+            assert(db:execute("DROP TRIGGER bee_test_refused_record"))
+            db:release()
+            assert(ran, tostring(ended))
+            test.contains(ended, "the runner's own error")
+            test.is_nil((tostring(ended):find("record failed start", 1, true)))
+            test.is_nil((tostring(ended):find("refused by the case", 1, true)))
+            local attempt, row = read(id)
+            test.eq(attempt.execution_state, "starting")
+            test.eq(row.runner_pid, runner)
+            local data = assert(logged(logs, "A failed start was not recorded"), "the refused write is not logged")
+            logs:close()
+            test.contains(assert(json.encode(data)), "refused by the case")
+            service.runner_ended(id, runner, ended)
+            test.eq(read(id).execution_state, "start_failed")
+        end)
         test.it("settles once when two callers record the failure together", function()
             local id, runner = claimed()
             kill(runner)

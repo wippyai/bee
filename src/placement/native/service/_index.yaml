@@ -141,7 +141,7 @@ entries:
 - name: run
   kind: library.lua
   source: file://run.lua
-  modules: [process, sql]
+  modules: [process, sql, logger]
   imports:
     bounds: bee.drivers.values:bounds
     types: bee.placement:types

@@ -24,6 +24,7 @@ local exec = require("exec")
 local quote = require("quote")
 local security = require("security")
 local part_preparation = require("part_preparation")
+local seam = require("seam")
 local M = {}
 type Reply = part_preparation.Reply
 local fail = part_preparation.fail
@@ -326,16 +327,45 @@ function M.tell_carrier(attempt_id: string)
     local recipient = row and bounds.id(row.recipient)
     if row and recipient then process.send(recipient, protocol.TOPIC_STARTED, {attempt_id = attempt_id, generation = bounds.count(row.attachment_generation)}) end
 end
--- A runner that was killed, or whose node is gone, recorded nothing: its
--- start failed without a cause of its own.
-local function fail_unrecorded_start(attempt_id: string): Reply
+-- wake_supervision asks the attempt's supervision owner to run. The Docker
+-- owner is a permanent service woken directly; the native sweeper is woken
+-- through the Hive supervisor. The attempt's state is durable and each owner
+-- reads its backlog when it starts, so a wake it cannot take is recorded on the
+-- attempt and served by that start.
+function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): boolean
+    local owner = kind == "docker" and resources.DOCKER_OWNER or resources.SWEEPER
+    local woke, problem = false, nil
+    if kind == "docker" then
+        local pid = process.registry.lookup(resources.DOCKER_OWNER, process.registry.LOCAL)
+        if pid then
+            local sent, send_error = process.send(tostring(pid), resources.DOCKER_WAKE, {})
+            woke, problem = sent == true, send_error and tostring(send_error) or nil
+        else problem = "Docker owner is not running" end
+    else
+        woke, problem = demand.wake(owner)
+    end
+    if not woke then
+        store.transition(db, attempt_id, {change = "note", evidence = {kind = "supervision.wake_deferred",
+            detail = owner .. " wake deferred to its startup backlog read: " .. tostring(problem)}})
+    end
+    return woke
+end
+-- settle_ended_start settles the start of a runner that ended while its
+-- attempt was starting and asked for no child. Reconcile and the runner
+-- service may both see that end; what belongs to the settlement is done by the
+-- one that records it.
+local function settle_ended_start(attempt_id: string, kind: unknown, reason: string, ending: string): store.Result
+    seam.hold("bee.placement.native.service.service.unstarted_settling", {attempt_id = attempt_id})
     local db, open_error = store.open()
-    if not db then return fail("STORAGE", open_error or "open placement store") end
-    local failed = store.fail_start(db, attempt_id, M.UNSTARTED)
+    if not db then return {ok = false, code = "STORAGE", message = open_error or "open placement store"} end
+    local settled = store.fail_start(db, attempt_id, reason)
+    if settled.wrote then
+        store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = ending}})
+        M.wake_supervision(db, attempt_id, kind)
+        M.tell_carrier(attempt_id)
+    end
     db:release()
-    if not failed.ok then return fail(failed.code or "STORAGE", failed.message or "record failed start") end
-    M.tell_carrier(attempt_id)
-    return succeed(failed.attempt)
+    return settled
 end
 function M.reconcile_attempt(attempt: types.Attempt): Reply
     if attempt.execution_state == "uncertain" then
@@ -355,7 +385,15 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
             M.retire_gateway(attempt, "runtime owner ended before child creation")
             -- A runner's start fails. A window, and a start that names no
             -- runner, end with proof that nothing ran.
-            if row.is_window ~= 1 and bounds.id(row.runner_pid) then return fail_unrecorded_start(attempt.attempt_id) end
+            if row.is_window ~= 1 and bounds.id(row.runner_pid) then
+                local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, M.UNSTARTED, "the runtime reports the runner gone")
+                if not settled.ok then return fail(settled.code or "STORAGE", settled.message or "record failed start") end
+                local db, open_error = store.open()
+                if not db then return fail("STORAGE", open_error or "open placement store") end
+                local current, read_error = store.attempt(db, attempt.attempt_id)
+                db:release()
+                return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
+            end
             return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
         end
         if present then
@@ -396,6 +434,12 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
     local row = store.row(db, attempt_id)
     if row and row.runner_pid == runner then
         local state = row.execution_state
+        if state == "starting" and row.spawn == "none" then
+            db:release()
+            local unstarted = settle_ended_start(attempt_id, row.placement_kind, M.UNSTARTED .. ": " .. cause, cause)
+            if not unstarted.ok then logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(unstarted.message)}) end
+            return
+        end
         local settled: store.Result? = nil
         if state == "starting" or (state == "stopping" and row.spawn == "none") then
             settled = store.fail_start(db, attempt_id, M.UNSTARTED .. ": " .. cause)
@@ -411,33 +455,11 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
         M.wake_supervision(db, attempt_id, row.placement_kind)
     end
     db:release()
-    M.tell_carrier(attempt_id)
+    -- Whoever records a failed start tells the carrier then.
+    if not (row and row.execution_state == "start_failed") then M.tell_carrier(attempt_id) end
 end
 -- sweep: placement's own supervision reconciles every live attempt, which
 -- bounds how long revoked authority stays in use.
--- wake_supervision asks the attempt's supervision owner to run. The Docker
--- owner is a permanent service woken directly; the native sweeper is woken
--- through the Hive supervisor. The attempt's state is durable and each owner
--- reads its backlog when it starts, so a wake it cannot take is recorded on the
--- attempt and served by that start.
-function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): boolean
-    local owner = kind == "docker" and resources.DOCKER_OWNER or resources.SWEEPER
-    local woke, problem = false, nil
-    if kind == "docker" then
-        local pid = process.registry.lookup(resources.DOCKER_OWNER, process.registry.LOCAL)
-        if pid then
-            local sent, send_error = process.send(tostring(pid), resources.DOCKER_WAKE, {})
-            woke, problem = sent == true, send_error and tostring(send_error) or nil
-        else problem = "Docker owner is not running" end
-    else
-        woke, problem = demand.wake(owner)
-    end
-    if not woke then
-        store.transition(db, attempt_id, {change = "note", evidence = {kind = "supervision.wake_deferred",
-            detail = owner .. " wake deferred to its startup backlog read: " .. tostring(problem)}})
-    end
-    return woke
-end
 function M.pending(): boolean
     local db, problem = store.open()
     if not db then error(problem or "open placement backlog") end

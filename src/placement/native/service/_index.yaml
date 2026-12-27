@@ -90,6 +90,7 @@ entries:
   - sql
   - uuid
   imports:
+    seam: bee.process:seam
     launch_environment: bee.placement.native.service.launch:environment
     trust_lifetime: bee.placement.native.service:trust_lifetime
     bounds: bee.drivers.values:bounds

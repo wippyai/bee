@@ -16,7 +16,7 @@ local types = require("types")
 local env = require("env")
 local process = require("process")
 local channel = require("channel")
-local eventbus = require("events")
+local sweeper_hold = require("sweeper_hold")
 
 local counter = 0
 local owners: {string} = {}
@@ -111,37 +111,6 @@ local function claim_attempt(db, request: types.Spec)
         evidence = {kind = "test.started", detail = "test setup"},
     })
     if not starting.ok then error(tostring(starting.message)) end
-end
-
--- hold_sweeper_name keeps the sweeper from running: its service is stopped
--- and a holder process owns its name, so a demanded start cannot register.
-local function hold_sweeper_name(): string
-    local events = assert(process.events())
-    while true do
-        local running = process.registry.lookup(resources.SWEEPER, process.registry.LOCAL)
-        if running and process.monitor(tostring(running)) then
-            assert(eventbus.send("supervisor", "service.stop", "bee.placement.native.service:sweeper_service"))
-            while true do
-                local event = assert((events:receive()))
-                if event.kind == process.event.EXIT and tostring(event.from) == tostring(running) then break end
-            end
-        end
-        local acks = assert(process.listen("bee.test.name.held", {message = true}))
-        local holder = tostring(assert(process.spawn("bee.tests.placement.native:name_holder", "bee:workers", resources.SWEEPER, tostring(process.pid()))))
-        local message = assert((acks:receive()))
-        process.unlisten(acks)
-        local held = assert(message:payload():data())
-        if held.ok == true then return holder end
-    end
-end
-local function release_sweeper_name(holder: string)
-    local events = assert(process.events())
-    assert(process.monitor(holder))
-    assert(process.cancel(holder, "sweeper name released"))
-    while true do
-        local event = assert((events:receive()))
-        if event.kind == process.event.EXIT and tostring(event.from) == holder then return end
-    end
 end
 
 local function with_preparer(config: {[string]: unknown}, body: () -> ())
@@ -746,7 +715,7 @@ local cases = test.run_cases(define_tests)
 -- The suite's cases are the only cleanup callers: the sweeper stays held off
 -- until every attempt they record is settled.
 return {run = function(options)
-    local sweeper = hold_sweeper_name()
+    local sweeper = sweeper_hold.hold()
     local ok, result = pcall(cases, options)
     local events = assert(process.events())
     local pending: {[string]: boolean} = {}
@@ -772,7 +741,7 @@ return {run = function(options)
         assert(arrange.put(db, id, {cleanup = "complete", evidence = {kind = "workdir_preparers.settled", detail = "fixture roots removed after assertions"}}).ok)
     end
     db:release()
-    release_sweeper_name(sweeper)
+    sweeper_hold.release(sweeper)
     owners, attempts, roots = {}, {}, {}
     if not ok then error(tostring(result)) end
     return result

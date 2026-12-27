@@ -119,6 +119,8 @@ entries:
     path: .imports.seam
   - entry: bee.placement.native.service:runner
     path: .imports.seam
+  - entry: bee.placement.native.service:service
+    path: .imports.seam
   - entry: bee.placement.native.service:run
     path: .imports.seam
   - entry: bee.placement.native.service:process_runner

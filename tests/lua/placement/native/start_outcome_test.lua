@@ -16,6 +16,7 @@ local principals = require("principals")
 local decode = require("decode")
 local protocol = require("protocol")
 local bounds = require("bounds")
+local sweeper_hold = require("sweeper_hold")
 local events = require("events")
 local json = require("json")
 local logger = require("logger")
@@ -233,6 +234,56 @@ local function define_tests()
                 test.is_true(result.ok, result.message)
                 test.eq(assert(result.attempt).execution_state, "start_failed")
             end
+            failed_once(id)
+        end)
+        test.it("settles once when both observers read the start before either writes", function()
+            local sweeper = sweeper_hold.hold()
+            local id, runner = claimed()
+            kill(runner)
+            local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
+            local held = assert(process.listen("bee.test.settle.held", {message = true}))
+            local client = funcs.new():with_context({["bee.test.settle.controller"] = process.pid()}):with_actor(principals.actor(OWNER))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+            local reconciling = assert(client:async("bee.tests.placement.native:fixture_reconcile", {attempt_id = id}))
+            local ending = assert(client:async("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner}))
+            local observers: {string} = {}
+            for index = 1, 2 do
+                local selected = channel.select({held:case_receive(), reconciling:response():case_receive(), ending:response():case_receive()})
+                if selected.channel ~= held then
+                    local future = selected.channel == reconciling:response() and reconciling or ending
+                    local payload, problem = future:result()
+                    error("an observer ended before it was held: " .. (future == reconciling and "reconcile " or "runner_ended ") .. "held " .. tostring(#observers) .. " " .. tostring(problem or assert(json.encode(assert(payload):data()))))
+                end
+                local message = selected.value
+                local point = assert(bounds.object(message:payload():data()))
+                test.eq(point.attempt_id, id)
+                observers[index] = assert(bounds.id(point.observer))
+            end
+            test.neq(observers[1], observers[2])
+            test.eq(read(id).execution_state, "starting", "both observers read a start nobody has written")
+            for _, observer in ipairs(observers) do assert(process.send(observer, "bee.test.settle.release", {})) end
+            for _, future in ipairs({reconciling, ending}) do
+                assert(future:response():receive())
+                local payload, problem = future:result()
+                assert(not problem, tostring(problem))
+                local reply = assert(bounds.object(assert(payload):data()))
+                test.is_true(reply.ok, tostring(reply.message))
+            end
+            sweeper_hold.release(sweeper)
+            assert(process.send(process.pid(), protocol.TOPIC_STARTED, {barrier = true}))
+            local hints = 0
+            while true do
+                local message = assert((told:receive()))
+                local data = assert(bounds.object(message:payload():data()))
+                if data.barrier then break end
+                if data.attempt_id == id then hints = hints + 1 end
+            end
+            process.unlisten(told)
+            process.unlisten(held)
+            test.eq(hints, 1, "the carrier is told once")
+            local _, row, kinds = read(id)
+            test.is_nil(row.runner_pid)
+            test.eq(kinds["runner.exited"], 1)
             failed_once(id)
         end)
         test.it("leaves an ended attempt as it is when its failure is recorded late", function()

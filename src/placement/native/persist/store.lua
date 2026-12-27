@@ -46,7 +46,8 @@ type Update = {
     preparers: (({Preparer}, integer) -> string?)?,
     evidence: {kind: string, detail: string},
 }
-type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?}
+-- wrote: this call recorded the settlement it answers.
+type Result = {ok: boolean, code: string?, message: string?, attempt: types.Attempt?, wrote: boolean?}
 -- What a placement adds to the spec it records: what it can promise and the
 -- container a Docker attempt runs in.
 type Placed = {kind: "native" | "docker", capability: types.Capability, exit_observation: types.ExitObservation, host_json: string?}
@@ -363,13 +364,15 @@ end
 -- inventory of a container runtime is such a proof. An attempt that already
 -- ended is answered as it stands.
 function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
-    return commit(db, function(tx: sql.Transaction): Result
+    local ended = false
+    local settled = commit(db, function(tx: sql.Transaction): Result
         local row, row_error = state(tx, attempt_id)
         if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
         local execution = placement_decode.execution(row.execution_state)
         if execution and types.ended(execution) then
             local attempt, invalid = project(row)
             if not attempt then return {ok = false, code = "STORAGE", message = invalid} end
+            ended = true
             return {ok = true, attempt = attempt}
         end
         if row.placement_kind ~= "docker" and row.spawn ~= "none" then
@@ -382,6 +385,8 @@ function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
         end
         return M.change(tx, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
     end)
+    settled.wrote = settled.ok and not ended
+    return settled
 end
 -- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)

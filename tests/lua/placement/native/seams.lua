@@ -118,6 +118,13 @@ points["bee.placement.native.service.service.fence_timer"] = function(): unknown
     return {controller = controller, report = "bee.test.attach.held", release = "bee.test.attach.timeout", payload = {phase = "waiting"}}
 end
 
+points["bee.placement.native.service.service.unstarted_settling"] = function(payload: unknown?): unknown
+    local controller = ctx.get("bee.test.settle.controller")
+    if type(controller) ~= "string" then return nil end
+    return {controller = controller, report = "bee.test.settle.held", release = "bee.test.settle.release",
+        payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
+end
+
 points["bee.placement.native.service.workdir_preparers.cleanup_attempted"] = function(): unknown
     local observer = fixture().cleanup_observer
     if type(observer) == "string" then assert(process.send(observer, "bee.test.preparer.observed", {})) end

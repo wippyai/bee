@@ -107,6 +107,8 @@ entries:
     - bee.tests.placement.native:fixture_start_unacknowledged
     - bee.tests.placement.native:fixture_start_raising
     - bee.tests.placement.native:fixture_open_window
+    - bee.tests.placement.native:fixture_reconcile
+    - bee.tests.placement.native:fixture_runner_ended
     effect: allow
 - name: any_function_policy
   kind: security.policy
@@ -296,6 +298,42 @@ entries:
     window: bee.placement.native.service:window
     executor: bee.placement.native.service:executor
     operations: bee.placement.native.service:operations
+- name: fixture_reconcile
+  kind: function.lua
+  source: file://settle_observer.lua
+  method: reconcile
+  meta:
+    type: test_support
+  modules: [process]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.security.gateway:gateway_supervision_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    service: bee.placement.native.service:service
+- name: fixture_runner_ended
+  kind: function.lua
+  source: file://settle_observer.lua
+  method: runner_ended
+  meta:
+    type: test_support
+  modules: [process]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.security.gateway:gateway_supervision_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    service: bee.placement.native.service:service
 - name: fixture_open_window
   kind: function.lua
   source: file://start_outcome_fixture.lua
@@ -345,6 +383,7 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
+    sweeper_hold: bee.tests.placement.native:sweeper_hold
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
     spec: bee.placement:spec
@@ -355,6 +394,16 @@ entries:
     decode: bee.placement:decode
     protocol: bee.placement.native:protocol
     bounds: bee.drivers.values:bounds
+- name: sweeper_hold
+  kind: library.lua
+  source: file://sweeper_hold.lua
+  meta:
+    type: test_support
+  modules:
+  - process
+  - events
+  imports:
+    resources: bee.placement.native.env:resources
 - name: preparer_temp_root
   kind: env.variable
   meta:
@@ -389,6 +438,7 @@ entries:
     - bee.placement.native.security:placement_runner_policy
     - bee.git.worktree.security:worktree_policy
   imports:
+    sweeper_hold: bee.tests.placement.native:sweeper_hold
     resources: bee.placement.native.env:resources
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture

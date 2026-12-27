@@ -18,10 +18,10 @@ local time = require("time")
 local M = {}
 -- The time fact of a request: its deadline while it waits for the person,
 -- afterwards who settled it and when.
-local function timing(view: model.ApprovalView, displays: {[string]: model.Display}?, machines: {[string]: string}?): string
+local function timing(view: model.ApprovalView, state: model.State): string
     if view.state == "pending" then return "Decide by: " .. clock.local_deadline(view.expires_at) end
     local settled = view.decided_at
-    return model.decision_line(view, displays, machines) .. (settled and (" · " .. clock.local_time(settled)) or "")
+    return model.decision_line(view, state.displays, state) .. (settled and (" · " .. clock.local_time(settled)) or "")
 end
 local function prompt_lines(prompt: string, width: integer, prefix: string?): {string}
     local rest = (prefix == nil and "Asked: " or prefix) .. prompt
@@ -79,7 +79,7 @@ local function draw_windows(width: integer, height: integer, preferences: appear
         local request = state.rows[grant.approval_id or ""]
         local folder = review_lines.folder_text(grant)
         local who = state.requester_names and state.requester_names[grant.requester_id] or (grant.requester_id:match("^bs:") and "Agent session" or "App")
-        local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.stamp(grant.until_ms)) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
+        local duration = grant.until_ms and (windows.permanent(grant.until_ms) and "until you revoke it" or "until " .. clock.local_time(clock.stamp(grant.until_ms))) or (grant.terms.kind == "until_revoked" and "until you remove access" or "while its session or connection is open")
         local usage = grant.max_uses and (" · " .. tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses") or ""
         local label = (names[grant.domain] or "Permission") .. " for " .. who .. " · " .. grant.state .. " · " .. duration .. usage
         local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
@@ -120,7 +120,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
     local activation = detail.proposal.ref == model.ACTIVATION
     local one_time = activation or detail.proposal.ref == "bee.harness.profiles:propose"
     local cap = one_time and 0 or model.window_cap(state)
-    frame.header(painter, "NEEDS YOU", detail.state == "pending" and "Reviewing request" or model.decision_line(detail, state.displays, state.machines))
+    frame.header(painter, "NEEDS YOU", detail.state == "pending" and "Reviewing request" or model.decision_line(detail, state.displays, state))
     local lines: {string} = {}
     local readable = width > 2 and detail.prompt.text ~= nil
     for _, item in ipairs(group) do
@@ -144,7 +144,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
             for _, line in ipairs(review_lines.permission_lines(item)) do source[#source + 1] = line end
             source[#source + 1] = "Lasts: " .. model.duration(item, state.displays)
         end
-        source[#source + 1] = timing(item, state.displays, state.machines)
+        source[#source + 1] = timing(item, state)
         if not card then
             source[#source + 1] = ""
             local consequence = item.proposal.payload.consequence
@@ -154,7 +154,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
                 or "Approval lets this action proceed. Its changes may remain after access ends."
         end
         local result = type(item.effect_result) == "table" and item.effect_result or (item.effect and item.effect.receipt)
-        if type(result) == "table" and type(result.error) == "string" then source[#source + 1] = model.decision_line(item, state.displays, state.machines) .. ": " .. wire.text(result.error, 2048) end
+        if type(result) == "table" and type(result.error) == "string" then source[#source + 1] = model.decision_line(item, state.displays, state) .. ": " .. wire.text(result.error, 2048) end
         for _, line in ipairs(source) do
             for _, wrapped in ipairs(prompt_lines(line, width, "")) do
                 if tty.text.width(wrapped) > width - 2 then readable = false end
@@ -186,7 +186,7 @@ local function draw_prompt(width: integer, height: integer, preferences: appeara
         end
     end
     local message = status ~= "" and status or state.notice
-    if message == "" then message = detail.state ~= "pending" and model.decision_line(detail, state.displays, state.machines) or (complete and "Read the request, then press A or D to decide" or "Read every line before deciding · ↓ scroll") end
+    if message == "" then message = detail.state ~= "pending" and model.decision_line(detail, state.displays, state) or (complete and "Read the request, then press A or D to decide" or "Read every line before deciding · ↓ scroll") end
     frame.footer(painter, message, frame.hints({{key = "↑↓", verb = "scroll"}}), nil, height >= 4 and buttons or {})
     return {rows = frame.rows(painter), hits = painter.hits, controls = frame.controls(painter), capacity = visible, offset = top,
         review_first = top + 1, review_last = math.min(#lines, top + visible), review_total = readable and #lines or nil}
@@ -294,7 +294,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local shown = display
         local lasting = shown and shown.lasting and model.duration(row.view, state.displays) or scope
         local label = row.state == "pending" and state_label(row, state.displays) or (row.view.allowed_by_grant and model.history(row.view, state.displays))
-        local meta = (label and (label .. separator) or "") .. lasting .. separator .. timing(row.view, state.displays, state.machines)
+        local meta = (label and (label .. separator) or "") .. lasting .. separator .. timing(row.view, state)
         if card and width >= 100 then meta = meta .. " · " .. card.scope end
         frame.list_card(painter, list_first + (slot - 1) * (card_height + 1), card_height,
             {glyph = model.state_mark(row.state == "decided" and (row.decision or "decided") or row.state),

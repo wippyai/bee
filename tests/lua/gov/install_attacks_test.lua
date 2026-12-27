@@ -198,7 +198,7 @@ local function define_tests()
             local proposal, prompt = installation.proposal(planned, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
             local payload = assert(bounds.object(assert(proposal).payload))
             test.eq(table.concat(payload.broad :: {string}, "\n"), table.concat(statements, "\n"))
-            for _, statement in ipairs(statements) do test.contains(assert(prompt), statement) end
+            test.eq(prompt, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority.")
         end)
 
         test.it("installs Wippy's own libraries with the review each one needs", function()

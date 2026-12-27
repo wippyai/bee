@@ -667,10 +667,12 @@ function M.freeze(workspace: string, overlay: string, revision: integer, opts: {
         return nil, refuse(snap_res.code or "UNAVAILABLE", snap_res.message or "freeze failed", overlay)
     end
     local snap = snap_res.value :: Snapshot
-    return build_artifact_from_files(files_map(snap.files), overlay, node, cfg.version or ("0.0." .. tostring(snap.revision)), owner_id)
+    return build_artifact_from_files(files_map(snap.files), overlay, node, cfg.version or ("0.0." .. tostring(snap.revision)), "")
 end
 
-function M.load_snapshot(workspace: string, owner_id: string, overlay: string, digest: string, node: string, version: string): (artifact.Artifact?, Refusal?)
+-- load_snapshot reads a frozen overlay back as the version maker made; maker
+-- is a name a person knows, empty when the caller has none.
+function M.load_snapshot(workspace: string, owner_id: string, overlay: string, digest: string, node: string, version: string, maker: string): (artifact.Artifact?, Refusal?)
     local actor_ws, bad_ws = actor_workspace()
     if bad_ws then return nil, refuse("DENIED", "authenticated workspace identity is invalid", overlay) end
     if actor_ws and actor_ws ~= workspace then
@@ -693,7 +695,7 @@ function M.load_snapshot(workspace: string, owner_id: string, overlay: string, d
     end
     local snap, serr = decode_snapshot(bytes, overlay, digest)
     if not snap then return nil, refuse("DIGEST_MISMATCH", serr or "overlay snapshot is corrupt", digest) end
-    return build_artifact_from_files(files_map(snap.files), overlay, node, version, owner_id)
+    return build_artifact_from_files(files_map(snap.files), overlay, node, version, maker)
 end
 
 -- Execute a decoded overlay authoring request against gov_staging_* tables.

@@ -237,10 +237,21 @@ local function session_projection(binding: Binding, tool: mcp.Tool, request: Obj
     if encode_error or not encoded then return refused("UNAVAILABLE", "owner reply could not be encoded", nil, true, remedy) end
     return mcp.tool_result(encoded, checked.ok ~= true, checked)
 end
+-- subject_name is what the person calls the caller: the name a paired client
+-- gave itself, or the label of an agent's session.
+local function subject_name(binding: Binding): string?
+    if not binding.subject:match("^bs:") then return calls.external_name(binding.binding_id) end
+    local raw, name_error = funcs.call("bee.threads.sessions.binding:agent_name", {workspace_id = binding.workspace_id, session = binding.subject})
+    local named = not name_error and bounds.object(raw)
+    local value = named and named.ok == true and bounds.object(named.value)
+    return value and bounds.line(value.name, 160) or nil
+end
 local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool}, tool: mcp.Tool, request: Object,
     values: Object, runtime: RuntimeGrant?, grants: {surfaces.ResourceGrant}?): Object
     if session_tools.is_session_tool(tool.name) then return session_projection(binding, tool, request, values, grants) end
     local profile_approval = profile_proposals.needs_approvals(tool.name, request)
+    -- A delivered version names who made it.
+    if tool.name == "delivery" then binding.subject_name = subject_name(binding) end
     local executor, failure = subject_executor(binding, tool, values, runtime, grants, profile_approval)
     if not executor then return assert(failure) end
     if tool.application then
@@ -265,12 +276,7 @@ local function run(binding: Binding, bound: BoundSurface, available: {mcp.Tool},
         if operation == "ask" then
             if not bounds.text(request.prompt, 4096) or not bounds.object(request.response_schema) then return refused("INVALID_ARGUMENT", "question needs prompt and response_schema") end
             local payload: Object = {binding_id = binding.binding_id, attempt_id = binding.attempt_id}
-            if binding.subject:match("^bs:") then
-                local raw, name_error = funcs.call("bee.threads.sessions.binding:agent_name", {workspace_id = binding.workspace_id, session = binding.subject})
-                local named = not name_error and bounds.object(raw)
-                local value = named and named.ok == true and bounds.object(named.value)
-                if value and bounds.line(value.name, 160) then payload.requester_name = value.name end
-            end
+            payload.requester_name = subject_name(binding)
             local proposal = {kind = "operation", ref = "bee.approvals:question", revision = "1", payload = payload}
             local reply, err = executor:call(tool.operation, {contract_version = 2, workspace_id = binding.workspace_id,
                 idempotency_key = request.idempotency_key, request_kind = "question", policy = "agent-access", proposal = proposal,

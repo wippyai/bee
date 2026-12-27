@@ -5,6 +5,7 @@ local bounds = require("bounds")
 local recovery = require("recovery")
 local restore_view = require("restore_view")
 local json = require("json")
+local tty = require("tty")
 local appearance = require("appearance")
 
 local SAVED: recovery.Saved = {definition_ref = "host:codex",
@@ -60,6 +61,18 @@ local function define_tests()
             local rows = table.concat(frame.rows)
             test.is_true(rows:find("Recovery admission refused: its earlier agent process may still be running on this machine", 1, true) ~= nil)
             test.is_true(rows:find("Close this session in Agents to start a new one", 1, true) ~= nil)
+        end)
+        test.it("shows a long launch error in full, wrapped to the window", function()
+            local reason = "Managed window admission: UNAVAILABLE: the Docker profile names an image this machine cannot pull; sign in to its registry or choose another image in the profile, then start the agent again"
+            for _, width in ipairs({60, 80, 120}) do
+                for _, frame in ipairs({restore_view.draw(width, 20, appearance.defaults(), reason, "Agent launch failed", "Esc closes"),
+                    restore_view.refused(width, 20, appearance.defaults(), reason)}) do
+                    local text = tty.text.plain(table.concat(frame.rows, " ")):gsub("%s+", " ")
+                    test.contains(text, reason)
+                    test.contains(text, "Esc")
+                    test.is_nil((text:find("…", 1, true)))
+                end
+            end
         end)
         test.it("asks the person whether an agent Bee cannot see still runs", function()
             local rows = table.concat(restore_view.refused(120, 12, appearance.defaults(), "held", "agent").rows)

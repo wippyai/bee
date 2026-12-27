@@ -15,10 +15,15 @@ entries:
   imports:
     profiles: bee.harness.profiles:protocol
     bounds: bee.drivers.values:bounds
+- name: wrap
+  kind: library.lua
+  source: file://wrap.lua
+  modules: [tty]
 - name: restore_view
   kind: library.lua
   source: file://restore_view.lua
   imports:
+    wrap: bee.harness.app:wrap
     frame: bee.ui:frame
     appearance: bee.ui:appearance
 - name: launch_screen
@@ -168,6 +173,7 @@ entries:
     appearance: bee.ui:appearance
     text: bee.ui:text
     agents: bee.harness.app:agents
+    directory_view: bee.harness.app:directory_view
 - name: message_draft
   kind: library.lua
   source: file://message_draft.lua
@@ -177,9 +183,9 @@ entries:
   kind: library.lua
   source: file://session_view.lua
   modules:
-  - tty
   - registry
   imports:
+    wrap: bee.harness.app:wrap
     machines: bee.node:machines
     message_draft: bee.harness.app:message_draft
     directory_view: bee.harness.app:directory_view
@@ -295,6 +301,7 @@ entries:
   kind: library.lua
   source: file://directory_view.lua
   imports:
+    wrap: bee.harness.app:wrap
     profiles: bee.harness.profiles:protocol
     frame: bee.ui:frame
     appearance: bee.ui:appearance

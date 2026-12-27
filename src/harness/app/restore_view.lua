@@ -2,15 +2,24 @@
 -- It has no process or workspace authority; it only renders bounded status.
 local appearance = require("appearance")
 local frame = require("frame")
+local wrap = require("wrap")
 local M = {}
 type Line = {y: integer, text: string, role: string?}
 
--- screen draws the lines and, where they leave a row free, the footer.
+-- screen draws the lines, each wrapped to the window with the ones below it
+-- moved down, and, where they leave a row free, the footer.
 local function screen(width: integer, height: integer, preferences: appearance.Preferences, lines: {Line}, footer: string): frame.View
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "AGENT")
-    for _, line in ipairs(lines) do frame.line(painter, line.y, line.text, appearance.role(painter.theme, line.role or "text")) end
-    if height > lines[#lines].y then frame.footer(painter, "", footer) end
+    local below = 0
+    for _, line in ipairs(lines) do
+        local color = appearance.role(painter.theme, line.role or "text")
+        for index, part in ipairs(wrap.lines(line.text, width - 2)) do
+            if index > 1 then below = below + 1 end
+            frame.line(painter, line.y + below, part, color)
+        end
+    end
+    if height > lines[#lines].y + below then frame.footer(painter, "", footer) end
     return frame.view(painter)
 end
 

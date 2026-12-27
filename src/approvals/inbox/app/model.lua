@@ -52,6 +52,7 @@ type Confirmation = {approval_id: string, revision: integer, proposal_digest: st
 type Display = {requester: string?, duration: string?, consequence: string?, lasting: boolean, subject: string?, approved: string?, form: string?,
     answered_where_asked: boolean, effect_field: string?, target_field: string?}
 type State = {
+    node: string?,
     machines: {[string]: string},
     requester_names: {[string]: string}?,
     displays: {[string]: Display}?,
@@ -201,8 +202,8 @@ end
 function M.reset_cursor(state: State, workspace: string)
     state.cursors[workspace] = 0
 end
-function M.new(workspaces: {string}): State
-    return {machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
+function M.new(workspaces: {string}, node: string?): State
+    return {node = node, machines = {}, resyncing = {}, grants_view = false, grants = {}, grant_selected = 1, longer = false, longer_choices = {}, workspaces = workspaces, cursors = {}, unavailable = {}, rows = {}, known = nil, selected = nil, detail = nil, technical = false, pending = nil, notice = ""}
 end
 -- inbox_intent: the next bounded page of one workspace's changes.
 function M.inbox_intent(state: State, workspace: string): Intent
@@ -473,25 +474,30 @@ end
 function M.chosen_on_answer(view: ApprovalView): boolean
     return view.policy == "hive-session-agents" and view.request_kind == "question" and view.state == "pending"
 end
--- peer_machine: the machine of the bee whose person decided through a hive
--- peer; nil for any other decider.
-function M.peer_machine(decider_id: string, machines: {[string]: string}?): string?
+-- Hive is this bee's node and the machine name of each node of its hive.
+type Hive = {node: string?, machines: {[string]: string}}
+-- person_node: the node of the person who decided: the peer a decision came
+-- through, or the request's own bee for one its application recorded; nil for
+-- any other approver.
+local function person_node(view: ApprovalView, decider_id: string): string?
     local prefix = "bee.approvals.peer."
-    if decider_id:sub(1, #prefix) ~= prefix then return nil end
-    local node = decider_id:sub(#prefix + 1)
-    return wire.text(machines and machines[node] or "another machine", 160)
-end
--- Who decided, as the person reads it: a decision the owner recorded from
--- an application principal is the person's own, "you"; any other approver
--- is named by the last part of its identity.
-function M.decider(view: ApprovalView, decider_id: string?): string
-    if not decider_id then return "unknown" end
+    if decider_id:sub(1, #prefix) == prefix then return decider_id:sub(#prefix + 1) end
     local decisions = view.lifecycle_records and bounds.array(view.lifecycle_records.decisions, 64)
     local record = decisions and decisions[#decisions] and bounds.object(decisions[#decisions])
     local raw = record and bounds.text(record.decider_json, 4096)
     local principal = raw and bounds.object(json.decode(raw))
-    if principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) then return "you" end
-    return wire.text(decider_id:match("([^:]+)$") or decider_id, 40)
+    return principal and principal.actor_id == decider_id and bounds.id(principal.definition_id) and view.owner_node or nil
+end
+-- decided_by: who decided, as the person reads it: "by you" for a decision
+-- made on this bee, the machine for one its person made there, and any other
+-- approver by the last part of its identity.
+function M.decided_by(view: ApprovalView, hive: Hive): string
+    local decider_id = view.decider_id
+    if not decider_id then return "by unknown" end
+    local node = person_node(view, decider_id)
+    if not node then return "by " .. wire.text(decider_id:match("([^:]+)$") or decider_id, 40) end
+    if node == hive.node then return "by you" end
+    return "on " .. wire.text(hive.machines[node] or "another machine", 160) .. " by its person"
 end
 -- The decision line of a request: what was decided and by whom, or why it is
 -- not pending any more.
@@ -503,7 +509,7 @@ function M.assurance(view: ApprovalView): string?
     if not assurance or assurance.kind ~= "explicit_gesture" then return nil end
     return wire.text(assurance.gesture, 32) .. " · " .. wire.text(assurance.presentation, 32)
 end
-function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, machines: {[string]: string}?): string
+function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, hive: Hive): string
     local effect = bounds.object(view.effect)
     local display = M.display(view, displays)
     local label = display and display.subject or "Action"
@@ -511,18 +517,14 @@ function M.decision_line(view: ApprovalView, displays: {[string]: Display}?, mac
     if effect and effect.state == "uncertain" then return label .. " outcome uncertain" end
     if view.state == "decided" and view.decision then
         local verb = view.decision == "approved" and (display and display.approved or "Approved") or "Denied"
-        local peer = view.decider_id and M.peer_machine(view.decider_id, machines)
-        if peer then return verb .. " on " .. peer .. " by its person" end
-        return verb .. " by " .. M.decider(view, view.decider_id)
+        return verb .. " " .. M.decided_by(view, hive)
     end
     if view.state == "pending" then return "Waiting for your decision" end
     if view.state == "withdrawn" then return "Withdrawn" end
     return "Expired"
 end
 local function outcome_text(state: State, view: ApprovalView): string
-    local peer = view.decider_id and M.peer_machine(view.decider_id, state.machines)
-    if view.state == "decided" and view.decision and peer then return wire.text(view.decision, 40) .. " on " .. peer .. " by its person" end
-    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " by " .. M.decider(view, view.decider_id) end
+    if view.state == "decided" and view.decision then return wire.text(view.decision, 40) .. " " .. M.decided_by(view, state) end
     return view.state
 end
 -- apply_answer: the owner's answer to the in-flight request. A conflict or

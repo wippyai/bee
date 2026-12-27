@@ -524,7 +524,7 @@ function M.delivery_call(raw: unknown): FacadeReply
     -- preflight or request: load frozen snapshot from caller's overlay staging.
     local snap_digest = bounds.digest_hex(req.snapshot_digest)
     if not snap_digest then return transaction.failure("INVALID", "snapshot_digest is required") end
-    local art, aerr = author.load_snapshot(workspace, actor:id(), slot_name, snap_digest, node_id, version)
+    local art, aerr = author.load_snapshot(workspace, actor:id(), slot_name, snap_digest, node_id, version, meta and bounds.line(meta.name, 160) or "")
     if not art then return fail_reply(assert(aerr)) end
     local ws_folder = reconcile.workspace_folder(workspace)
     local profile, review, adm_err = admit_slot_artifact(workspace, node_id, slot_name, art, ws_folder)

@@ -204,7 +204,7 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
             attempt_id = context.attempt_id}}
     local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
     local prompt = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
-    if #broad > 0 then prompt = prompt .. " It asks for broad authority: " .. table.concat(broad, "; ") .. "." end
+    if #broad > 0 then prompt = prompt .. " It asks for broad authority." end
     return proposal, prompt, nil
 end
 

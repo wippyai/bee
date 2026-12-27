@@ -4,6 +4,7 @@ local appearance = require("appearance")
 local frame = require("frame")
 local text = require("text")
 local agents = require("agents")
+local directory_view = require("directory_view")
 local M = {}
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer}
 -- The footer names only keys the buttons above it do not show; help lists
@@ -28,22 +29,27 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     frame.header(painter, "PROFILES", count > 0 and (tostring(count) .. (count == 1 and " profile" or " profiles")) or nil)
     local first = (searching or search ~= "") and 3 or 2
     if first == 3 and height >= 5 then frame.line(painter, 2, "Search: " .. search, searching and theme.text or theme.muted) end
-    local window = frame.window(count, width <= 2 and 0 or math.floor(math.max(0, height - 2 - first)), selected, 0)
+    local message = count == 0 and "" or status
+    if message == "" and item and needs then message = item.reason end
+    if message == "" and not show_unavailable and listing.unavailable > 0 then message = tostring(listing.unavailable) .. " unavailable · U to show" end
+    local notice = directory_view.notice_lines(width, height, message)
+    local window = frame.window(count, width <= 2 and 0 or math.floor(math.max(0, height - 1 - first - math.max(1, #notice))), selected, 0)
     for index = window.offset + 1, math.min(count, window.offset + window.capacity) do
         local row = listing.items[index]
         frame.row(painter, first + index - window.offset - 1, frame.tagged(width, text.bound(row.title, 512), tag(row)), index == selected, "choice", index, "", not row.ready and theme.muted or nil)
     end
     if count == 0 and height >= 5 then
-        local title, action = text.bound(status, 512), "/ edits the search; clear it to see every profile"
-        if status ~= "" then action = ""
-        elseif search ~= "" then title = "No profiles match " .. text.bound(query, 64)
-        else title, action = "No profiles are ready on this node", "Install a harness and log in, then R refresh, or U to see unavailable profiles" end
-        frame.empty(painter, first, title, height >= 7 and action or nil)
+        if status ~= "" then
+            for index, line in ipairs(directory_view.notice_lines(width, height, status)) do frame.line(painter, first + index - 1, line, theme.text) end
+        else
+            local title, action = "No profiles are ready on this node", "Install a harness and log in, then R refresh, or U to see unavailable profiles"
+            if search ~= "" then title, action = "No profiles match " .. text.bound(query, 64), "/ edits the search; clear it to see every profile" end
+            frame.empty(painter, first, title, height >= 7 and action or nil)
+        end
     end
-    local message = count == 0 and "" or status
-    if message == "" and item and needs then message = item.reason end
-    if message == "" and not show_unavailable and listing.unavailable > 0 then message = tostring(listing.unavailable) .. " unavailable · U to show" end
-    if height >= 6 and message ~= "" then frame.line(painter, height - 2, text.bound(message, 512), theme.muted) end
+    if height >= 6 then
+        for index, line in ipairs(notice) do frame.line(painter, height - 2 - #notice + index, line, theme.muted) end
+    end
     if height >= 2 then
         local chosen = not busy and item ~= nil and window.capacity > 0
         frame.footer(painter, "", HINTS, MORE, height < 3 and {} or {

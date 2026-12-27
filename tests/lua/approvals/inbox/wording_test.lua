@@ -7,6 +7,7 @@ local model = require("model")
 local wire = require("wire")
 local view = require("view")
 local question_form = require("question_form")
+local review_lines = require("review_lines")
 local appearance = require("appearance")
 type Object = {[string]: unknown}
 local function reply(raw: Object): model.Reply
@@ -23,7 +24,7 @@ local function request(id: string, state: string, prompt: string): Object
 end
 -- new_state: an inbox state wording requests by the shipped operation displays.
 local function new_state(workspaces: {string}): model.State
-    local state = model.new(workspaces)
+    local state = model.new(workspaces, "node-1")
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
     return state
 end
@@ -125,7 +126,47 @@ local function define_tests()
             test.contains(opened, "Denied on bee-fed-1 by its person")
             test.is_nil((opened:find("bee.approvals.peer", 1, true)))
             state.machines = {}
-            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state.machines), "Denied on another machine by its person")
+            test.contains(model.decision_line(item.proposal and model.rows(state)[1].view, state.displays, state), "Denied on another machine by its person")
+        end)
+        test.it("says you only for a decision made on this bee", function()
+            local state = new_state({"ws-1"})
+            state.machines = {["node-1"] = "studio", ["node-2"] = "laptop"}
+            local function decided(owner: string, decider: string): string
+                local item = request("decided", "decided", "Allow this agent to list sessions")
+                item.owner_node, item.decision, item.decider_id, item.decided_at = owner, "approved", decider, "2026-09-09T09:30:00.000Z"
+                item.lifecycle_records = {decisions = {{decider_json = '{"actor_id":"' .. decider .. '"'
+                    .. (decider:match("^bee%.application:") and ',"definition_id":"bee.approvals.inbox.app:app"' or "") .. "}"}}, grants = {}}
+                local current = new_state({"ws-1"})
+                current.machines = state.machines
+                model.apply_inbox(current, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+                return tty.text.plain(table.concat(view.draw(140, 30, appearance.defaults(), current, model.rows(current), 0, "").rows, "\n"))
+            end
+            test.contains(decided("node-1", "bee.application:w:inbox"), "Approved by you")
+            -- The person of the other bee decided its own request there.
+            test.contains(decided("node-2", "bee.application:w:inbox"), "Approved on laptop by its person")
+            -- This bee's person decided the other bee's request from here.
+            test.contains(decided("node-2", "bee.approvals.peer.node-1"), "Approved by you")
+            test.contains(decided("node-1", "bee.approvals.peer.node-2"), "Approved on laptop by its person")
+        end)
+        test.it("lists a package's broad authority once and names its maker only when it has one", function()
+            local state = new_state({"ws-1"})
+            local statement = "acme.lib:main can grant itself any permission"
+            local item = request("broad-once", "pending", "Install acme/lib 1.0.0 from the Hub? It asks for broad authority.")
+            item.proposal = {kind = "operation", ref = "bee.hub:apply", revision = string.rep("a", 64), input_digest = string.rep("a", 64),
+                payload = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {}, broad = {statement}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            model.select(state, "broad-once")
+            model.apply_read(state, "broad-once", reply({ok = true, value = item}))
+            local text = tty.text.plain(table.concat(view.draw(120, 40, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
+            local _, count = text:gsub("acme%.lib:main can grant itself any permission", "")
+            test.eq(count, 1)
+            local card = assert(review_lines.card(assert(wire.decode_view((function()
+                local install = request("made", "pending", "Install Notes?")
+                install.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64), input_digest = string.rep("a", 64),
+                    payload = {title = "Notes", version = "1.0.0", maker = "", source_workspace = "notes", migrations = {}}}
+                return install
+            end)()), {})))
+            test.eq(card.maker, "this bee")
         end)
         test.it("counts in its header only the requests still waiting for the person", function()
             local state = new_state({"ws-1"})

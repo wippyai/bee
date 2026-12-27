@@ -3,6 +3,7 @@
 local frame = require("frame")
 local appearance = require("appearance")
 local text = require("text")
+local wrap = require("wrap")
 local protocol = require("protocol")
 local agents = require("agents")
 local profiles = require("profiles")
@@ -59,13 +60,23 @@ local function detail_line(item: protocol.SessionSnapshot, workspace: agents.Wor
     return table.concat(parts, " · ")
 end
 
--- notice draws the message over the footer. A message of two lines, such as
--- a question and its keys, takes the row above it too.
+-- notice_lines is the message as the rows it takes over the footer, wrapped to
+-- the window and at most half of it.
+function M.notice_lines(width: integer, height: integer, message: string): {string}
+    if message == "" then return {} end
+    local rows: {string} = {}
+    for part in (message .. "\n"):gmatch("([^\n]*)\n") do
+        for _, line in ipairs(wrap.lines(text.bound(part, 4096), width - 2)) do
+            if #rows < math.floor(height / 2) then rows[#rows + 1] = line end
+        end
+    end
+    return rows
+end
+-- notice draws the message's rows over the footer.
 function M.notice(painter: frame.Painter, message: string)
-    if painter.height < 6 or message == "" then return end
-    local question, answer = message:match("^([^\n]*)\n(.*)$")
-    if question then frame.line(painter, painter.height - 3, text.bound(question, 512), painter.theme.text) end
-    frame.line(painter, painter.height - 2, text.bound(answer or message, 512), painter.theme.text)
+    if painter.height < 6 then return end
+    local rows = M.notice_lines(painter.width, painter.height, message)
+    for index, row in ipairs(rows) do frame.line(painter, painter.height - 2 - #rows + index, row, painter.theme.text) end
 end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences,
@@ -74,7 +85,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     local painter = frame.new(width, height, preferences)
     local work = frame.layout(painter, false, true).work
     frame.header(painter, "SESSIONS", tostring(#rows) .. (#rows == 1 and " session" or " sessions") .. (filtered and " · this workspace" or "") .. (show_closed and " · closed shown" or ""))
-    local capacity = math.floor(math.max(0, (work.height - (status:find("\n", 1, true) and 2 or 1)) / 3))
+    local capacity = math.floor(math.max(0, (work.height - math.max(1, #M.notice_lines(width, height, status))) / 3))
     local window = frame.window(#rows, capacity, selected, 0)
     local y = work.y
     local previous_bee: string? = nil

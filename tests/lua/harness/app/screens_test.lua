@@ -334,6 +334,19 @@ local function define_tests()
                 test.eq(seen[name], expected)
             end
         end)
+        test.it("show why an agent could not start in full, above the footer", function()
+            local reason = "UNAVAILABLE: the folder of this profile is on a disk that is not mounted; mount it, or choose another folder in the profile, then start the agent again"
+            local look = appearance.defaults()
+            local listing: agents.Listing = {items = {
+                {ref = "f:claude", kind = "definition", title = "Claude Code", status = "ready", ready = true, reason = "", driver = "claude"}}, unavailable = 0, notes = {}}
+            for _, width in ipairs({62, 90}) do
+                for _, view in ipairs({picker_view.draw(width, 20, look, listing, 1, reason, false, false, "", "name", false),
+                    directory_view.draw(width, 20, look, {}, 0, reason, false)}) do
+                    test.contains((tty.text.plain(table.concat(view.rows, " ")):gsub("%s+", " ")), reason)
+                    test.is_nil((tty.text.plain(view.rows[20]):find("start the agent again", 1, true)))
+                end
+            end
+        end)
     end)
 end
 return test.run_cases(define_tests)

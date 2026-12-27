@@ -54,9 +54,11 @@ local function define_tests()
             test.eq(model.requester_name(decoded({contract = {requester = {actor_id = "bee.host.component"}}}), nil, displays), "Bee")
             test.eq(model.requester_name(decoded({requesting_session = "bs:n:w:s"}), nil, displays), "Agent session")
             local by_person = decoded({lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.someone","definition_id":"bee.approvals.inbox.app:app"}'}}, grants = {}}})
-            test.eq(model.decider(by_person, "bee.someone"), "you")
+            by_person.decider_id = "bee.someone"
+            test.eq(model.decided_by(by_person, {node = "node-1", machines = {}}), "by you")
             local by_host = decoded({lifecycle_records = {decisions = {{decider_json = '{"actor_id":"bee.gov.recovery"}'}}, grants = {}}})
-            test.eq(model.decider(by_host, "bee.gov.recovery"), "bee.gov.recovery")
+            by_host.decider_id = "bee.gov.recovery"
+            test.eq(model.decided_by(by_host, {node = "node-1", machines = {}}), "by bee.gov.recovery")
         end)
         test.it("shows a malformed install review list as unavailable instead of an empty section", function()
             local function install(payload: Object): Object
@@ -364,7 +366,7 @@ local function define_tests()
             test.eq(row.effect, "app.stop")
             test.eq(row.target, "exact-instance")
             test.eq(model.history(decoded, displays), "confirmed")
-            test.eq(model.decision_line(decoded, displays), "Confirmed by bee.node")
+            test.eq(model.decision_line(decoded, displays, {node = "node-1", machines = {}}), "Confirmed by bee.node")
             test.eq(model.assurance(decoded), "enter · inline")
             local state = model.new({"ws-1"})
             state.displays = displays

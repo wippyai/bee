@@ -3,6 +3,7 @@
 local tty = require("tty")
 local appearance = require("appearance")
 local frame = require("frame")
+local clock = require("clock")
 local live_updates = require("live_updates")
 local edit_mode = require("edit_mode")
 local forms = require("forms")
@@ -206,7 +207,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
                 frame.line(painter, 8, "ACTIVE EDIT GRANTS", theme.muted)
                 for index, grant in ipairs(state.grants) do
                     if 9 + index >= height - 2 then break end
-                    frame.line(painter, 9 + index, grant.area .. " · expires " .. grant.expires_at, theme.text)
+                    frame.line(painter, 9 + index, grant.area .. " · expires " .. clock.local_time(grant.expires_at), theme.text)
                 end
             end
             frame.footer(painter, notice, EDIT_HINTS, nil, {

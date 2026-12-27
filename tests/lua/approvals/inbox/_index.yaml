@@ -53,6 +53,7 @@ entries:
   imports:
     question_form: bee.approvals.inbox.app:question_form
     bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
     frames: bee.ui:frame
     test: wippy.test:test
     model: bee.approvals.inbox.app:model
@@ -73,6 +74,7 @@ entries:
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
     question_form: bee.approvals.inbox.app:question_form
+    review_lines: bee.approvals.inbox.app:review_lines
     appearance: bee.ui:appearance
 - name: surface_test
   kind: function.lua

@@ -88,7 +88,7 @@ local function main(value: unknown)
             return answer.value, nil
         end)
     local owner = routed
-    local state: model.State = model.new(configured.workspaces)
+    local state: model.State = model.new(configured.workspaces, local_node)
     local declared_displays, display_error = registry.find({["meta.type"] = model.DISPLAY})
     if display_error then error("approval displays are unavailable: " .. tostring(display_error)) end
     state.displays = model.displays(declared_displays or {})
@@ -364,7 +364,7 @@ local function main(value: unknown)
         dirty = true
     end
     local function reviewed(): boolean
-        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state.machines); dirty = true; return false end
+        if state.detail and state.detail.state ~= "pending" then status = model.decision_line(state.detail, state.displays, state); dirty = true; return false end
         if not shown_review or not model.confirmation_matches(state, shown_review) or state.technical or state.grants_view then
             status = state.detail and "Read every line before deciding · ↓ scroll" or "Open a pending request before deciding"
             dirty = true; return false
@@ -393,7 +393,7 @@ local function main(value: unknown)
         perform(function()
             local who = state.requester_names and state.requester_names[grant.requester_id] or "App or agent"
             local lines = {"Access for " .. who, "State: " .. grant.state}
-            if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.stamp(grant.until_ms) end
+            if grant.until_ms then lines[#lines + 1] = windows.permanent(grant.until_ms) and "Lasts until you revoke it" or "Ends " .. clock.local_time(clock.stamp(grant.until_ms)) end
             if grant.max_uses then lines[#lines + 1] = tostring(grant.used) .. " of " .. tostring(grant.max_uses) .. " uses" end
             local access = grant.domain == "session_access" and review_lines.access_text(grant.scope.parameters, false, state.machines) or nil
             local folder = review_lines.folder_text(grant)
@@ -409,9 +409,9 @@ local function main(value: unknown)
                 end
             end
             lines[#lines + 1] = "History"
-            lines[#lines + 1] = wire.text(grant.created_at, 64) .. " · Granted by " .. (grant.granted_definition and "you" or "Bee")
+            lines[#lines + 1] = clock.local_time(grant.created_at) .. " · Granted by " .. (grant.granted_definition and "you" or "Bee")
             if grant.revoked_at then
-                lines[#lines + 1] = wire.text(grant.revoked_at, 64) .. " · Access removed by " .. (grant.revoked_definition and "you" or "Bee")
+                lines[#lines + 1] = clock.local_time(grant.revoked_at) .. " · Access removed by " .. (grant.revoked_definition and "you" or "Bee")
             end
             state.grant_detail = lines
             offset = 0

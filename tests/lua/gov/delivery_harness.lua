@@ -50,7 +50,7 @@ end
 
 -- author is the agent that writes and delivers, scoped as the gateway's tools.
 function M.author(workspace: string, name: string): funcs.Executor
-    local actor = assert(security.new_actor("bee.tests." .. name .. "_author", {workspace_id = workspace}))
+    local actor = assert(security.new_actor("bee.tests." .. name .. "_author", {workspace_id = workspace, name = name}))
     local scope = security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_overlay_policy")),
         assert(security.policy("bee.security.gateway:gateway_tool_delivery_policy"))})
     return funcs.new():with_actor(actor):with_scope(scope)

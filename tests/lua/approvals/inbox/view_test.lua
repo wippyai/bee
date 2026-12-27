@@ -11,6 +11,7 @@ local wire = require("wire")
 local view = require("view")
 local question_form = require("question_form")
 local frames = require("frames")
+local clock = require("clock")
 local appearance = require("appearance")
 local review_lines = require("review_lines")
 type Object = {[string]: unknown}
@@ -28,7 +29,7 @@ local function request(id: string, state: string, prompt: string): Object
 end
 -- new_state: an inbox state wording requests by the shipped operation displays.
 local function new_state(workspaces: {string}): model.State
-    local state = model.new(workspaces)
+    local state = model.new(workspaces, "node-1")
     state.displays = model.displays(registry.find({["meta.type"] = model.DISPLAY}))
     return state
 end
@@ -397,6 +398,11 @@ local function define_tests()
             test.contains(text, "Agent access for")
             test.contains(text, "2 of 5 uses")
             test.contains(text, "Revoke")
+            local grant = state.grants[1]
+            grant.terms, grant.until_ms = {kind = "expiring", time_basis = "absolute"}, 1788948145501
+            text = tty.text.plain(table.concat(view.draw(120, 36, appearance.defaults(), state, {}, 0, "").rows))
+            test.contains(text, "until " .. clock.local_time("2026-09-09T10:02:25.501Z"))
+            test.is_nil((text:find("10:02:25", 1, true)))
         end)
 
         test.it("keeps Grants discoverable and selectable through shared More at both sizes", function()

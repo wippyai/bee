@@ -23,6 +23,7 @@ entries:
   modules:
   - tty
   imports:
+    clock: bee.drivers.values:clock
     appearance: bee.ui:appearance
     frame: bee.ui:frame
     live_updates: bee.apps.settings.app:live_updates

@@ -319,7 +319,7 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
     local kind = payload.subject == "driver"
     local self_edit = payload.subject == "self_edit"
     local title = (self_edit and "Change Bee's " or ("Install " .. (kind and "driver " or ""))) .. name .. " " .. wire.text(payload.version, 40)
-    local made = type(payload.maker) == "string" and wire.text(payload.maker, 160) or nil
+    local made = type(payload.maker) == "string" and payload.maker ~= "" and wire.text(payload.maker, 160) or nil
     local maker = made and (made .. " · " .. place(view.owner_node, payload, machines)) or place(view.owner_node, payload, machines)
     local sections: {CardSection} = {}
     local can: {string} = {}

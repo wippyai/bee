@@ -417,6 +417,7 @@ return {
     "bee.harness.app:start_menu",
     "bee.harness.app:terminal_view",
     "bee.harness.app:waiting",
+    "bee.harness.app:wrap",
     "bee.harness.binding:call",
     "bee.harness.binding:capabilities",
     "bee.harness.binding:extension_hook",

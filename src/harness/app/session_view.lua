@@ -1,7 +1,6 @@
 -- MIT. One open Agent session: its activity, the work given to it and each
 -- result, with a line to give it more work. Text is bounded to the display.
 local machines = require("machines")
-local tty = require("tty")
 local registry = require("registry")
 local descriptor = require("descriptor")
 local preferences = require("preferences")
@@ -9,6 +8,7 @@ local profile_protocol = require("profile_protocol")
 local appearance = require("appearance")
 local frame = require("frame")
 local text = require("text")
+local wrap = require("wrap")
 local agents = require("agents")
 local directory_view = require("directory_view")
 local protocol = require("protocol")
@@ -42,28 +42,11 @@ local ACTIVITY_ROLE = {idle = "muted", working = "accent", blocked = "warn", sta
 local STATE_ROLE = {starting = "muted", queued = "muted", working = "muted", ready = "text", failed = "error", blocked = "warn", uncertain = "warn", budget_exceeded = "error"}
 local STATE_LABEL = {starting = "starting", queued = "queued", working = "working", ready = "", failed = "", blocked = "blocked", uncertain = "uncertain", budget_exceeded = "budget exceeded"}
 
--- wrap breaks text into lines of at most room cells, at spaces where it can.
-local function wrap(value: string, room: integer): {string}
-    local out: {string} = {}
-    local width = math.floor(math.max(1, room))
-    for line in (value .. "\n"):gmatch("(.-)\n") do
-        local rest = line:gsub("%c", " ")
-        while tty.text.width(rest) > width do
-            local piece = tty.text.cut(rest, 0, width)
-            local space = rest:sub(#piece + 1, #piece + 1):match("%s") and #piece + 1 or tonumber((piece:match("^.*()%s"))) or 0
-            out[#out + 1] = space > 1 and rest:sub(1, space - 1) or piece
-            rest = space > 1 and rest:sub(space + 1):gsub("^%s+", "") or rest:sub(#piece + 1)
-        end
-        out[#out + 1] = rest
-    end
-    return out
-end
-
 -- Transcript rows: each input, then its state or result.
 function M.lines(conv: agents.Conversation, room: integer): {frame.LogLine}
     local lines: {frame.LogLine} = {}
     local function add(value: string, role: string, first: string, narrower: integer?)
-        for index, row in ipairs(wrap(value, room - 2 - (narrower or 0))) do lines[#lines + 1] = {text = (index == 1 and first or "  ") .. row, role = role} end
+        for index, row in ipairs(wrap.lines(value, room - 2 - (narrower or 0))) do lines[#lines + 1] = {text = (index == 1 and first or "  ") .. row, role = role} end
     end
     for _, turn in ipairs(conv.turns) do
         add(turn.input, "accent", "> ")
@@ -93,11 +76,11 @@ local function detail_lines(conv: agents.Conversation, room: integer): {frame.Lo
     local function add(value: string, role: string?) lines[#lines + 1] = {text = value, role = role} end
     for _, line in ipairs({"Session: " .. snapshot.session, conv.profile or "Profile: none", "Definition: " .. (snapshot.definition or "Unavailable"),
         "Workspace: " .. (snapshot.workspace or "Unavailable")}) do add(line) end
-    for _, row in ipairs(wrap(M.permission_status(snapshot), room)) do add(row, "muted") end
+    for _, row in ipairs(wrap.lines(M.permission_status(snapshot), room)) do add(row, "muted") end
     for _, row in ipairs(conv.access or {}) do add(row) end
     for _, turn in ipairs(conv.turns) do
         add("Work: " .. turn.work:ref())
-        for _, row in ipairs(wrap(turn.diagnostics or "", room)) do if row ~= "" then add(row, "muted") end end
+        for _, row in ipairs(wrap.lines(turn.diagnostics or "", room)) do if row ~= "" then add(row, "muted") end end
     end
     return lines
 end
@@ -146,7 +129,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     -- An opened chip shows its pasted text, read-only, in place of the
     -- conversation.
     local lines: {frame.LogLine} = {}
-    if shown then for _, row in ipairs(wrap((shown.text:gsub("\n$", "")), width - 2)) do lines[#lines + 1] = {text = row} end
+    if shown then for _, row in ipairs(wrap.lines((shown.text:gsub("\n$", "")), width - 2)) do lines[#lines + 1] = {text = row} end
     elseif conv.details then lines = detail_lines(conv, width - 4)
     else lines = M.lines(conv, math.floor(math.max(1, width - 2))) end
     if #lines == 0 and height >= 9 then

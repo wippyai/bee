@@ -9,6 +9,7 @@ local canonical = require("canonical")
 local security = require("security")
 local funcs = require("funcs")
 local access = require("access")
+local database = require("database")
 local transaction = require("transaction")
 local journal = require("journal")
 local records = require("records")
@@ -28,6 +29,7 @@ local object = bounds.object
 local TYPE = "bee.harness.binding:present_type"
 local RESUME = "bee.harness.binding:present_restore"
 local ACTIVITY = "bee.harness.binding:present_activity"
+local DELIVER = "bee.threads.sessions.binding:deliver"
 
 -- marker opens the sender line Bee types above a turn's message. It names the
 -- turn by a digest of its ref, which the agent's submitted prompt carries in
@@ -160,6 +162,61 @@ function M.send(session: string, operation_key: string, input: unknown, origin: 
         refusals[undecided] = refusal(undecided) or ""
     end
     return unavailable("the session's launch definition keeps changing; retry with the same operation key", operation_key), nil
+end
+
+-- deliver gives a session's terminal the message that waits for it, as a send
+-- does.
+function M.deliver(raw_request: unknown): Reply
+    local request, refused = request_input(raw_request)
+    if not request then return assert(refused) end
+    local session = ref(request.session)
+    if not session or bounds.fields(request, {"session"}) then return fail("INVALID", "delivery needs one session ref") end
+    local plan: Plan = {kind = "none"}
+    local planned = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local row, route, missing = M.session_row(tx, who, session)
+        if not row or not route then return assert(missing) end
+        local next_plan, stopped = work_store.plan(tx, who, row, route)
+        if not next_plan then return assert(stopped) end
+        plan = next_plan
+        return transaction.success(nil, false)
+    end)
+    if not planned.ok then return replies.answer(planned) end
+    local problem = M.execute(session, plan)
+    if problem then return unavailable(problem) end
+    return succeed({session = session})
+end
+
+-- deliver_waiting takes up every message the node held when it stopped, each as
+-- the owner of its session. The agent that starts for one waits for what it
+-- needs of the person, whether they answer later or answered while no agent
+-- was there to hear it.
+function M.deliver_waiting(): Reply
+    local db, open_error = database.open()
+    if not db then return unavailable(open_error or "thread database unavailable") end
+    local rows: {{[string]: unknown}}? = nil
+    local listed = transaction.read(db, function(tx: sql.Transaction): Result
+        local found, unread = journal.waiting_sessions(tx)
+        rows = found
+        return found and transaction.success(nil, false) or transaction.failure("STORAGE", unread or "read waiting sessions")
+    end)
+    db:release()
+    if not listed.ok or not rows then return replies.answer(listed) end
+    local delivered, problems: {string} = 0, {}
+    for _, row in ipairs(rows) do
+        local session = tostring(row.session_ref)
+        -- The runtime raises for an owner it may not act as; the other sessions
+        -- still get their messages.
+        local acted, raw, call_error = pcall(function(): (unknown, unknown)
+            local actor = assert(security.new_actor(tostring(row.owner_actor), {workspace_id = tostring(row.workspace_id)}))
+            local raw, refused = assert(funcs.new():with_actor(actor)):call(DELIVER, {session = session})
+            return raw, refused
+        end)
+        local reply = acted and object(raw) or nil
+        local fault = reply and object(reply.error)
+        if reply and reply.ok == true then delivered = delivered + 1
+        else problems[#problems + 1] = session .. ": " .. tostring(not acted and raw or call_error or (fault and fault.message) or "no reply") end
+    end
+    return succeed({delivered = delivered, problems = problems})
 end
 
 -- window reads a session whose window the caller may run.

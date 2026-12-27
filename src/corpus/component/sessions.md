@@ -14,7 +14,10 @@ A person opens the terminal from Agents. A message sent to the session is
 queued as Work in Threads and delivered into the terminal at the agent's next
 turn boundary (UserPromptSubmit and Stop hooks, `hook_boundary`); the Stop hook
 settles the turn with the agent's final message. A process exit proved by
-placement suspends the session and marks unfinished Work uncertain.
+placement suspends the session and marks unfinished Work uncertain. When the node starts,
+`waiting_messages` starts the agent of every session that holds a message no agent had
+begun: one that waited for the person when the node stopped reads the stored request and
+goes on from its decision, whenever it was made.
 
 | Entry | Responsibility |
 |---|---|

@@ -146,6 +146,20 @@ entries:
     actions: [cdc.subscribe, funcs.call]
     resources: [bee:changes, bee.threads.sessions.binding:withdraw_stale]
     effect: allow
+- name: waiting_messages_policy
+  kind: security.policy
+  meta:
+    comment: At start the node takes up the messages its sessions held when it stopped
+  policy:
+    actions: [funcs.call, env.get]
+    resources: [bee.threads.sessions.binding:deliver_waiting, bee:role]
+    effect: allow
+- name: waiting_delivery_policy
+  kind: security.policy
+  policy:
+    actions: [funcs.call]
+    resources: [bee.threads.sessions.binding:deliver]
+    effect: allow
 - name: peer_directory_policy
   kind: security.policy
   meta:

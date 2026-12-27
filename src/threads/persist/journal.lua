@@ -164,6 +164,15 @@ function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: 
     return rows[1].code == "INTERACTIVE_FAILED" and "held" or "ready", nil
 end
 
+-- waiting_sessions lists the window sessions with a message no agent has taken
+-- and no turn an agent began: what a node that stopped left to deliver.
+function M.waiting_sessions(tx: sql.Transaction): ({Row}?, string?)
+    return transaction.query(tx, "SELECT s.session_ref, s.workspace_id, s.owner_actor FROM bee_sessions s " ..
+        "WHERE s.state IN ('active', 'suspended') AND json_extract(s.route_json, '$.delivery') = 'hook' " ..
+        "AND EXISTS (SELECT 1 FROM bee_session_work w WHERE w.session_ref = s.session_ref AND w.phase IN ('queued', 'reserved')) " ..
+        "AND NOT EXISTS (SELECT 1 FROM bee_session_turns t WHERE t.session_ref = s.session_ref AND t.phase = 'accepted') ORDER BY s.session_ref", {}, "read waiting sessions")
+end
+
 function M.workspaces(tx: sql.Transaction): ({Row}?, string?)
     return transaction.query(tx, "SELECT DISTINCT workspace_id FROM bee_sessions", {}, "read session workspaces")
 end

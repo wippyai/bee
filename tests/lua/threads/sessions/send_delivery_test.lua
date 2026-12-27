@@ -324,6 +324,52 @@ local function define_tests()
             test.eq(owner_call("rename", requests.rename).operation, renamed.operation)
         end)
 
+        test.it("takes up at start the messages no agent had begun, and leaves a turn an agent began", function()
+            local owner = "bee.application:" .. WORKSPACE .. ":waiting"
+            local journal = harness.principal(owner, {"bee.threads.security:sessions_owner"}, WORKSPACE)
+            local function opened(attempt: string): string
+                local created = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
+                harness.value(journal:call("session_attach", {session = created.session, attempt_id = attempt, operation_key = harness.key()}))
+                return tostring(created.session)
+            end
+            local function queue(session: string) harness.value(journal:call("work_send", {session = session, input = "waiting", operation_key = harness.key()})) end
+            -- Its agent waited for the person when the node stopped.
+            local starting = opened("waiting-start")
+            queue(starting)
+            -- Its message had its turn reserved for an agent that never took it.
+            local reserved = opened("waiting-reserved")
+            -- Its agent began a turn whose end nobody saw, and another message waits.
+            local begun = opened("waiting-begun")
+            local hook = hook_boundary(begun, "waiting-begun")
+            with_window_probes(function(resumed: process.Listener, typed: process.Listener, _: process.Listener)
+                hook("UserPromptSubmit", "warmup"); hook("Stop", nil, "ready")
+                owner_call("send", {session = begun, input = "begun", operation_key = harness.key()}, owner)
+                hook("UserPromptSubmit", tostring(assert(received(typed)).text))
+                queue(begun)
+                hook_boundary(reserved, "waiting-reserved")("UserPromptSubmit", "warmup")
+                hook_boundary(reserved, "waiting-reserved")("Stop", nil, "ready")
+                owner_call("send", {session = reserved, input = "reserved", operation_key = harness.key()}, owner)
+                test.eq(assert(received(typed)).session, reserved)
+                local raw, err = funcs.new():with_actor(assert(security.new_actor("bee.sessions.waiting")))
+                    :with_scope(security.new_scope({assert(security.policy("bee.threads.sessions.security:waiting_messages_policy"))}))
+                    :call("bee.threads.sessions.binding:deliver_waiting", {})
+                test.is_nil(err)
+                local reply = assert(bounds.object(raw))
+                test.eq(reply.ok, true)
+                -- A closing mark follows every resume the pass asked for.
+                assert(process.send(process.pid(), "bee.test.resumed", {done = true}))
+                local taken: {[string]: boolean} = {}
+                while true do
+                    local report = assert(received(resumed))
+                    if report.done then break end
+                    taken[tostring(report.session)] = true
+                end
+                test.eq(taken[starting], true)
+                test.eq(taken[reserved], true)
+                test.is_nil(taken[begun])
+            end)
+        end)
+
         test.it("replays committed sends on sessions that become undeliverable", function()
             local journal = harness.session_owner(WORKSPACE)
             local opened, hook = primed_window(journal, "undeliverable-1", {

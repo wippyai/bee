@@ -39,6 +39,7 @@ entries:
     bounds: bee.drivers.values:bounds
     cancellation: bee.threads.sessions.binding:cancellation
     canonical: bee.drivers.values:canonical
+    database: bee.persist:database
     journal: bee.threads.persist:journal
     records: bee.threads.service:work_records
     replies: bee.threads.sessions.binding:replies
@@ -1020,6 +1021,30 @@ entries:
     - bee.threads.sessions.security:owner_principal_policy
     - bee.threads.sessions.security:owner_workspace_identity_policy
     - bee.threads.sessions.security:owner_activity_policy
+- name: deliver
+  kind: function.lua
+  source: file://delivery.lua
+  method: deliver
+  modules: *delivery_modules
+  imports: *delivery_imports
+  meta: {type: internal}
+  security:
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_delivery_policy
+- name: deliver_waiting
+  kind: function.lua
+  source: file://delivery.lua
+  method: deliver_waiting
+  modules: *delivery_modules
+  imports: *delivery_imports
+  meta: {type: internal}
+  security:
+    policies:
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:waiting_delivery_policy
 - name: hook_boundary
   kind: function.lua
   source: file://hook_boundary.lua
@@ -1253,6 +1278,30 @@ entries:
       - bee.threads.sessions.security:stale_requests_policy
     restart:
       max_attempts: 10
+- name: waiting_messages
+  kind: process.lua
+  source: file://waiting_messages.lua
+  method: main
+  modules: [env, funcs, logger]
+  imports:
+    bounds: bee.drivers.values:bounds
+- name: waiting_messages_service
+  meta:
+    title: "Sessions \xB7 waiting messages"
+  kind: process.service
+  process: bee.threads.sessions.binding:waiting_messages
+  host: bee:workers
+  lifecycle:
+    auto_start: true
+    requires:
+    - wippy.bootloader:bootloader.service
+    - bee.approvals.service:worker_service
+    - bee.harness.service:presentation_service
+    security:
+      actor:
+        id: bee.sessions.waiting
+      policies:
+      - bee.threads.sessions.security:waiting_messages_policy
 - name: peer_authorize
   kind: function.lua
   source: 'local allowances = require("allowances")

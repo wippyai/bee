@@ -192,7 +192,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
     if exchange and not request.workspace_id then return nil, "a permission exchange needs the request's workspace" end
     local refusal = option_refusal(choice)
     if refusal then return nil, refusal end
-    local configuration, gateway_error = resolution.configuration(choice, request.action_id, choice.placement.kind == "docker" and "docker" or nil)
+    local configuration, gateway_error = resolution.configuration(choice, request.action_id, placement_binding.placement_kind == "docker" and "docker" or nil)
     if not configuration then return nil, gateway_error end
     local input = configuration.gateway
     local gateway: placement_types.Gateway? = input and {endpoint = input.endpoint, tools = input.tools, destination = input.token_environment,

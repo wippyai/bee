@@ -173,7 +173,7 @@ function M.run(profile_ref: string, digest: string, network: string, workspace: 
                 request_kind = "permission", policy = selected.policy,
                 proposal = {kind = "operation", ref = "bee.placement.docker.binding:prepare_environment", revision = selected.digest,
                     input_digest = selected.digest, payload = {network = selected.network, endpoint = config.endpoint, listener = config.listener, profile = selected.profile}},
-                prompt = {text = "Allow Bee to create the " .. selected.network .. " Docker network and bind the restricted agent gateway to its host bridge? This network and gateway admission lasts until revoked from Needs you > Grants."}}
+                prompt = {text = "Allow Bee to create the " .. selected.network .. " Docker network and bind the restricted agent gateway to its host bridge? This network and gateway admission lasts until revoked from Your access in Needs you."}}
             if requester_session then req.origin = {session_id = requester_session} end
             local filed, error = ask.call(invoke, "request", req)
             local decoded = filed and receipt({state = "pending", selection_digest = selected.digest, approval_id = filed.approval_id,

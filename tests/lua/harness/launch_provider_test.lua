@@ -58,6 +58,22 @@ local function define_tests()
             end
             test.is_nil(widened({working_directory_ref = "elsewhere"}), "the admitted folder stands over the driver's")
         end)
+        test.it("gives an agent in a container the gateway's bridge listener, never the loopback one", function()
+            fixture.with_entry(POLICY, function(data) data.gateway_tools = {"thread_read"} end, function()
+                open_gateway()
+                local admitted = value(call("bee.tests.harness.launch:admit", {request_id = fresh("container-gateway"), definition_ref = DEFINITION,
+                    workspace_id = workspace, brief = "ping"}))
+                local native = assert(planning.plan(carrier_io(workspace), carrier_fixtures.request(admitted.request)))
+                test.contains(assert(native.gateway).endpoint, "127.0.0.1:")
+                local boxed = carrier_fixtures.request(admitted.request)
+                boxed.choice.placement.kind = "container"
+                boxed.choice.placement_binding.placement_kind = "docker"
+                -- No bridge listener serves this node, so the plan is refused.
+                local planned, refused = planning.plan(carrier_io(workspace), boxed)
+                test.is_true(planned == nil)
+                test.contains(tostring(refused), "gateway listener is ")
+            end)
+        end)
         test.it("defers driver configuration until placement supplies the actual HOME", function()
             local binding = assert(registry.get("bee.drivers.claude.binding:binding"))
             local original = binding.data

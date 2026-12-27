@@ -43,12 +43,22 @@ entries:
     protocol: bee.threads.sessions.types:protocol
     fixture: bee.tests.threads.sessions:interactive_fixture
     approval_effect: bee.tests.support:approval_effect
+- name: stored_session_test
+  kind: function.lua
+  source: file://stored_session_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
+    fixture: bee.tests.threads.sessions:interactive_fixture
 - name: send_delivery_probe
   kind: function.lua
   source: file://send_delivery_test.lua
   method: probe
   meta: {type: test_support}
-  modules: [funcs, security, process]
+  modules: [funcs, security, process, sql]
   security:
     policies: [bee.tests.threads.sessions:probe_policy]
   imports: &send_delivery_imports
@@ -63,7 +73,7 @@ entries:
   source: file://send_delivery_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, security, process]
+  modules: [funcs, security, process, sql]
   imports: *send_delivery_imports
 - name: locate_test
   kind: function.lua

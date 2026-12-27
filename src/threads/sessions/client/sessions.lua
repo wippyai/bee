@@ -7,6 +7,7 @@
 -- Every mutation carries a caller-owned operation key. Bee does not expose a
 -- durable application event identity to this client, so keys are explicit.
 local contract = require("contract")
+local bounds = require("bounds")
 local protocol = require("protocol")
 local profiles = require("profiles")
 local seam = require("seam")
@@ -248,8 +249,12 @@ local function new_client(node: string?): Client
             return value :: AnyAwait?, failure
         end,
         join = function(_: Client, options: JoinOptions): (JoinAwait?, Fault?)
+            local listed = bounds.array(options.works, protocol.MAX_ITEMS)
+            if not listed then
+                return nil, protocol.fault("INVALID", "works must be a list of at most " .. tostring(protocol.MAX_ITEMS) .. " works", "never", options.operation_key)
+            end
             local works: {unknown} = {}
-            for index, work in ipairs(options.works) do works[index] = ref_of(work) end
+            for index, work in ipairs(listed) do works[index] = ref_of(work) end
             local value, failure = change("join", {works = works, policy = options.policy, quorum = options.quorum, timeout_ms = options.timeout_ms},
                 options.operation_key, options.node)
             return value :: JoinAwait?, failure

@@ -624,8 +624,8 @@ entries:
     access: bee.threads.service:access
     boundary: bee.threads.service:boundary
     bounds: bee.drivers.values:bounds
+    journal: bee.threads.persist:journal
     observation: bee.drivers.records:observation
-    records: bee.threads.service:work_records
     transaction: bee.threads.persist:transaction
     types: bee.threads:types
     work_queries: bee.threads.service:work_queries

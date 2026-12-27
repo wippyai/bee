@@ -296,6 +296,20 @@ local function define_tests()
             test.is_true(done.result.succeeded)
         end)
 
+        test.it("answers a join of anything but a list of works as a fault", function()
+            local api = assert(bounds.object(sessions))
+            local join = api.join
+            assert(type(join) == "function")
+            for _, works in ipairs({"bw:n:w:a", 1, false}) do
+                local joined, fault = join({works = works, operation_key = "join/malformed"})
+                test.is_nil(joined)
+                test.eq(assert(bounds.object(fault)).code, "INVALID")
+            end
+            local joined, fault = join({operation_key = "join/none"})
+            test.is_nil(joined)
+            test.eq(assert(bounds.object(fault)).code, "INVALID")
+        end)
+
         test.it("validates the join request", function()
             local function refused(request: Object): boolean
                 local joined, fault = at_owner("join", request)

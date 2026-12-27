@@ -2,6 +2,7 @@
 -- each inside the transaction of its owner operation.
 local sql = require("sql")
 local access = require("access")
+local bounds = require("bounds")
 local journal = require("journal")
 local transaction = require("transaction")
 local reader = require("reader")
@@ -25,7 +26,7 @@ type Description = {session: string, thread_ref: string, thread_shared: boolean,
 type Creation = {thread_id: string, title: string, route: Row, operation_key: string}
 type Page = {items: {string}, next: string?}
 local failure = records.failure
-local storage = transaction.storage_failure
+local storage = transaction.statement_failure
 M.MAX_SCAN = 64
 local QUIET_PERIOD_MS = 60000
 
@@ -34,7 +35,6 @@ local QUIET_PERIOD_MS = 60000
 -- the shape that CLI's driver declares, so it names that driver.
 function M.create(tx: sql.Transaction, who: Principal, input: Creation): Result
     local workspace = who.workspace
-    if not workspace then return failure("DENIED", "a session needs the workspace of its owner") end
     if input.route.delivery == "hook" and not records.text(input.route.provider, 256) then
         return failure("INVALID_ARGUMENT", "a hook-delivered session names its driver in route.provider")
     end
@@ -66,9 +66,9 @@ function M.create(tx: sql.Transaction, who: Principal, input: Creation): Result
     end
     local write_error = transaction.insert_member(tx, input.thread_id, session_ref, "participant", 1)
         or journal.insert_session(tx, session_ref, input.thread_id, workspace, who.id, input.title, op.now, route_json)
-    if write_error then return failure("INTERNAL", write_error) end
+    if write_error then return storage(write_error) end
     local session, session_error = journal.session(tx, session_ref, workspace)
-    if not session then return failure("INTERNAL", session_error or "read created session") end
+    if not session then return records.missing(session_error, "created session") end
     local _, sequence, refused = records.append(tx, session, op, "session.created", session_ref, 1, {title = input.title, route_digest = route_digest})
     if refused then return refused end
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, state = "active", revision = 1, committed_at = op.now, sequence = sequence})
@@ -89,7 +89,8 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
     local op, stop = records.begin(tx, who, session.workspace_id, "session_attach", key, {session = session_ref, attempt_id = attempt})
     if not op then return assert(stop) end
     local route = records.object(records.decode_json(session.route_json))
-    if not route or route.delivery ~= "hook" then return failure("CONFLICT", "only interactive sessions attach a native window") end
+    if not route then return failure("INTERNAL", "session route is corrupt") end
+    if route.delivery ~= "hook" then return failure("CONFLICT", "only interactive sessions attach a native window") end
     if session.state ~= "active" and session.state ~= "suspended" then return failure("CONFLICT", "sealed sessions cannot attach a window") end
     for name, value in pairs(admitted) do route[name] = value end
     route.native_attempt_id = attempt
@@ -98,7 +99,7 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
     local _, _, refused = records.append(tx, session, op, "session.attached", session_ref, session.revision + 1, {attempt_id = attempt})
     if refused then return refused end
     local update_error = journal.attach_session(tx, route_json, op.now, session_ref)
-    if update_error then return failure("INTERNAL", update_error) end
+    if update_error then return storage(update_error) end
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, attempt_id = attempt})
 end
 
@@ -106,7 +107,7 @@ function M.consumption(tx: sql.Transaction, session: string): (Consumption?, Res
     local row, err = journal.consumption(tx, session)
     local started, steps = records.integer(row and row.budget_started_at_ms), records.integer(row and row.provider_steps)
     local tools, tokens = records.integer(row and row.tool_calls), records.integer(row and row.tokens)
-    if not started or not steps or not tools or not tokens then return nil, failure("INTERNAL", err or "session consumption is corrupt") end
+    if not started or not steps or not tools or not tokens then return nil, storage(err or "session consumption is corrupt") end
     return {provider_steps = steps, tool_calls = tools, tokens = tokens, wall_time_ms = started > 0 and math.max(0, records.now_ms() - started) or 0}, nil
 end
 
@@ -135,7 +136,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local session, query_error = journal.session(tx, session_ref, workspace)
     if not session then return nil, records.missing(query_error, "session") end
     local rows, count_error = journal.work_counts(tx, session_ref)
-    if count_error or not rows then return nil, storage("count session work") end
+    if not rows then return nil, storage(count_error or "count session work") end
     local counts = {queued = 0, reserved = 0, accepted = 0, settled = 0}
     local uncertain = 0
     for _, row in ipairs(rows) do
@@ -155,7 +156,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local route, route_error = journal.route(session)
     if not route then return nil, failure("INTERNAL", route_error or "session route is corrupt") end
     local last_rows, last_error = journal.last_result(tx, session_ref)
-    if last_error or not last_rows then return nil, storage("read last session result") end
+    if not last_rows then return nil, storage(last_error or "read last session result") end
     local last_result: LastResult? = nil
     local last = last_rows[1]
     if last then
@@ -178,7 +179,8 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     local activity: "idle" | "working" | "blocked" | "stalled" = "idle"
     if counts.queued > 0 or counts.reserved + counts.accepted > 0 then activity = "working" end
     if uncertain > 0 or recovery_blocked > 0 or (terminal_input == "held" and session.state == "active" and not turn) then activity = "blocked" end
-    local checkpoint = turn and turn.checkpoint_json and records.object(records.decode_json(turn.checkpoint_json)) or nil
+    local checkpoint, checkpoint_error = journal.checkpoint(turn and turn.checkpoint_json)
+    if checkpoint_error then return nil, failure("INTERNAL", checkpoint_error) end
     local evidence: Quiet? = nil
     if activity == "working" and turn and turn.phase == "accepted" and turn.owner_epoch == epoch then
         local progress = turn.last_progress_at_ms
@@ -199,7 +201,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
     return {session = session.session_ref, thread_ref = session.thread_id, thread_shared = shared, workspace = session.workspace_id,
         removal_requested = removal, removal_history = removal_history == true,
         active_turn = turn and {turn = turn.turn_ref, claim = turn.claim_token, work = turn.work_ref, owner_epoch = turn.owner_epoch,
-            phase = turn.phase, last_progress_at_ms = turn.last_progress_at_ms, attempt_id = checkpoint and records.text(checkpoint.attempt_id, 160)} or nil,
+            phase = turn.phase, last_progress_at_ms = turn.last_progress_at_ms, attempt_id = checkpoint and bounds.id(checkpoint.attempt_id)} or nil,
         last_result = last_result, title = title, name = session.name, state = session.state, route = route,
         revision = session.revision, created_at = session.created_at, updated_at = session.updated_at,
         queued = counts.queued, active = counts.reserved + counts.accepted, settled = counts.settled, uncertain = uncertain,
@@ -210,11 +212,10 @@ end
 -- scan pages the sessions of the principal's workspace and of those a host
 -- grant lets it list, or of one of them.
 function M.scan(tx: sql.Transaction, who: Principal, selected: string?, cursor: string?, limit: integer): (Page?, Result?)
-    if not who.workspace then return nil, failure("DENIED", "Sessions owner has no workspace identity") end
     local function listed(home: string): boolean return home == who.workspace or access.may_list_workspace(home) end
     if selected and not listed(selected) then return nil, failure("DENIED", "workspace visibility requires a host grant") end
     local homes, homes_error = journal.workspaces(tx)
-    if homes_error or not homes then return nil, storage("read session workspaces") end
+    if not homes then return nil, storage(homes_error or "read session workspaces") end
     local scanned: {string} = {}
     for _, row in ipairs(homes) do
         local home = tostring(row.workspace_id)
@@ -222,7 +223,7 @@ function M.scan(tx: sql.Transaction, who: Principal, selected: string?, cursor: 
     end
     if #scanned == 0 then return {items = {}}, nil end
     local rows, query_error = journal.scan_sessions(tx, scanned, cursor, limit + 1)
-    if query_error or not rows then return nil, storage("scan sessions") end
+    if not rows then return nil, storage(query_error or "scan sessions") end
     local items: {string} = {}
     for index = 1, math.min(#rows, limit) do items[index] = tostring(rows[index].session_ref) end
     return {items = items, next = #rows > limit and items[#items] or nil}, nil
@@ -233,8 +234,10 @@ end
 local function settle_exited(tx: sql.Transaction, session: Session, op: records.Operation, attempt: string): Result?
     local turn, turn_error = journal.active_turn(tx, session.session_ref)
     if turn_error then return storage(turn_error) end
-    local checkpoint = turn and turn.phase == "accepted" and records.object(records.decode_json(tostring(turn.checkpoint_json))) or nil
-    if not turn or not checkpoint or checkpoint.attempt_id ~= attempt then return nil end
+    if not turn or turn.phase ~= "accepted" then return nil end
+    local checkpoint, checkpoint_error = journal.checkpoint(turn.checkpoint_json)
+    if checkpoint_error then return failure("INTERNAL", checkpoint_error) end
+    if not checkpoint or checkpoint.attempt_id ~= attempt then return nil end
     local work, work_error = journal.work(tx, turn.work_ref, session.workspace_id)
     if not work then return records.missing(work_error, "accepted work") end
     local summary = "interactive process exited without a proven Work result"
@@ -247,7 +250,7 @@ local function settle_exited(tx: sql.Transaction, session: Session, op: records.
     local update_error = journal.settle_turn(tx, record_id, turn.turn_ref, turn.owner_epoch)
         or journal.mark_uncertain(tx, evidence_json, work.work_ref)
         or journal.settle_work(tx, work.revision + 1, result_json, work.work_ref)
-    return update_error and failure("CONFLICT", update_error) or nil
+    return update_error and storage(update_error) or nil
 end
 
 local ALLOWED: {[string]: {[string]: boolean}} = {active = {suspended = true, closing = true, closed = true},
@@ -267,8 +270,9 @@ function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, 
     if not session then return records.missing(query_error, "session") end
     if expected and expected ~= session.revision then return failure("CONFLICT", "session revision changed") end
     if exited then
-        local route = journal.route(session)
-        if not route or route.delivery ~= "hook" then return failure("CONFLICT", "exit requires a window session") end
+        local route, route_error = journal.route(session)
+        if not route then return failure("INTERNAL", route_error or "session route is corrupt") end
+        if route.delivery ~= "hook" then return failure("CONFLICT", "exit requires a window session") end
         if route.native_attempt_id ~= exited or session.state == "closing" or session.state == "closed" then target = session.state end
     elseif session.state == "closed" then return failure("CONFLICT", "closed sessions cannot change lifecycle") end
     if target ~= session.state and not (ALLOWED[session.state] or {})[target] then return failure("CONFLICT", "session lifecycle transition is not allowed") end
@@ -285,13 +289,13 @@ function M.transition(tx: sql.Transaction, who: Principal, session_ref: string, 
     if target ~= session.state then
         revision = revision + 1
         local update_error = journal.transition_session(tx, target, revision, op.now, session_ref, session.revision)
-        if update_error then return failure("CONFLICT", update_error) end
+        if update_error then return storage(update_error) end
         local _, appended, refused = records.append(tx, session, op, "session.state_changed", session_ref, revision, {from = session.state, to = target})
         if refused then return refused end
         sequence = appended
         if target == "closed" then
             local interval_error = journal.end_intervals(tx, session_ref, appended)
-            if interval_error then return failure("INTERNAL", interval_error) end
+            if interval_error then return storage(interval_error) end
         end
     end
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, state = target, revision = revision, committed_at = op.now, sequence = sequence})
@@ -354,7 +358,7 @@ function M.delete(tx: sql.Transaction, who: Principal, session_ref: string, key:
         receipt.history, receipt.sequence = "kept", sequence
         remove_error = leave_thread(tx, session.thread_id, session_ref) or journal.remove_session(tx, session_ref)
     end
-    if remove_error then return failure("INTERNAL", remove_error) end
+    if remove_error then return storage(remove_error) end
     return records.finish(tx, op, session_ref, receipt)
 end
 
@@ -372,7 +376,7 @@ function M.rename(tx: sql.Transaction, who: Principal, session_ref: string, name
     local _, sequence, refused = records.append(tx, session, op, "session.renamed", session_ref, revision, {name = name})
     if refused then return refused end
     local rename_error = journal.rename_session(tx, name, revision, op.now, session_ref)
-    if rename_error then return failure("INTERNAL", rename_error) end
+    if rename_error then return storage(rename_error) end
     session.name = name
     local title, title_failure = M.shown_title(tx, session)
     if not title then return assert(title_failure) end

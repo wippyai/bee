@@ -8,6 +8,7 @@ local process = require("process")
 local fixture = require("fixture")
 local delivery = require("delivery")
 local database = require("database")
+local sql = require("sql")
 
 local WORKSPACE = fixture.WORKSPACE
 local with_window_probes = fixture.with_window_probes
@@ -251,25 +252,76 @@ local function define_tests()
             test.eq(refused_seen[2], "def-refused")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = switched.session})).items, 16)), 0)
 
-            -- 3. Persistent route churn across all three attempts returns STALE without queuing work.
+            -- 3. Persistent route churn across all three attempts queues nothing and names the retry that works.
             local churning = harness.value(journal:call("session_create", {operation_key = harness.key(),
                 route = {delivery = "hook", provider = "claude", definition = "def-0"}}))
             harness.value(journal:call("session_attach", {session = churning.session, attempt_id = "churn-0", operation_key = harness.key()}))
-            local stale_outcome = call_probe({mode = "route_retry", session = churning.session, operation_key = harness.key(),
+            local churn_key = harness.key()
+            local churned = call_probe({mode = "route_retry", session = churning.session, operation_key = churn_key,
                 input = "exhausted retries", steps = {
                     {attach_attempt = "churn-1", next_definition = "def-1"},
                     {attach_attempt = "churn-2", next_definition = "def-2"},
                     {attach_attempt = "churn-3", next_definition = "def-3"},
                 }})
-            local stale_reply = assert(bounds.object(stale_outcome.reply))
-            test.eq(stale_reply.ok, false)
-            test.eq(assert(bounds.object(stale_reply.error)).code, "STALE")
-            test.eq(stale_outcome.calls, 3)
-            local stale_seen = assert(bounds.array(stale_outcome.seen, 8))
-            test.eq(stale_seen[1], "def-0")
-            test.eq(stale_seen[2], "def-1")
-            test.eq(stale_seen[3], "def-2")
+            local churn_reply = assert(bounds.object(churned.reply))
+            test.eq(churn_reply.ok, false)
+            local churn_fault = assert(bounds.object(churn_reply.error))
+            test.eq(churn_fault.code, "UNAVAILABLE")
+            test.eq(churn_fault.retry, "same_key")
+            test.eq(churn_fault.operation_key, churn_key)
+            test.eq(churned.calls, 3)
+            local churn_seen = assert(bounds.array(churned.seen, 8))
+            test.eq(churn_seen[1], "def-0")
+            test.eq(churn_seen[2], "def-1")
+            test.eq(churn_seen[3], "def-2")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = churning.session})).items, 16)), 0)
+            with_window_probes(function(_: process.Listener, _: process.Listener, _: process.Listener)
+                local settled = call_probe({mode = "send_result", session = churning.session, operation_key = churn_key, input = "exhausted retries"})
+                test.eq(assert(bounds.object(settled.reply)).ok, true)
+            end)
+            test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = churning.session})).items, 16)), 1)
+        end)
+
+        test.it("answers a busy store as unavailable under the caller's key, whose repeat takes effect once", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
+            harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "busy-store", operation_key = harness.key()}))
+            local requests: {[string]: Object} = {send = {session = opened.session, input = "once", operation_key = harness.key()},
+                rename = {session = opened.session, name = "Once", operation_key = harness.key()},
+                remove = {session = opened.session, operation_key = harness.key()}}
+            local function busy_wait(milliseconds: integer)
+                local db = harness.open()
+                harness.query(db, "PRAGMA busy_timeout = " .. tostring(milliseconds))
+                db:release()
+            end
+            busy_wait(20)
+            local rival = assert(sql.get("bee.tests.threads:rival_db"))
+            local held = assert(rival:begin({isolation = sql.isolation.SERIALIZABLE}))
+            local _, hold_error = held:execute("UPDATE bee_thread_owner SET singleton = singleton WHERE singleton = 1")
+            local refusals: {[string]: Object} = {}
+            for method, request in pairs(requests) do
+                refusals[method] = assert(bounds.object((owner_caller():call("bee.threads.sessions.binding:" .. method, request))))
+            end
+            held:rollback()
+            rival:release()
+            busy_wait(5000)
+            test.is_nil(hold_error)
+            for method, request in pairs(requests) do
+                local refused = refusals[method]
+                test.eq(refused.ok, false, method)
+                local fault = assert(bounds.object(refused.error))
+                test.eq(fault.code, "UNAVAILABLE", method)
+                test.eq(fault.retry, "same_key", method)
+                test.eq(fault.operation_key, request.operation_key, method)
+                test.eq(fault.message, "thread database is busy", method)
+            end
+            with_window_probes(function(_: process.Listener, _: process.Listener, _: process.Listener)
+                local sent = owner_call("send", requests.send)
+                test.eq(owner_call("send", requests.send).work, sent.work)
+            end)
+            test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = opened.session})).items, 16)), 1)
+            local renamed = owner_call("rename", requests.rename)
+            test.eq(owner_call("rename", requests.rename).operation, renamed.operation)
         end)
 
         test.it("replays committed sends on sessions that become undeliverable", function()

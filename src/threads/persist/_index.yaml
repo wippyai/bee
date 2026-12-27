@@ -9,6 +9,8 @@ entries:
   kind: library.lua
   source: file://reader.lua
   modules: [sql]
+  imports:
+    transaction: bee.threads.persist:transaction
 - name: transaction
   kind: library.lua
   source: file://transaction.lua
@@ -25,6 +27,7 @@ entries:
   modules: [json, sql]
   imports:
     bounds: bee.drivers.values:bounds
+    transaction: bee.threads.persist:transaction
 - name: work_store
   kind: library.lua
   source: file://work_store.lua
@@ -47,6 +50,7 @@ entries:
   imports:
     journal: bee.threads.persist:journal
     access: bee.threads.service:access
+    bounds: bee.drivers.values:bounds
     transaction: bee.threads.persist:transaction
     reader: bee.threads.persist:reader
     titles: bee.app:titles

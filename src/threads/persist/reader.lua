@@ -1,6 +1,7 @@
 -- MIT. Typed reads over the rich thread tables. Every function runs inside
 -- the caller's transaction so checks and commits see one snapshot.
 local sql = require("sql")
+local transaction = require("transaction")
 local M = {}
 type Head = {thread_id: string, owner_actor: string, title: string, state: string, revision: integer, head_sequence: integer, created_at: string,
     workspace_id: string?}
@@ -26,8 +27,8 @@ local function text(value: unknown): string?
     return value
 end
 local function single(tx: sql.Transaction, statement: string, params: {unknown}, what: string): ({[string]: unknown}?, string?)
-    local rows, query_err = tx:query(statement, params)
-    if query_err or not rows then return nil, "read " .. what end
+    local rows, query_err = transaction.query(tx, statement, params, "read " .. what)
+    if not rows then return nil, query_err end
     if #rows > 1 then return nil, what .. " rows are corrupt" end
     if #rows == 0 then return nil, nil end
     return rows[1], nil
@@ -84,22 +85,22 @@ end
 -- One active member of the thread from the caller's stable family: the
 -- stable row itself, else any active row attested for the same stable.
 function M.app_family_member(tx: sql.Transaction, thread_id: string, stable: string): (Member?, string?)
-    local rows, query_err = tx:query("SELECT m.actor, m.role, m.revision, m.active FROM bee_thread_members m " ..
+    local rows, query_err = transaction.query(tx, "SELECT m.actor, m.role, m.revision, m.active FROM bee_thread_members m " ..
         "LEFT JOIN bee_thread_app_alias a ON a.instance = m.actor " ..
         "WHERE m.thread_id = ? AND m.active = 1 AND (m.actor = ? OR a.stable = ?) " ..
-        "ORDER BY (m.actor = ?) DESC LIMIT 1", {thread_id, stable, stable, stable})
-    if query_err or not rows then return nil, "read thread app family" end
+        "ORDER BY (m.actor = ?) DESC LIMIT 1", {thread_id, stable, stable, stable}, "read thread app family")
+    if not rows then return nil, query_err end
     if #rows == 0 then return nil, nil end
     return member_row(rows[1])
 end
 -- Every active member row of the stable family, with its thread head
 -- revision, so revocation fences exactly what the family holds.
 function M.app_family_threads(tx: sql.Transaction, stable: string): ({{thread_id: string, actor: string, revision: integer}}?, string?)
-    local rows, query_err = tx:query("SELECT h.thread_id, m.actor, h.revision FROM bee_thread_members m " ..
+    local rows, query_err = transaction.query(tx, "SELECT h.thread_id, m.actor, h.revision FROM bee_thread_members m " ..
         "JOIN bee_thread_heads h ON h.thread_id = m.thread_id " ..
         "LEFT JOIN bee_thread_app_alias a ON a.instance = m.actor " ..
-        "WHERE m.active = 1 AND (m.actor = ? OR a.stable = ?) ORDER BY h.thread_id, m.actor", {stable, stable})
-    if query_err or not rows then return nil, "read thread app family" end
+        "WHERE m.active = 1 AND (m.actor = ? OR a.stable = ?) ORDER BY h.thread_id, m.actor", {stable, stable}, "read thread app family")
+    if not rows then return nil, query_err end
     local result: {{thread_id: string, actor: string, revision: integer}} = {}
     for index, raw in ipairs(rows) do
         local row = raw
@@ -152,8 +153,8 @@ function M.page(tx: sql.Transaction, thread_id: string, cursor: integer, window_
         params[#params + 1] = action_id
     end
     params[#params + 1] = limit + 1
-    local rows, query_err = tx:query("SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE " .. clauses .. " ORDER BY sequence LIMIT ?", params)
-    if query_err or not rows then return nil, "read thread records" end
+    local rows, query_err = transaction.query(tx, "SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE " .. clauses .. " ORDER BY sequence LIMIT ?", params, "read thread records")
+    if not rows then return nil, query_err end
     local result: {Stored} = {}
     for index, row in ipairs(rows) do
         local stored, stored_err = stored_row(row)
@@ -172,25 +173,25 @@ local function heads_of(rows: {{[string]: unknown}}): ({Head}?, string?)
     return heads, nil
 end
 function M.accessible_heads(tx: sql.Transaction, actor: string, stable: string?, after: string, limit: integer): ({Head}?, string?)
-    local rows, query_err = tx:query("SELECT h.thread_id, h.owner_actor, h.title, h.state, h.revision, h.head_sequence, h.created_at, h.workspace_id FROM bee_thread_heads h " ..
+    local rows, query_err = transaction.query(tx, "SELECT h.thread_id, h.owner_actor, h.title, h.state, h.revision, h.head_sequence, h.created_at, h.workspace_id FROM bee_thread_heads h " ..
         "JOIN bee_thread_members m ON m.thread_id = h.thread_id WHERE m.active = 1 AND h.thread_id > ? AND (m.actor = ? OR (" ..
         "(h.owner_actor = ? OR EXISTS (SELECT 1 FROM bee_thread_app_alias owner_alias WHERE owner_alias.instance = h.owner_actor AND owner_alias.stable = ?)) AND " ..
         "(m.actor = ? OR EXISTS (SELECT 1 FROM bee_thread_app_alias member_alias WHERE member_alias.instance = m.actor AND member_alias.stable = ?)))) " ..
-        "ORDER BY h.thread_id LIMIT ?", {after, actor, stable or "", stable or "", stable or "", stable or "", limit + 1})
-    if query_err or not rows then return nil, "read accessible threads" end
+        "ORDER BY h.thread_id LIMIT ?", {after, actor, stable or "", stable or "", stable or "", stable or "", limit + 1}, "read accessible threads")
+    if not rows then return nil, query_err end
     return heads_of(rows)
 end
 -- The threads one workspace owns, in thread order: one range of the
 -- workspace index.
 M.WORKSPACE_HEADS = "SELECT " .. HEAD_COLUMNS .. " FROM bee_thread_heads WHERE workspace_id = ? AND thread_id > ? ORDER BY thread_id LIMIT ?"
 function M.workspace_heads(tx: sql.Transaction, workspace_id: string, after: string, limit: integer): ({Head}?, string?)
-    local rows, query_err = tx:query(M.WORKSPACE_HEADS, {workspace_id, after, limit + 1})
-    if query_err or not rows then return nil, "read workspace threads" end
+    local rows, query_err = transaction.query(tx, M.WORKSPACE_HEADS, {workspace_id, after, limit + 1}, "read workspace threads")
+    if not rows then return nil, query_err end
     return heads_of(rows)
 end
 function M.count(tx: sql.Transaction, statement: string, params: {unknown}, what: string): (integer?, string?)
-    local rows, query_err = tx:query(statement, params)
-    if query_err or not rows or #rows ~= 1 then return nil, "count " .. what end
+    local rows, query_err = transaction.query(tx, statement, params, "count " .. what)
+    if not rows or #rows ~= 1 then return nil, query_err or "count " .. what end
     local value = integer(rows[1].count)
     if not value then return nil, what .. " count is corrupt" end
     return value, nil
@@ -207,8 +208,8 @@ end
 -- whichever thread holds it; the authority reads the admitted principal.
 M.MAX_ADMISSIONS = 16
 function M.admissions(tx: sql.Transaction, action_id: string): ({string}?, string?)
-    local rows, query_err = tx:query("SELECT r.record_json FROM bee_thread_actions a JOIN bee_thread_records r ON r.record_id = a.admitted_record_id WHERE a.action_id = ? LIMIT ?", {action_id, M.MAX_ADMISSIONS})
-    if query_err or not rows then return nil, "read action admissions" end
+    local rows, query_err = transaction.query(tx, "SELECT r.record_json FROM bee_thread_actions a JOIN bee_thread_records r ON r.record_id = a.admitted_record_id WHERE a.action_id = ? LIMIT ?", {action_id, M.MAX_ADMISSIONS}, "read action admissions")
+    if not rows then return nil, query_err end
     local admissions: {string} = {}
     for index, row in ipairs(rows) do
         local encoded = text(row.record_json)
@@ -295,9 +296,9 @@ function M.obligation(tx: sql.Transaction, thread_id: string, message_id: string
 end
 -- Pending obligations of one recipient, oldest first, at most limit.
 function M.pending_obligations(tx: sql.Transaction, thread_id: string, recipient_id: string, limit: integer): ({Obligation}?, string?)
-    local rows, query_err = tx:query("SELECT message_id, recipient_id, message_record_id, kind, state, delivery_id, reply_record_id, created_sequence " ..
-        "FROM bee_thread_obligations WHERE thread_id = ? AND recipient_id = ? AND state = 'pending' ORDER BY created_sequence LIMIT ?", {thread_id, recipient_id, limit})
-    if query_err or not rows then return nil, "read pending obligations" end
+    local rows, query_err = transaction.query(tx, "SELECT message_id, recipient_id, message_record_id, kind, state, delivery_id, reply_record_id, created_sequence " ..
+        "FROM bee_thread_obligations WHERE thread_id = ? AND recipient_id = ? AND state = 'pending' ORDER BY created_sequence LIMIT ?", {thread_id, recipient_id, limit}, "read pending obligations")
+    if not rows then return nil, query_err end
     local result: {Obligation} = {}
     for index, row in ipairs(rows) do
         local obligation, obligation_err = obligation_row(row)
@@ -321,8 +322,8 @@ function M.delivery(tx: sql.Transaction, thread_id: string, delivery_id: string)
         claimant_actor = claimant, channel = channel, owner_incarnation = incarnation, state = state, expires_at = expires}, nil
 end
 function M.dispatched(tx: sql.Transaction, delivery_id: string): (boolean, string?)
-    local rows, query_err = tx:query("SELECT accepted FROM bee_thread_dispatches WHERE delivery_id = ?", {delivery_id})
-    if query_err or not rows then return false, "read dispatch intent" end
+    local rows, query_err = transaction.query(tx, "SELECT accepted FROM bee_thread_dispatches WHERE delivery_id = ?", {delivery_id}, "read dispatch intent")
+    if not rows then return false, query_err end
     return #rows > 0, nil
 end
 local function subscription_row(row: {[string]: unknown}): (Subscription?, string?)
@@ -375,9 +376,9 @@ end
 -- Records of one action after a cursor that can end a turn or an attempt;
 -- messages, deliveries and approvals never do.
 function M.action_records(tx: sql.Transaction, thread_id: string, action_id: string, after: integer, limit: integer): ({Stored}?, string?)
-    local rows, query_err = tx:query("SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND action_id = ? AND sequence > ? " ..
-        "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, action_id, after, limit})
-    if query_err or not rows then return nil, "read action records" end
+    local rows, query_err = transaction.query(tx, "SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND action_id = ? AND sequence > ? " ..
+        "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, action_id, after, limit}, "read action records")
+    if not rows then return nil, query_err end
     local stored: {Stored} = {}
     for index, row in ipairs(rows) do
         local item, item_err = stored_row(row)
@@ -389,9 +390,9 @@ end
 -- Records of one exact attempt after a cursor that can end a turn or attempt.
 -- Attempt-addressed notices use this while the gateway session is not bound.
 function M.attempt_records(tx: sql.Transaction, thread_id: string, attempt_id: string, after: integer, limit: integer): ({Stored}?, string?)
-    local rows, query_err = tx:query("SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND attempt_id = ? AND sequence > ? " ..
-        "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, attempt_id, after, limit})
-    if query_err or not rows then return nil, "read attempt records" end
+    local rows, query_err = transaction.query(tx, "SELECT record_id, sequence, kind, record_json FROM bee_thread_records WHERE thread_id = ? AND attempt_id = ? AND sequence > ? " ..
+        "AND kind IN ('observation', 'turn.end', 'receipt') ORDER BY sequence LIMIT ?", {thread_id, attempt_id, after, limit}, "read attempt records")
+    if not rows then return nil, query_err end
     local stored: {Stored} = {}
     for index, row in ipairs(rows) do
         local item, item_err = stored_row(row)
@@ -428,11 +429,11 @@ end
 function M.pending_notices(tx: sql.Transaction, target_thread_id: string?, limit: integer): ({Notice}?, string?)
     local rows: {unknown}?, query_err: string?
     if target_thread_id then
-        rows, query_err = tx:query("SELECT * FROM bee_thread_notices WHERE target_thread_id = ? AND state = 'pending' ORDER BY created_at, notice_id LIMIT ?", {target_thread_id, limit})
+        rows, query_err = transaction.query(tx, "SELECT * FROM bee_thread_notices WHERE target_thread_id = ? AND state = 'pending' ORDER BY created_at, notice_id LIMIT ?", {target_thread_id, limit}, "read pending notices")
     else
-        rows, query_err = tx:query("SELECT * FROM bee_thread_notices WHERE state = 'pending' ORDER BY created_at, notice_id LIMIT ?", {limit})
+        rows, query_err = transaction.query(tx, "SELECT * FROM bee_thread_notices WHERE state = 'pending' ORDER BY created_at, notice_id LIMIT ?", {limit}, "read pending notices")
     end
-    if query_err or not rows then return nil, "read pending notices" end
+    if not rows then return nil, query_err end
     local notices: {Notice} = {}
     for index, row in ipairs(rows) do
         local notice, notice_err = notice_row(row)

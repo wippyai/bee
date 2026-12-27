@@ -25,10 +25,7 @@ M.MAX_ROUNDS = 8
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 function M.digest(spec: Spec, checkpoint: Checkpoint, through: integer): (string?, string?)
     local encoded, encode_error = canonical.encode({schema = spec.schema, through_sequence = through, checkpoint = checkpoint})
     if not encoded then return nil, encode_error end

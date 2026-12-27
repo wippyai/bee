@@ -9,7 +9,6 @@ local hash = require("hash")
 local cancellation = require("cancellation")
 local time = require("time")
 local protocol = require("protocol")
-local record_values = require("record_values")
 local removal = require("removal")
 local resolution = require("resolution")
 local replies = require("replies")
@@ -17,6 +16,7 @@ local catalog_service = require("catalog_service")
 local session_store = require("session_store")
 local work_store = require("work_store")
 local work_queries = require("work_queries")
+local records = require("records")
 local journal = require("journal")
 
 local M = {}
@@ -51,7 +51,7 @@ local function result_of(work: Described): protocol.Result?
     local result = work.result
     if not result then return nil end
     if result.state == "succeeded" then
-        return {outcome = "succeeded", schema = result.schema, value = result.value, artifacts = result.artifacts or {}, usage = assert(record_values.usage(result.usage or {}))}
+        return {outcome = "succeeded", schema = result.schema, value = result.value, artifacts = result.artifacts or {}, usage = result.usage or {}}
     end
     return {outcome = result.state, error = {code = result.error.code, message = result.error.message, retry = "never"}, artifacts = result.artifacts or {}} :: protocol.Result
 end
@@ -79,10 +79,11 @@ end
 
 -- awaited observes works once one of them reached an outcome or wait_ms passed.
 local function awaited(works: {string}, wait_ms: integer): ({[string]: WorkAwait}?, Result)
-    local who = access.sessions_principal()
+    local who, unknown_caller = access.sessions_principal()
+    if not who then return nil, transaction.failure("DENIED", tostring(unknown_caller)) end
     local db, open_error = database.open()
     if not db then return nil, transaction.failure("UNAVAILABLE", open_error or "thread database unavailable") end
-    local result = who and work_queries.await(db, who, works, wait_ms) or transaction.failure("DENIED", "the authenticated caller has no workspace")
+    local result = work_queries.await(db, who, works, wait_ms)
     db:release()
     if not result.ok then return nil, result end
     local observations: {[string]: WorkAwait} = {}
@@ -126,7 +127,7 @@ function M.finish_closing(session: string): string?
     elseif current.queued > 0 or current.execution_running then return nil end
     local closed = replies.write(function(tx: sql.Transaction, who: Principal): Result
         local row, row_error = journal.session(tx, session, access.visible(who, session))
-        if not row then return transaction.storage_failure(row_error or "closing session unavailable") end
+        if not row then return records.missing(row_error, "closing session") end
         local refused = attempt and work_store.drain(tx, who, row, attempt, artifacts, replies.derived) or nil
         return refused or session_store.transition(tx, who, session, "closed", replies.derived("close-final", session))
     end)
@@ -146,6 +147,7 @@ local function operation_state(subject: string): (Observed?, Result)
     end)
     if not stored then return nil, read end
     local target = tostring(stored.target)
+    local kept = stored.receipt or {}
     local receipt: protocol.OperationReceipt = stored.receipt :: protocol.OperationReceipt
     local observation: protocol.OperationAwait
     local awaits: string? = nil
@@ -164,7 +166,7 @@ local function operation_state(subject: string): (Observed?, Result)
         elseif evidence then
             observation = {subject_kind = "operation", subject = subject, cursor = "1", tag = "uncertain", evidence = evidence}
         else observation, awaits = waiting(), target end
-    elseif stored.operation == "session_transition" then
+    elseif stored.operation == "session_transition" and (kept.state == "closing" or kept.state == "closed") then
         receipt = {operation = subject, subject = target, state = "requested", effect = "close"}
         local close_error = M.finish_closing(target)
         if close_error then return nil, transaction.failure("UNAVAILABLE", close_error) end
@@ -278,8 +280,8 @@ function M.join(raw_request: unknown): Reply
     local timeout = timeout_of(request)
     if not timeout then return fail("INVALID", "timeout_ms is outside its bound", operation_key) end
     local deadline_at = now_ms() + timeout
-    local who, workspace = replies.principal()
-    if not who then return fail("DENIED", "the authenticated caller has no workspace", operation_key) end
+    local who, unknown_caller = replies.principal(operation_key)
+    if not who then return assert(unknown_caller) end
     local works: {string} = {}
     local seen: {[string]: boolean} = {}
     local node: string? = nil
@@ -288,7 +290,7 @@ function M.join(raw_request: unknown): Reply
         if not work then return fail("INVALID", "works must be distinct work refs", operation_key) end
         if work:sub(1, 3) ~= "bw:" or seen[work] then return fail("INVALID", "works must be distinct work refs", operation_key) end
         local work_node, work_workspace = work:match("^bw:([^:]+):([^:]+):")
-        if not work_node or work_workspace ~= workspace or (node and work_node ~= node) then
+        if not work_node or work_workspace ~= who.workspace or (node and work_node ~= node) then
             return fail("INVALID", "works must belong to this workspace and node", operation_key)
         end
         node = work_node
@@ -296,7 +298,7 @@ function M.join(raw_request: unknown): Reply
         works[index] = work
     end
     local digest = assert(hash.sha256("bee.sessions.join\n" .. operation_key .. "\n" .. table.concat(works, "\n")))
-    local joined_ref = "bj:" .. (node or "node") .. ":" .. workspace .. ":" .. digest:sub(1, 32)
+    local joined_ref = "bj:" .. (node or "node") .. ":" .. who.workspace .. ":" .. digest:sub(1, 32)
     -- decide applies the policy to the current child observations; pending
     -- means the policy needs a child that has not settled yet.
     local function decide(children: {WorkAwait}): Object

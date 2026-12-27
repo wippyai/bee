@@ -35,7 +35,7 @@ type Description = session_store.Description
 local object = bounds.object
 local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
 local request_input, key, ref = replies.request_input, replies.key, replies.ref
-local describe = replies.describe
+local describe, relay = replies.describe, replies.relay
 M.get = observation.get
 M.await = observation.await
 M.join = observation.join
@@ -44,11 +44,11 @@ M.history = observation.history
 function M.source_identity(raw: unknown): Reply
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {}) then return fail("INVALID", "source identity takes no fields", nil) end
-    local who, workspace = replies.principal()
+    local who = access.sessions_principal()
     if not who or not who.id:match("^bs:") then return succeed({}) end
     local stored = describe(who.id)
     if not stored then return fail("DENIED", "source session is unavailable", nil) end
-    return succeed({session = who.id, thread_id = stored.thread_ref, workspace_id = workspace})
+    return succeed({session = who.id, thread_id = stored.thread_ref, workspace_id = who.workspace})
 end
 
 -- operation_of is the caller's earlier operation under a key.
@@ -72,6 +72,11 @@ local function input_problem(value: unknown): string?
     if not typed or bounds.fields(typed, {"schema", "value"}) then return "input must be text or {schema, value}" end
     if not ref(typed.schema) or not protocol.json(typed.value) then return "input needs a schema ref and a JSON value within 64 KiB and depth 16" end
     return nil
+end
+
+-- output_problem says why an agent cannot reply in the output asked of it.
+local function output_problem(value: unknown): string?
+    return value ~= nil and value ~= work_store.OUTPUT and "an agent replies in text; output must be " .. work_store.OUTPUT or nil
 end
 
 local function normalize_spec(raw: unknown, input: unknown): (Object?, unknown, string?)
@@ -109,6 +114,8 @@ function M.open(raw_request: unknown): Reply
     if not request then return assert(refused) end
     local operation_key = key(request.operation_key)
     if not operation_key then return fail("INVALID", "open requires operation_key", nil) end
+    local unknown_field = bounds.fields(request, {"spec", "approval_id", "operation_key"})
+    if unknown_field then return fail("INVALID", "open: " .. unknown_field, operation_key) end
     local spec, first_input, spec_error = normalize_spec(request.spec, nil)
     if not spec then return fail("INVALID", spec_error or "invalid spawn specification", operation_key) end
     local malformed = first_input ~= nil and input_problem(first_input) or nil
@@ -128,9 +135,9 @@ function M.open(raw_request: unknown): Reply
         workdir = profile_values.workdir(spec.workdir)
         if not workdir then return fail("INVALID", "workdir must be {root_ref, path} with a path inside the root", operation_key) end
     end
-    local who, workspace = replies.principal()
-    if not who then return fail("DENIED", "the authenticated caller has no workspace identity", operation_key) end
-    local owner_id = who.id
+    local who, unknown_caller = replies.principal(operation_key)
+    if not who then return assert(unknown_caller) end
+    local owner_id, workspace = who.id, who.workspace
     if not security.can("bee.harness.launch", definition) then
         return fail("DENIED", "opening " .. definition .. " requires a launch grant for that definition", operation_key)
     end
@@ -179,17 +186,17 @@ function M.open(raw_request: unknown): Reply
         }
         if not approval_id then
             local proposal, proposal_code, proposal_err = resume_proposal.propose(target)
-            if not proposal then return fail(proposal_code or "UNAVAILABLE", proposal_err or "resume approval request unavailable", operation_key) end
+            if not proposal then return relay(proposal_code, proposal_err or "resume approval request unavailable", operation_key) end
             return succeed(proposal)
         end
         local ok, consume_code, consume_err = resume_proposal.consume(target, approval_id, operation_key)
-        if not ok then return fail(consume_code or "DENIED", consume_err or "conversation resume approval refused", operation_key) end
+        if not ok then return relay(consume_code or "DENIED", consume_err or "conversation resume approval refused", operation_key) end
     end
     local raw, call_error = funcs.call("bee.harness.binding:present", {spec = {definition = definition, profile = profile, workdir = workdir, overrides = spec.overrides}, operation_key = operation_key})
     local reply = object(raw)
     if call_error or not reply or reply.ok ~= true then
         local fault = reply and object(reply.error)
-        return fail(fault and tostring(fault.code) or "UNAVAILABLE", tostring(call_error or (fault and fault.message) or "the session's terminal is unavailable"), operation_key)
+        return relay(fault and bounds.id(fault.code), tostring(call_error or (fault and fault.message) or "the session's terminal is unavailable"), operation_key)
     end
     local receipt = object(reply.value)
     local session = receipt and ref(receipt.session)
@@ -246,8 +253,8 @@ function M.attach(raw_request: unknown): Reply
         return fail("INVALID", "interactive attach identities are incomplete", operation_key)
     end
     if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "interactive attach requires a host grant", operation_key) end
-    local who, workspace = replies.principal()
-    if not who then return fail("DENIED", "interactive attach has no workspace", operation_key) end
+    local who, unknown_caller = replies.principal(operation_key)
+    if not who then return assert(unknown_caller) end
     local prior, prior_read = operation_of(operation_key)
     if not prior then return replies.answer(prior_read, operation_key) end
     local created: unknown = prior.receipt
@@ -293,15 +300,15 @@ function M.attach(raw_request: unknown): Reply
     if current.route.native_attempt_id then
         local more = authority.wider(current.route.authority, admitted.authority :: authority.Authority)
         if #more > 0 then
-            local target = {workspace_id = workspace, requester = who.id, session = session, attempt_id = attempt, title = title, more = more}
+            local target = {workspace_id = who.workspace, requester = who.id, session = session, attempt_id = attempt, title = title, more = more}
             local approval = bounds.id(request.approval_id)
             if not approval then
                 local asked, code, ask_error = resume_proposal.propose_wider(target)
-                if not asked then return fail(code or "UNAVAILABLE", ask_error or "restart approval request unavailable", operation_key) end
+                if not asked then return relay(code, ask_error or "restart approval request unavailable", operation_key) end
                 return succeed({session = session, approval_id = asked})
             end
             local approved, code, refusal = resume_proposal.consume_wider(target, approval, attach_key)
-            if not approved then return fail(code or "DENIED", refusal or "the person did not approve this restart", operation_key) end
+            if not approved then return relay(code or "DENIED", refusal or "the person did not approve this restart", operation_key) end
         end
     end
     local attached = replies.write(function(tx: sql.Transaction, owner: Principal): Result
@@ -352,11 +359,13 @@ function M.detach(raw_request: unknown): Reply
     return end_window_attempt(session, attempt, operation_key)
 end
 
--- origin_of is the session of the authenticated peer bee a request came from.
+-- origin_of is the session of the authenticated peer bee a request came from;
+-- the second result is whether the origin a peer names is attested.
 local function origin_of(): (work_store.Origin?, boolean)
     local peer = object(ctx.get("bee.hive.caller"))
-    local raw = peer and object(peer.origin)
-    if not peer or not raw then return nil, true end
+    if not peer or peer.origin == nil then return nil, true end
+    local raw = object(peer.origin)
+    if not raw then return nil, false end
     local session, thread = bounds.id(raw.session), bounds.id(raw.thread_id)
     if not access.forwarded(access.actor()) or not session or not thread or session:match("^bs:([^:]+):") ~= peer.node then return nil, false end
     return {session = session, thread_id = thread}, true
@@ -378,9 +387,8 @@ function M.send(raw_request: unknown): Reply
     end
     local malformed = input_problem(request.input)
     if malformed then return fail("INVALID", malformed, operation_key) end
-    if request.output ~= nil and request.output ~= "bee:Text@1" then
-        return fail("INVALID", "an agent replies in text; output must be bee:Text@1", operation_key)
-    end
+    local unsupported = output_problem(request.output)
+    if unsupported then return fail("INVALID", unsupported, operation_key) end
     local origin, attested = origin_of()
     if not attested then return fail("DENIED", "session origin requires an authenticated Hive peer", operation_key) end
     local reply, problem = delivery.send(session, operation_key, request.input, origin, catalog_service.delivery_refusal)
@@ -393,10 +401,10 @@ end
 function M.catalog(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
-    local who, workspace = replies.principal()
-    if not who then return fail("DENIED", "the authenticated caller has no workspace", nil) end
-    local page, catalog_error = catalog_service.list(request, workspace)
-    if not page then return fail(catalog_error and catalog_error.code or "INVALID", catalog_error and catalog_error.message or "catalog request is invalid", nil) end
+    local who, unknown_caller = replies.principal()
+    if not who then return assert(unknown_caller) end
+    local page, catalog_error = catalog_service.list(request, who.workspace)
+    if not page then return relay(catalog_error and catalog_error.code or "INVALID", catalog_error and catalog_error.message or "catalog request is invalid", nil) end
     return succeed(page)
 end
 
@@ -441,7 +449,7 @@ function M.remove(raw_request: unknown): Reply
         local requested = session_store.request_removal(tx, who, session, request.history == true, operation_key)
         if not requested.ok then return requested end
         local current, read_error = journal.session(tx, session, access.visible(who, session))
-        if read_error then return transaction.storage_failure(read_error) end
+        if read_error then return transaction.statement_failure(read_error) end
         if current and current.state ~= "closing" and current.state ~= "closed" then
             local closing = session_store.transition(tx, who, session, "closing", replies.derived("remove-close", operation_key))
             if not closing.ok then return closing end
@@ -501,8 +509,9 @@ function M.cancel(raw_request: unknown): Reply
         if not state then return assert(refused) end
         if state.phase ~= "accepted" or not state.turn or not state.claim then return receipt end
         local session, session_error = journal.session(tx, state.session, nil)
-        local route = session and journal.route(session)
-        if not route then return transaction.storage_failure(session_error or "work session is unavailable") end
+        if not session then return records.missing(session_error, "work session") end
+        local route, route_error = journal.route(session)
+        if not route then return transaction.failure("INTERNAL", route_error or "session route is corrupt") end
         target = {turn = state.turn, claim = state.claim, attempt = state.checkpoint and bounds.id(state.checkpoint.attempt_id) or state.turn, route = route}
         return receipt
     end)
@@ -538,6 +547,8 @@ function M.run(raw_request: unknown): Reply
     if not input then return assert(refused) end
     local operation_key = key(input.operation_key)
     if not operation_key then return fail("INVALID", "run requires operation_key", nil) end
+    local unknown_field = bounds.fields(input, {"spec", "input", "output", "operation_key"})
+    if unknown_field then return fail("INVALID", "run: " .. unknown_field, operation_key) end
     local digest, hash_error = hash.sha256("bee.sessions.run.session\n" .. operation_key)
     if not digest then return unavailable("cannot derive the run session key: " .. tostring(hash_error), operation_key) end
     local spec, first_input, spec_error = normalize_spec(input.spec, input.input)
@@ -547,6 +558,7 @@ function M.run(raw_request: unknown): Reply
         return fail("INVALID", "resuming an existing conversation must use session_open (with Needs you approval) before sending work with session_send", operation_key)
     end
     local malformed = first_input == nil and "run requires input" or input_problem(first_input)
+    malformed = malformed or output_problem(input.output)
     if malformed then return fail("INVALID", malformed, operation_key) end
     local opened = M.open({spec = spec, operation_key = "run-session:" .. digest})
     if not opened.ok then return opened end

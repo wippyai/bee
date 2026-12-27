@@ -72,9 +72,9 @@ function M.qualified(prefix: string, node: string, workspace: string, id: string
     return prefix .. ":" .. node .. ":" .. workspace .. ":" .. id
 end
 
--- found returns the row a read answered, or why there is none.
+-- missing is why a read answered no row: it failed, or there is none.
 function M.missing(err: string?, what: string): Result
-    if err then return transaction.storage_failure(err) end
+    if err then return transaction.statement_failure(err) end
     return transaction.failure("NOT_FOUND", what .. " does not exist")
 end
 
@@ -98,7 +98,7 @@ function M.begin(tx: sql.Transaction, who: Principal, workspace: string, name: s
     if not request then return nil, M.failure("INTERNAL", encode_error or "operation arguments are not encodable") end
     local digest = M.digest(request)
     local row, query_error = journal.operation_receipt(tx, workspace, who.id, key)
-    if query_error then return nil, M.failure("INTERNAL", query_error) end
+    if query_error then return nil, transaction.statement_failure(query_error) end
     if not row then return start(who, workspace, name, key, digest) end
     if row.operation ~= name or row.request_digest ~= digest then
         return nil, M.failure("CONFLICT", "operation key already names a different request")
@@ -114,7 +114,7 @@ function M.finish(tx: sql.Transaction, op: Operation, target: string, receipt: R
         local receipt_json, encode_error = M.encode(receipt)
         if not receipt_json then return M.failure("INTERNAL", "encode operation receipt: " .. tostring(encode_error)) end
         local err = journal.insert_operation(tx, op.workspace, op.actor, op.key, op.ref, op.name, op.digest, target, receipt_json, op.now)
-        if err then return M.failure("INTERNAL", err) end
+        if err then return transaction.statement_failure(err) end
     end
     return transaction.success(receipt, false)
 end
@@ -125,7 +125,7 @@ function M.append(tx: sql.Transaction, session: Session, op: Operation, kind: st
     if not payload_json then return nil, 0, M.failure("INTERNAL", "encode journal event: " .. tostring(payload_error)) end
     local head, head_error = journal.head(tx, session.thread_id)
     local previous = head and M.integer(head.head_sequence)
-    if not previous then return nil, 0, M.failure("INTERNAL", head_error or "session journal head is missing") end
+    if not previous then return nil, 0, transaction.statement_failure(head_error or "session journal head is missing") end
     local sequence, record_id = previous + 1, M.allocate_id()
     local payload: record_types.RecordPayload = {kind = "observation", body = {type = "extension", event_key = record_id, observed_at = op.now,
         data = {type = "extension", event_name = "bee.sessions.event", event_revision = "1", payload_json = payload_json}}}
@@ -136,7 +136,7 @@ function M.append(tx: sql.Transaction, session: Session, op: Operation, kind: st
     local insert_error = transaction.insert_record(tx, {record_id = record_id, thread_id = session.thread_id, sequence = sequence,
         kind = "observation", producer_id = op.actor, source = "bee", event_scope = "sessions", event_key = record_id,
         record_json = record_json, committed_at = op.now})
-    if insert_error then return nil, 0, M.failure("INTERNAL", insert_error) end
+    if insert_error then return nil, 0, transaction.statement_failure(insert_error) end
     return record_id, sequence, nil
 end
 

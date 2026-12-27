@@ -19,10 +19,7 @@ type Prepared = {mutation: authority.Mutation, object: {[string]: unknown}}
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 local function prepare(request: unknown, fields: {string}): (Prepared?, Result?)
     local mutation, invalid = authority.mutation(request)
     if not mutation then return nil, invalid or failure("INVALID_ARGUMENT", "invalid request") end

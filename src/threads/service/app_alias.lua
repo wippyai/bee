@@ -14,10 +14,7 @@ type Alias = {stable: string, instance: string, workspace_id: string, definition
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 -- Both attested identities live under the application prefix in one
 -- workspace; the stable suffix carries the admitted definition, never an
 -- instance.

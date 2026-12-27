@@ -31,7 +31,7 @@ type Active = {turn: Turn, work: Work, session: Session}
 type Typed = {kind: "type", turn: string, claim: string, input: unknown, sender: string?, attempt_id: string}
 type Plan = Typed | {kind: "none"} | {kind: "idle"} | {kind: "resume", await_turn: boolean?} | {kind: "warn", message: string}
 local failure = records.failure
-local storage = transaction.storage_failure
+local storage = transaction.statement_failure
 M.OUTPUT = "bee:Text@1"
 
 -- queue records a message for a session as its next work. admit refuses a
@@ -41,7 +41,7 @@ function M.queue(tx: sql.Transaction, who: Principal, session_ref: string, input
     local input_json, input_error = records.encode(input, records.MAX_INPUT_BYTES)
     if not input_json then return nil, failure("INVALID_ARGUMENT", input_error or "work input is invalid") end
     local workspace = access.reach(who, session_ref, "send")
-    if not who.workspace or not workspace then return nil, failure("DENIED", "sending requires a host workspace grant") end
+    if not workspace then return nil, failure("DENIED", "sending requires a host workspace grant") end
     local input_digest = records.digest(input_json)
     local op, stop = records.begin(tx, who, workspace, "work_send", key, {session = session_ref, input_digest = input_digest})
     if not op then
@@ -76,7 +76,7 @@ function M.queue(tx: sql.Transaction, who: Principal, session_ref: string, input
     end
     local write_error = journal.insert_work(tx, work_ref, session_ref, workspace, sequence, input_json, input_digest,
         M.OUTPUT, sender.kind, sender.id, op.ref, op.now)
-    if write_error then return nil, failure("INTERNAL", write_error) end
+    if write_error then return nil, storage(write_error) end
     local stored = records.finish(tx, op, work_ref, {work = work_ref, session = session_ref, operation = op.ref, committed_at = op.now,
         sequence = sequence, kind = "request", state = "queued", output_schema = M.OUTPUT, sender = sender})
     if not stored.ok then return nil, stored end
@@ -99,7 +99,7 @@ function M.reserve(tx: sql.Transaction, who: Principal, session: Session, work_r
     if not record_id then return nil, refused end
     local write_error = journal.insert_turn(tx, turn_ref, session.session_ref, work.work_ref, claim, epoch, work.input_digest, record_id, op.now)
         or journal.reserve_work(tx, work.work_ref)
-    if write_error then return nil, failure("CONFLICT", write_error) end
+    if write_error then return nil, storage(write_error) end
     work.phase, work.revision = "reserved", work.revision + 1
     return {work = work, session = session, turn = {turn_ref = turn_ref, session_ref = session.session_ref, work_ref = work.work_ref,
         claim_token = claim, owner_epoch = epoch, input_digest = work.input_digest, phase = "reserved", reserve_record_id = record_id}}, nil
@@ -127,7 +127,7 @@ function M.in_flight(tx: sql.Transaction, who: Principal, session: Session): (Ac
         if refused then return nil, refused end
         turn.claim_token, turn.owner_epoch = records.allocate_id(), epoch
         local update_error = journal.recover_turn(tx, turn.claim_token, epoch, turn.turn_ref)
-        if update_error then return nil, failure("CONFLICT", update_error) end
+        if update_error then return nil, storage(update_error) end
     end
     return with_work(tx, session, turn)
 end
@@ -168,7 +168,7 @@ function M.accept(tx: sql.Transaction, who: Principal, active: Active, checkpoin
     local progress = records.now_ms()
     local update_error = journal.accept_turn(tx, checkpoint_json, record_id, progress, turn.turn_ref, turn.owner_epoch)
         or journal.start_budget(tx, progress, session.session_ref) or journal.accept_work(tx, work.work_ref)
-    if update_error then return failure("CONFLICT", update_error) end
+    if update_error then return storage(update_error) end
     turn.phase, turn.checkpoint_json, work.phase, work.revision = "accepted", checkpoint_json, "accepted", work.revision + 1
     return records.finish(tx, op, work.work_ref, {session = session.session_ref, work = work.work_ref, turn = turn.turn_ref, state = "accepted",
         operation = op.ref, committed_at = op.now, sequence = sequence})
@@ -182,14 +182,14 @@ function M.settle(tx: sql.Transaction, who: Principal, active: Active, result: S
     local op, stop = records.begin(tx, who, session.workspace_id, "work_settle", key, {turn = turn.turn_ref, result = result_json})
     if not op then return assert(stop) end
     if turn.phase ~= "accepted" or work.phase ~= "accepted" then return failure("CONFLICT", "only accepted work can be settled") end
-    local used, usage_error = usage.turn(tx, session.thread_id, turn, result.state == "succeeded" and result.usage or nil)
-    if not used then return failure("INVALID_ARGUMENT", usage_error or "turn usage is invalid") end
+    local used, uncounted = usage.turn(tx, session.thread_id, turn, result.state == "succeeded" and result.usage or nil)
+    if not used then return assert(uncounted) end
     local record_id, sequence, refused = records.append(tx, session, op, "work.settled", work.work_ref, work.revision + 1,
         {turn = turn.turn_ref, state = result.state, result_digest = records.digest(result_json), usage = used})
     if not record_id then return assert(refused) end
     local update_error = journal.settle_turn(tx, record_id, turn.turn_ref, turn.owner_epoch)
         or journal.settle_work(tx, work.revision + 1, result_json, work.work_ref)
-    if update_error then return failure("CONFLICT", update_error) end
+    if update_error then return storage(update_error) end
     turn.phase, work.phase, work.revision = "settled", "settled", work.revision + 1
     local inbox_failure = inbox.session_reply(tx, session, work.work_ref, result)
     if inbox_failure then return inbox_failure end
@@ -208,7 +208,7 @@ function M.doubt(tx: sql.Transaction, who: Principal, active: Active, evidence: 
     local _, sequence, refused = records.append(tx, session, op, "work.uncertain", work.work_ref, work.revision + 1, evidence)
     if refused then return refused end
     local update_error = journal.mark_uncertain(tx, evidence_json, work.work_ref)
-    if update_error then return failure("CONFLICT", update_error) end
+    if update_error then return storage(update_error) end
     return records.finish(tx, op, work.work_ref, {session = session.session_ref, work = work.work_ref, turn = turn.turn_ref,
         state = "uncertain", evidence = evidence, operation = op.ref, committed_at = op.now, sequence = sequence})
 end
@@ -228,13 +228,13 @@ function M.observe(tx: sql.Transaction, who: Principal, active: Active, observed
         {turn = turn.turn_ref, observation = observation_json, checkpoint = checkpoint_json})
     if not op then return assert(stop) end
     if turn.phase ~= "accepted" or work.phase ~= "accepted" then return failure("CONFLICT", "only an accepted turn may append observations") end
-    local before, before_error = usage.turn(tx, session.thread_id, turn, nil)
-    if not before then return failure("INTERNAL", before_error or "read turn usage") end
+    local before, uncounted = usage.turn(tx, session.thread_id, turn, nil)
+    if not before then return assert(uncounted) end
     local _, sequence, refused = records.append(tx, session, op, "turn.observation", work.work_ref, work.revision,
         {turn = turn.turn_ref, observation = observed})
     if refused then return refused end
-    local after, after_error = usage.turn(tx, session.thread_id, turn, nil)
-    if not after then return failure("INTERNAL", after_error or "read turn usage") end
+    local after, unread = usage.turn(tx, session.thread_id, turn, nil)
+    if not after then return assert(unread) end
     local function tokens(used: usage.Usage): integer
         return math.floor(math.min(bounds.MAX_SAFE_INTEGER, (used.input_tokens or 0) + (used.output_tokens or 0)))
     end
@@ -242,7 +242,7 @@ function M.observe(tx: sql.Transaction, who: Principal, active: Active, observed
     local update_error = (checkpoint_json and journal.checkpoint_turn(tx, checkpoint_json, turn.turn_ref, turn.owner_epoch) or nil)
         or journal.turn_progress(tx, records.now_ms(), turn.turn_ref, turn.owner_epoch)
         or journal.session_progress(tx, op.now, steps, (after.tool_calls or 0) - (before.tool_calls or 0), tokens(after) - tokens(before), session.session_ref)
-    if update_error then return failure("CONFLICT", update_error) end
+    if update_error then return storage(update_error) end
     return records.finish(tx, op, work.work_ref, {session = session.session_ref, work = work.work_ref, turn = turn.turn_ref,
         event_key = observed.event_key, operation = op.ref, committed_at = op.now, sequence = sequence})
 end
@@ -251,7 +251,7 @@ end
 -- has; its turn then settles once its process is proved stopped.
 function M.cancel(tx: sql.Transaction, who: Principal, work_ref: string, reason: string?, key: string): Result
     local workspace = access.reach(who, work_ref, "cancel")
-    if not who.workspace or not workspace then return failure("DENIED", "cancellation requires a host workspace grant") end
+    if not workspace then return failure("DENIED", "cancellation requires a host workspace grant") end
     local op, stop = records.begin(tx, who, workspace, "work_cancel", key, {work = work_ref, reason = reason})
     if not op then return assert(stop) end
     local work, work_error = journal.work(tx, work_ref, workspace)
@@ -267,12 +267,12 @@ function M.cancel(tx: sql.Transaction, who: Principal, work_ref: string, reason:
         refused = refused or inbox.session_reply(tx, session, work_ref, cancelled)
         if refused then return refused end
         local update_error = journal.cancel_queued_work(tx, result_json, work_ref)
-        if update_error then return failure("CONFLICT", update_error) end
+        if update_error then return storage(update_error) end
     elseif work.phase ~= "settled" then
         local _, _, refused = records.append(tx, session, op, "work.cancel_requested", work_ref, work.revision + 1, {reason = reason or ""})
         if refused then return refused end
         local update_error = journal.insert_cancellation(tx, work_ref, op.ref, reason, op.now) or journal.mark_cancelling(tx, work_ref)
-        if update_error then return failure("CONFLICT", update_error) end
+        if update_error then return storage(update_error) end
     end
     return records.finish(tx, op, work_ref, {operation = op.ref, subject = work_ref, state = "requested", effect = "cancel"})
 end

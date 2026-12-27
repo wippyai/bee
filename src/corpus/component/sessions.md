@@ -5,7 +5,8 @@ library live in `bee.threads.sessions`; Threads owns every durable record (the
 session journal, work, turns, results). Each operation verifies its caller once
 and runs the Threads store functions (`bee.threads.persist:session_store` and
 `work_store`) in one transaction; terminal, placement and registry work runs
-outside it.
+outside it. Every caller acts from the workspace its identity names; one
+without a workspace is refused `DENIED`.
 
 Every session runs the agent's own program in a terminal: admission pins the
 definition's window plan and `open` presents it through `bee.harness.binding:present`.
@@ -53,7 +54,7 @@ Refs are qualified strings: `bs:` session, `bw:` work, `bo:` operation, `bj:` jo
 
 ## Application client
 
-`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. The owner validates each request. A peer bee's reply is decoded once where it enters this bee; a deviation is a Fault.
+`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. `UNAVAILABLE` may succeed later: repeat a mutation with the same key, which takes effect once (`same_key`), or ask a read again (`refresh`). `INTERNAL` is stored data Bee cannot read. The owner validates each request. A peer bee's reply is decoded once where it enters this bee; a deviation is a Fault.
 
 ```lua
 local sessions = require("sessions") -- imports: sessions: bee.threads.sessions.client:sessions

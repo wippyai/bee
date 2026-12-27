@@ -3,6 +3,7 @@
 local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
+local transaction = require("transaction")
 local M = {}
 type Row = {[string]: unknown}
 type Session = {session_ref: string, thread_id: string, workspace_id: string, owner_actor: string, title: string, name: string?,
@@ -26,23 +27,28 @@ local function integer(value: unknown): integer?
 end
 
 local function query_one(tx: sql.Transaction, statement: string, params: {unknown}, label: string): (Row?, string?)
-    local rows, query_error = tx:query(statement, params)
-    if query_error or not rows then return nil, "read " .. label end
+    local rows, query_error = transaction.query(tx, statement, params, "read " .. label)
+    if not rows then return nil, query_error end
     if #rows > 1 then return nil, label .. " rows are corrupt" end
     return rows[1], nil
 end
 
-local function execute(tx: sql.Transaction, statement: string, params: {unknown}, label: string): string?
-    local _, execute_error = tx:execute(statement, params)
-    if execute_error then return label end
-    return nil
-end
+local execute = transaction.execute
 
 -- route reads the admission facts the session stores as JSON.
 function M.route(session: Session): (Route?, string?)
     local decoded, err = json.decode(session.route_json)
     if err or type(decoded) ~= "table" then return nil, "session route is corrupt" end
     return decoded :: Route, nil
+end
+
+-- checkpoint reads where an accepted turn stands in its agent: the attempt
+-- that took it, and what its carrier keeps. A turn no agent took has none.
+function M.checkpoint(stored: unknown): (Row?, string?)
+    if stored == nil then return nil, nil end
+    local checkpoint = type(stored) == "string" and bounds.object((json.decode(stored))) or nil
+    if not checkpoint or (checkpoint.attempt_id ~= nil and not bounds.id(checkpoint.attempt_id)) then return nil, "turn checkpoint is corrupt" end
+    return checkpoint, nil
 end
 
 function M.session(tx: sql.Transaction, session_ref: string, workspace: string?): (Session?, string?)
@@ -67,8 +73,8 @@ function M.queued_work(tx: sql.Transaction, session_ref: string, work_ref: strin
 end
 
 function M.unsettled_works(tx: sql.Transaction, session_ref: string): ({Work}?, string?)
-    local rows, err = tx:query(WORK .. "WHERE session_ref = ? AND phase <> 'settled' ORDER BY sequence", {session_ref})
-    if err or not rows then return nil, "read unsettled work" end
+    local rows, err = transaction.query(tx, WORK .. "WHERE session_ref = ? AND phase <> 'settled' ORDER BY sequence", {session_ref}, "read unsettled work")
+    if not rows then return nil, err end
     return rows :: {Work}, nil
 end
 
@@ -122,9 +128,9 @@ function M.consumption(tx: sql.Transaction, session: string): (Row?, string?)
 end
 
 function M.work_counts(tx: sql.Transaction, session_ref: string): ({Row}?, string?)
-    return tx:query("SELECT phase, COUNT(*) AS count, " ..
+    return transaction.query(tx, "SELECT phase, COUNT(*) AS count, " ..
         "SUM(CASE WHEN uncertainty_json IS NOT NULL THEN 1 ELSE 0 END) AS uncertain " ..
-        "FROM bee_session_work WHERE session_ref = ? GROUP BY phase", {session_ref})
+        "FROM bee_session_work WHERE session_ref = ? GROUP BY phase", {session_ref}, "count session work")
 end
 
 function M.unreconciled_turns(tx: sql.Transaction, session_ref: string, epoch: integer): (Row?, string?)
@@ -133,7 +139,8 @@ function M.unreconciled_turns(tx: sql.Transaction, session_ref: string, epoch: i
 end
 
 function M.last_result(tx: sql.Transaction, session_ref: string): ({Row}?, string?)
-    return tx:query("SELECT work_ref, result_json, created_at FROM bee_session_work WHERE session_ref = ? AND phase = 'settled' ORDER BY sequence DESC LIMIT 1", {session_ref})
+    return transaction.query(tx, "SELECT work_ref, result_json, created_at FROM bee_session_work WHERE session_ref = ? AND phase = 'settled' ORDER BY sequence DESC LIMIT 1",
+        {session_ref}, "read last session result")
 end
 
 -- first_work is the first work the session's owner sent, or the session
@@ -148,17 +155,17 @@ type TerminalInput = "ready" | "held" | "unproven"
 -- its terminal: ready to take a typed message; held after a turn that failed,
 -- whose screen may ask the person something; or unproven before any turn ends.
 function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: string): (TerminalInput?, string?)
-    local rows, err = tx:query("SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
+    local rows, err = transaction.query(tx, "SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
         "FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref JOIN bee_thread_records r ON r.record_id = t.settle_record_id " ..
         "WHERE t.session_ref = ? AND t.phase = 'settled' AND json_extract(t.checkpoint_json, '$.attempt_id') = ? " ..
-        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') ORDER BY r.sequence DESC LIMIT 1", {session_ref, attempt_id})
-    if err or not rows then return nil, "read attempt turns" end
+        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') ORDER BY r.sequence DESC LIMIT 1", {session_ref, attempt_id}, "read attempt turns")
+    if not rows then return nil, err end
     if #rows == 0 then return "unproven", nil end
     return rows[1].code == "INTERACTIVE_FAILED" and "held" or "ready", nil
 end
 
 function M.workspaces(tx: sql.Transaction): ({Row}?, string?)
-    return tx:query("SELECT DISTINCT workspace_id FROM bee_sessions", {})
+    return transaction.query(tx, "SELECT DISTINCT workspace_id FROM bee_sessions", {}, "read session workspaces")
 end
 
 function M.scan_sessions(tx: sql.Transaction, workspaces: {string}, cursor: string?, limit: integer): ({Row}?, string?)
@@ -171,8 +178,8 @@ function M.scan_sessions(tx: sql.Transaction, workspaces: {string}, cursor: stri
     parameters[#parameters + 1] = cursor or sql.NULL
     parameters[#parameters + 1] = cursor or sql.NULL
     parameters[#parameters + 1] = limit
-    return tx:query("SELECT session_ref, workspace_id FROM bee_sessions WHERE workspace_id IN (" ..
-            table.concat(placeholders, ",") .. ") AND (? IS NULL OR session_ref > ?) ORDER BY session_ref LIMIT ?", parameters)
+    return transaction.query(tx, "SELECT session_ref, workspace_id FROM bee_sessions WHERE workspace_id IN (" ..
+            table.concat(placeholders, ",") .. ") AND (? IS NULL OR session_ref > ?) ORDER BY session_ref LIMIT ?", parameters, "scan sessions")
 end
 
 -- end_intervals closes what a session's traits listen to at its last record.
@@ -200,7 +207,8 @@ function M.work_execution(tx: sql.Transaction, work_ref: string): (Row?, string?
 end
 
 function M.work_history(tx: sql.Transaction, session_ref: string, cursor: integer, limit: integer): ({Row}?, string?)
-    return tx:query("SELECT work_ref, sequence, input_json, created_at FROM bee_session_work WHERE session_ref = ? AND sequence > ? ORDER BY sequence LIMIT ?", {session_ref, cursor, limit})
+    return transaction.query(tx, "SELECT work_ref, sequence, input_json, created_at FROM bee_session_work WHERE session_ref = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+        {session_ref, cursor, limit}, "read session work history")
 end
 
 function M.cancel_queued_work(tx: sql.Transaction, result_json: string, work_ref: string): string?

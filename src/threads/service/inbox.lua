@@ -15,16 +15,15 @@ type Object = {[string]: unknown}
 type InboxRow = {[string]: unknown}
 local MAX_ITEMS = 2048
 local function failure(code: string, detail: string): Result return transaction.failure(code, detail) end
-local function storage(detail: string): Result return transaction.storage_failure(detail) end
+local storage = transaction.statement_failure
 local function rows(tx: sql.Transaction, statement: string, params: {unknown}): ({InboxRow}?, Result?)
-    local found, err = tx:query(statement, params)
-    if err or not found then return nil, storage("read action inbox") end
+    local found, err = transaction.query(tx, statement, params, "read action inbox")
+    if not found then return nil, storage(err or "read action inbox") end
     return found, nil
 end
 local function execute(tx: sql.Transaction, statement: string, params: {unknown}): Result?
-    local _, err = tx:execute(statement, params)
-    if err then return storage("write action inbox") end
-    return nil
+    local err = transaction.execute(tx, statement, params, "write action inbox")
+    return err and storage(err) or nil
 end
 type Session = {session_ref: string, thread_id: string, workspace_id: string, route_json: string}
 function M.session_request(tx: sql.Transaction, session: Session, actor: string, work: string, input: unknown, origin: Object): Result?

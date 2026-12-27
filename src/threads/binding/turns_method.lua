@@ -5,8 +5,8 @@ local sql = require("sql")
 local access = require("access")
 local boundary = require("boundary")
 local bounds = require("bounds")
+local journal = require("journal")
 local observation = require("observation")
-local records = require("records")
 local transaction = require("transaction")
 local types = require("types")
 local work_queries = require("work_queries")
@@ -18,8 +18,9 @@ type Operation = (sql.Transaction, Principal, Object) -> Result
 
 local function run(fields: {string}, raw: unknown, operation: Operation, open: (sql.DB, transaction.Body) -> Result): types.Reply
     return boundary.run(function(db: sql.DB, _: string, request: unknown): Result
-        local who, input = access.sessions_principal(), bounds.object(request)
-        if not who then return transaction.failure("DENIED", "only the Sessions owner may use the session store") end
+        local who, unknown_caller = access.sessions_principal()
+        if not who then return transaction.failure("DENIED", tostring(unknown_caller)) end
+        local input = bounds.object(request)
         if not input or bounds.fields(input, fields) then return transaction.failure("INVALID_ARGUMENT", "request must be an object with the exact fields for this operation") end
         return open(db, function(tx: sql.Transaction): Result return operation(tx, who, input) end)
     end, raw)
@@ -37,7 +38,8 @@ function M.turn_pull(raw: unknown): types.Reply
     return run({"turn", "claim"}, raw, function(tx: sql.Transaction, who: Principal, input: Object): Result
         local active, refused = claimed(tx, who, input)
         if not active then return assert(refused) end
-        local checkpoint: unknown = active.turn.checkpoint_json and records.decode_json(active.turn.checkpoint_json) or nil
+        local checkpoint, corrupt = journal.checkpoint(active.turn.checkpoint_json)
+        if corrupt then return transaction.failure("INTERNAL", corrupt) end
         return transaction.success({session = active.session.session_ref, phase = active.turn.phase, checkpoint = checkpoint}, false)
     end, transaction.read)
 end

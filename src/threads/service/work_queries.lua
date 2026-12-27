@@ -5,6 +5,7 @@ local journal = require("journal")
 local transaction = require("transaction")
 local commits = require("commits")
 local records = require("records")
+local record_values = require("record_values")
 local work_store = require("work_store")
 local M = {}
 type Result = transaction.Result
@@ -19,12 +20,25 @@ type Awaited = {works: {Described}, timed_out: boolean}
 type Page = {items: {{work: string, sequence: integer, input: unknown, created_at: string}}, next: integer?}
 type Operation = {found: boolean, operation_key: string?, operation: string?, operation_ref: string?, target: string?, committed_at: string?, receipt: Row?}
 local failure = records.failure
-local storage = transaction.storage_failure
+local storage = transaction.statement_failure
 M.MAX_AWAITED_WORKS = 64
 M.MAX_HISTORY = 64
 
+-- stored_result reads the result a work settled with, its usage counted.
+local function stored_result(encoded: string): (work_store.Settled?, string?)
+    local decoded, corrupt = records.decode_json(encoded)
+    if corrupt then return nil, corrupt end
+    local result = records.object(decoded)
+    if not result then return nil, "stored work result is corrupt" end
+    if result.state == "succeeded" then
+        local used, invalid = record_values.usage(result.usage or {})
+        if not used then return nil, "stored work usage is corrupt: " .. tostring(invalid) end
+        result.usage = used
+    end
+    return result :: work_store.Settled, nil
+end
+
 function M.describe(tx: sql.Transaction, who: Principal, work_ref: string): (Described?, Result?)
-    if not who.workspace then return nil, failure("DENIED", "Sessions owner has no workspace identity") end
     local work, query_error = journal.work(tx, work_ref, access.visible(who, work_ref))
     if not work then return nil, records.missing(query_error, "work") end
     local session, session_error = journal.session(tx, work.session_ref, nil)
@@ -37,8 +51,8 @@ function M.describe(tx: sql.Transaction, who: Principal, work_ref: string): (Des
         sender = {kind = work.sender_kind, id = work.sender_id}, operation = work.operation_ref, created_at = work.created_at,
         cancelling = execution.cancellation_work_ref ~= nil}
     if work.result_json then
-        local result, result_error = records.decode_json(work.result_json)
-        value.result, corrupt = result :: work_store.Settled, corrupt or result_error
+        local result, result_error = stored_result(work.result_json)
+        value.result, corrupt = result, corrupt or result_error
     end
     if work.uncertainty_json then
         local evidence, evidence_error = records.decode_json(work.uncertainty_json)
@@ -46,7 +60,8 @@ function M.describe(tx: sql.Transaction, who: Principal, work_ref: string): (Des
     end
     if execution.turn_ref ~= nil then
         value.turn, value.claim = tostring(execution.turn_ref), tostring(execution.claim_token)
-        if type(execution.checkpoint_json) == "string" then value.checkpoint = records.object(records.decode_json(execution.checkpoint_json)) end
+        local checkpoint, checkpoint_error = journal.checkpoint(execution.checkpoint_json)
+        value.checkpoint, corrupt = checkpoint, corrupt or checkpoint_error
     end
     if corrupt then return nil, failure("INTERNAL", corrupt) end
     return value, nil
@@ -83,16 +98,15 @@ function M.await(db: sql.DB, who: Principal, works: {string}, wait_ms: integer):
     local first = read(effective == 0)
     if not pending(first) then return first end
     return commits.await(threads, effective, pending, read, function(message: string): Result
-        return failure("INTERNAL", message)
+        return failure("UNAVAILABLE", message)
     end)
 end
 
 function M.history(tx: sql.Transaction, who: Principal, session_ref: string, cursor: integer, limit: integer): (Page?, Result?)
-    if not who.workspace then return nil, failure("DENIED", "Sessions owner has no workspace identity") end
     local session, session_error = journal.session(tx, session_ref, access.visible(who, session_ref))
     if not session then return nil, records.missing(session_error, "session") end
     local rows, query_error = journal.work_history(tx, session_ref, cursor, limit + 1)
-    if query_error or not rows then return nil, storage("read session work history") end
+    if not rows then return nil, storage(query_error or "read session work history") end
     local page: Page = {items = {}}
     for index = 1, math.min(#rows, limit) do
         local row = rows[index]
@@ -106,7 +120,6 @@ end
 
 -- operation is the receipt of one of the principal's own keyed operations.
 function M.operation(tx: sql.Transaction, who: Principal, by: "operation_ref" | "operation_key", value: string): (Operation?, Result?)
-    if not who.workspace then return nil, failure("DENIED", "Sessions owner has no workspace identity") end
     local row, query_error = journal.operation(tx, who.workspace, who.id, by, value)
     if query_error then return nil, storage(query_error) end
     if not row then

@@ -21,8 +21,17 @@ function M.fail(code: string, message: string, operation_key: string?): Reply
     return {ok = false, error = {code = code, message = message, retry = "never", operation_key = operation_key}}
 end
 
+-- unavailable refuses what may succeed later: a keyed operation repeats under
+-- its key, which takes effect once, and a read asks again.
 function M.unavailable(message: string, operation_key: string?): Reply
-    return {ok = false, error = {code = "UNAVAILABLE", message = message, retry = "refresh", operation_key = operation_key}}
+    return {ok = false, error = {code = "UNAVAILABLE", message = message, retry = operation_key and "same_key" or "refresh", operation_key = operation_key}}
+end
+
+-- relay answers the refusal another owner gave. One that names no reason, or
+-- says that owner is busy, may succeed later.
+function M.relay(code: string?, message: string, operation_key: string?): Reply
+    if not code or code == "UNAVAILABLE" or code == "BUSY" then return M.unavailable(message, operation_key) end
+    return M.fail(code, message, operation_key)
 end
 
 function M.succeed(value: unknown): Reply
@@ -35,11 +44,12 @@ function M.request_input(request: unknown): (Object?, Reply?)
     return input, nil
 end
 
--- principal is the authenticated caller of a workspace.
-function M.principal(): (Principal?, string)
-    local who = access.sessions_principal()
-    if not who or not who.workspace then return nil, "" end
-    return who, who.workspace
+-- principal is the verified caller, or the refusal of one that has no
+-- workspace to act from.
+function M.principal(operation_key: string?): (Principal?, Reply?)
+    local who, unknown_caller = access.sessions_principal()
+    if not who then return nil, M.fail("DENIED", tostring(unknown_caller), operation_key) end
+    return who, nil
 end
 
 function M.key(value: unknown): string?
@@ -58,19 +68,18 @@ function M.derived(prefix: string, seed: string): string
 end
 
 local CODES: {[string]: string} = {NOT_FOUND = "NOT_FOUND", DENIED = "DENIED", CONFLICT = "CONFLICT", STALE = "STALE",
-    BUDGET_EXCEEDED = "BUDGET_EXCEEDED", INVALID_ARGUMENT = "INVALID"}
--- answer is the reply of a stored result. A refusal of the store keeps its
--- meaning; anything else is the store being unavailable.
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED", INVALID_ARGUMENT = "INVALID", INTERNAL = "INTERNAL"}
+-- answer is the reply of a stored result. A refusal of the store and stored
+-- data it cannot read keep their meaning; anything else may succeed later.
 function M.answer(result: Result, operation_key: string?): Reply
     if result.ok then return M.succeed(result.value) end
     local code, message = CODES[result.code or ""], result.message or "session store unavailable"
     return code and M.fail(code, message, operation_key) or M.unavailable(message, operation_key)
 end
 
-local DENIED = "only the Sessions owner may use the session store"
 local function run(open: (sql.DB, (sql.Transaction) -> Result) -> Result, body: (sql.Transaction, Principal) -> Result): Result
-    local who = access.sessions_principal()
-    if not who then return transaction.failure("DENIED", DENIED) end
+    local who, unknown_caller = access.sessions_principal()
+    if not who then return transaction.failure("DENIED", tostring(unknown_caller)) end
     local db, open_error = database.open()
     if not db then return transaction.failure("UNAVAILABLE", open_error or "thread database unavailable") end
     local result = open(db, function(tx: sql.Transaction): Result return body(tx, who) end)

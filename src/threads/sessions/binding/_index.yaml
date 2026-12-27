@@ -33,7 +33,7 @@ entries:
 - name: delivery
   kind: library.lua
   source: file://delivery.lua
-  modules: &delivery_modules [funcs, hash, json, security, sql]
+  modules: &delivery_modules [funcs, hash, security, sql]
   imports: &delivery_imports
     access: bee.threads.service:access
     bounds: bee.drivers.values:bounds
@@ -1022,10 +1022,18 @@ entries:
     policies: *owner_policies
 - name: hook_boundary
   kind: function.lua
-  source: file://delivery.lua
+  source: file://hook_boundary.lua
   method: hook_boundary
-  modules: *delivery_modules
-  imports: *delivery_imports
+  modules: [funcs, json, security, sql]
+  imports:
+    access: bee.threads.service:access
+    bounds: bee.drivers.values:bounds
+    delivery: bee.threads.sessions.binding:delivery
+    journal: bee.threads.persist:journal
+    replies: bee.threads.sessions.binding:replies
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+    work_store: bee.threads.persist:work_store
   security:
     policies: *window_policies
 - name: detach
@@ -1355,7 +1363,7 @@ entries:
     database: bee.threads.persist:database
     journal: bee.threads.persist:journal
     protocol: bee.threads.sessions.types:protocol
-    record_values: bee.drivers.records:values
+    records: bee.threads.service:work_records
     removal: bee.threads.sessions.binding:removal
     replies: bee.threads.sessions.binding:replies
     resolution: bee.harness.launch:resolve

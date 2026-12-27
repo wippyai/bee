@@ -420,6 +420,14 @@ entries:
   file: .wippy/threads-upgrade-test.db
   lifecycle:
     auto_start: true
+- name: rival_db
+  kind: db.sql.sqlite
+  meta:
+    type: test_support
+    comment: A second connection to the node database, for a write another connection holds
+  file: ${env:bee:db_path}
+  lifecycle:
+    auto_start: true
 - name: ledger_test
   kind: function.lua
   source: file://ledger_test.lua

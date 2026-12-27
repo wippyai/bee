@@ -20,10 +20,7 @@ local SCAN_WINDOW = 1024
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 -- Phase A: one transaction that claims what is pending and pages what is
 -- new. Only a nonempty outcome is remembered under the wait's key.
 local function check(db: sql.DB, actor: string, mutation: authority.Mutation, wait: Wait, digest: string, final: boolean): Result

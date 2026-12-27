@@ -193,6 +193,7 @@ entries:
     record_types: bee.drivers.records:record_types
     journal: bee.threads.persist:journal
     access: bee.threads.service:access
+    transaction: bee.threads.persist:transaction
 - name: alias_retirements
   kind: library.lua
   source: file://alias_retirements.lua
@@ -229,6 +230,7 @@ entries:
     access: bee.threads.service:access
     commits: bee.threads.delivery:commits
     journal: bee.threads.persist:journal
+    record_values: bee.drivers.records:values
     records: bee.threads.service:work_records
     transaction: bee.threads.persist:transaction
     work_store: bee.threads.persist:work_store

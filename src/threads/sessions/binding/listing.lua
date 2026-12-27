@@ -15,6 +15,7 @@ type Principal = replies.Principal
 local object = bounds.object
 local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
 local request_input, ref = replies.request_input, replies.ref
+local MAX_CURSOR_BYTES = 2048
 -- LIST_PAGE_BYTES is the published bound of one reply value; a page carries
 -- as many sessions as fit under it with its cursor.
 M.LIST_PAGE_BYTES = 65536
@@ -37,7 +38,7 @@ function M.list(raw_request: unknown): Reply
     local workspace = filter and filter.workspace or nil
     local definition = filter and filter.definition or nil
     if (workspace ~= nil and not bounds.id(workspace)) or (definition ~= nil and not ref(definition)) then return fail("INVALID", "workspace or definition filter is invalid") end
-    local cursor = request.cursor == nil and nil or ref(request.cursor)
+    local cursor = request.cursor == nil and nil or bounds.line(request.cursor, MAX_CURSOR_BYTES)
     if request.cursor ~= nil and not cursor then return fail("INVALID", "cursor is invalid") end
     -- Every session of the page is read in one snapshot; the registry says
     -- after it whether each one's driver receives work.
@@ -88,13 +89,13 @@ end
 function M.attention_count(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
-    local who, workspace = replies.principal()
-    if not who or request.workspace_id ~= workspace
+    local who = access.sessions_principal()
+    if not who or request.workspace_id ~= who.workspace
         or bounds.fields(request, {"workspace_id"}) then return fail("DENIED", "attention summary requires the caller's workspace") end
     local count = 0
     local cursor: string? = nil
     for _ = 1, 16 do
-        local page = M.list({filter = {workspace = workspace}, cursor = cursor})
+        local page = M.list({filter = {workspace = who.workspace}, cursor = cursor})
         if not page.ok then return page end
         local value = page.value :: protocol.ListPage
         for _, row in ipairs(value.items) do

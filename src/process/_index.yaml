@@ -35,8 +35,6 @@ entries:
     path: .imports.seam
   - entry: bee.gateway.persist:surface_store
     path: .imports.seam
-  - entry: bee.gateway.binding:capabilities
-    path: .imports.seam
   - entry: bee.gateway.binding:credentials
     path: .imports.seam
   - entry: bee.gateway.security:hub_change

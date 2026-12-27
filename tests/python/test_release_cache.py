@@ -343,6 +343,16 @@ class ReleaseCacheIsolationTests(unittest.TestCase):
             self.assertIn('/tmp/dev-lua-cache', output, target)
             self.assertNotIn('release-lua-cache', output, target)
 
+    def test_requirements_inject_only_imports_their_entries_declare(self):
+        """The release seed selects a cached module by its declared imports."""
+        documents = [yaml.safe_load(path.read_text()) for path in (ROOT / 'src').rglob('_index.yaml')]
+        entries = {f"{document['namespace']}:{entry['name']}": entry for document in documents for entry in document['entries']}
+        undeclared = [f"{name} -> {target['entry']}{target['path']}" for name, entry in entries.items()
+                      if entry['kind'] == 'ns.requirement' for target in entry.get('targets', [])
+                      if target['path'].startswith('.imports.') and target['entry'] in entries
+                      and target['path'].split('.')[2] not in entries[target['entry']].get('imports', {})]
+        self.assertEqual(undeclared, [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -7,7 +7,9 @@ local bounds = require("bounds")
 local store = require("store")
 local M = {}
 type Store = sql.Transaction | sql.DB
-local LIVE = "SELECT attempt_id, execution_state FROM bee_attempts WHERE execution_state IN ('intended', 'starting', 'running') AND "
+-- An attempt that is stopping is already to end, unless it only waits for
+-- what its ended agent left.
+local LIVE = "SELECT attempt_id, execution_state FROM bee_attempts WHERE (execution_state IN ('intended', 'starting', 'running') OR (execution_state = 'stopping' AND exit_source IS NOT NULL)) AND "
 local RESTING = LIVE .. [[(json_extract(trust_json, '$.grant_id') = ? OR json_extract(trust_json, '$.parent_grant_id') = ?
     OR attempt_id IN (SELECT requester_id FROM bee_approval_grants WHERE domain = 'attempt' AND (grant_id = ? OR json_extract(provenance_json, '$.approving_grant_id') = ?)))]]
 local SECRET = LIVE .. "EXISTS (SELECT 1 FROM bee_attempt_texts t, json_each(t.body, '$.secrets') WHERE t.attempt_id = bee_attempts.attempt_id AND t.part = 'spec' AND "

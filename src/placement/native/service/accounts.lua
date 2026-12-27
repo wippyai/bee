@@ -222,7 +222,9 @@ end
 
 -- attach links each declared path of the account into the session's home, and
 -- nothing else of it. A login file the CLI replaced with one of its own is
--- the account's newer login: it goes back to the account first.
+-- the account's newer login: it goes back to the account first, when it is a
+-- plain file of the user Bee runs as, held under no other name, and neither it
+-- nor its directories lead anywhere else.
 function M.attach(provider: string, name: string, session_home_os: string, executor_ref: string, shared: {Shared}): string?
     if session_home_os:sub(1, 1) ~= "/" or session_home_os:find("[%c]") then return "invalid session home path" end
     local target, target_error = account_cli_os_path(provider, name)
@@ -234,6 +236,7 @@ set -eu
 umask 077
 account=$1
 home=$2
+held=$(CDPATH= cd -P -- "$home" && pwd -P)
 shift 2
 while [ $# -gt 0 ]; do
     kind=$1
@@ -241,6 +244,7 @@ while [ $# -gt 0 ]; do
     link=$home/$2
     shift 2
     mkdir -p "$(dirname "$link")" "$(dirname "$target")"
+    if [ "$(CDPATH= cd -P -- "$(dirname "$link")" && pwd -P)/" != "$held/$(dirname "${link#"$home"/}")/" ]; then echo "session home leads elsewhere at ${link#"$home"/}" >&2; exit 1; fi
     if [ "$kind" = directory ]; then mkdir -p "$target"; fi
     if [ -L "$link" ]; then
         if [ "$(readlink "$link")" = "$target" ]; then continue; fi
@@ -249,8 +253,10 @@ while [ $# -gt 0 ]; do
     fi
     if [ -e "$link" ]; then
         if [ "$kind" != file ] || [ ! -f "$link" ]; then echo "session home already contains its own ${link#"$home"/}" >&2; exit 1; fi
-        cp "$link" "$target.bee"
-        mv -f "$target.bee" "$target"
+        if [ -z "$(find "$link" -prune -type f -user "$(id -u)" -links 1)" ] || [ -L "$target" ]; then echo "session home holds a login that is not this account's own file: ${link#"$home"/}" >&2; exit 1; fi
+        copy=$(mktemp "$target.XXXXXX")
+        cp -P "$link" "$copy"
+        mv -f "$copy" "$target"
         rm -f "$link"
     fi
     ln -s "$target" "$link"

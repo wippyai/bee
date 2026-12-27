@@ -19,7 +19,6 @@ local service = require("service")
 local protocol = require("protocol")
 local process_backend = require("process_backend")
 local observer = require("observer")
-local demand = require("demand")
 
 type Options = {width: integer, height: integer, term: string, expected_binding: string?, generation: integer?}
 type Window = {
@@ -62,10 +61,10 @@ function M.await(attempt_id: string): string?
     local db, open_error = store.open()
     if not db then return open_error or "open placement store" end
     local waiting = store.transition(db, attempt_id, {change = "await", evidence = {kind = "start.awaited", detail = "a window is to start it"}})
+    local row = waiting.ok and store.row(db, attempt_id) or nil
+    if row then service.wake_supervision(db, attempt_id, row.placement_kind) end
     db:release()
-    if not waiting.ok then return waiting.message end
-    demand.wake(resources.SWEEPER)
-    return nil
+    return not waiting.ok and (waiting.message or "name the window that starts the attempt") or nil
 end
 
 local function fail(db, backend: process_backend.Backend?, reason: string, gateway_binding: string?, attempt_id: string?, child_created: boolean?): (Window?, string?)

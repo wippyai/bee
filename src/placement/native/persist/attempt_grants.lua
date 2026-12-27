@@ -44,7 +44,7 @@ function M.check(db: sql.DB | sql.Transaction, attempt_id: string, grant_id: str
     local grant, read_error = grants.read(db, grant_id)
     if not grant then return nil, read_error or "the folder grant is missing" end
     if grant.domain ~= grants.ATTEMPT then return nil, "the grant gives no folder" end
-    local refused = grants.allowed(grant, attempt_id, grant.workspace_id, clock.milliseconds())
+    local refused = grants.allowed(db, grant, attempt_id, grant.workspace_id, clock.milliseconds())
     if refused then return nil, refused end
     local scope = bounds.object(grant.scope.parameters)
     local name, root_ref, subpath = scope and bounds.id(scope.name), scope and bounds.id(scope.root_ref), scope and bounds.subpath(scope.subpath)

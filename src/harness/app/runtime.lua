@@ -518,13 +518,15 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
         render()
         client.ready(launch, {negotiate_close = true})
         ready_announced = true
-        local function attempt_restore(cleared: boolean)
+        local unended = false
+        local function attempt_restore(answered: restore_view.Held?)
             coroutine.spawn(function()
                 local choice: direct_launch.Started? = nil
                 local refused: resolution.Reply? = nil
                 local ok, unexpected = pcall(function()
-                    if cleared then
-                        local gone, clear_error = call(CLEAR, {attempt_id = restored.previous_attempt_id})
+                    if answered then
+                        local gone, clear_error = call(CLEAR, {attempt_id = restored.previous_attempt_id, leave = answered == "stuck"})
+                        unended = not gone and answered == "leftovers"
                         if not gone then refused = resolution.fail("CONFLICT", tostring(clear_error)); return end
                     end
                     local reason = resolution.resumable(restored.definition_ref, launch.workspace_id, restored.saved_profile_id)
@@ -540,7 +542,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                 completed:send(true)
             end)
         end
-        attempt_restore(false)
+        attempt_restore(nil)
 
         while not started and not cancelled do
             render()
@@ -576,7 +578,7 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                     local fault = result.refused and result.refused.error
                     status, ended, dirty = fault and fault.message or "launch admission did not return a result", true, true
                     local why = fault and fault.code
-                    held = why == admission.HELD and "agent" or why == admission.LEFTOVERS and "leftovers" or nil
+                    held = why == admission.HELD and "agent" or why == admission.LEFTOVERS and "leftovers" or unended and "stuck" or nil
                     logger:warn("Agent terminal cannot resume", {reason = status, code = fault and fault.code, definition = request.definition_ref})
                 end
             else
@@ -596,8 +598,9 @@ local function main(value: unknown, constructors: {[string]: Open}, retained: bo
                         if data.key_type == "escape" or data.key_type == "esc" or (data.ctrl and data.key == "q") then
                             cancel_restore()
                         elseif held and (data.key == "c" or data.key == "C") then
+                            local answered = held
                             status, ended, held, dirty = "Restoring Agent…", false, nil, true
-                            attempt_restore(true)
+                            attempt_restore(answered)
                         end
                     end
                 end

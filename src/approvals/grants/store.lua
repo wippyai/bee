@@ -98,7 +98,8 @@ end
 -- its holder stands: it ends with the holder.
 function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if grant.domain == M.ATTEMPT then
-        local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN ('stopping','exited','start_failed')",{grant.requester_id})
+        -- What an ended agent left running still uses its folders.
+        local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN ('exited','start_failed') AND (execution_state <> 'stopping' OR exit_source IS NOT NULL)",{grant.requester_id})
         if not rows or err then return "read grant attempt: " .. tostring(err) end
         if #rows == 0 then grant.state = "revoked" end
         return nil
@@ -110,7 +111,7 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if not held or held.revoked_at ~= nil or held.sealed_at ~= nil then grant.state = "revoked"; return nil end
     -- A connection of an attempt names no expiry: it lives as long as it.
     if held.expires_at == nil then
-        if held.execution_state == nil or held.execution_state == "exited" or held.execution_state == "start_failed" then grant.state = "revoked" end
+        if held.execution_state == nil or held.execution_state == "stopping" or held.execution_state == "exited" or held.execution_state == "start_failed" then grant.state = "revoked" end
         return nil
     end
     local instant = clock.parse(held.expires_at)
@@ -153,7 +154,7 @@ function M.consent(tx: sql.Transaction | sql.DB, item: Consent): (Grant?, string
         provenance = {kind = item.kind,source = item.source,consenting_actor = decided.decider_id,approval_id = decided.approval_id,proposed_by = issuer}
         by,by_definition = decided.decider_id,decided.decider_definition
     elseif parent then
-        local refused = M.allowed(parent,parent.requester_id,item.workspace_id,item.now)
+        local refused = M.allowed(tx,parent,parent.requester_id,item.workspace_id,item.now)
         if refused then return nil,refused end
         provenance = {kind = "delegated",source = item.source,approving_grant_id = parent.grant_id,delegated_actor = issuer}
         by,by_definition = parent.granted_by,parent.granted_definition
@@ -222,12 +223,19 @@ function M.expire(tx: sql.Transaction | sql.DB, grant: Grant, now: integer): str
     grant.state,grant.revision = "expired",grant.revision + 1
     return nil
 end
+-- holds is whether the grant is the holder's own. A saved profile's consent is
+-- held by whoever has a live connection that was opened under it.
+local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string): boolean
+    if grant.requester_id == holder then return true end
+    if grant.domain ~= "profile_choices" then return false end
+    local rows = tx:query([[SELECT 1 FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
+        WHERE b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND json_extract(s.surface_json,'$.authority_grant_id') = ? LIMIT 1]],{holder,grant.grant_id})
+    return rows ~= nil and #rows == 1
+end
 -- allowed is the one rule for acting under a grant: its holder, in its
--- workspace, while it is active. It names the refusal, or nothing. A saved
--- profile's consent is held by the agents started from that profile, which
--- the gateway proves from their connection before it uses the grant.
-function M.allowed(grant: Grant, holder: string, workspace: string, now: integer): string?
-    if (grant.requester_id ~= holder and grant.domain ~= "profile_choices") or grant.workspace_id ~= workspace then return "DENIED: grant belongs to another holder or workspace" end
+-- workspace, while it is active. It names the refusal, or nothing.
+function M.allowed(tx: sql.Transaction | sql.DB, grant: Grant, holder: string, workspace: string, now: integer): string?
+    if not holds(tx, grant, holder) or grant.workspace_id ~= workspace then return "DENIED: grant belongs to another holder or workspace" end
     local state = M.state(grant,now)
     if state ~= "active" then return (state == "exhausted" and "CONFLICT" or "DENIED") .. ": grant is " .. state end
     return nil
@@ -244,7 +252,7 @@ function M.use(tx: sql.Transaction | sql.DB, grant: Grant, effect_key: string, d
     end
     local live, read_error = M.read(tx,grant.grant_id)
     if not live then return nil,read_error or "NOT_FOUND: grant is missing" end
-    local refused = M.allowed(live,actor,grant.workspace_id,now)
+    local refused = M.allowed(tx,live,actor,grant.workspace_id,now)
     if refused then return nil,refused end
     if expected ~= live.revision then return nil,"CONFLICT: grant revision differs" end
     local updated, update_error = execute_one(tx,"UPDATE bee_approval_grants SET used = used + 1,revision = revision + 1 WHERE grant_id = ? AND revision = ? AND state = 'active' AND (until_ms IS NULL OR until_ms > ?) AND (max_uses IS NULL OR used < max_uses)",{grant.grant_id,expected,now})

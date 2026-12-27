@@ -3,6 +3,7 @@
 -- which the session's placement reads only under the hook_files directory
 -- the Agy descriptor declares in that session's own HOME.
 local test = require("test")
+local registry = require("registry")
 local fs = require("fs")
 local funcs = require("funcs")
 local security = require("security")
@@ -174,6 +175,37 @@ local function define_tests()
             homes.remove_tree(volume, "/agy/" .. account)
             test.eq(payload_of(prompt).prompt, "p")
             test.eq(payload_of(stop).last_assistant_message, "a")
+        end)
+
+        test.it("reads only what a host account shares, never the machine's other conversations", function()
+            local account = "host-" .. native_fixture.fresh("account"):sub(-12):gsub("[^a-z0-9]", "0")
+            local root = native_fixture.shell("pwd"):gsub("\n$", "")
+            local cli = root .. "/.agy-profiles/" .. account .. "/" .. accounts.AGY_CLI_DIR
+            local machine = root .. "/" .. BRAIN .. "/" .. account
+            native_fixture.shell("mkdir -p '" .. cli .. "/brain' '" .. machine .. "/.system_generated/logs' && printf fixture > '" .. cli .. "/antigravity-oauth-token'")
+            native_fixture.shell("mkdir -p '" .. (machine .. "/" .. TRANSCRIPT):match("^(.*)/[^/]+$") .. "'")
+            native_fixture.shell("printf '%s\n%s\n' '{\"step_index\":0,\"type\":\"USER_INPUT\",\"source\":\"USER_EXPLICIT\",\"status\":\"DONE\",\"content\":\"p\"}' '{\"step_index\":1,\"source\":\"MODEL\",\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"a\"}' > '" .. machine .. "/" .. TRANSCRIPT .. "'")
+            local original = assert(registry.get(accounts.USER_HOME_ENV))
+            local changed = assert(registry.get(accounts.USER_HOME_ENV))
+            changed.data = {storage = "bee.tests.placement.native:sentinel_storage", variable = "BEE_TEST_USER_HOME", default = root, readonly = true}
+            local changes = registry.snapshot():changes()
+            changes:update(changed)
+            assert(changes:apply())
+            local owner = session(nil, account)
+            local function answer(artifact: string): Object
+                return read(owner, "Stop", {conversationId = account, artifactDirectoryPath = artifact, transcriptPath = artifact .. "/" .. TRANSCRIPT, fullyIdle = true, error = ""})
+            end
+            local foreign, named = answer(machine), answer(owner.home .. "/" .. BRAIN .. "/" .. account)
+            -- A person may let the account share the machine's conversations.
+            native_fixture.shell("rmdir '" .. cli .. "/brain' && ln -s '" .. root .. "/" .. BRAIN .. "' '" .. cli .. "/brain'")
+            local shared = answer(machine)
+            local restore = registry.snapshot():changes()
+            restore:update(native_fixture.registry_input(original))
+            assert(restore:apply())
+            native_fixture.shell("rm -rf '" .. root .. "/.agy-profiles/" .. account .. "' '" .. machine .. "'")
+            test.not_nil(foreign.error)
+            test.not_nil(named.error)
+            test.eq(payload_of(shared).last_assistant_message, "a")
         end)
 
         test.it("refuses an incomplete transcript and an active provider", function()

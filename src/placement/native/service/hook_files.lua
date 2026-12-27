@@ -70,8 +70,7 @@ local function home_of(request: Object): (Home?, string?)
     return {volume = volume, base = base, directory = directory}, nil
 end
 
--- declared: the descriptor's hook_files directory a path relative to HOME
--- lies under.
+-- declared: the hook_files directory a path relative to HOME lies under.
 local function declared(relative: string, directories: {string}): string?
     for _, directory in ipairs(directories) do
         if relative:sub(1, #directory + 1) == directory .. "/" then return directory end
@@ -79,41 +78,29 @@ local function declared(relative: string, directories: {string}): string?
     return nil
 end
 
-local function under_hook_dirs(relative: string, directories: {string}): (string?, string?)
-    if declared(relative, directories) then return relative, nil end
-    return nil, "path is outside the hook files the attempt's CLI declares under its HOME"
+local function below(path: string, directory: string): string?
+    return path:sub(1, #directory + 1) == directory .. "/" and path:sub(#directory + 2) or nil
 end
 
-local function admitted(path: string, home: Home, directories: {string}): (string?, string?)
-    local prefix = home.directory .. "/"
-    if not canonical(path) or path:sub(1, #prefix) ~= prefix then return nil, "path is outside the attempt's HOME" end
-    return under_hook_dirs(path:sub(#prefix + 1), directories)
-end
-
--- resolve_account_relative maps a canonical path that lies under either the
--- attached account's .gemini/antigravity-cli directory or (for host profiles
--- whose brain/ subdir symlinks to ~/.gemini/antigravity-cli/brain) the host's
--- shared ~/.gemini/antigravity-cli directory back into a hook_files-admitted
--- relative path.
-local function resolve_account_relative(path: string, resolved: {kind: string, os_cli_path: string}, directories: {string}): string?
-    if not canonical(path) then return nil end
-    local cli_prefix = resolved.os_cli_path .. "/"
-    if path:sub(1, #cli_prefix) == cli_prefix then
-        return under_hook_dirs(accounts.AGY_CLI_DIR .. "/" .. path:sub(#cli_prefix + 1), directories)
-    end
-    if resolved.kind == "host" then
-        local user_home = env.get(accounts.USER_HOME_ENV)
-        if type(user_home) ~= "string" or user_home:sub(1, 1) ~= "/" then
-            user_home = env.get(accounts.MACHINE_HOME_ENV)
-        end
-        if type(user_home) == "string" and user_home:sub(1, 1) == "/" then
-            local shared_prefix = user_home:gsub("/+$", "") .. "/" .. accounts.AGY_CLI_DIR .. "/"
-            if path:sub(1, #shared_prefix) == shared_prefix then
-                return under_hook_dirs(accounts.AGY_CLI_DIR .. "/" .. path:sub(#shared_prefix + 1), directories)
-            end
+-- shared_place finds the path in what the attempt's named account shares: the
+-- paths its descriptor declares, under the names the session, the account and
+-- the disk itself give them.
+local function shared_place(path: string, home: Home, account_ref: string, shared: {accounts.Shared}, executor: string): (string?, Home?, string?)
+    local account, account_error = accounts.resolve("agy", account_ref)
+    if not account then return nil, nil, tostring(account_error) end
+    local volume, volume_error = fs.get(account.volume_ref)
+    if not volume then return nil, nil, tostring(volume_error) end
+    local suffix = #accounts.AGY_CLI_DIR + 2
+    local root = account.os_cli_path:sub(1, -suffix)
+    for _, item in ipairs(shared) do
+        if item.kind == "directory" then
+            local rest = below(path, home.directory .. "/" .. item.path) or below(path, root .. "/" .. item.path)
+            local physical = not rest and paths.resolve(root .. "/" .. item.path, executor) or nil
+            if physical then rest = below(path, physical) end
+            if rest then return item.path .. "/" .. rest, {volume = volume, base = account.cli_rel:sub(1, -suffix), directory = root}, nil end
         end
     end
-    return nil
+    return nil, nil, nil
 end
 
 -- read: {attempt_id, path, offset, length} -> {size, data}; length 0 reads
@@ -145,42 +132,24 @@ function M.read(raw: unknown): Reply
     local directories = descriptor.hook_files
     local home, home_error = home_of(request)
     if not home then return fail("DENIED", tostring(home_error)) end
+    local executor, executor_error = resources.executor()
+    if not executor then return fail("UNAVAILABLE", tostring(executor_error)) end
+    if not canonical(path) then return fail("DENIED", "path is not a plain absolute path") end
+    local relative, place = below(path, home.directory), home
     local account_ref = accounts.validate_name(request.account_ref)
-    local resolved_account: {kind: "bee" | "host", volume_ref: string, cli_rel: string, os_cli_path: string, signed_in: boolean}? = nil
-    local relative, outside = admitted(path, home, directories)
-    if not relative and account_ref then
-        local resolved, resolve_error = accounts.resolve("agy", account_ref)
-        if not resolved then return fail("UNAVAILABLE", tostring(resolve_error)) end
-        resolved_account = resolved
-        relative = resolve_account_relative(path, resolved, directories)
+    if account_ref then
+        local shared, shared_error = accounts.shared(descriptor)
+        if not shared then return fail("UNAVAILABLE", shared_error or "shared account paths are unavailable") end
+        local found, account, account_error = shared_place(path, home, account_ref, shared, executor)
+        if account_error then return fail("UNAVAILABLE", account_error) end
+        if found and account then relative, place = found, account end
     end
-    if not relative then return fail("DENIED", tostring(outside)) end
-    local volume = home.volume
-    local target = home.base .. "/" .. relative
-    if account_ref and relative:sub(1, #accounts.AGY_CLI_DIR + 1) == accounts.AGY_CLI_DIR .. "/" then
-        local resolved = resolved_account
-        if not resolved then
-            local found, resolve_error = accounts.resolve("agy", account_ref)
-            if not found then return fail("UNAVAILABLE", tostring(resolve_error)) end
-            resolved = found
-        end
-        local account_vol, account_error = fs.get(resolved.volume_ref)
-        if not account_vol then return fail("UNAVAILABLE", tostring(account_error)) end
-        local sub = relative:sub(#accounts.AGY_CLI_DIR + 2)
-        volume = account_vol
-        target = resolved.cli_rel .. "/" .. sub
-        local primary = volume:stat(target)
-        if (not primary or primary.type ~= "file") and resolved.kind == "host" and resolved.cli_rel ~= "/" .. accounts.AGY_CLI_DIR then
-            local shared = "/" .. accounts.AGY_CLI_DIR .. "/" .. sub
-            local fallback = volume:stat(shared)
-            if fallback and fallback.type == "file" then target = shared end
-        end
-    elseif home.base ~= "" then
-        local executor_ref, executor_error = resources.executor()
-        if not executor_ref then return fail("UNAVAILABLE", tostring(executor_error)) end
-        local escape = paths.regular_file(home.directory .. "/" .. tostring(declared(relative, directories)), home.directory .. "/" .. relative, executor_ref)
-        if escape then return fail("DENIED", escape) end
-    end
+    if not relative then return fail("DENIED", "path is outside the attempt's HOME") end
+    local directory = declared(relative, directories)
+    if not directory then return fail("DENIED", "path is outside the hook files the attempt's CLI declares under its HOME") end
+    local escape = paths.regular_file(place.directory .. "/" .. directory, place.directory .. "/" .. relative, executor)
+    if escape then return fail("DENIED", escape) end
+    local volume, target = place.volume, place.base .. "/" .. relative
     local info = volume:stat(target)
     if not info or info.type ~= "file" then return fail("NOT_FOUND", "hook file is not a regular file") end
     local size = math.floor(tonumber(info.size) or 0)

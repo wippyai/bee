@@ -91,7 +91,7 @@ local function end_group(pgid: integer, mode: types.StopMode): string?
     if not executor then return executor_error or "placement executor unavailable" end
     local proc, command_error = executor:exec(quote.line({"sh", "-c", [[kill -s "$1" -- "-$2" || exit 0
 n=0
-while kill -0 -- "-$2" 2>/dev/null; do n=$((n+1)); [ $n -lt 200 ] || { echo "its processes ignore the signal" >&2; exit 1; }; sleep 0.02; done]], "bee-group", mode == "forced" and "KILL" or "TERM", tostring(pgid)}))
+while kill -s 0 -- "-$2" 2>/dev/null; do n=$((n+1)); [ $n -lt 200 ] || { echo "its processes ignore the signal" >&2; exit 1; }; sleep 0.02; done]], "bee-group", mode == "forced" and "KILL" or "TERM", tostring(pgid)}))
     local started, start_error = nil, command_error
     if proc then started, start_error = proc:start() end
     local code, wait_error = nil, start_error
@@ -123,7 +123,8 @@ end
 function M.finish_child(db: sql.DB, attempt_id: string, facts: store.Facts, detail: string, stopped: boolean): store.Result
     local row = store.row(db, attempt_id)
     local pgid = facts.pgid or (row and bounds.integer(row.pgid)) or nil
-    local present = pgid ~= nil and row ~= nil and row.placement_kind ~= "docker" and row.required_cleanup ~= "direct_process" and hostprocess.group_present(pgid) == true
+    local pid = facts.pid or (row and bounds.integer(row.pid)) or nil
+    local present = pgid ~= nil and pid == pgid and row ~= nil and row.placement_kind ~= "docker" and row.required_cleanup ~= "direct_process" and hostprocess.group_present(pgid) == true
     if present and pgid and row and (stopped or row.execution_state == "stopping") then present = end_group(pgid, "forced") ~= nil end
     if not present then return store.transition(db, attempt_id, {change = "finish", facts = facts, evidence = {kind = "child.exited", detail = detail}}) end
     return store.transition(db, attempt_id, {change = "leave", facts = facts, evidence = {kind = "child.left_group", detail = detail .. "; processes it started still run in group " .. tostring(pgid)}})
@@ -140,6 +141,19 @@ local function proven_exit(attempt: types.Attempt, kind: string, detail: string)
     -- Supervision may have settled the attempt meanwhile; its row says so.
     local current = load(attempt.attempt_id)
     return current and current.execution_state == "exited" and succeed(current) or proven
+end
+-- settle_leftovers ends an attempt once the group its ended agent led is
+-- empty. A mode asks what is left of that group to end first; what does not
+-- end keeps the attempt open, and its log says why.
+local function settle_leftovers(attempt: types.Attempt, row: store.Row, mode: types.StopMode?): (Reply, string?)
+    local proof, detail = M.exit_proof(row)
+    if not proof and mode then
+        local pgid = bounds.integer(row.pgid)
+        local problem = not pgid and "no process group is recorded" or end_group(assert(pgid), mode)
+        if problem then return transition(attempt.attempt_id, {change = "note", evidence = {kind = "stop.unproven", detail = problem}}), problem end
+        proof, detail = M.exit_proof(row)
+    end
+    return proof and detail and proven_exit(attempt, proof, detail) or succeed(attempt)
 end
 local function unproven_detail(detail: string, unobservable: string?): string
     if unobservable then return detail .. "; " .. unobservable end
@@ -259,12 +273,7 @@ function M.stop_attempt(attempt: types.Attempt, mode: types.StopMode): Reply
     end
     if not transitions.live(attempt.execution_state) then return succeed(attempt) end
     local row = recorded_row(attempt.attempt_id)
-    local pgid = row and bounds.integer(row.pgid) or nil
-    if leftovers(row) and pgid then
-        local problem = end_group(pgid, mode)
-        if problem then return transition(attempt.attempt_id, {change = "note", evidence = {kind = "stop.unproven", detail = problem}}) end
-        return M.reconcile_attempt(attempt)
-    end
+    if row and leftovers(row) then return (settle_leftovers(attempt, row, mode)) end
     local runner = row and row.runner_pid or nil
     local request = row and store.spec(row) or nil
     local grace = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS
@@ -347,6 +356,15 @@ local function alive(value: unknown): (boolean?, string?)
     return nil, tostring(problem or "runtime monitor unavailable")
 end
 function M.runner_present(row: store.Row): (boolean?, string?) return alive(row.runner_pid) end
+-- await_starter watches the process that is to start an attempt from here on,
+-- and ends the attempt when that process is gone.
+function M.await_starter(attempt: types.Attempt, row: store.Row): Reply
+    local starter = bounds.id(row.starter_pid)
+    local monitored, problem = false, nil
+    if starter then monitored, problem = process.monitor(starter) end
+    if monitored or (problem and problem:kind() ~= errors.NOT_FOUND) then return succeed(attempt) end
+    return transition(attempt.attempt_id, {change = "abandon", evidence = {kind = "stop.before_start", detail = "the window that was to start it closed; no child was created"}})
+end
 function M.reconcile_attempt(attempt: types.Attempt): Reply
     if attempt.execution_state == "uncertain" then
         local proof, detail = M.exit_proof(recorded_row(attempt.attempt_id))
@@ -354,10 +372,9 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
     end
     if not transitions.live(attempt.execution_state) then return succeed(attempt) end
     local row = recorded_row(attempt.attempt_id)
-    if leftovers(row) then
-        local proof, detail = M.exit_proof(row)
-        return proof and detail and proven_exit(attempt, proof, detail) or succeed(attempt)
-    end
+    -- What an ended agent left runs on until somebody asked it to stop, a
+    -- grant it rested on ended, or it ends by itself.
+    if row and leftovers(row) then return (settle_leftovers(attempt, row, row.stop_reason ~= nil and "forced" or nil)) end
     if attempt.execution_state == "starting" and row then
         -- The startup supervisor or the window that claimed the attempt owns
         -- its outcome while it lives. Once neither does and no child was asked
@@ -402,6 +419,7 @@ function M.status(value: unknown): Reply
     local liveness: types.Liveness = {observed = false, at = store.now(), detail = "runtime owner unavailable"}
     if attempt.execution_state == "exited" then
         liveness = {observed = true, alive = false, at = store.now(), detail = "recorded runtime exit"}
+        if row and row.exit_source == "person" then liveness = {observed = false, at = store.now(), detail = "the person released it; what it started may still run"} end
     elseif leftovers(row) then
         liveness = {observed = true, alive = true, at = store.now(), detail = "the agent ended; processes it started still run"}
     elseif (attempt.execution_state == "running" or attempt.execution_state == "stopping") and row and row.runner_pid then
@@ -419,16 +437,27 @@ end
 -- clear ends an attempt on the word of the person who looked: one whose agent
 -- ended and left processes, by ending those; one whose end nobody can prove,
 -- because the person says its agent is gone. The second is refused while a
--- runner answers or the recorded process group still has members.
+-- runner answers or the recorded process group still has members. Where Bee
+-- could not end what an agent left, only the person's explicit leave gives the
+-- session back; the attempt keeps saying that those processes may still run.
 function M.clear(value: unknown): Reply
-    local id, invalid = named(value)
-    if not id then return invalid end
+    local object = bounds.object(value)
+    local id = object and bounds.id(object.attempt_id)
+    if not object or not id or bounds.fields(object, {"attempt_id", "leave"}) or (object.leave ~= nil and type(object.leave) ~= "boolean") then
+        return fail("INVALID", "clear names an attempt_id, and whether what still runs is left alone")
+    end
     local attempt, denied = load(id)
     if not attempt then return assert(denied) end
     local owned = recorded_row(id)
     if not owned or owned.placement_kind == "docker" then return fail("INVALID", "only a native agent is cleared by the person") end
     if not security.can(store.CLEAR, id) then return fail("FORBIDDEN", "only the person clears an agent whose end is unproven") end
-    if leftovers(owned) then return M.stop_attempt(attempt, "forced") end
+    if owned and leftovers(owned) then
+        local ended, problem = settle_leftovers(attempt, owned, "forced")
+        if not problem then return ended end
+        if object.leave ~= true then return fail("CONFLICT", "Bee could not end the processes this agent left; they may keep running: " .. problem) end
+        return transition(id, {change = "leave_running", evidence = {kind = "person.left_running",
+            detail = tostring(M.actor()) .. " gives the session back although processes of group " .. tostring(owned.pgid) .. " may still run"}})
+    end
     local settled = M.reconcile_attempt(attempt)
     local current = settled.ok and load(id) or nil
     if not current then return settled end
@@ -547,19 +576,18 @@ function M.sweep(): Reply
         local owner = window_owners[attempt.attempt_id]
         local session = window_sessions[attempt.attempt_id]
         local present: boolean? = owner ~= nil
-        if owner and (attempt.execution_state ~= "exited" or session) then
+        if owner and attempt.execution_state ~= "intended" and (attempt.execution_state ~= "exited" or session) then
             local row = recorded_row(attempt.attempt_id)
-            if row then present = alive(attempt.execution_state == "intended" and row.starter_pid or row.runner_pid) else present = false end
+            if row then present = alive(row.runner_pid) else present = false end
         end
         if attempt.execution_state == "intended" then
-            if owner and present then watched[#watched + 1] = owner; result = succeed(attempt)
-            else result = transition(attempt.attempt_id, {change = "abandon", evidence = {kind = "stop.before_start", detail = "the window that was to start it closed; no child was created"}}) end
+            result = M.await_starter(attempt, {starter_pid = owner})
         elseif attempt.execution_state == "exited" or attempt.execution_state == "start_failed" then
             if owner and present then watched[#watched + 1] = owner end
             result = session and attempt.exit_source and present == false and report_window_exit(attempt, session) or succeed(attempt)
             local cleanup = M.cleanup_attempt(attempt, true)
             if result.ok then result = cleanup end
-        elseif present == false then
+        elseif present == false or attempt.exit_source then
             result = M.reconcile_attempt(attempt)
             local reconciled = result.ok and bounds.object(result.value) or nil
             if reconciled and reconciled.execution_state == "exited" then
@@ -567,7 +595,8 @@ function M.sweep(): Reply
                 local settled = db_after and store.attempt(db_after, attempt.attempt_id) or nil
                 if db_after then db_after:release() end
                 if settled then
-                    if session then result = report_window_exit(settled, session) end
+                    if session and present == false then result = report_window_exit(settled, session) end
+                    if owner and present then watched[#watched + 1] = owner end
                     local cleanup = M.cleanup_attempt(settled, true)
                     if result.ok then result = cleanup end
                 end

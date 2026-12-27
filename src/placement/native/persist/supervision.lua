@@ -2,9 +2,10 @@
 -- The attempts that still need their placement's supervision.
 local sql = require("sql")
 local M = {}
--- The native owner also watches over every attempt whose starter has yet to
--- start it.
-local NATIVE = [[(execution_state = 'intended' AND starter_pid IS NOT NULL) OR (placement_kind = 'native' AND (
+-- Each owner also watches over its attempts whose starter has yet to start
+-- them.
+local NATIVE = [[(placement_kind = 'native' AND (
+    (execution_state = 'intended' AND starter_pid IS NOT NULL) OR
     execution_state IN ('starting', 'running', 'stopping') OR
     (execution_state IN ('exited', 'start_failed') AND trust_json IS NOT NULL) OR
     (execution_state = 'exited' AND (
@@ -13,6 +14,7 @@ local NATIVE = [[(execution_state = 'intended' AND starter_pid IS NOT NULL) OR (
         (exit_source IS NOT NULL AND session_ref LIKE 'bs:%' AND is_window = 1 AND exit_reported = 0)
     ))))]]
 local DOCKER = [[placement_kind = 'docker' AND (
+    (execution_state = 'intended' AND starter_pid IS NOT NULL) OR
     execution_state IN ('starting', 'running', 'stopping', 'uncertain') OR
     (execution_state = 'exited' AND cleanup_state != 'complete') OR
     (execution_state = 'start_failed' AND cleanup_state != 'complete' AND cleanup_requested = 1))]]

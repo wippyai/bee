@@ -21,9 +21,15 @@ end
 
 -- A refused restore names its reason and the way to a new session. While an
 -- earlier agent may still run, the person can look for it and say it is gone;
--- what an ended agent left running, the person can end from here.
-type Held = "agent" | "leftovers"
+-- what an ended agent left running, the person can end from here, and where
+-- that fails, knowingly leave alone.
+type Held = "agent" | "leftovers" | "stuck"
 function M.refused(width: integer, height: integer, preferences: appearance.Preferences, reason: string, held: Held?): frame.View
+    if held == "stuck" then
+        return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "Bee could not end the processes this agent left. They may keep running"},
+            {y = 6, text = "and changing the files of this session and its folders."}, {y = 7, text = "Press C to leave them running and continue this session.", role = "accent"}},
+            "C leaves them running · Esc or Ctrl+Q closes")
+    end
     if held == "leftovers" then
         return screen(width, height, preferences, {{y = 3, text = "Restoring Agent"}, {y = 5, text = "The agent ended, but processes it started still run in this session."},
             {y = 6, text = "They end when you stop them, or by themselves."}, {y = 7, text = "Press C to end them and continue this session.", role = "accent"}},

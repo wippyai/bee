@@ -427,7 +427,9 @@ function M.sweep(): Reply
             result = M.stop_unreadable(attempt_id, tostring(load_error))
             if not result.ok then failure = failure or result end
         end
-        if loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
+        if loaded and loaded.attempt.execution_state == "intended" then
+            result = local_attempts.await_starter(loaded.attempt, loaded.row)
+        elseif loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
             result = M.reconcile_loaded(loaded)
             -- An exit this pass proves is settled in this pass: no later
             -- container event announces an exit that already happened.

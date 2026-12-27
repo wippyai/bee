@@ -457,6 +457,15 @@ local function home_tests()
             native_fixture.shell("printf newer > '" .. shome_os .. login .. ".next' && mv '" .. shome_os .. login .. ".next' '" .. shome_os .. login .. "'")
             test.is_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
             test.eq(native_fixture.shell("cat '" .. second_os .. login .. "'"), "newer")
+            -- A file held under another name, a link and a directory that leads
+            -- elsewhere are not a login the CLI wrote.
+            local secret = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/" .. native_fixture.fresh("secret")
+            native_fixture.shell("mkdir '" .. secret .. "' && printf other > '" .. secret .. "/antigravity-oauth-token-unified' && ln -f '" .. secret .. "/antigravity-oauth-token-unified' '" .. shome_os .. login .. "'")
+            test.not_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
+            native_fixture.shell("mv '" .. shome_os .. cli .. "' '" .. shome_os .. cli .. ".own' && ln -s '" .. secret .. "' '" .. shome_os .. cli .. "'")
+            test.not_nil(accounts.attach("agy", acct_c, shome_os, executor, shared))
+            test.eq(native_fixture.shell("cat '" .. second_os .. login .. "'; ls '" .. secret .. "'"), "newerantigravity-oauth-token-unified\n")
+            native_fixture.shell("rm '" .. shome_os .. cli .. "' && mv '" .. shome_os .. cli .. ".own' '" .. shome_os .. cli .. "'")
             for _, home in ipairs({shome_os, second_os}) do test.is_nil(accounts.detach(home, executor)) end
             test.is_true(accounts.signed_in("agy", acct_c))
 

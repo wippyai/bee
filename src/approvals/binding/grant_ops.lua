@@ -111,7 +111,7 @@ local function op_grant(tx: sql.Transaction, actor: string, object: Object, now:
     end
     if object.operation ~= "check" then return failure("INVALID_ARGUMENT", "grant operation must be list, read, check or revoke") end
     if not security.can(part_model.CONSUME, record.workspace_id) then return failure("DENIED", "caller cannot use grants of this workspace") end
-    local refused = grants.allowed(record, actor, record.workspace_id, now)
+    local refused = grants.allowed(tx, record, actor, record.workspace_id, now)
     if refused then return grant_failure(refused, "grant use denied") end
     return success(record, false)
 end

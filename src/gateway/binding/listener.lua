@@ -130,10 +130,11 @@ function M.generation(db: sql.DB): (Generation?, Reply?)
     return generation, failure
 end
 -- Binding validity requires a live, unrevoked binding issued under the current epoch; epoch 0 marks a binding no listener epoch fences.
--- One that names no expiry lives as long as its attempt.
+-- One that names no expiry lives as long as its attempt, which a stop ends:
+-- from its commit on the agent gets nothing new.
 local function lives(expires_at: unknown, attempt_state: unknown): (boolean, string)
     if expires_at == nil then
-        local live = attempt_state ~= nil and attempt_state ~= "exited" and attempt_state ~= "start_failed"
+        local live = attempt_state ~= nil and attempt_state ~= "stopping" and attempt_state ~= "exited" and attempt_state ~= "start_failed"
         return live, live and "" or "the attempt of this binding ended"
     end
     local expires = time.parse(FORMAT, tostring(expires_at))

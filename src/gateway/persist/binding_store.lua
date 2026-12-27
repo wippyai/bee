@@ -4,7 +4,7 @@ local M = {}
 -- that attempt's state; LIVE is the same rule as a condition on b.
 local BOUND = "SELECT b.*, a.execution_state AS attempt_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE "
 M.LIVE = "b.revoked_at IS NULL AND b.sealed_at IS NULL AND (b.expires_at > ? OR (b.expires_at IS NULL AND EXISTS (" ..
-    "SELECT 1 FROM bee_attempts a WHERE a.attempt_id = b.attempt_id AND a.execution_state NOT IN ('exited', 'start_failed'))))"
+    "SELECT 1 FROM bee_attempts a WHERE a.attempt_id = b.attempt_id AND a.execution_state NOT IN ('stopping', 'exited', 'start_failed'))))"
 
 function M.by_id(db: sql.DB | sql.Transaction, binding_id: string)
     return db:query(BOUND .. "b.binding_id = ?", {binding_id})

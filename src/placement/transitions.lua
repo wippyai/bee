@@ -36,7 +36,7 @@ CHANGES.abandon = {from = {"intended"}, to = "exited", cleanup = "complete", by 
 -- A grant the attempt holds or rests on ended: made with that revocation, in
 -- its transaction.
 CHANGES.revoke_unstarted = {from = {"intended"}, to = "start_failed", cleanup = "complete", by = {"grantor"}, reason = true, writes = {}}
-CHANGES.revoke = {from = {"starting", "running"}, to = "stopping", by = {"grantor"}, reason = true, writes = {}}
+CHANGES.revoke = {from = {"starting", "running", "stopping"}, to = "stopping", by = {"grantor"}, reason = true, writes = {}}
 CHANGES.trust = {from = {"starting"}, by = {"runner"}, writes = {"trust_json"}}
 CHANGES.untrust = {from = ANY, by = {"runner", "supervision"}, clears = {"trust_json"}, writes = {}}
 CHANGES.attach = {from = {"intended", "starting", "running", "stopping", "exited"}, by = {"carrier"}, writes = {"attachment_generation", "recipient"}}
@@ -60,6 +60,9 @@ CHANGES.lose = {from = {"starting", "running", "stopping", "uncertain"}, to = "u
 -- What placement itself observed proves the end.
 CHANGES.prove = {from = {"starting", "running", "stopping", "uncertain"}, to = "exited", by = {"supervision"}, sets = {exit_source = "reconcile"}, writes = {"exit_code", "identity_json"}}
 CHANGES.clear = {from = {"uncertain"}, to = "exited", by = {"person"}, sets = {exit_source = "person"}, writes = {}}
+-- The person takes the session back although what an ended agent left may
+-- still run.
+CHANGES.leave_running = {from = {"stopping"}, to = "exited", by = {"person"}, spawn_from = "seen", sets = {exit_source = "person"}, writes = {}}
 CHANGES.report_exit = {from = ANY, by = {"supervision"}, sets = {exit_reported = 1}, writes = {}}
 CHANGES.request_cleanup = {from = ENDED, by = {"owner"}, sets = {cleanup_requested = 1}, clears = {"cleanup_error"}, writes = {}}
 CHANGES.refuse_cleanup = {from = ENDED, by = {"supervision"}, writes = {"cleanup_error"}}

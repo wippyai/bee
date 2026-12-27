@@ -223,6 +223,9 @@ local function define_tests()
             for _, state in ipairs({"starting", "running", "stopping", "uncertain"}) do test.is_false(allowed("withdraw", state :: types.ExecutionState, "none"), state) end
             test.is_true(allowed("prove", "uncertain", "seen"))
             test.is_true(allowed("clear", "uncertain", "seen"))
+            test.is_true(allowed("leave_running", "stopping", "seen"))
+            for _, state in ipairs({"starting", "running", "uncertain"}) do test.is_false(allowed("leave_running", state :: types.ExecutionState, "seen"), state) end
+            test.is_false(allowed("leave_running", "stopping", "intended"))
             test.is_true(allowed("clean", "exited", "seen"))
             test.is_false(allowed("clean", "exited", "seen", "complete"))
             test.is_true(transitions.may_clean("exited"))

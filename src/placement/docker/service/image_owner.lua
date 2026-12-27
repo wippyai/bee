@@ -115,6 +115,9 @@ function M.main()
                 if live then task.wake(sweep) end
             end
             if not selected.ok then break end
+        elseif selected.channel == events then
+            -- A window that was to start an attempt ended.
+            if selected.value.kind == process.event.EXIT then live = true; task.wake(sweep) end
         elseif selected.channel == build.completed then
             task.finish(build, selected.value == true)
             if #queue > 0 then task.wake(build) end

@@ -67,7 +67,7 @@ function M.admitted(recorded: environment.Receipt, selected: environment.Selecti
         if grant.domain ~= "docker_environment" or grant.owner_node ~= node or grant.metadata.selection_digest ~= selected.digest or grant.metadata.network ~= selected.network then
             return transaction.failure("DENIED", "Docker consent grant scope differs")
         end
-        local refused = grants.allowed(grant, holder:id(), grant.workspace_id, now)
+        local refused = grants.allowed(tx, grant, holder:id(), grant.workspace_id, now)
         if refused then return transaction.failure("DENIED", refused) end
         local _, use_error = outcome.spend(tx, recorded.approval_id, grant.workspace_id, holder:id(), OPERATION .. selected.digest, now)
         return use_error and transaction.failure("DENIED", use_error) or transaction.success(true, false)

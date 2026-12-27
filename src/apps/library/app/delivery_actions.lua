@@ -23,6 +23,7 @@ type Actions = {
     refresh_activations: () -> (),
     refresh_governed: () -> (),
     remove_now: (model.Removal) -> (),
+    recover_now: (model.Row) -> (),
     share_now: (model.Row) -> (),
     install_now: (model.Row, boolean?) -> (),
     review_hub_now: (Object) -> (),
@@ -79,6 +80,22 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
         state.notice = answer.error.code == "BLOCKED"
             and ("Removing " .. removal.name .. " stopped; Technical says why")
             or "That did not go through; Technical says why"
+    end
+
+    -- recover_now installs again what an application left out was approved for,
+    -- once what it waited for is back.
+    local function recover_now(row: model.Row)
+        if not row.app then return end
+        local answer = invoke(governed.recover_request(gov, row.app))
+        if not answer then state.notice = "No answer yet; try Refresh"; return end
+        if not answer.ok then
+            gov.fault = answer.error.code .. ": " .. answer.error.message
+            state.notice = "That did not go through; Technical says why"
+            return
+        end
+        refresh_governed()
+        local current = governed.find_install(gov, row.app)
+        state.notice = row.name .. (current and current.phase == "installed" and " was recovered" or " is still left out")
     end
 
     local function share_now(row: model.Row)
@@ -188,7 +205,7 @@ function M.new(state: model.State, review: confirmation.State, _wake: () -> (), 
 
     return {
         invoke = invoke, refresh_activations = refresh_activations, refresh_governed = refresh_governed,
-        remove_now = remove_now, share_now = share_now, install_now = install_now,
+        remove_now = remove_now, recover_now = recover_now, share_now = share_now, install_now = install_now,
         review_hub_now = review_hub_now, confirm_hub_now = confirm_hub_now, open_version_now = open_version_now,
     }
 end

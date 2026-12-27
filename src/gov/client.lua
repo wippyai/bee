@@ -87,6 +87,7 @@ function M.install_hub_request(state: State, component: string, version: string,
 end
 function M.remove_request(state: State, slot: string, expected_generation: integer?): Object return {operation = "remove", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation} end
 function M.back_request(state: State, slot: string, expected_generation: integer?): Object return {operation = "back", workspace_id = state.workspace_id, slot = slot, expected_generation = expected_generation} end
+function M.recover_request(state: State, slot: string): Object return {operation = "recover", workspace_id = state.workspace_id, slot = slot} end
 function M.follow_request(state: State, slot: string, enabled: boolean, expected_generation: integer?): Object return {operation = "follow", workspace_id = state.workspace_id, slot = slot, enabled = enabled, expected_generation = expected_generation} end
 function M.share_request(state: State, slot: string, version: string): Object return {operation = "publish", workspace_id = state.workspace_id, source_overlay_id = slot, version = version} end
 

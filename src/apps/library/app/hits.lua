@@ -24,7 +24,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
     local changed, failure, invalidate, perform = base.changed, base.failure, base.invalidate, base.perform
     local begin = feed.begin
     local invoke, refresh_activations, refresh_governed = actions.invoke, actions.refresh_activations, actions.refresh_governed
-    local remove_now, share_now, install_now, open_version_now = actions.remove_now, actions.share_now, actions.install_now, actions.open_version_now
+    local remove_now, recover_now, share_now, install_now, open_version_now = actions.remove_now, actions.recover_now, actions.share_now, actions.install_now, actions.open_version_now
     local confirm_hub_now = actions.confirm_hub_now
     local choose, details, requirements, plan = flow.choose, flow.details, flow.requirements, flow.plan
     local load_tab, show_tab, leave_package = flow.load_tab, flow.show_tab, flow.leave_package
@@ -160,6 +160,7 @@ function M.new(ctx: session.Session, base: session.Base, actions: delivery_actio
         elseif kind == "technical" then model.toggle_technical(state); ui.offset = 0; changed()
         elseif kind == "remove" then ask_remove(row, "remove")
         elseif kind == "go_back" then ask_remove(row, "back")
+        elseif kind == "recover" and row then perform(function() recover_now(row) end)
         elseif kind == "share" and row then perform(function() share_now(row) end)
         elseif kind == "launch" and row then launch_row(row)
         elseif kind == "back" then model.show_version(state, false); ui.offset = 0; changed()

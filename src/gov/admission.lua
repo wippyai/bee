@@ -574,6 +574,25 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local library = profile.subject == "library"
     -- A library keeps its data in the one database the host provides for it.
     local own_database = library and M.library_database(profile.component).id or nil
+    -- foreign_database is the database of someone else a library's policy names.
+    -- One that allows opening databases names its own or the package's; one that
+    -- allows every action is broad authority, yet names no other database.
+    local function foreign_database(policy: Policy): string?
+        if policy.effect == "deny" then return nil end
+        local opens, all = false, #policy.actions == 0
+        for _, action in ipairs(policy.actions) do
+            local prefix = action:match("^(.-)%*") or nil
+            if action == "*" then all = true
+            elseif action == "db.get" or (prefix and ("db.get"):sub(1, #prefix) == prefix) then opens = true end
+        end
+        if opens and #policy.resources == 0 then return "of anyone" end
+        for _, resource in ipairs(policy.resources) do
+            local held = base_entries[resource]
+            local owned = resource == own_database or (not resource:find("*", 1, true) and holds(own_namespaces, resource))
+            if not owned and (opens or (all and held ~= nil and held.kind:match("^db%.sql%.") ~= nil)) then return resource end
+        end
+        return nil
+    end
     local own_logins: {[string]: boolean} = {}
     for _, entry in ipairs(library and entries or {}) do
         local component = entry.kind == "ns.dependency" and bounds.id((bounds.object(entry.data) or {}).component) or nil
@@ -690,14 +709,12 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             for _, action in ipairs(f.policy.actions) do
                 wide = wide or action:find("*", 1, true) ~= nil or (not holds(own_namespaces, action) and (holds(ns_owner, action) or holds(profile.reserved or {}, action)))
             end
-            local opens = false
-            for _, action in ipairs(f.policy.actions) do opens = opens or action == "db.get" or action == "*" end
             for _, resource in ipairs(f.policy.resources) do
-                local held = base_entries[resource]
-                if opens and f.policy.effect ~= "deny" and held and held.kind:match("^db%.sql%.") and resource ~= own_database then
-                    return nil, M.refusal("AUTHORITY_DENIED", f.id, "policy opens the database " .. resource .. " of " .. owner_name(held.package), OWN_DATABASE)
-                end
                 wide = wide or resource:find("*", 1, true) ~= nil or (resource ~= own_database and not holds(own_namespaces, resource))
+            end
+            local opened = foreign_database(f.policy)
+            if opened then
+                return nil, M.refusal("AUTHORITY_DENIED", f.id, "policy opens the database " .. opened .. ", not the library's own", OWN_DATABASE)
             end
             local actions, resources = table.concat(f.policy.actions, ", "), table.concat(f.policy.resources, ", ")
             if wide then

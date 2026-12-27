@@ -333,8 +333,11 @@ function M.libraries(): {Case}
         {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "/srv/own.db"}})
     beside("store over Bee's database", "AUTHORITY_DENIED", {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database = "bee:db", table_name = "rows"}})
     beside("store over a database a variable names", "AUTHORITY_DENIED", {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database_env = "bee:db", table_name = "rows"}})
-    beside("policy opening Bee's database", "AUTHORITY_DENIED", {id = ns .. ":opens", kind = "security.policy", meta = {},
-        data = {policy = {actions = {"db.get"}, resources = {"bee:db"}, effect = "allow"}}})
+    for label, rule in pairs({["Bee's database"] = {actions = {"db.get"}, resources = {"bee:db"}, effect = "allow"},
+        ["every database"] = {actions = {"db.get"}, resources = "*", effect = "allow"}, ["databases by a pattern"] = {actions = {"db.*"}, resources = {"bee:*"}, effect = "allow"},
+        ["Bee's database for anything"] = {actions = "*", resources = {"bee:db"}, effect = "allow"}, ["databases it does not name"] = {actions = {"db.get"}, effect = "allow"}}) do
+        beside("policy opening " .. label, "AUTHORITY_DENIED", {id = ns .. ":opens", kind = "security.policy", meta = {}, data = {policy = rule}})
+    end
     beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}))
     beside("entry speaking for another application", "APPLICATION_DENIED", record(ns .. ":hook", {application_ref = "bee.harness.app:app"}))
     for _, module in ipairs({"exec", "eval", "hub", "ioevents"}) do

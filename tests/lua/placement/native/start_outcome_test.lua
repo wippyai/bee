@@ -24,6 +24,8 @@ local events = require("events")
 local json = require("json")
 local logger = require("logger")
 local OWNER = "bee.test.start-outcome"
+local RUNNERS = "bee.placement.runners"
+local SWEEPER = "bee.placement.sweeper"
 local ENDED_UNSTARTED = "the runner ended before it started the agent"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
@@ -140,6 +142,12 @@ local function revoked(binding_id: string): boolean
     db:release()
     return assert(rows[1]).revoked_at ~= nil
 end
+local function usable(id: string, binding_id: string): boolean
+    local raw, problem = funcs.new():with_actor(principals.actor(OWNER, WORKSPACE)):with_scope(shared_authority.scope(ADMITTER))
+        :call("bee.gateway.binding:authorize_materialization", {attempt_id = id, carrier_epoch = 1, binding_id = binding_id})
+    assert(not problem, tostring(problem))
+    return principals.reply(raw).ok
+end
 local function detail(id: string, kind: string): string
     local db = assert(store.open())
     local page = assert(store.evidence(db, id, 0, 64))
@@ -149,9 +157,10 @@ local function detail(id: string, kind: string): string
     end
     error("no " .. kind .. " evidence")
 end
--- observe runs one observer of an ended runner under supervision's rights.
-local function observe(target: string, request: unknown)
-    local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+-- observe runs one party in a call of its own, which holds the policies of the
+-- service it stands for.
+local function observe(target: string, request: unknown, actor: string)
+    local client = funcs.new():with_actor(principals.actor(actor)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
     local raw, problem = client:call(target, request)
     assert(not problem, tostring(problem))
     local reply = assert(bounds.object(raw))
@@ -207,9 +216,16 @@ local function define_tests()
                 local binding = bound(id)
                 local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
                 kill(runner)
-                local ending = function() observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed by the case"}) end
-                local reconciling = function() observe("bee.tests.placement.native:fixture_reconcile", {attempt_id = id}) end
+                local ending = function() observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed by the case"}, RUNNERS) end
+                local reconciling = function() observe("bee.tests.placement.native:fixture_reconcile", {attempt_id = id}, SWEEPER) end
                 if reconcile_first then reconciling(); ending() else ending(); reconciling() end
+                local _, _, settled = read(id)
+                test.is_nil(settled["gateway.revoked"])
+                test.is_nil(settled["gateway.revoke_failed"])
+                test.is_false(revoked(binding), "an observer leaves retirement to supervision")
+                -- A pass with no wake, as after a restart, finds the binding.
+                observe("bee.tests.placement.native:fixture_sweep", {}, SWEEPER)
+                observe("bee.tests.placement.native:fixture_sweep", {}, SWEEPER)
                 sweeper_hold.release(sweeper)
                 assert(process.send(process.pid(), protocol.TOPIC_STARTED, {barrier = true}))
                 local hints: {{[string]: unknown}} = {}
@@ -231,6 +247,7 @@ local function define_tests()
                 test.eq(detail(id, "child.start_failed"), ENDED_UNSTARTED)
                 test.eq(detail(id, "runner.exited"), reconcile_first and "the runtime reports the runner gone" or "killed by the case")
                 test.is_true(revoked(binding), "the gateway binding is retired")
+                test.is_false(usable(id, binding), "the retired binding authorizes nothing")
             end)
             test.it("cuts the cause of a killed runner on a character boundary: " .. name, function()
                 local id, runner = claimed()
@@ -274,6 +291,23 @@ local function define_tests()
                 test.eq(read(id).execution_state, "uncertain")
             end)
         end
+        test.it("retires the bindings of a failed Docker start in the Docker owner's pass", function()
+            local sweeper = sweeper_hold.hold()
+            local id, runner = claimed(true)
+            local binding = bound(id)
+            kill(runner)
+            observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner}, RUNNERS)
+            local db = assert(store.open())
+            assert(db:execute("UPDATE bee_attempts SET placement_kind = 'docker' WHERE attempt_id = ?", {id}))
+            db:release()
+            test.is_false(revoked(binding))
+            observe("bee.tests.placement.native:fixture_docker_sweep", {}, "bee.placement.docker.image")
+            observe("bee.tests.placement.native:fixture_docker_sweep", {}, "bee.placement.docker.image")
+            sweeper_hold.release(sweeper)
+            local _, _, kinds = read(id)
+            test.eq(kinds["gateway.revoked"], 1)
+            test.is_true(revoked(binding))
+        end)
         test.it("ends a runner with its own error when its failure cannot be written", function()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local id, runner = claimed()

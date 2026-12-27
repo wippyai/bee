@@ -3,6 +3,7 @@
 local bounds = require("bounds")
 local store = require("store")
 local service = require("service")
+local docker = require("docker")
 local M = {}
 function M.reconcile(value: unknown): {ok: boolean, message: string?}
     local object = assert(bounds.object(value))
@@ -16,6 +17,16 @@ end
 function M.runner_ended(value: unknown): {ok: boolean, message: string?}
     local object = assert(bounds.object(value))
     service.runner_ended(assert(bounds.id(object.attempt_id)), assert(bounds.id(object.runner)), tostring(object.cause or "terminated by the case"))
+    return {ok = true}
+end
+-- A supervision pass answers for every attempt it finds; a case reads only its
+-- own.
+function M.sweep(_: unknown): {ok: boolean, message: string?}
+    service.sweep()
+    return {ok = true}
+end
+function M.docker_sweep(_: unknown): {ok: boolean, message: string?}
+    docker.sweep()
     return {ok = true}
 end
 return M

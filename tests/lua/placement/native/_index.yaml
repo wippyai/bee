@@ -109,6 +109,8 @@ entries:
     - bee.tests.placement.native:fixture_open_window
     - bee.tests.placement.native:fixture_reconcile
     - bee.tests.placement.native:fixture_runner_ended
+    - bee.tests.placement.native:fixture_sweep
+    - bee.tests.placement.native:fixture_docker_sweep
     effect: allow
 - name: any_function_policy
   kind: security.policy
@@ -300,11 +302,16 @@ entries:
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.placement.native.security:placement_sweeper_policy
     - bee.security.gateway:gateway_supervision_policy
+    - bee.process:client_policy
+    - bee.process:backlog_policy
   imports:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     service: bee.placement.native.service:service
+    docker: bee.placement.docker.binding:methods
 - name: fixture_runner_ended
   kind: function.lua
   source: file://settle_observer.lua
@@ -314,15 +321,67 @@ entries:
   modules: [process]
   security:
     policies:
+    - bee.placement.native.security:runner_service_policy
     - bee.placement.native.security:placement_store_policy
-    - bee.placement.native.security:placement_preparer_lock_policy
-    - bee.placement.native.security:placement_exec_policy
-    - bee.placement.native.security:placement_service_policy
-    - bee.security.gateway:gateway_supervision_policy
+    - bee.process:client_policy
   imports:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     service: bee.placement.native.service:service
+    docker: bee.placement.docker.binding:methods
+- name: fixture_sweep
+  kind: function.lua
+  source: file://settle_observer.lua
+  method: sweep
+  meta:
+    type: test_support
+  modules: [process]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.placement.native.security:placement_sweeper_policy
+    - bee.security.gateway:gateway_supervision_policy
+    - bee.process:client_policy
+    - bee.process:backlog_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    service: bee.placement.native.service:service
+    docker: bee.placement.docker.binding:methods
+- name: fixture_docker_sweep
+  kind: function.lua
+  source: file://settle_observer.lua
+  method: docker_sweep
+  meta:
+    type: test_support
+  modules: [process]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_runner_policy
+    - bee.placement.docker.security:docker_policy
+    - bee.placement.docker.security:host_user_policy
+    - bee.placement.docker.security:docker_socket_policy
+    - bee.placement.docker.security:image_policy
+    - bee.placement.docker.security:image_client_policy
+    - bee.placement.docker.security:environment_owner_policy
+    - bee.placement.docker.security:environment_listener_policy
+    - bee.placement.docker.security:environment_attention_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.security.gateway:gateway_supervision_policy
+    - bee.process:client_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    service: bee.placement.native.service:service
+    docker: bee.placement.docker.binding:methods
 - name: fixture_open_window
   kind: function.lua
   source: file://open_window.lua

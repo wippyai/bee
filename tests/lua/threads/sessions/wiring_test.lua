@@ -85,7 +85,8 @@ local function define_tests()
             local NODE = {"system.read node"}
             local PEER = {"funcs.call bee.hive.binding:call"}
             local CHOICES = {"registry.snapshot *", "registry.get bee.any:entry", "funcs.call bee.gov:driver_bindings"}
-            local STOP = {"funcs.call bee.placement.native.binding:stop", "funcs.call bee.placement.native.binding:reconcile"}
+            local STOP = {"funcs.call bee.placement.native.binding:stop", "funcs.call bee.placement.native.binding:reconcile",
+                "funcs.call bee.placement.docker.binding:stop", "funcs.call bee.placement.docker.binding:reconcile"}
             local ACTIVITY = {"funcs.call bee.placement.native.binding:activity", "funcs.call bee.placement.docker.binding:activity"}
             local OWNER = {"security.actor.create bee.application:" .. home .. ":window"}
             local FORGET = {"registry.find *", "funcs.call bee.approvals.binding:forget_session"}

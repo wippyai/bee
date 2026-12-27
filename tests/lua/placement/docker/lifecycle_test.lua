@@ -24,6 +24,7 @@ local materialization = require("materialization")
 local bounds = require("bounds")
 local profile_home = require("profile_home")
 local daemon = require("daemon")
+local threads = require("threads")
 local OWNER = "bee.test.docker"
 local PROFILE = "bee.tests.placement.docker:profile"
 local REFUSED_PROFILE = "bee.tests.placement.docker:refused_profile"
@@ -50,13 +51,14 @@ end
 local function placement_call(method: string, input: unknown): service.Reply
     return call(method, input)
 end
-local function running(id: string, allow_failure: boolean?): types.Attempt
+local function running(id: string, allow_failure: boolean?, owner: string?): types.Attempt
+    local function owned(method: string, input: unknown): service.Reply return call(method, input, owner) end
     local watch = completion.listen()
     local ok, result = pcall(function(): types.Attempt
-        completion.attach(watch, placement_call, id)
-        local accepted = value(call("start", {attempt_id = id}))
+        completion.attach(watch, owned, id)
+        local accepted = value(owned("start", {attempt_id = id}))
         test.eq(accepted.execution_state, "starting")
-        return completion.started(watch, placement_call, id, allow_failure ~= true)
+        return completion.started(watch, owned, id, allow_failure ~= true)
     end)
     completion.close(watch)
     if not ok then error(tostring(result)) end
@@ -726,6 +728,68 @@ local function home_tests()
         end)
     end)
 end
+-- A session whose agent runs in a container, stopped by the operations an
+-- agent's tools and the Agents window call.
+local function session_tests()
+    test.describe("Docker session control", function()
+        configure()
+        local workspace = string.rep("d", 32)
+        local owner = "bee.application:" .. workspace .. ":docker-session"
+        local journal = threads.principal(owner, {"bee.threads.security:sessions_owner"}, workspace)
+        local tools = security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_session_policy"))})
+        local function owned(method: string, input: unknown): service.Reply return call(method, input, owner) end
+        local function ask(actor: string, method: string, input: {[string]: unknown})
+            input.operation_key = threads.key()
+            local raw, call_error = funcs.new():with_actor(principals.actor(actor, workspace)):with_scope(tools):call("bee.threads.sessions.binding:" .. method, input)
+            test.is_nil(call_error, tostring(call_error))
+            local reply = assert(bounds.object(raw))
+            local fault = bounds.object(reply.error)
+            test.is_true(reply.ok == true, method .. ": " .. tostring(fault and fault.message))
+        end
+        -- with_turn runs a case on a session whose container works on a turn.
+        local function with_turn(name: string, case: (string, string, string) -> ())
+            local id = "docker-session-" .. name .. "-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            local binding = assert(bounds.object(assert(registry.get("bee.placement.docker.binding:binding")).data))
+            local contract = assert(bounds.object(assert(bounds.array(binding.contracts, 4))[1]))
+            local opened = threads.value(journal:call("session_create", {operation_key = threads.key(), route = {delivery = "hook", provider = "claude",
+                definition = "docker-session", placement_methods = contract.methods}}))
+            local session = tostring(opened.session)
+            local spec_value = request(id)
+            spec_value.owner_id = owner
+            value(owned("prepare", {spec = spec_value}))
+            threads.value(journal:call("session_attach", {session = session, attempt_id = id, operation_key = threads.key()}))
+            local work = threads.value(journal:call("work_send", {session = session, input = "keep working", operation_key = threads.key()}))
+            local turn = threads.value(journal:call("turn_reserve", {session = session, operation_key = threads.key()}))
+            threads.value(journal:call("turn_accept", {turn = turn.turn, claim = turn.claim, input_digest = turn.input_digest,
+                checkpoint = {attempt_id = id}, operation_key = threads.key()}))
+            local started = running(id, nil, owner)
+            local ok, failure = pcall(case, id, session, tostring(work.work))
+            owned("stop", {attempt_id = id, mode = "forced"})
+            owned("cleanup", {attempt_id = id})
+            completion.join(started.runner)
+            if not ok then error(tostring(failure)) end
+        end
+        test.it("closes a session its owner closes once its container has stopped", function()
+            with_turn("close", function(id: string, session: string, work: string)
+                ask(owner, "close", {session = session})
+                test.eq(value(owned("reconcile", {attempt_id = id})).execution_state, "exited")
+                test.eq(threads.value(journal:call("session_describe", {session = session})).state, "closed")
+                test.eq(threads.value(journal:call("work_describe", {work = work})).phase, "settled")
+            end)
+        end)
+        test.it("cancels the work an agent of the workspace cancels by stopping its container", function()
+            with_turn("cancel", function(id: string, _: string, work: string)
+                ask("bee.test.docker.agent", "cancel", {work = work})
+                local described = threads.value(journal:call("work_describe", {work = work}))
+                local doubt = bounds.object(described.uncertainty)
+                test.is_nil(doubt, tostring(doubt and doubt.summary))
+                test.eq(value(owned("reconcile", {attempt_id = id})).execution_state, "exited")
+                test.eq(described.phase, "settled")
+                test.eq(assert(bounds.object(described.result)).state, "cancelled")
+            end)
+        end)
+    end)
+end
 local function isolated_cases(definition: () -> ())
     local cases = test.run_cases(definition)
     return function(options)
@@ -747,4 +811,4 @@ local function isolated_cases(definition: () -> ())
         return result
     end
 end
-return {home = isolated_cases(home_tests), run = isolated_cases(run), boundary = isolated_cases(boundary), input = isolated_cases(input_tests), cleanup = isolated_cases(cleanup_tests), readiness = isolated_cases(readiness_tests), creator = creator}
+return {home = isolated_cases(home_tests), run = isolated_cases(run), boundary = isolated_cases(boundary), input = isolated_cases(input_tests), cleanup = isolated_cases(cleanup_tests), readiness = isolated_cases(readiness_tests), session = isolated_cases(session_tests), creator = creator}

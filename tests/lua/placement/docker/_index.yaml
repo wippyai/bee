@@ -124,6 +124,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -166,11 +167,55 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
     - bee.tests.placement.docker:creator_policy
     - bee.tests.placement.docker:cleanup_test_policy
+    - bee.placement.docker.security:host_user_policy
+- name: session_test
+  kind: function.lua
+  source: file://lifecycle_test.lua
+  method: session
+  meta:
+    type: test
+    suite: bee_docker
+    latency: external
+    timeout: 120s
+  modules:
+  - json
+  - funcs
+  - registry
+  - security
+  - process
+  - channel
+  - cdc
+  imports:
+    await_changes: bee.tests.support:await
+    arrange: bee.tests.placement:arrange
+    spec_fixture: bee.tests.placement:spec_fixture
+    placement_decode: bee.placement:decode
+    test: wippy.test:test
+    principals: bee.tests.support.principals:bound
+    profiles: bee.placement.profiles:profiles
+    store: bee.placement.native.persist:store
+    supervision: bee.placement.native.persist:supervision
+    spec: bee.placement.docker.binding:spec
+    types: bee.placement:types
+    service: bee.placement.docker.binding:methods
+    placement_resolver: bee.placement.binding:resolver
+    protocol: bee.placement.native:protocol
+    materialization: bee.placement.native.service:materialization
+    bounds: bee.drivers.values:bounds
+    completion: bee.tests.placement.native:completion
+    profile_home: bee.placement.docker.service:profile_home
+    daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
+  security:
+    policies:
+    - bee.tests.placement.native:apply_test_policy
+    - bee.tests.placement.docker:creator_policy
     - bee.placement.docker.security:host_user_policy
 - name: cleanup_test
   kind: function.lua
@@ -209,6 +254,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -253,6 +299,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -362,6 +409,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
 - name: boundary_test
   kind: function.lua
   source: file://lifecycle_test.lua
@@ -398,6 +446,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -500,6 +549,7 @@ entries:
     completion: bee.tests.placement.native:completion
     profile_home: bee.placement.docker.service:profile_home
     daemon: bee.placement.docker.service:daemon
+    threads: bee.tests.threads:harness
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy

@@ -43,6 +43,8 @@ entries:
     resources:
     - bee.placement.native.binding:stop
     - bee.placement.native.binding:reconcile
+    - bee.placement.docker.binding:stop
+    - bee.placement.docker.binding:reconcile
     effect: allow
 - name: owner_activity_policy
   kind: security.policy

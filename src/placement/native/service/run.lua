@@ -80,8 +80,10 @@ local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
     local row, row_error = store.row(db, run.attempt_id)
     if not row then return row_error or "attempt is not recorded" end
     if row.execution_state ~= "starting" or row.spawn ~= "none" then return nil end
+    seam.hold("bee.placement.native.service.run.recording_failed_start", {attempt_id = run.attempt_id, environment = run.spec.environment})
     local failed = store.fail_start(db, run.attempt_id, service.UNSTARTED .. ": " .. cause)
     if not failed.ok then return failed.message or "record failed start" end
+    if not failed.wrote then return nil end
     M.end_binding(run, "revoke", "start failed")
     service.wake_supervision(db, run.attempt_id, run.executor.kind)
     service.tell_carrier(run.attempt_id)

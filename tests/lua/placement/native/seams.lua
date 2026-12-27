@@ -125,6 +125,18 @@ points["bee.placement.native.service.service.unstarted_settling"] = function(pay
         payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
 end
 
+points["bee.placement.native.service.service.supervision_woken"] = function(payload: unknown?): unknown
+    local controller = ctx.get("bee.test.wake.controller")
+    if type(controller) == "string" then assert(process.send(controller, "bee.test.woken", {attempt_id = attempt_of(payload)})) end
+    return nil
+end
+
+points["bee.placement.native.service.run.recording_failed_start"] = function(payload: unknown?): unknown
+    local controller = environment(payload).BEE_TEST_RECORD_CONTROLLER
+    if type(controller) ~= "string" then return nil end
+    return {controller = controller, report = "bee.test.record.held", release = "bee.test.record.release", payload = {attempt_id = attempt_of(payload)}}
+end
+
 points["bee.placement.native.service.workdir_preparers.cleanup_attempted"] = function(): unknown
     local observer = fixture().cleanup_observer
     if type(observer) == "string" then assert(process.send(observer, "bee.test.preparer.observed", {})) end

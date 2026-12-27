@@ -71,8 +71,8 @@ local function await_exit(events: channel.Channel<process.Event>, pid: string): 
     error("unreachable")
 end
 -- claimed starts an unadopted runner and waits until it holds its attempt.
-local function claimed(gateway: boolean?): (string, string)
-    local id = intend(gateway)
+local function claimed(gateway: boolean?, environment: {[string]: string}?): (string, string)
+    local id = intend(gateway, environment)
     local ready = assert(process.listen("bee.test.outcome.claimed", {message = true}))
     local runner = tostring(assert(process.spawn_monitored("bee.tests.placement.native:claimed_runner", "bee:workers", id, process.pid())))
     assert((ready:receive()))
@@ -142,6 +142,17 @@ local function revoked(binding_id: string): boolean
     db:release()
     return assert(rows[1]).revoked_at ~= nil
 end
+-- woken counts the supervision wakes asked for the attempt so far.
+local function woken(wakes: channel.Channel<process.Message>, id: string): integer
+    assert(process.send(process.pid(), "bee.test.woken", {barrier = true}))
+    local count = 0
+    while true do
+        local data = assert(bounds.object(assert((wakes:receive())):payload():data()))
+        if data.barrier then return count end
+        if data.attempt_id == id then count = count + 1 end
+    end
+    error("unreachable")
+end
 local function detail(id: string, kind: string): string
     local db = assert(store.open())
     local page = assert(store.evidence(db, id, 0, 64))
@@ -154,7 +165,7 @@ end
 -- observe runs one party in a call of its own, which holds the policies of the
 -- service it stands for.
 local function observe(target: string, request: unknown, actor: string)
-    local client = funcs.new():with_actor(principals.actor(actor)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+    local client = funcs.new():with_context({["bee.test.wake.controller"] = process.pid()}):with_actor(principals.actor(actor)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
     local raw, problem = client:call(target, request)
     assert(not problem, tostring(problem))
     local reply = assert(bounds.object(raw))
@@ -209,6 +220,7 @@ local function define_tests()
                 local id, runner = claimed(true)
                 local binding = bound(id)
                 local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
+                local wakes = assert(process.listen("bee.test.woken", {message = true}))
                 kill(runner)
                 local ending = function() observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed by the case"}, RUNNERS) end
                 local reconciling = function() observe("bee.tests.placement.native:fixture_reconcile", {attempt_id = id}, SWEEPER) end
@@ -222,6 +234,8 @@ local function define_tests()
                     if data.attempt_id == id then hints[#hints + 1] = data end
                 end
                 process.unlisten(told)
+                test.eq(woken(wakes, id), 1, "the settlement wakes supervision once")
+                process.unlisten(wakes)
                 test.eq(#hints, 1)
                 test.eq(hints[1].generation, 1)
                 test.eq(failed_once(id), ENDED_UNSTARTED)
@@ -279,6 +293,69 @@ local function define_tests()
                 test.eq(read(id).execution_state, "uncertain")
             end)
         end
+        test.it("settles and releases a killed runner together, or neither", function()
+            local id, runner = claimed()
+            kill(runner)
+            local wakes = assert(process.listen("bee.test.woken", {message = true}))
+            local db = assert(store.open())
+            assert(db:execute("CREATE TRIGGER bee_test_refused_release BEFORE UPDATE ON bee_attempts WHEN NEW.runner_pid IS NULL AND OLD.runner_pid IS NOT NULL AND NEW.attempt_id = '"
+                .. id .. "' BEGIN SELECT RAISE(ABORT, 'release refused by the case'); END"))
+            observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner}, RUNNERS)
+            assert(db:execute("DROP TRIGGER bee_test_refused_release"))
+            db:release()
+            local attempt, row, kinds = read(id)
+            test.eq(attempt.execution_state, "starting")
+            test.eq(row.runner_pid, runner)
+            test.is_nil(kinds["child.not_started"])
+            test.eq(woken(wakes, id), 1, "a settlement that failed is left to supervision")
+            observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner}, RUNNERS)
+            process.unlisten(wakes)
+            test.eq(failed_once(id), ENDED_UNSTARTED)
+            local _, released, settled = read(id)
+            test.is_nil(released.runner_pid)
+            test.eq(settled["runner.exited"], 1)
+        end)
+        test.it("logs a release that is refused after a runner recorded its own failure", function()
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local id, runner = claimed()
+            local ended = raise(runner, "recorded by the runner")
+            local db = assert(store.open())
+            assert(db:execute("CREATE TRIGGER bee_test_refused_release BEFORE UPDATE ON bee_attempts WHEN NEW.runner_pid IS NULL AND OLD.runner_pid IS NOT NULL AND NEW.attempt_id = '"
+                .. id .. "' BEGIN SELECT RAISE(ABORT, 'release refused by the case'); END"))
+            service.runner_ended(id, runner, ended)
+            assert(db:execute("DROP TRIGGER bee_test_refused_release"))
+            db:release()
+            local data = assert(logged(logs, "A runner was not released"), "the refused release is not logged")
+            logs:close()
+            test.contains(assert(json.encode(data)), "release refused by the case")
+            service.runner_ended(id, runner, ended)
+            local _, row = read(id)
+            test.is_nil(row.runner_pid)
+        end)
+        test.it("leaves a start another recorded first to the one that did", function()
+            local id, runner = claimed(false, {BEE_TEST_RECORD_CONTROLLER = process.pid()})
+            local held = assert(process.listen("bee.test.record.held", {message = true}))
+            local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
+            local exits = assert(process.events())
+            assert(process.send(runner, "bee.test.outcome.raise", "raised while another records"))
+            assert((held:receive()))
+            local db = assert(store.open())
+            assert(store.fail_start(db, id, "recorded by another").wrote)
+            db:release()
+            assert(process.send(runner, "bee.test.record.release", {}))
+            await_exit(exits, runner)
+            process.unlisten(held)
+            assert(process.send(process.pid(), protocol.TOPIC_STARTED, {barrier = true}))
+            local hints = 0
+            while true do
+                local data = assert(bounds.object(assert((told:receive())):payload():data()))
+                if data.barrier then break end
+                if data.attempt_id == id then hints = hints + 1 end
+            end
+            process.unlisten(told)
+            test.eq(hints, 0, "the runner tells nothing about an outcome it did not record")
+            test.eq(failed_once(id), "recorded by another")
+        end)
         test.it("ends a runner with its own error when its failure cannot be written", function()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local id, runner = claimed()
@@ -388,10 +465,12 @@ local function define_tests()
             local db = assert(store.open())
             assert(db:execute("CREATE TRIGGER bee_test_refused_failure BEFORE UPDATE ON bee_attempts WHEN NEW.execution_state = 'start_failed' AND NEW.attempt_id = '"
                 .. id .. "' BEGIN SELECT RAISE(ABORT, 'refused by the case'); END"))
-            local ran, problem = pcall(service.runner_ended, id, runner, "cause")
+            local wakes = assert(process.listen("bee.test.woken", {message = true}))
+            observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "cause"}, RUNNERS)
             assert(db:execute("DROP TRIGGER bee_test_refused_failure"))
             db:release()
-            test.is_true(ran, tostring(problem))
+            test.eq(woken(wakes, id), 1, "a settlement that failed is left to supervision")
+            process.unlisten(wakes)
             local attempt, row, kinds = read(id)
             test.eq(attempt.execution_state, "starting")
             test.eq(row.runner_pid, runner)

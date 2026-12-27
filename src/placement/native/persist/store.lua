@@ -366,12 +366,23 @@ function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
     end)
     return result, claimed
 end
--- fail_start ends a start that made no child. One that asked for a child
--- without a definite refusal may have one, so only a later proof ends it. The
--- inventory of a container runtime is such a proof. An attempt that already
--- ended is answered as it stands.
-function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
-    local ended = false
+local function failed_start(tx: sql.Transaction, attempt_id: string, row: Row, reason: string): Result
+    local execution = placement_decode.execution(row.execution_state)
+    if row.placement_kind ~= "docker" and row.spawn ~= "none" then
+        return M.change(tx, attempt_id, {change = "lose", evidence = {kind = "child.unproven", detail = reason .. "; a child may exist"}})
+    end
+    if execution == "stopping" then return M.change(tx, attempt_id, {change = "not_started", evidence = {kind = "child.not_started", detail = reason}}) end
+    if row.placement_kind ~= "docker" then
+        local absent = M.change(tx, attempt_id, {change = "note", evidence = {kind = "child.not_started", detail = reason}})
+        if not absent.ok then return absent end
+    end
+    return M.change(tx, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
+end
+-- record_start records a failed start and, with released, releases its runner
+-- in the same transaction. An attempt that already ended is answered as it
+-- stands.
+local function record_start(db: sql.DB, attempt_id: string, reason: string, released: {kind: string, detail: string}?): Result
+    local wrote = false
     local settled = commit(db, function(tx: sql.Transaction): Result
         local row, row_error = state(tx, attempt_id)
         if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
@@ -379,21 +390,28 @@ function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
         if execution and types.ended(execution) then
             local attempt, invalid = project(row)
             if not attempt then return {ok = false, code = "STORAGE", message = invalid} end
-            ended = true
             return {ok = true, attempt = attempt}
         end
-        if row.placement_kind ~= "docker" and row.spawn ~= "none" then
-            return M.change(tx, attempt_id, {change = "lose", evidence = {kind = "child.unproven", detail = reason .. "; a child may exist"}})
+        local changed = failed_start(tx, attempt_id, row, reason)
+        if changed.ok and released and changed.attempt and changed.attempt.runner then
+            changed = M.change(tx, attempt_id, {change = "release", evidence = released})
         end
-        if execution == "stopping" then return M.change(tx, attempt_id, {change = "not_started", evidence = {kind = "child.not_started", detail = reason}}) end
-        if row.placement_kind ~= "docker" then
-            local absent = M.change(tx, attempt_id, {change = "note", evidence = {kind = "child.not_started", detail = reason}})
-            if not absent.ok then return absent end
-        end
-        return M.change(tx, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
+        wrote = changed.ok
+        return changed
     end)
-    settled.wrote = settled.ok and not ended
+    settled.wrote = settled.ok and wrote
     return settled
+end
+-- fail_start ends a start that made no child. One that asked for a child
+-- without a definite refusal may have one, so only a later proof ends it. The
+-- inventory of a container runtime is such a proof.
+function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
+    return record_start(db, attempt_id, reason, nil)
+end
+-- end_start records the failed start of a runner that ended and releases it,
+-- so no caller sees the one without the other.
+function M.end_start(db: sql.DB, attempt_id: string, reason: string, released: {kind: string, detail: string}): Result
+    return record_start(db, attempt_id, reason, released)
 end
 -- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)

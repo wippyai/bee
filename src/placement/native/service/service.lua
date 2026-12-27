@@ -333,6 +333,7 @@ end
 -- reads its backlog when it starts, so a wake it cannot take is recorded on the
 -- attempt and served by that start.
 function M.wake_supervision(db: sql.DB, attempt_id: string, kind: unknown): boolean
+    seam.call("bee.placement.native.service.service.supervision_woken", {attempt_id = attempt_id})
     local owner = kind == "docker" and resources.DOCKER_OWNER or resources.SWEEPER
     local woke, problem = false, nil
     if kind == "docker" then
@@ -358,9 +359,8 @@ local function settle_ended_start(attempt_id: string, kind: unknown, ending: str
     seam.hold("bee.placement.native.service.service.unstarted_settling", {attempt_id = attempt_id})
     local db, open_error = store.open()
     if not db then return {ok = false, code = "STORAGE", message = open_error or "open placement store"} end
-    local settled = store.fail_start(db, attempt_id, M.UNSTARTED)
+    local settled = store.end_start(db, attempt_id, M.UNSTARTED, {kind = "runner.exited", detail = ending})
     if settled.wrote then
-        store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = ending}})
         M.wake_supervision(db, attempt_id, kind)
         M.tell_carrier(attempt_id)
     end
@@ -437,7 +437,13 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
         if state == "starting" and row.spawn == "none" then
             db:release()
             local unstarted = settle_ended_start(attempt_id, row.placement_kind, cause)
-            if not unstarted.ok then logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(unstarted.message)}) end
+            if not unstarted.ok then
+                logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(unstarted.message)})
+                local woken, open_failure = store.open()
+                if not woken then logger:error("Supervision was not woken", {attempt_id = attempt_id, cause = tostring(open_failure)}); return end
+                M.wake_supervision(woken, attempt_id, row.placement_kind)
+                woken:release()
+            end
             return
         end
         local settled: store.Result? = nil
@@ -450,7 +456,8 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
         if settled and not settled.ok then
             logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(settled.message)})
         else
-            store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = cause}})
+            local released = store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = cause}})
+            if not released.ok then logger:error("A runner was not released", {attempt_id = attempt_id, cause = tostring(released.message)}) end
         end
         M.wake_supervision(db, attempt_id, row.placement_kind)
     end

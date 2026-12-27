@@ -83,6 +83,19 @@ local function define_tests()
             end
             db:release()
         end)
+        test.it("down leaves no table or index of the baseline", function()
+            local db = reset()
+            db:release()
+            for _, direction in ipairs({"up", "down"}) do
+                local reply, err = funcs.call(BASELINE, {target_db = "bee:db", database_id = DATABASE, direction = direction, id = BASELINE})
+                assert(not err, tostring(err))
+                assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            end
+            db = assert(sql.get(DATABASE))
+            test.eq(table.concat(names(db, "table"), " "), "")
+            test.eq(table.concat(names(db, "index"), " "), "")
+            db:release()
+        end)
     end)
 end
 return test.run_cases(define_tests)

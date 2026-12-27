@@ -7,6 +7,21 @@ local guard = require("guard")
 local schema = require("schema")
 local DATABASE = "bee.tests.approvals:migration_test_db"
 local BASELINE = "bee.approvals.migrations:approvals"
+local TABLES: {string} = {
+    "bee_approval_grant_uses",
+    "bee_approval_grants",
+    "bee_approval_requests",
+}
+local INDEXES: {string} = {
+    "bee_approval_grants_request",
+    "bee_approval_grants_requester",
+    "bee_approval_grants_scope",
+    "bee_approval_requests_changes",
+    "bee_approval_requests_notices",
+    "bee_approval_requests_pending",
+    "bee_approval_requests_unannounced",
+    "bee_approval_requests_workspace",
+}
 local function reset(): sql.DB
     local db = assert(sql.get(DATABASE))
     for _, name in ipairs(schema.TABLES) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end
@@ -16,6 +31,12 @@ local function reset(): sql.DB
 end
 local function run_baseline(): (unknown, unknown)
     return funcs.call(BASELINE, {target_db = "bee:db", database_id = DATABASE, direction = "up", id = BASELINE})
+end
+local function names(db: sql.DB, kind: string): {string}
+    local rows = assert(db:query("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' AND tbl_name <> '_migrations' ORDER BY name", {kind}))
+    local found: {string} = {}
+    for _, row in ipairs(rows) do found[#found + 1] = tostring(row.name) end
+    return found
 end
 local function define_tests()
     test.describe("approvals baseline migration", function()
@@ -29,6 +50,8 @@ local function define_tests()
             test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bee_approval_decisions'")), 0)
             local indexed = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('bee_approval_grants_request','bee_approval_grants_requester')"))
             test.eq(#indexed, 2)
+            test.eq(table.concat(names(db, "table"), " "), table.concat(TABLES, " "))
+            test.eq(table.concat(names(db, "index"), " "), table.concat(INDEXES, " "))
             test.eq(assert(db:query("PRAGMA foreign_key_check"))[1], nil)
             local _, bad_version = db:execute([[INSERT INTO bee_approval_requests
                 (approval_id,owner_node,workspace_id,requester_id,requester_key,request_digest,
@@ -98,6 +121,19 @@ local function define_tests()
             for _, name in ipairs(schema.TABLES) do
                 test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", {name})), 1)
             end
+            db:release()
+        end)
+        test.it("down leaves no table or index of the baseline", function()
+            local db = reset()
+            db:release()
+            for _, direction in ipairs({"up", "down"}) do
+                local reply, err = funcs.call(BASELINE, {target_db = "bee:db", database_id = DATABASE, direction = direction, id = BASELINE})
+                assert(not err, tostring(err))
+                assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            end
+            db = assert(sql.get(DATABASE))
+            test.eq(table.concat(names(db, "table"), " "), "")
+            test.eq(table.concat(names(db, "index"), " "), "")
             db:release()
         end)
     end)

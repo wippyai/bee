@@ -74,7 +74,7 @@ local function run_baseline(): (unknown, unknown)
     return funcs.call(BASELINE, {target_db = "bee:db", database_id = DATABASE, direction = "up", id = BASELINE})
 end
 local function names(db: sql.DB, kind: string): {string}
-    local rows = assert(db:query("SELECT name FROM sqlite_master WHERE type = ? AND name LIKE 'bee_%' ORDER BY name", {kind}))
+    local rows = assert(db:query("SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%' AND tbl_name <> '_migrations' ORDER BY name", {kind}))
     local found: {string} = {}
     for _, row in ipairs(rows) do found[#found + 1] = tostring(row.name) end
     return found
@@ -128,6 +128,19 @@ local function define_tests()
             for _, name in ipairs(schema.TABLES) do
                 test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", {name})), 1)
             end
+            db:release()
+        end)
+        test.it("down leaves no table or index of the baseline", function()
+            local db = reset()
+            db:release()
+            for _, direction in ipairs({"up", "down"}) do
+                local reply, err = funcs.call(BASELINE, {target_db = "bee:db", database_id = DATABASE, direction = direction, id = BASELINE})
+                assert(not err, tostring(err))
+                assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            end
+            db = assert(sql.get(DATABASE))
+            test.eq(table.concat(names(db, "table"), " "), "")
+            test.eq(table.concat(names(db, "index"), " "), "")
             db:release()
         end)
     end)

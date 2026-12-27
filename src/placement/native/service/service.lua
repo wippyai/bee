@@ -353,13 +353,14 @@ end
 -- settle_ended_start settles the start of a runner that ended while its
 -- attempt was starting and asked for no child. Reconcile and the runner
 -- service may both see that end; what belongs to the settlement is done by the
--- one that records it.
-local function settle_ended_start(attempt_id: string, kind: unknown, reason: string, ending: string): store.Result
+-- one that records it. ending is what that one saw of the runner's end.
+local function settle_ended_start(attempt_id: string, kind: unknown, ending: string): store.Result
     seam.hold("bee.placement.native.service.service.unstarted_settling", {attempt_id = attempt_id})
     local db, open_error = store.open()
     if not db then return {ok = false, code = "STORAGE", message = open_error or "open placement store"} end
-    local settled = store.fail_start(db, attempt_id, reason)
+    local settled = store.fail_start(db, attempt_id, M.UNSTARTED)
     if settled.wrote then
+        M.retire_gateway(assert(settled.attempt), M.UNSTARTED)
         store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = ending}})
         M.wake_supervision(db, attempt_id, kind)
         M.tell_carrier(attempt_id)
@@ -382,11 +383,10 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
         -- lives. Once it does not and no child was asked for, nothing started.
         local present = M.runner_present(row)
         if present == false and row.spawn == "none" then
-            M.retire_gateway(attempt, "runtime owner ended before child creation")
             -- A runner's start fails. A window, and a start that names no
             -- runner, end with proof that nothing ran.
             if row.is_window ~= 1 and bounds.id(row.runner_pid) then
-                local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, M.UNSTARTED, "the runtime reports the runner gone")
+                local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, "the runtime reports the runner gone")
                 if not settled.ok then return fail(settled.code or "STORAGE", settled.message or "record failed start") end
                 local db, open_error = store.open()
                 if not db then return fail("STORAGE", open_error or "open placement store") end
@@ -394,6 +394,7 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
                 db:release()
                 return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
             end
+            M.retire_gateway(attempt, "runtime owner ended before child creation")
             return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
         end
         if present then
@@ -436,7 +437,7 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
         local state = row.execution_state
         if state == "starting" and row.spawn == "none" then
             db:release()
-            local unstarted = settle_ended_start(attempt_id, row.placement_kind, M.UNSTARTED .. ": " .. cause, cause)
+            local unstarted = settle_ended_start(attempt_id, row.placement_kind, cause)
             if not unstarted.ok then logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(unstarted.message)}) end
             return
         end

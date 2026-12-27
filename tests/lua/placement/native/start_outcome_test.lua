@@ -17,6 +17,8 @@ local decode = require("decode")
 local protocol = require("protocol")
 local bounds = require("bounds")
 local sweeper_hold = require("sweeper_hold")
+local shared_authority = require("shared_authority")
+local registry = require("registry")
 local events = require("events")
 local json = require("json")
 local logger = require("logger")
@@ -24,7 +26,7 @@ local OWNER = "bee.test.start-outcome"
 local ENDED_UNSTARTED = "the runner ended before it started the agent"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
-local function intend(): string
+local function intend(gateway: boolean?): string
     counter = counter + 1
     local id = "outcome-" .. tostring(time.now():unix_nano()) .. "-" .. tostring(counter)
     local launch = spec_fixture.spec({idempotency_key = id, owner_id = OWNER, owner_incarnation = 1,
@@ -35,6 +37,7 @@ local function intend(): string
         resources = {{name = "project", root_ref = "bee.placement.native.env:root", subpath = "", access = "write", purpose = "project"}},
         environment = {}, required_cleanup = "direct_process", required_exit_observation = "eof_gated"})
     launch.delivery = {arguments = {}, files = {}}
+    if gateway then launch.gateway = {endpoint = "127.0.0.1:1", tools = {"thread_read"}, destination = "BEE_MCP_TOKEN", hooks = {}} end
     local db = assert(store.open())
     assert(arrange.intend(db, launch, assert(spec_codec.digest(launch)),
         {kind = "native", capability = "direct_process", exit_observation = "eof_gated"}).ok)
@@ -64,8 +67,8 @@ local function await_exit(events: channel.Channel<process.Event>, pid: string): 
     error("unreachable")
 end
 -- claimed starts an unadopted runner and waits until it holds its attempt.
-local function claimed(): (string, string)
-    local id = intend()
+local function claimed(gateway: boolean?): (string, string)
+    local id = intend(gateway)
     local ready = assert(process.listen("bee.test.outcome.claimed", {message = true}))
     local runner = tostring(assert(process.spawn_monitored("bee.tests.placement.native:claimed_runner", "bee:workers", id, process.pid())))
     assert((ready:receive()))
@@ -109,6 +112,49 @@ local function logged(logs, message: string): {[string]: unknown}?
     end
     error("unreachable")
 end
+local WORKSPACE = string.rep("d", 32)
+local ADMITTER = {"bee.tests.harness:carrier_client_policy", "bee.tests.harness:gateway_client_policy", "bee.harness.security:carrier_policy",
+    "bee.threads.security:create", "bee.threads.security:observe", "bee.tests.support:gateway_manage_policy", "bee.tests.support:gateway_admit_policy"}
+local function gateway_call(target: string, request: unknown): {[string]: unknown}
+    local raw, problem = funcs.new():with_actor(principals.actor(OWNER, WORKSPACE)):with_scope(shared_authority.scope(ADMITTER)):call(target, request)
+    assert(not problem, tostring(problem))
+    local reply = principals.reply(raw)
+    assert(reply.ok, target .. ": " .. tostring(reply.error and reply.error.message))
+    return assert(bounds.object(reply.value))
+end
+-- bound admits an expiring gateway binding for the attempt, which only an
+-- explicit revocation ends.
+local function bound(id: string): string
+    local endpoint = assert(registry.get("bee.gateway.api:gateway_endpoint"))
+    gateway_call("bee.gateway.binding:open", {address = tostring(assert(bounds.object(endpoint.data)).address)})
+    local thread = gateway_call("bee.threads.binding:create", {thread_id = id .. "-thread", idempotency_key = id, title = "Start outcome"})
+    local admitted = gateway_call("bee.gateway.binding:admit", {subject = OWNER, action_id = id, attempt_id = id,
+        thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {}})
+    return tostring(assert(bounds.object(admitted.binding)).binding_id)
+end
+local function revoked(binding_id: string): boolean
+    local db = assert(store.open())
+    local rows = assert(db:query("SELECT revoked_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id}))
+    db:release()
+    return assert(rows[1]).revoked_at ~= nil
+end
+local function detail(id: string, kind: string): string
+    local db = assert(store.open())
+    local page = assert(store.evidence(db, id, 0, 64))
+    db:release()
+    for _, line in ipairs(page.evidence) do
+        if line.kind == kind then return line.detail end
+    end
+    error("no " .. kind .. " evidence")
+end
+-- observe runs one observer of an ended runner under supervision's rights.
+local function observe(target: string, request: unknown)
+    local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+    local raw, problem = client:call(target, request)
+    assert(not problem, tostring(problem))
+    local reply = assert(bounds.object(raw))
+    test.is_true(reply.ok, tostring(reply.message))
+end
 local ORDERS = {reconcile_first = true, exit_first = false}
 local function define_tests()
     test.describe("A start that ends before its child runs", function()
@@ -142,15 +188,35 @@ local function define_tests()
                 test.eq(failed_once(id), ENDED_UNSTARTED .. ": " .. cause)
             end)
             test.it("fails a start whose runner was killed: " .. name, function()
-                local id, runner = claimed()
+                local sweeper = sweeper_hold.hold()
+                local id, runner = claimed(true)
+                local binding = bound(id)
                 local told = assert(process.listen(protocol.TOPIC_STARTED, {message = true}))
-                local ended = kill(runner)
-                if reconcile_first then reconcile(id) end
-                service.runner_ended(id, runner, ended)
-                if not reconcile_first then reconcile(id) end
-                assert((told:receive()))
+                kill(runner)
+                local ending = function() observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed by the case"}) end
+                local reconciling = function() observe("bee.tests.placement.native:fixture_reconcile", {attempt_id = id}) end
+                if reconcile_first then reconciling(); ending() else ending(); reconciling() end
+                sweeper_hold.release(sweeper)
+                assert(process.send(process.pid(), protocol.TOPIC_STARTED, {barrier = true}))
+                local hints: {{[string]: unknown}} = {}
+                while true do
+                    local data = assert(bounds.object(assert((told:receive())):payload():data()))
+                    if data.barrier then break end
+                    if data.attempt_id == id then hints[#hints + 1] = data end
+                end
                 process.unlisten(told)
-                test.contains(failed_once(id), ENDED_UNSTARTED)
+                test.eq(#hints, 1)
+                test.eq(hints[1].generation, 1)
+                test.eq(failed_once(id), ENDED_UNSTARTED)
+                local _, row, kinds = read(id)
+                test.is_nil(row.runner_pid)
+                test.eq(kinds["runner.exited"], 1)
+                test.eq(kinds["gateway.revoked"], 1)
+                test.is_nil(kinds["gateway.revoke_failed"])
+                test.is_nil(kinds["child.unproven"])
+                test.eq(detail(id, "child.start_failed"), ENDED_UNSTARTED)
+                test.eq(detail(id, "runner.exited"), reconcile_first and "the runtime reports the runner gone" or "killed by the case")
+                test.is_true(revoked(binding), "the gateway binding is retired")
             end)
             test.it("bounds a cause longer than the stored failure: " .. name, function()
                 local id, runner = claimed()
@@ -159,11 +225,8 @@ local function define_tests()
                 if reconcile_first then reconcile(id) end
                 service.runner_ended(id, runner, cause)
                 if not reconcile_first then reconcile(id) end
-                local failure = failed_once(id)
-                if not reconcile_first then
-                    test.eq(#failure, 4096)
-                    test.eq(failure:sub(1, #ENDED_UNSTARTED + 2), ENDED_UNSTARTED .. ": ")
-                end
+                test.eq(failed_once(id), ENDED_UNSTARTED)
+                test.eq(#detail(id, "runner.exited"), reconcile_first and #"the runtime reports the runner gone" or 2048)
                 local _, row = read(id)
                 test.is_nil(row.runner_pid)
             end)
@@ -313,7 +376,7 @@ local function define_tests()
             test.eq(row.runner_pid, runner)
             test.is_nil(kinds["child.not_started"], "a refused settlement leaves no half of itself")
             service.runner_ended(id, runner, "cause")
-            test.eq(failed_once(id), ENDED_UNSTARTED .. ": cause")
+            test.eq(failed_once(id), ENDED_UNSTARTED)
         end)
         test.it("raises to a window's owner and leaves the start to it", function()
             local id = intend()

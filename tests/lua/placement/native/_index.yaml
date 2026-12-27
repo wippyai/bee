@@ -372,7 +372,7 @@ entries:
   meta:
     type: test
     suite: bee
-  modules: [process, channel, time, funcs, security, events, logger, json]
+  modules: [process, channel, time, funcs, security, events, logger, json, registry]
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
@@ -383,6 +383,7 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
+    shared_authority: bee.tests.support:authority
     sweeper_hold: bee.tests.placement.native:sweeper_hold
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture

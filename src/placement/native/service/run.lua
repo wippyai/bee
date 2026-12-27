@@ -36,12 +36,11 @@ function M.claim(attempt_id: string, executor: executors.Executor, change: "clai
     local spec, spec_error = store.spec(row)
     if not spec then return refuse("STORAGE", spec_error or "attempt spec unreadable") end
     if spec.placement_binding.binding_id ~= executor.binding then return refuse("INVALID", "the attempt belongs to another placement") end
-    local claimed = store.transition(db, attempt_id, {change = change, evidence = {kind = "runner.started", detail = detail}})
-    if not claimed.ok then return refuse(claimed.code or "STORAGE", claimed.message or "claim attempt") end
-    local attempt = assert(claimed.attempt)
-    row = assert(store.row(db, attempt_id))
-    return {db = db, attempt_id = attempt_id, attempt = attempt, spec = spec, executor = executor, token = tostring(row.control_token),
-        group = attempt.capability == "process_group", generation = attempt.attachment_generation, recipient = bounds.id(row.recipient),
+    local claimed, held = store.claim(db, attempt_id, {change = change, evidence = {kind = "runner.started", detail = detail}})
+    local attempt = claimed.attempt
+    if not claimed.ok or not attempt or not held then return refuse(claimed.code or "STORAGE", claimed.message or "claim attempt") end
+    return {db = db, attempt_id = attempt_id, attempt = attempt, spec = spec, executor = executor, token = tostring(held.control_token),
+        group = attempt.capability == "process_group", generation = attempt.attachment_generation, recipient = bounds.id(held.recipient),
         writebacks = {}, home_path = "", created = false, facts = {}}, nil, nil
 end
 -- end_binding ends the gateway binding the run holds, once. A sealed one is

@@ -344,6 +344,20 @@ end
 function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
     return commit(db, function(tx: sql.Transaction): Result return M.change(tx, attempt_id, update) end)
 end
+-- claim commits one claiming change and answers the claimed row, read in the
+-- same transaction.
+function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
+    local claimed: Row? = nil
+    local result = commit(db, function(tx: sql.Transaction): Result
+        local changed = M.change(tx, attempt_id, update)
+        if not changed.ok then return changed end
+        local row, row_error = M.row(tx, attempt_id)
+        if not row then return {ok = false, code = "STORAGE", message = row_error or "read claimed attempt"} end
+        claimed = row
+        return changed
+    end)
+    return result, claimed
+end
 -- fail_start ends a start that made no child. One that asked for a child
 -- without a definite refusal may have one, so only a later proof ends it. The
 -- inventory of a container runtime is such a proof. An attempt that already

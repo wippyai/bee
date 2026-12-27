@@ -426,7 +426,7 @@ local function define_tests()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
             local db = assert(store.open())
             local before = assert(store.row(db, attempt_id))
-            for _, forged in ipairs({{change = "note", facts = {spec_json = "{}"}}, {change = "note", facts = {owner_id = "someone"}}, {change = "supervise", facts = {control_token = "known"}},
+            for _, forged in ipairs({{change = "note", facts = {spec_json = "{}"}}, {change = "note", facts = {owner_id = "someone"}}, {change = "claim", facts = {control_token = "known"}},
                 {change = "anything"}, {change = "clean"}}) do
                 forged.evidence = {kind = "test.forged", detail = "forged"}
                 local refused = store.transition(db, attempt_id, forged :: store.Update)
@@ -435,8 +435,8 @@ local function define_tests()
             local after = assert(store.row(db, attempt_id))
             for _, column in ipairs({"spec_json", "owner_id", "control_token", "evidence_count"}) do test.eq(after[column], before[column], column) end
             local evidence = {kind = "test.claimed", detail = "claimed"}
-            test.is_true(store.transition(db, attempt_id, {change = "supervise", evidence = evidence}).ok)
-            test.eq(store.transition(db, attempt_id, {change = "supervise", evidence = evidence}).code, "CONFLICT", "a second claim")
+            test.is_true(store.transition(db, attempt_id, {change = "claim", evidence = evidence}).ok)
+            test.eq(store.transition(db, attempt_id, {change = "claim", evidence = evidence}).code, "CONFLICT", "a second claim")
             db:release()
         end)
 
@@ -456,8 +456,8 @@ local function define_tests()
         test.it("asks for no child once an attempt whose starter died was ended", function()
             local attempt_id = prepare(native_fixture.launch({"sh", "-c", "true"}, "process_group"))
             local db = assert(store.open())
-            assert(arrange.put(db, attempt_id, {execution = "starting", fields = {supervisor_pid = (tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}"))},
-                evidence = {kind = "runner.start_accepted", detail = "its supervisor died before it named a runner"}}).ok)
+            assert(arrange.put(db, attempt_id, {execution = "starting", fields = {runner_pid = (tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}"))},
+                evidence = {kind = "runner.started", detail = "its runner died before it asked for a child"}}).ok)
             test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "exited")
             assert(arrange.put(db, attempt_id, {fields = {runner_pid = process.pid()}, evidence = {kind = "test.late", detail = "its runner lives on"}}).ok)
             local late = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "late"}})

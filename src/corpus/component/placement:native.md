@@ -13,8 +13,8 @@ selects a different resource.
 | Namespace | Responsibility |
 |---|---|
 | `bee.placement.native` | `protocol`: the runner/service wire protocol |
-| `bee.placement.native.binding` | The contract binding, one function per contract method plus `stop_revoked`, and `process_backend` |
-| `bee.placement.native.service` | `service` (operations), `runner`, `startup` supervision, `window`, `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
+| `bee.placement.native.binding` | The contract binding, one function per contract method. `start`, `attach`, `evidence` and `close_stdin` serve the Docker binding too |
+| `bee.placement.native.service` | `operations` (the contract), `service` (proof, stop, supervision, cleanup), `run` (what a runner and a window share), `runner` (pipes), `window` (a terminal), `executor` (host processes), `runner_service` (watches every runner), `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
 | `bee.placement.native.persist` | `store`: `bee_attempts` with `bee_attempt_texts`, its transitions and its log |
 | `bee.placement.native.migrations` | `schema`: the placement tables |
 | `bee.placement.native.env` | Root, executor, host files and preparer entries; `resources` and `configuration` libraries |
@@ -38,16 +38,15 @@ selects a different resource.
    operation has proved the required scope gone and recorded `complete`.
    This is a predicate of the insert that records the attempt, not a home lock
    or a separate manager.
-2. `start` returns the durable `starting` attempt once its runner is spawned
-   and monitored by an attempt supervisor. The caller does not wait for child
-   startup. The supervisor consumes authenticated acknowledgements and runner
-   exits for the runner's lifetime. The runner records `running` after startup
-   and identity resolution, or `start_failed` with the exact refusal cause.
-   Exit before acknowledgement records the runner's exit reason as a startup
-   failure. Recipient notifications use `bee.placement.started` as a hint to
-   read the authenticated owner status; the row holds the state with its
+2. `start` spawns the runner and returns the `starting` attempt once that
+   runner has claimed it. The caller does not wait for the child. The runner
+   service adopts a runner before it claims and watches it to its end. The
+   runner records `running` with the child's identity, or `start_failed` with
+   the exact refusal; when it ends without either, the runner service records
+   the cause of its end. Recipient notifications use `bee.placement.started`
+   as a hint to read the owner's status; the row holds the state with its
    failure or cancellation.
-   Slow startup stays `starting` until acknowledgement, refusal, observed exit
+   Slow startup stays `starting` until the child runs, a refusal, the end of the runner
    or an explicit stop. Each executor operation keeps its own runtime bound.
    `stop` before the runner claims startup atomically records exit and complete
    cleanup, releasing the retained session without touching its existing files.
@@ -55,7 +54,7 @@ selects a different resource.
    recorded state. If startup wins the claim, normal runner stop and cleanup
    proof still apply. Thread receipts and gateway revocation retain their own
    owners; placement completion does not settle either operation.
-3. The structured supervisor claims `intended` as `starting`; window runners claim it directly
+3. A runner and a window claim `intended` as `starting` in the same way,
    before creating files. A duplicate runner refuses without replacing the
    recorded runner identity or materializing the attempt home. A launch that
    names both a retained session and its writable session
@@ -342,15 +341,19 @@ own generation.
 
 ## Uncertainty
 
-Startup has no caller deadline. Timestamped evidence records admission,
-monitor installation, runner materialization, executor return, identity
-resolution and acknowledgement delivery. Acknowledgements queued before EXIT
-are drained before the supervisor concludes startup failed. A stopped attempt
-cannot transition back to `running`; late acknowledgements remain evidence.
+Startup has no caller deadline. The log records the claim, the
+materialization, the request for a child and the child or its refusal. A
+stopped attempt cannot return to `running`.
 A stop before child creation projects `start_cancelled` from the existing stop
 and no-child evidence. Consumers settle cancellation directly, without an exit
-code or exit source. Reconciliation never guesses a startup result from runner
-absence while its monitor is recording the outcome.
+code or exit source. Reconciliation says that nothing started only when no
+child was asked for.
+
+An agent that ended may leave processes in the group it led. Its attempt stays
+`stopping` until that group is empty. A stop, a revoked folder and a replaced
+credential end them. When the signal does not end them, `clear` with `leave`
+gives the session back on the person's word: the attempt is `exited` by the
+person, and its status keeps saying that they may still run.
 
 Signal evidence is not exit evidence; the runner records exit only from
 `wait` on its runtime process handle. The runner records the child with the

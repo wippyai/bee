@@ -23,7 +23,6 @@ M.MAX_WRITE_BYTES = 65536
 M.MAX_OUTSTANDING_CHUNKS = 16
 M.MAX_SPOOL_BYTES = 262144
 M.MAX_REMEMBERED_WRITES = 256
-type Control = {control_token: string, command: "stop", mode: "cooperative" | "forced", grace_ms: integer} | {control_token: string, command: "attach", recipient: string, generation: integer} | {control_token: string, command: "detach", generation: integer} | {control_token: string, command: "write_status", write_id: string} | {control_token: string, command: "status", attempt_id: string, probe: string} | {control_token: string, command: "close_stdin", attempt_id: string, probe: string}
 -- What the runner itself observes: supervision evidence, never exit or
 -- cleanup proof. The reply echoes the probe that asked.
 type Execution = "starting" | "running" | "stopping" | "exited"
@@ -116,11 +115,11 @@ end
 -- A status reply counts only from the placement-recorded runner, for the
 -- attempt and attachment generation the service holds, answering the
 -- probe it sent; anything else is unauthenticated traffic.
-function M.stdin_reply_accepted(sender: string, reply: unknown, expected: StatusProbe): (StdinReply?, string?)
+local function probed(sender: string, reply: unknown, expected: StatusProbe, fields: {string}): ({[string]: unknown}?, string?)
     if sender ~= expected.runner then return nil, "reply from " .. sender .. ", not the recorded runner" end
     local object = bounds.object(reply)
     if not object then return nil, "reply is not an object" end
-    local unknown_field = bounds.fields(object, {"attempt_id", "generation", "probe", "closed", "reason"})
+    local unknown_field = bounds.fields(object, fields)
     if unknown_field then return nil, "reply: " .. unknown_field end
     local attempt_id, generation, probe = bounds.id(object.attempt_id), bounds.integer(object.generation), bounds.id(object.probe)
     if attempt_id == nil or generation == nil or probe == nil then return nil, "reply identity is invalid" end
@@ -129,6 +128,11 @@ function M.stdin_reply_accepted(sender: string, reply: unknown, expected: Status
         return nil, "reply names generation " .. tostring(generation) .. ", not " .. tostring(expected.generation)
     end
     if probe ~= expected.probe then return nil, "reply answers another probe" end
+    return object, nil
+end
+function M.stdin_reply_accepted(sender: string, reply: unknown, expected: StatusProbe): (StdinReply?, string?)
+    local object, foreign = probed(sender, reply, expected, {"attempt_id", "generation", "probe", "closed", "reason"})
+    if not object then return nil, foreign end
     local closed = object.closed
     if type(closed) ~= "boolean" then return nil, "reply does not say whether stdin closed" end
     local reason: string? = nil
@@ -138,21 +142,11 @@ function M.stdin_reply_accepted(sender: string, reply: unknown, expected: Status
     end
     if closed == true and reason ~= nil then return nil, "closed reply carries a reason" end
     if closed == false and (not reason or reason == "") then return nil, "refused reply has no reason" end
-    return {attempt_id = attempt_id, generation = generation, probe = probe, closed = closed, reason = reason}, nil
+    return {attempt_id = expected.attempt_id, generation = expected.generation, probe = expected.probe, closed = closed, reason = reason}, nil
 end
 function M.status_reply_accepted(sender: string, reply: unknown, expected: StatusProbe): (RunnerStatus?, string?)
-    if sender ~= expected.runner then return nil, "reply from " .. sender .. ", not the recorded runner" end
-    local object = bounds.object(reply)
-    if not object then return nil, "reply is not an object" end
-    local unknown_field = bounds.fields(object, {"attempt_id", "generation", "probe", "execution", "exit_code", "eof_seen", "pending_outputs", "remembered_writes", "truncated"})
-    if unknown_field then return nil, "reply: " .. unknown_field end
-    local attempt_id, generation, probe = bounds.id(object.attempt_id), bounds.integer(object.generation), bounds.id(object.probe)
-    if attempt_id == nil or generation == nil or probe == nil then return nil, "reply identity is invalid" end
-    if attempt_id ~= expected.attempt_id then return nil, "reply names another attempt" end
-    if generation ~= expected.generation then
-        return nil, "reply names generation " .. tostring(generation) .. ", not " .. tostring(expected.generation)
-    end
-    if probe ~= expected.probe then return nil, "reply answers another probe" end
+    local object, foreign = probed(sender, reply, expected, {"attempt_id", "generation", "probe", "execution", "exit_code", "eof_seen", "pending_outputs", "remembered_writes", "truncated"})
+    if not object then return nil, foreign end
     local execution: Execution? = nil
     if object.execution == "starting" then execution = "starting"
     elseif object.execution == "running" then execution = "running"
@@ -172,7 +166,7 @@ function M.status_reply_accepted(sender: string, reply: unknown, expected: Statu
         return nil, "reply counters are outside their bounds"
     end
     if type(object.truncated) ~= "boolean" then return nil, "reply truncated flag is invalid" end
-    return {attempt_id = attempt_id, generation = generation, probe = probe, execution = execution, exit_code = exit_code,
+    return {attempt_id = expected.attempt_id, generation = expected.generation, probe = expected.probe, execution = execution, exit_code = exit_code,
         eof_seen = eof_seen, pending_outputs = pending_outputs, remembered_writes = remembered_writes, truncated = object.truncated}, nil
 end
 return M

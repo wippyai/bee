@@ -24,12 +24,12 @@ entries:
   kind: function.lua
   meta:
     comment: What an attempt runs, for the process that carries it
-  source: file://spec_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: &id001
+  source: file://methods.lua
+  method: spec
+  imports: &operations
+    operations: bee.placement.native.service:operations
+  security: &placement
+    policies:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
@@ -38,119 +38,84 @@ entries:
     - bee.security.gateway:gateway_supervision_policy
 - name: start
   kind: function.lua
-  source: file://start_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: start
+  imports: *operations
+  security: *placement
 - name: status
   kind: function.lua
-  source: file://status_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: status
+  imports: *operations
+  security: *placement
 - name: activity
   kind: function.lua
-  source: file://activity_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: activity
+  imports: *operations
+  security: *placement
 - name: forget_session
   kind: function.lua
   meta:
     type: bee.sessions.forget
-  source: file://forget_session_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: forget_session
+  imports: *operations
+  security: *placement
 - name: stop
   kind: function.lua
-  source: file://stop_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: stop
+  imports: *operations
+  security: *placement
 - name: capabilities
   kind: function.lua
-  source: file://capabilities_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: capabilities
+  imports: *operations
+  security: *placement
 - name: measure_executable
   kind: function.lua
-  source: file://measure_executable_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: measure_executable
+  imports: *operations
+  security: *placement
 - name: close_stdin
   kind: function.lua
-  source: file://close_stdin_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: close_stdin
+  imports: *operations
+  security: *placement
 - name: reconcile
   kind: function.lua
-  source: file://reconcile_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: reconcile
+  imports: *operations
+  security: *placement
 - name: clear
   kind: function.lua
-  source: file://clear_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: clear
+  imports: *operations
+  security: *placement
 - name: cleanup
   kind: function.lua
-  source: file://cleanup_method.lua
-  method: handle
-  imports:
-    service: bee.placement.native.service:service
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: cleanup
+  imports: *operations
+  security: *placement
 - name: evidence
   kind: function.lua
-  source: file://evidence_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
+  source: file://methods.lua
+  method: evidence
+  imports: *operations
+  security: *placement
 - name: attach
   kind: function.lua
-  source: file://attach_method.lua
-  method: handle
-  imports:
-    operations: bee.placement.native.service.attempt:operations
-  security:
-    policies: *id001
-- name: process_backend
-  kind: library.lua
-  source: file://process_backend.lua
-  modules:
-  - exec
-  - sql
-  imports:
-    types: bee.placement:types
-    materialization: bee.placement.native.service:materialization
+  source: file://methods.lua
+  method: attach
+  imports: *operations
+  security: *placement
 - name: hook_file
   kind: function.lua
   meta:

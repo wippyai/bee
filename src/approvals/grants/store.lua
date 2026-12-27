@@ -8,6 +8,7 @@ local clock = require("clock")
 local fencing = require("fencing")
 local revocation = require("revocation")
 local ended = require("ended")
+local transitions = require("transitions")
 local M = {}
 type Object = {[string]: unknown}
 -- What an attempt holds; such a grant ends with the attempt.
@@ -99,7 +100,7 @@ end
 function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if grant.domain == M.ATTEMPT then
         -- What an ended agent left running still uses its folders.
-        local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN ('exited','start_failed') AND (execution_state <> 'stopping' OR exit_source IS NOT NULL)",{grant.requester_id})
+        local rows, err = tx:query("SELECT 1 FROM bee_attempts WHERE attempt_id = ? AND execution_state NOT IN " .. transitions.ENDED .. " AND (execution_state <> 'stopping' OR exit_source IS NOT NULL)",{grant.requester_id})
         if not rows or err then return "read grant attempt: " .. tostring(err) end
         if #rows == 0 then grant.state = "revoked" end
         return nil
@@ -111,7 +112,7 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
     if not held or held.revoked_at ~= nil or held.sealed_at ~= nil then grant.state = "revoked"; return nil end
     -- A connection of an attempt names no expiry: it lives as long as it.
     if held.expires_at == nil then
-        if held.execution_state == nil or held.execution_state == "stopping" or held.execution_state == "exited" or held.execution_state == "start_failed" then grant.state = "revoked" end
+        if not transitions.connects(held.execution_state) then grant.state = "revoked" end
         return nil
     end
     local instant = clock.parse(held.expires_at)
@@ -306,7 +307,7 @@ end
 -- can be revoked, until the person says it is gone.
 function M.forget_attempts(tx: sql.Transaction, limit: integer): (integer?, string?)
     local result, err = tx:execute([[DELETE FROM bee_approval_grants WHERE grant_id IN (SELECT grant_id FROM bee_approval_grants WHERE domain = ?
-        AND requester_id NOT IN (SELECT attempt_id FROM bee_attempts WHERE execution_state NOT IN ('exited','start_failed')) LIMIT ?)]],{M.ATTEMPT,limit})
+        AND requester_id NOT IN (SELECT attempt_id FROM bee_attempts WHERE execution_state NOT IN ]] .. transitions.ENDED .. [[) LIMIT ?)]],{M.ATTEMPT,limit})
     local info = not err and bounds.object(result) or nil
     return info and bounds.count(info.rows_affected), err and tostring(err) or nil
 end

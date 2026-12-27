@@ -32,7 +32,6 @@ local STATEMENTS = {
   carrier_epoch INTEGER NOT NULL DEFAULT 0 CHECK (carrier_epoch >= 0),
   attachment_generation INTEGER NOT NULL DEFAULT 0 CHECK (attachment_generation >= 0),
   recipient TEXT,
-  supervisor_pid TEXT,
   runner_pid TEXT,
   control_token TEXT NOT NULL UNIQUE,
   is_window INTEGER NOT NULL DEFAULT 0 CHECK (is_window IN (0, 1)),

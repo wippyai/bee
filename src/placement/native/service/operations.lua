@@ -1,4 +1,6 @@
--- MIT. Native placement operations on a recorded attempt: status, activity, session forget, executable measurement, stdin close, evidence and attach.
+-- MIT. The operations of the placement contract on a recorded attempt. Each
+-- authenticates the owner, reads the attempt and changes it only through a
+-- transition with evidence; the run does the external work.
 local process = require("process")
 local seam = require("seam")
 local channel = require("channel")
@@ -13,16 +15,16 @@ local homes = require("homes")
 local accounts = require("accounts")
 local resources = require("resources")
 local protocol = require("protocol")
-local materialization = require("materialization")
 local part_preparation = require("part_preparation")
 type Reply = part_preparation.Reply
 local fail = part_preparation.fail
 local succeed = part_preparation.succeed
 local actor = part_preparation.actor
 local transition = part_preparation.transition
-local attempt_access = require("attempt_access")
-local load = attempt_access.load
-local named = attempt_access.named
+local service = require("service")
+local load = service.load
+local named = service.named
+local recorded_row = service.recorded_row
 local M = {}
 -- spec is what the attempt runs, for the process that carries it.
 function M.spec(value: unknown): Reply
@@ -104,47 +106,12 @@ function M.close_stdin(value: unknown): Reply
         return succeed({attempt = attempt, closed = false, reason = "the child has exited"})
     end
     if not transitions.live(attempt.execution_state) then return fail("CONFLICT", "the attempt is not live") end
-    local runner = row.runner_pid
-    if type(runner) ~= "string" or runner == "" then return fail("CONFLICT", "no runner supervises the attempt") end
-    local probe, probe_error = uuid.v4()
-    if probe_error or not probe then return fail("INTERNAL", "probe") end
-    local expected: protocol.StatusProbe = {runner = runner, attempt_id = attempt.attempt_id, generation = attempt.attachment_generation, probe = probe}
-    local replies = assert(process.listen(protocol.TOPIC_STDIN, {message = true}))
-    local events = assert(process.events())
-    local monitored, monitor_error = process.monitor(runner)
-    if not monitored then
-        process.unlisten(replies)
-        return fail("CONFLICT", "stdin closure cannot monitor runner: " .. tostring(monitor_error))
-    end
-    local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "close_stdin", control_token = row.control_token, attempt_id = attempt.attempt_id, probe = probe})
     local answer: protocol.StdinReply? = nil
-    local failure: string? = nil
-    if not sent then failure = "stdin closure send failed: " .. tostring(send_error) end
-    local runner_ended = false
-    local exit_failure: string? = nil
-    while not answer and not failure do
-        local selected
-        if runner_ended then
-            selected = channel.select({replies:case_receive(), default = true})
-            if selected.default then break end
-        else
-            selected = channel.select({replies:case_receive(), events:case_receive()})
-        end
-        if not selected.ok then failure = "stdin closure observation channel closed"; break end
-        if selected.channel == replies then
-            local message = selected.value
-            answer = protocol.stdin_reply_accepted(tostring(message:from()), message:payload():data(), expected)
-        elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == runner then
-            runner_ended = true
-            local result = selected.value.result
-            if result and result.error then exit_failure = "runner exited before stdin closure acknowledgement: " .. tostring(result.error) end
-        elseif selected.value.kind == process.event.CANCEL then
-            failure = "stdin closure observer cancelled before acknowledgement"
-        end
-    end
-    process.unmonitor(runner)
-    process.unlisten(replies)
-    if not answer then return fail("CONFLICT", failure or exit_failure or "runner exited without a stdin closure acknowledgement") end
+    local failure = service.ask_runner(row, attempt, "close_stdin", protocol.TOPIC_STDIN, function(sender: string, reply: unknown, expected: protocol.StatusProbe): boolean
+        answer = protocol.stdin_reply_accepted(sender, reply, expected)
+        return answer ~= nil
+    end)
+    if not answer then return fail("CONFLICT", "stdin is not known to be closed: " .. tostring(failure)) end
     local current, current_error = load(attempt.attempt_id)
     if not current then return assert(current_error) end
     return succeed({attempt = current, closed = answer.closed, reason = answer.reason})
@@ -277,5 +244,176 @@ function M.attach(value: unknown): Reply
         return succeed(attached)
     end
     return result
+end
+-- A start answers once its runner claimed the attempt, before any child runs.
+function M.start_local(value: unknown, runner_ref: string?): Reply
+    local object = bounds.object(value)
+    if not object then return fail("INVALID", "start request must be an object") end
+    local unknown_field = bounds.fields(object, {"attempt_id", "gateway_binding"})
+    if unknown_field then return fail("INVALID", unknown_field) end
+    local gateway_binding: string? = nil
+    if object.gateway_binding ~= nil then
+        gateway_binding = bounds.id(object.gateway_binding)
+        if not gateway_binding then return fail("INVALID", "gateway_binding is not an identifier") end
+    end
+    local attempt, denied, row = load(object.attempt_id, store.RUN)
+    if not attempt or not row then return assert(denied) end
+    if attempt.execution_state ~= "intended" then return succeed(attempt) end
+    local host, host_error = resources.runner_host()
+    if not host then return fail("STORAGE", host_error or "runner host") end
+    local spec, spec_error = store.spec(row)
+    if not spec then return fail("STORAGE", spec_error or "attempt spec unreadable") end
+    local materialization_key, authorization_denied = service.authorize_materialization(attempt, row, spec, gateway_binding)
+    if authorization_denied then return authorization_denied end
+    local reply_topic = "bee.placement.start." .. (uuid.v7() or attempt.attempt_id)
+    local replies = assert(process.listen(reply_topic, {message = true}))
+    local events = assert(process.events())
+    -- A runner of a container placement is another entry with more rights.
+    local runner, spawn_error = process.spawn_monitored(runner_ref or (row.placement_kind == "docker" and resources.DOCKER_RUNNER or resources.RUNNER), host,
+        attempt.attempt_id, process.pid(), reply_topic, gateway_binding, materialization_key)
+    if not runner then
+        process.unlisten(replies)
+        return fail("UNAVAILABLE", "spawn runner: " .. tostring(spawn_error))
+    end
+    local outcome: Reply? = nil
+    while not outcome do
+        local selected = channel.select({replies:case_receive(), events:case_receive()})
+        if not selected.ok then
+            outcome = fail("UNAVAILABLE", "start interrupted")
+        elseif selected.channel == replies then
+            if tostring(selected.value:from()) == tostring(runner) then
+                local decoded, decode_error = service_reply.decode(selected.value:payload():data())
+                outcome = not decoded and fail("UNAVAILABLE", "runner reply: " .. tostring(decode_error))
+                    or decoded.ok and succeed(decoded.value) or fail(decoded.error.code, decoded.error.message)
+            end
+        elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == tostring(runner) then
+            local result = bounds.object(selected.value.result)
+            outcome = fail("UNAVAILABLE", "the runner ended before it claimed the attempt: " .. tostring(result and result.error or selected.value.kind))
+        elseif selected.value.kind == process.event.CANCEL then
+            local current, load_error = load(attempt.attempt_id)
+            local stopped = current and service.stop_attempt(current, "cooperative") or assert(load_error)
+            outcome = stopped.ok and fail("UNAVAILABLE", "start cancelled") or stopped
+        end
+    end
+    process.unlisten(replies)
+    process.unmonitor(runner)
+    -- Another start of the same attempt may have won the claim.
+    if not outcome.ok and outcome.error and outcome.error.code == "CONFLICT" then
+        local current = load(attempt.attempt_id)
+        if current and current.execution_state ~= "intended" then return succeed(current) end
+    end
+    return outcome
+end
+function M.start(value: unknown): Reply
+    return M.start_local(value, nil)
+end
+function M.stop(value: unknown): Reply
+    local object = bounds.object(value)
+    if not object then return fail("INVALID", "stop request must be an object") end
+    local unknown_field = bounds.fields(object, {"attempt_id", "mode"})
+    if unknown_field then return fail("INVALID", unknown_field) end
+    if object.mode ~= nil and not bounds.member(object.mode, types.STOP_MODES) then return fail("INVALID", "mode must be cooperative or forced") end
+    local mode: types.StopMode = object.mode == "forced" and "forced" or "cooperative"
+    local attempt, denied = load(object.attempt_id)
+    if not attempt then return assert(denied) end
+    return service.stop_attempt(attempt, mode)
+end
+-- status is an attempt as it stands. No event tells when a group empties, so
+-- one that waits for that is settled by whoever reads it.
+function M.status(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied, row = load(id)
+    if not attempt then return assert(denied) end
+    if service.leftovers(row) then
+        local settled = service.reconcile_attempt(attempt)
+        if not settled.ok then return settled end
+        attempt, denied, row = load(id)
+        if not attempt then return assert(denied) end
+    end
+    local liveness: types.Liveness = {observed = false, at = store.now(), detail = "runtime owner unavailable"}
+    if attempt.execution_state == "exited" then
+        liveness = {observed = true, alive = false, at = store.now(), detail = "recorded runtime exit"}
+        if row and row.exit_source == "person" then liveness = {observed = false, at = store.now(), detail = "the person released it; what it started may still run"} end
+    elseif service.leftovers(row) then
+        liveness = {observed = true, alive = true, at = store.now(), detail = "the agent ended; processes it started still run"}
+    elseif (attempt.execution_state == "running" or attempt.execution_state == "stopping") and row and row.runner_pid then
+        liveness = {observed = true, alive = true, at = tostring(row.updated_at), detail = "last published runtime child state"}
+    end
+    local private_home: boolean? = nil
+    if attempt.session_ref then
+        if not row then return fail("STORAGE", "retained placement row is unavailable") end
+        local selected, selection_error = store.private_home(row)
+        if selected == nil then return fail("STORAGE", selection_error or "read retained placement HOME selection") end
+        private_home = selected
+    end
+    return succeed({attempt = attempt, liveness = liveness, private_home = private_home})
+end
+-- clear ends an attempt on the word of the person who looked: one whose agent
+-- ended and left processes, by ending those; one whose end nobody can prove,
+-- because the person says its agent is gone. The second is refused while a
+-- runner answers or the recorded process group still has members. Where Bee
+-- could not end what an agent left, only the person's explicit leave gives the
+-- session back; the attempt keeps saying that those processes may still run.
+function M.clear(value: unknown): Reply
+    local object = bounds.object(value)
+    local id = object and bounds.id(object.attempt_id)
+    if not object or not id or bounds.fields(object, {"attempt_id", "leave"}) or (object.leave ~= nil and type(object.leave) ~= "boolean") then
+        return fail("INVALID", "clear names an attempt_id, and whether what still runs is left alone")
+    end
+    local attempt, denied = load(id)
+    if not attempt then return assert(denied) end
+    local owned = recorded_row(id)
+    if not owned or owned.placement_kind == "docker" then return fail("INVALID", "only a native agent is cleared by the person") end
+    if not security.can(store.CLEAR, id) then return fail("FORBIDDEN", "only the person clears an agent whose end is unproven") end
+    if service.leftovers(owned) then
+        local ended, problem = service.settle_leftovers(attempt, owned, "forced")
+        if not problem then return ended end
+        if object.leave ~= true then return fail("CONFLICT", "Bee could not end the processes this agent left; they may keep running: " .. problem) end
+        return transition(id, {change = "leave_running", evidence = {kind = "person.left_running",
+            detail = tostring(service.actor()) .. " gives the session back although processes of group " .. tostring(owned.pgid) .. " may still run"}})
+    end
+    local settled = service.reconcile_attempt(attempt)
+    local current = settled.ok and load(id) or nil
+    if not current then return settled end
+    if current.execution_state ~= "uncertain" then
+        if transitions.live(current.execution_state) then return fail("CONFLICT", "the agent still runs; stop it first") end
+        return succeed(current)
+    end
+    local row = recorded_row(id)
+    local pgid = row and bounds.integer(row.pgid) or nil
+    if pgid and hostprocess.group_present(pgid) == true then return fail("CONFLICT", "process group " .. tostring(pgid) .. " of this agent still has members; end it first") end
+    service.retire_gateway(current, "cleared by the person")
+    return transition(id, {change = "clear", evidence = {kind = "person.cleared", detail = tostring(service.actor()) .. " says the agent no longer runs"}})
+end
+function M.reconcile(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied = load(id)
+    if not attempt then return assert(denied) end
+    return service.reconcile_attempt(attempt)
+end
+-- Cleanup follows the runtime owner's completion record.
+function M.cleanup(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied = load(id)
+    if not attempt then return assert(denied) end
+    return service.cleanup_attempt(attempt)
+end
+-- What this placement is: its measured capability, its interim authority
+-- limits and its bounds. Roots are host policy, grants are correlation
+-- data, and no credential broker exists yet.
+function M.capabilities(): Reply
+    local measured = capability.measure()
+    local measurement = executable.capabilities()
+    return succeed({capability = measured.capability, exit_observation = measured.exit_observation, stdin_close = measured.stdin_close, detail = measured.detail,
+        executable_measurement = {streaming = measurement.streaming, read_only_volume = measurement.read_only_volume, detail = measurement.detail},
+        revocation_enforcement = {mode = "stop_on_reconcile", reconcile_timeout_ms = service.RECONCILE_TIMEOUT_MS, stop_grace_ms = "per attempt", sweep_bound = service.SWEEP_BOUND},
+        credential_broker = true, max_chunk_bytes = protocol.MAX_CHUNK_BYTES,
+        gateway = {materialization = "placement_authorized_key", token_projection = "environment", takeover_grace_ms = protocol.TAKEOVER_GRACE_MS, seal_on = {"child_exit"}, revocation_on = {"refused_start", "carrier_loss_without_takeover", "reconcile_end", "carrier_close"},
+            hook_events = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}, shutdown_events_not_admitted = {"SessionEnd", "StopFailure"}},
+        max_write_bytes = protocol.MAX_WRITE_BYTES, max_outstanding_chunks = protocol.MAX_OUTSTANDING_CHUNKS, max_spool_bytes = protocol.MAX_SPOOL_BYTES,
+        max_evidence_page = store.MAX_EVIDENCE_PAGE, canonical = canonical.encode({capability = measured.capability})})
 end
 return M

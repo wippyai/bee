@@ -10,6 +10,7 @@ entries:
   source: file://store.lua
   modules: [sql, json, hash, security]
   imports:
+    transitions: bee.placement:transitions
     ended: bee.approvals.types:ended
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical

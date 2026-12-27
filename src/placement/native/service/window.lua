@@ -1,24 +1,19 @@
--- MIT. Process-local native PTY ownership for a managed window.
+-- MIT. The runner of a managed window: the child has the terminal of the
+-- process that opens it.
 --
--- This module is intentionally a library rather than a process entry. The
--- broker must spawn its caller with the terminal grant; executor:terminal()
--- consumes the current actor's grant and cannot be performed through a
--- funcs.call boundary. The caller keeps the application lifecycle loop and
--- uses this value only as a process-local facade.
+-- This is a library, because executor:terminal() consumes the terminal grant
+-- of the calling process and no funcs.call boundary may lie between. The
+-- caller keeps its own event loop and holds the window it gets.
 local exec = require("exec")
 local tty = require("tty")
 local process = require("process")
-local security = require("security")
 local bounds = require("bounds")
 local store = require("store")
-local resources = require("resources")
-local materialization = require("materialization")
-local executable = require("executable")
 local quote = require("quote")
 local service = require("service")
 local protocol = require("protocol")
-local process_backend = require("process_backend")
-local observer = require("observer")
+local executors = require("executor")
+local runs = require("run")
 
 type Options = {width: integer, height: integer, term: string, expected_binding: string?, generation: integer?}
 type Window = {
@@ -33,21 +28,6 @@ type Window = {
 local M = {}
 local MAX_WIDTH = 1000
 local MAX_HEIGHT = 500
-
-local function exit_facts(result: exec.TerminalResult?): store.Facts
-    local exit = result and result.exit
-    return {exit_source = "terminal", exit_code = exit and exit.code, exit_signal = exit and exit.signal}
-end
-
-local function actor_id(): string?
-    local actor = security.actor()
-    if not actor then return nil end
-    local id: unknown = actor:id()
-    if type(id) ~= "string" then return nil end
-    local bounded = bounds.id(id)
-    if type(bounded) ~= "string" then return nil end
-    return bounded
-end
 
 local function error_text(value: unknown): string?
     if value == nil then return nil end
@@ -65,33 +45,6 @@ function M.await(attempt_id: string): string?
     if row then service.wake_supervision(db, attempt_id, row.placement_kind) end
     db:release()
     return not waiting.ok and (waiting.message or "name the window that starts the attempt") or nil
-end
-
-local function fail(db, backend: process_backend.Backend?, reason: string, gateway_binding: string?, attempt_id: string?, child_created: boolean?): (Window?, string?)
-    -- A binding minted before a later step failed ends here.
-    if gateway_binding and attempt_id then service.end_binding(db, attempt_id, "revoke", gateway_binding, "window open failed: " .. reason) end
-    if db and attempt_id then
-        if not child_created then
-            local recorded = store.fail_start(db, attempt_id, reason)
-            if not recorded.ok then reason = reason .. "; record failed start: " .. tostring(recorded.message) end
-        end
-        local attempt = store.attempt(db, attempt_id)
-        if attempt and (attempt.execution_state == "exited" or attempt.start_failure) then
-            if backend then
-                local cleaned, cleanup_error = backend.cleanup(attempt)
-                if not cleaned then reason = reason .. "; cleanup: " .. tostring(cleanup_error) end
-            else
-                local cleaned = service.cleanup_attempt(attempt, true)
-                if not cleaned.ok then reason = reason .. "; cleanup: " .. tostring(cleaned.error and cleaned.error.message) end
-            end
-        end
-    end
-    if db and attempt_id then
-        local row = store.row(db, attempt_id)
-        if row then service.wake_supervision(db, attempt_id, row.placement_kind) end
-    end
-    if db then db:release() end
-    return nil, reason
 end
 
 local function options(value: unknown): (Options?, string?)
@@ -119,290 +72,91 @@ local function options(value: unknown): (Options?, string?)
     return {generation = generation, width = width, height = height, term = term, expected_binding = expected_binding}, nil
 end
 
--- Open is the only constructor. It derives the caller from the authenticated
--- actor and performs the intended-to-start compare-and-set before materializing
--- anything or creating a child. The returned value contains only process-local
--- native handles and lifecycle methods.
-function M.open_local(attempt_id: string, value: unknown, backend: process_backend.Backend?): (Window?, string?)
-    local owner = actor_id()
-    if not owner then return nil, "no authenticated actor" end
-    local bounded_attempt_id = bounds.id(attempt_id)
-    if type(bounded_attempt_id) ~= "string" then return nil, "attempt_id is invalid" end
-    attempt_id = bounded_attempt_id
+-- open_local claims the attempt for the calling process and starts its child
+-- in that process's terminal.
+function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
+    local id = bounds.id(attempt_id)
+    if not id then return nil, "attempt_id is invalid" end
     local chosen, option_error = options(value)
     if not chosen then return nil, option_error end
-
-    local db, open_error = store.open()
-    if not db then return nil, open_error or "open placement store" end
-    local row, row_error = store.row(db, attempt_id)
-    if not row then return fail(db, backend, row_error or "attempt is not recorded", nil) end
-    if row.owner_id ~= owner or not security.can(store.RUN, attempt_id) then return fail(db, backend, "attempt is owned by another actor", nil) end
-    local request, request_error = store.spec(row)
-    if not request then return fail(db, backend, request_error or "attempt request is unreadable", nil) end
-    local generation = bounds.count(row.attachment_generation)
-    if not generation then return fail(db, backend, "attempt attachment generation is corrupt", nil) end
-    if request.placement_binding.binding_id ~= (backend and backend.binding or "bee.placement.native.binding:binding") then
-        return fail(db, backend, "native window cannot use a non-native placement binding", nil)
+    local claimed, _, unclaimed = runs.claim(id, executor, "open_window", "managed window " .. process.pid())
+    if not claimed then return nil, unclaimed or "the attempt cannot be opened" end
+    local run: runs.Run = claimed
+    if chosen.generation and (run.generation ~= chosen.generation or run.recipient ~= process.pid()) then
+        return nil, runs.refuse(run, "window attachment generation is not admitted")
     end
-    if chosen.generation and (generation ~= chosen.generation or row.recipient ~= process.pid()) then
-        return fail(db, backend, "window attachment generation is not admitted", nil)
-    end
-    if row.execution_state ~= "intended" then return fail(db, backend, "attempt is already in use or has settled", nil) end
-
-    local starting = store.transition(db, attempt_id, {change = "open_window", evidence = {kind = "window.started", detail = "managed window owner " .. process.pid()}})
-    if not starting.ok then return fail(db, backend, starting.message or "attempt is no longer intended", nil) end
-
-    local attempt, attempt_error = store.attempt(db, attempt_id)
-    if attempt_error then return fail(db, backend, "attempt is corrupt: " .. attempt_error, nil) end
-    if not attempt then return fail(db, backend, "attempt is not recorded", nil) end
-    local authorized_key, authorization_error = service.authorize_materialization(attempt, row, request, chosen.expected_binding)
-    if authorization_error then
-        store.transition(db, attempt_id, {change = "note", evidence = {kind = "window.authorization_failed", detail = tostring(authorization_error.error and authorization_error.error.message or "launch authorization failed")}})
-        return fail(db, backend, authorization_error.error and authorization_error.error.message or "launch authorization failed", nil)
-    end
-
-    local prepared, preparation_error, gateway_binding = materialization.prepare(db, request, attempt_id, generation, chosen.expected_binding, authorized_key, backend and backend.guest_home or nil)
-    if not prepared then
-        -- Materialization records its own terminal evidence. Keep the gateway
-        -- identity long enough for fail() to revoke it if needed.
-        return fail(db, backend, preparation_error or "attempt materialization", gateway_binding, attempt_id)
-    end
-
-    local executor: exec.Executor? = nil
-    local argv: {string} = {}
-    local execution_options: process_backend.Options = {work_dir = prepared.working_directory, env = prepared.environment, process_group = row.capability == "process_group"}
-    if backend then
-        local selected, arguments, chosen_options, selection_error = backend.prepare(db, request, prepared)
-        if not selected or not arguments or not chosen_options then return fail(db, backend, selection_error or "placement executor unavailable", gateway_binding, attempt_id) end
-        executor, argv, execution_options = selected, arguments, chosen_options
-    else
-    local executor_ref, reference_error = resources.executor()
-    local executor_error
-    if executor_ref then executor, executor_error = exec.get(executor_ref) else executor_error = reference_error end
-    if not executor then
-        store.transition(db, attempt_id, {change = "note", evidence = {kind = "executor.failed", detail = tostring(executor_error)}})
-        return fail(db, backend, "executor unavailable", gateway_binding, attempt_id)
-    end
-    if request.executable then
-        local verified, verify_error = executable.verify(request.launch.executable, request.executable)
-        if not verified then
-            store.transition(db, attempt_id, {change = "note", evidence = {kind = "executable.changed", detail = tostring(verify_error)}})
-            executor:release()
-            return fail(db, backend, verify_error or "executable changed", gateway_binding, attempt_id)
-        end
-        store.transition(db, attempt_id, {change = "note", evidence = {kind = "executable.measured", detail = verified.revision .. " " .. verified.kind .. " digest " .. verified.digest .. (verified.identity and ", file identity unchanged" or "")}})
-    end
-
-    argv = {request.launch.executable}
-    for _, argument in ipairs(prepared.arguments) do argv[#argv + 1] = argument end
-
-    end
-    if not executor then return fail(db, backend, "placement executor unavailable", gateway_binding, attempt_id) end
-
-    local observed: observer.Handle? = nil
-    if not backend then
-        local observer_ok, handle = pcall(function()
-            return observer.start(request, executor, prepared.arguments, prepared.working_directory, prepared.environment, function(kind: string, detail: string)
-                store.transition(db, attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
-            end)
-        end)
-        if observer_ok then observed = handle else store.transition(db, attempt_id, {change = "note", evidence = {kind = "observer.failed", detail = "observer setup failed: " .. tostring(handle) .. "; ordinary CLI launch continues"}}) end
-        if observed then
-            argv = {request.launch.executable}
-            for _, argument in ipairs(observed.arguments) do argv[#argv + 1] = argument end
-        end
-    end
-    local function stop_observer()
-        if observed then observed.stop() end
-    end
-    local closed = false
-    local stop_requested = false
-    local finished = false
+    local key, unauthorized = service.authorize_materialization(run.attempt, assert(store.row(run.db, id)), run.spec, chosen.expected_binding)
+    if unauthorized then return nil, runs.refuse(run, unauthorized.error and unauthorized.error.message or "launch authorization failed") end
     -- The handle exists only once executor:terminal() has returned. Until
-    -- then the listener answers supervision as starting and leaves a stop to
-    -- the committed row, which the startup settlement below reads.
+    -- then supervision hears that the child is starting, and a stop is read
+    -- from the committed row when the child is recorded.
     local terminal: exec.TerminalProcess? = nil
-    local controls = process.listen(protocol.TOPIC_CONTROL, {message = true})
-    if not controls then
-        stop_observer()
-        executor:release()
-        return fail(db, backend, "window control listener unavailable", gateway_binding, attempt_id)
+    local closing = false
+    local finished = false
+    local function close(): (boolean, string?)
+        if closing or not terminal then return true, nil end
+        local ok, close_error = terminal:close()
+        if ok then
+            closing = true
+            local ready = run.ready
+            if ready and ready.stop then ready.stop() end
+        end
+        return ok, error_text(close_error)
     end
-    -- The PTY owner is the recorded runner. Answer the same supervision probe
-    -- as a streamed runner, without consuming the application's done channel.
-    -- A stop message alone carries no authority: the placement service must
-    -- have committed stopping for this exact attempt first.
+    local controls = process.listen(protocol.TOPIC_CONTROL, {message = true})
+    if not controls then return nil, runs.refuse(run, "window control listener unavailable") end
     coroutine.spawn(function()
         while not finished do
             local message, ok = controls:receive()
             if not ok or finished then return end
-            local raw: unknown = message:payload():data()
-            if type(raw) == "table" then
-                local data = raw
-                local authorized = data.control_token == row.control_token
-                    or (tostring(message:from()) == tostring(process.pid()) and data.command == "status")
-                if not authorized then goto next_control end
-                local current_terminal = terminal
-                if data.command == "status" and data.attempt_id == attempt_id and bounds.id(data.probe) then
-                    local current = store.row(db, attempt_id)
-                    local execution: "starting" | "running" | "stopping" | "exited" = "running"
-                    if not current_terminal or (current and current.execution_state == "starting") then
-                        execution = "starting"
-                    elseif current_terminal:status() == "done" then
-                        execution = "exited"
-                    elseif closed then
-                        execution = "stopping"
-                    end
-                    process.send(tostring(message:from()), protocol.TOPIC_STATUS, {
-                        attempt_id = attempt_id, generation = generation, probe = data.probe,
-                        execution = execution,
-                        eof_seen = 0, pending_outputs = 0, remembered_writes = 0, truncated = false,
-                    })
-                elseif data.command == "stop" then
-                    local current = store.row(db, attempt_id)
-                    if current and current.owner_id == owner and current.runner_pid == process.pid()
-                        and current.execution_state == "stopping" then
-                        stop_requested = true
-                        if current_terminal and current_terminal:close() then closed = true; stop_observer() end
-                    end
-                end
-            end
-            ::next_control::
+            local data = runs.control(run, message, function(): runs.Status
+                local execution: protocol.Execution = not terminal and "starting" or terminal:status() == "done" and "exited" or closing and "stopping" or "running"
+                return {execution = execution, eof_seen = 0, pending_outputs = 0, remembered_writes = 0, truncated = false}
+            end)
+            if data and data.command == "stop" then close() end
         end
     end)
-
-    -- executor:terminal() consumes the broker-installed terminal grant of this
-    -- actor and returns only after the child has started, so the handle
-    -- carries the host process identity from its first use.
-    local unasked = service.ask_child(db, attempt_id, request, "native terminal start")
-    if unasked then
+    local function unlisten()
         finished = true
         process.unlisten(controls)
-        stop_observer()
-        executor:release()
-        local current = store.attempt(db, attempt_id)
-        return fail(db, backend, current and current.execution_state == "stopping" and "window stopped during startup" or unasked, gateway_binding, attempt_id)
     end
-    local started, start_error = executor:terminal(quote.line(argv), {work_dir = execution_options.work_dir, env = execution_options.env, mounts = execution_options.mounts,
-        pty = {width = chosen.width, height = chosen.height, term = chosen.term}, process_group = execution_options.process_group})
-    if not started then
-        finished = true
-        process.unlisten(controls)
-        stop_observer()
-        store.transition(db, attempt_id, {change = "note", evidence = {kind = "child.refused", detail = "executor refused the PTY command: " .. tostring(start_error)}})
-        executor:release()
-        return fail(db, backend, "start terminal: " .. tostring(start_error), gateway_binding, attempt_id)
-    end
-    terminal = started
-    if stop_requested and started:close() then closed = true end
-
-    local fields: store.Facts = {}
-    local identity_detail = "execution identity unavailable"
-    if backend then
-        local identified, identification_error = backend.identity(request)
-        if not identified then
-            started:close()
-            executor:release()
-            return fail(db, backend, identification_error or "container identity unavailable", gateway_binding, attempt_id, true)
-        end
-        fields = {identity_json = identified.identity_json}
-        identity_detail = "container identified by attempt environment and provider home"
-    end
-    local pid, pid_error = started:pid()
-    if pid and not backend then
-        fields = service.child_identity(pid, execution_options.process_group == true)
-        identity_detail = "runtime terminal handle pid " .. tostring(pid)
-    elseif pid_error then
-        identity_detail = "execution identity unavailable: " .. tostring(pid_error)
-    end
-    local function fields_with_exit(): store.Facts
-        local exited = exit_facts((started:done():receive()))
-        exited.pid, exited.pgid, exited.identity_json = fields.pid, fields.pgid, fields.identity_json
-        return exited
-    end
-
-    -- Leaving starting is one compare-and-set. A child that already ended
-    -- records its exit; otherwise readiness is published. When the set loses,
-    -- a stop committed while the child was starting or its identity was being
-    -- read wins: request close and preserve the stopping state until
-    -- terminal:status() observes the runtime completion.
-    local settled
-    local startup_exit = started:status() == "done"
-    if startup_exit then
-        settled = service.finish_child(db, attempt_id, fields_with_exit(), "terminal completed during startup; " .. identity_detail, false)
-    else
-        settled = store.transition(db, attempt_id, {change = "started", facts = fields, evidence = {kind = "child.attached", detail = "managed PTY attached to the broker terminal grant; " .. identity_detail}})
-    end
-    if not settled.ok then
-        finished = true
-        process.unlisten(controls)
-        stop_observer()
-        started:close()
-        local current = store.row(db, attempt_id)
-        if not current or current.execution_state ~= "stopping" then
-            executor:release()
-            return fail(db, backend, settled.message or "record terminal start", gateway_binding, attempt_id, true)
-        end
-        local stopped
-        if started:status() == "done" then
-            stopped = service.finish_child(db, attempt_id, fields_with_exit(), "terminal completed during startup stop; " .. identity_detail, false)
-        else
-            stopped = store.transition(db, attempt_id, {change = "started_stopping", facts = fields, evidence = {kind = "stop.pending", detail = "terminal close requested during startup; " .. identity_detail}})
-        end
-        executor:release()
-        if not stopped.ok then return fail(db, backend, stopped.message or "record terminal stop", gateway_binding, attempt_id, true) end
-        return fail(db, backend, "window stopped during startup", gateway_binding, attempt_id, true)
-    end
-    if startup_exit then
-        finished = true
-        process.unlisten(controls)
-        stop_observer()
-        executor:release()
-        return fail(db, backend, "terminal completed during startup", gateway_binding, attempt_id, true)
-    end
-
-    if observed then observed.release() end
-    service.wake_supervision(db, attempt_id, row.placement_kind)
-
-    local function retire_gateway(why: string)
-        if not gateway_binding then return end
-        local binding = gateway_binding
-        gateway_binding = nil
-        service.end_binding(db, attempt_id, "revoke", binding, why)
-    end
-    local function finish(self: Window, result: exec.TerminalResult?): (boolean, string?)
-        if finished then return true, nil end
-        local state, status_error = started:status()
-        if state ~= "done" then return false, "terminal is still running" end
-        finished = true
+    -- settle records the end of the child and cleans up after it.
+    local function settle(result: exec.TerminalResult?, detail: string): (boolean, string?)
         local exit = result and result.exit
-        local detail = exit and ("terminal process completed; exit code " .. tostring(exit.code))
-            or "terminal process completed; exit status unavailable"
-        if exit and exit.signal then detail = detail .. "; exit signal " .. tostring(exit.signal) end
-        if status_error then detail = detail .. ": " .. tostring(status_error) end
-        local ended = service.finish_child(db, attempt_id, exit_facts(result), detail, closed)
-        if not ended.ok then
-            finished = false
-            return false, ended.message or "record terminal exit"
-        end
-        process.unlisten(controls)
-        stop_observer()
-        retire_gateway("terminal process completed")
-        executor:release()
-        local attempt = store.attempt(db, attempt_id)
-        local cleanup_error: string? = nil
-        if attempt and backend then
-            local cleaned, backend_error = backend.cleanup(attempt, false)
-            if not cleaned then cleanup_error = backend_error or "cleanup failed" end
-        elseif attempt then
-            local cleaned = service.cleanup_attempt(attempt, true)
-            if not cleaned.ok then cleanup_error = cleaned.error and cleaned.error.message or "workdir cleanup failed" end
-        end
-        service.wake_supervision(db, attempt_id, row.placement_kind)
-        db:release()
-        return cleanup_error == nil, cleanup_error
+        detail = detail .. (exit and "; exit code " .. tostring(exit.code) or "; exit status unavailable") .. (exit and exit.signal and "; exit signal " .. tostring(exit.signal) or "")
+        local ended = service.finish_child(run.db, id, {exit_source = "terminal", exit_code = exit and exit.code, exit_signal = exit and exit.signal}, detail, closing)
+        if not ended.ok then return false, ended.message or "record terminal exit" end
+        unlisten()
+        runs.end_binding(run, "revoke", "terminal process completed")
+        local unclean = runs.finish(run, true)
+        return unclean == nil, unclean
     end
-    local facade: Window = {
+    local refused = runs.launch(run, chosen.expected_binding, key, true, function(ready: executors.Ready): runs.Opened
+        local started, start_error = ready.runtime:terminal(quote.line(ready.argv), {work_dir = ready.options.work_dir, env = ready.options.env, mounts = ready.options.mounts,
+            pty = {width = chosen.width, height = chosen.height, term = chosen.term}, process_group = ready.options.process_group})
+        if not started then return {refused = "start terminal: " .. tostring(start_error)} end
+        terminal = started
+        run.close = function() started:close() end
+        return {pid = (started:pid())}
+    end)
+    local started = terminal
+    local running, unrecorded = nil, refused
+    if not refused then running, unrecorded = runs.started(run, "managed PTY attached to the broker terminal grant") end
+    if running == nil or not started then
+        unlisten()
+        return nil, runs.refuse(run, unrecorded or "start terminal")
+    end
+    if not running then
+        close()
+        local result = started:done():receive()
+        local _, unsettled = settle(result, "terminal completed after a stop during startup")
+        return nil, "window stopped during startup" .. (unsettled and "; " .. unsettled or "")
+    end
+    local ready = run.ready
+    if ready and ready.release then ready.release() end
+    service.wake_supervision(run.db, id, executor.kind)
+    local settled = false
+    return {
         send = function(_, event: tty.TTYEvent): (boolean, string?)
             local ok, send_error = started:send(event)
             return ok, error_text(send_error)
@@ -415,29 +169,33 @@ function M.open_local(attempt_id: string, value: unknown, backend: process_backe
             return state, error_text(status_error)
         end,
         close = function(_): (boolean, string?)
-            if closed then return true, nil end
-            if backend and backend.stop then
-                local attempt = store.attempt(db, attempt_id)
+            if closing then return true, nil end
+            if executor.stop then
+                local attempt = store.attempt(run.db, id)
                 if not attempt then return false, "terminal attempt is unavailable" end
-                local stopped, stop_error = backend.stop(attempt)
+                local stopped, stop_error = executor.stop(attempt)
                 if not stopped then return false, stop_error end
             end
-            local ok, close_error = started:close()
-            if ok then closed = true; stop_observer() end
-            return ok, error_text(close_error)
+            return close()
         end,
-        finish = finish,
+        finish = function(_, result: exec.TerminalResult?): (boolean, string?)
+            if settled then return true, nil end
+            if started:status() ~= "done" then return false, "terminal is still running" end
+            settled = true
+            local ok, problem = settle(result, "terminal process completed")
+            if not finished then settled = false end
+            return ok, problem
+        end,
         acknowledge_exit = function(_): (boolean, string?)
-            if backend then return true, nil end
-            local acknowledged = service.acknowledge_window_exit(attempt_id)
+            if executor.kind == "docker" then return true, nil end
+            local acknowledged = service.acknowledge_window_exit(id)
             return acknowledged.ok, acknowledged.error and acknowledged.error.message or nil
         end,
-    }
-    return facade, nil
+    }, nil
 end
 
 function M.open(attempt_id: string, value: unknown): (Window?, string?)
-    return M.open_local(attempt_id, value, nil)
+    return M.open_local(attempt_id, value, executors)
 end
 
 return M

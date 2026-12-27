@@ -36,7 +36,7 @@ type Row = {[string]: unknown}
 type Preparer = {binding_id: string, plan: string, setup: string, cleanup: string, state: unknown,
     outcome: "planned" | "cleaned" | "retained", failure: string?, failed_at: integer?}
 -- The facts a change may carry; the state machine names which of them.
-type Facts = {runner_pid: string?, home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
+type Facts = {home_key: string?, attachment_generation: integer?, recipient: unknown?, pid: integer?, pgid: integer?,
     identity_json: string?, exit_code: integer?, exit_signal: integer?, exit_source: string?, stop_mode: types.StopMode?, cleanup_error: string?, trust_json: string?}
 -- Update names one change of the state machine, its facts and its log line.
 type Update = {
@@ -205,7 +205,7 @@ end
 -- not yet started, in the session's home.
 function M.session_held(db: sql.DB, owner_id: string, session_ref: string): (boolean?, string?)
     local rows, err = db:query([[SELECT COUNT(*) AS count FROM bee_attempts
-        WHERE owner_id = ? AND session_ref = ? AND execution_state NOT IN ('exited', 'start_failed')]], {owner_id, session_ref})
+        WHERE owner_id = ? AND session_ref = ? AND execution_state NOT IN ]] .. transitions.ENDED, {owner_id, session_ref})
     if err or not rows or #rows ~= 1 then return nil, "read session holders" end
     return (tonumber(rows[1].count) or 0) > 0, nil
 end
@@ -259,7 +259,7 @@ function M.intend(tx: sql.Transaction, spec: types.Spec, digest: string, placed:
         WHERE ? IS NULL OR NOT EXISTS (
             SELECT 1 FROM bee_attempts
             WHERE session_ref = ? AND owner_id = ?
-              AND NOT (execution_state IN ('exited', 'start_failed') AND cleanup_state = 'complete')
+              AND NOT (execution_state IN ]] .. transitions.ENDED .. [[ AND cleanup_state = 'complete')
         )]],
         {spec.attempt_id, spec.owner_id, spec.owner_incarnation, spec.thread_id, spec.action_id, prepared_record_id, spec.idempotency_key, digest, placed.kind,
             placed.capability, spec.required_cleanup, placed.exit_observation, spec.session_ref, token, at, at,
@@ -281,7 +281,7 @@ local function holds(row: Row, roles: {transitions.Role}?): boolean
     local id, pid = tostring(row.attempt_id), process.pid()
     local actor = security.actor()
     local owner = actor ~= nil and actor:id() == row.owner_id
-    local held: {[transitions.Role]: boolean} = {owner = owner, carrier = owner and security.can(M.RUN, id), runner = row.runner_pid == pid, supervisor = row.supervisor_pid == pid,
+    local held: {[transitions.Role]: boolean} = {owner = owner, carrier = owner and security.can(M.RUN, id), runner = row.runner_pid == pid,
         supervision = security.can(M.SUPERVISE, "placement"), person = security.can(M.CLEAR, id), grantor = security.can(M.REVOKE, id)}
     for _, role in ipairs(roles) do if held[role] then return true end end
     return false

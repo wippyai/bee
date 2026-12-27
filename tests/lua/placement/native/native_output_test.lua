@@ -1,5 +1,6 @@
 -- MIT. Native placement output regressions.
 local test = require("test")
+local operations = require("operations")
 local bounds = require("bounds")
 local principals = require("principals")
 local process = require("process")
@@ -16,7 +17,7 @@ local native_fixture = require("native_fixture")
 
 local function output_tests()
     test.describe("Native placement output", function()
-        local measured = native_fixture.value(service.capabilities())
+        local measured = native_fixture.value(operations.capabilities())
         local capability = tostring(measured.capability)
         test.it("drains for a bounded time after an independently observed exit while descendants hold the pipes", function()
             local outputs = assert(process.listen(protocol.TOPIC_OUTPUT, {message = true}))

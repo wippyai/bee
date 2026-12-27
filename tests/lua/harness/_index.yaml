@@ -2253,7 +2253,7 @@ entries:
     test: wippy.test:test
     principals: bee.tests.support.principals:bound
     policy: bee.harness.carrier:policy
-    placement: bee.placement.native.service:service
+    placement: bee.placement.native.service:operations
     placement_fixture: bee.tests.harness:placement_fixture
     shared_fixtures: bee.tests.support:fixtures
     shared_executables: bee.tests.harness:executables

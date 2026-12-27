@@ -4,11 +4,11 @@
 local types = require("types")
 local M = {}
 -- owner: the principal that started the attempt. carrier: a process the owner
--- runs that holds the right to run the attempt. supervisor and runner: the
--- processes the attempt names as such. supervision: placement itself.
+-- runs that holds the right to run the attempt. runner: the process the
+-- attempt names as such. supervision: placement itself.
 -- person: whoever looked for an agent whose end nobody can prove. grantor: who
 -- takes back what an attempt was given.
-type Role = "owner" | "carrier" | "supervisor" | "runner" | "supervision" | "person" | "grantor"
+type Role = "owner" | "carrier" | "runner" | "supervision" | "person" | "grantor"
 -- Whether a child of the attempt can exist: none was asked for, one was, or
 -- one was seen.
 type Spawn = "none" | "intended" | "seen"
@@ -19,16 +19,19 @@ type Change = {from: {types.ExecutionState}, to: types.ExecutionState?, by: {Rol
 local ANY: {types.ExecutionState} = {"intended", "starting", "running", "stopping", "exited", "start_failed", "uncertain"}
 local LIVE: {types.ExecutionState} = {"starting", "running", "stopping"}
 local ENDED: {types.ExecutionState} = {"exited", "start_failed"}
+-- The states of an attempt that is over, and those that end its connection:
+-- a stop ends that at once.
+M.ENDED = "('exited', 'start_failed')"
+M.DISCONNECTED = "('stopping', 'exited', 'start_failed')"
 local IDENTITY = {"pid", "pgid", "identity_json"}
 local CHANGES: {[string]: Change} = {}
 -- note only appends to the log.
 CHANGES.note = {from = ANY, writes = {}}
-CHANGES.supervise = {from = {"intended"}, to = "starting", by = {"supervision"}, own = "supervisor_pid", writes = {}}
+-- claim makes the process that says so the attempt's runner.
+CHANGES.claim = {from = {"intended"}, to = "starting", by = {"supervision"}, own = "runner_pid", writes = {}}
 -- The window that is to start the attempt says so itself.
 CHANGES.await = {from = {"intended"}, by = {"carrier"}, own = "starter_pid", writes = {}}
 CHANGES.open_window = {from = {"intended"}, to = "starting", by = {"carrier"}, own = "runner_pid", sets = {is_window = 1}, writes = {}}
-CHANGES.name_runner = {from = {"starting", "stopping"}, by = {"supervisor"}, writes = {"runner_pid"}}
-CHANGES.run = {from = {"starting"}, by = {"runner"}, writes = {}}
 CHANGES.home = {from = {"starting"}, by = {"runner"}, writes = {"home_key"}}
 CHANGES.prepare = {from = ANY, by = {"runner", "supervision"}, writes = {"prepared_json"}}
 -- The process that was to start the attempt ended first.
@@ -49,14 +52,14 @@ CHANGES.finish = {from = LIVE, to = "exited", by = {"runner"}, spawn = "seen", w
 -- The agent ended and processes it started still belong to its group: the
 -- attempt stays open, with its exit written, until that group is empty.
 CHANGES.leave = {from = LIVE, to = "stopping", by = {"runner"}, spawn = "seen", writes = CHANGES.finish.writes}
-CHANGES.fail_start = {from = {"starting"}, to = "start_failed", by = {"runner", "supervisor"}, writes = {}}
-CHANGES.not_started = {from = {"stopping"}, to = "exited", by = {"runner"}, clears = {"runner_pid"}, writes = {}}
-CHANGES.release = {from = ANY, by = {"runner", "supervisor"}, clears = {"runner_pid"}, writes = {}}
+CHANGES.fail_start = {from = {"starting"}, to = "start_failed", by = {"runner", "supervision"}, writes = {}}
+CHANGES.not_started = {from = {"stopping"}, to = "exited", by = {"runner", "supervision"}, clears = {"runner_pid"}, writes = {}}
+CHANGES.release = {from = ANY, by = {"runner", "supervision"}, clears = {"runner_pid"}, writes = {}}
 CHANGES.withdraw = {from = {"intended"}, to = "exited", cleanup = "complete", by = {"owner"}, reason = true, writes = {}}
 CHANGES.stop = {from = LIVE, to = "stopping", by = {"owner", "supervision", "runner"}, reason = true, writes = {"stop_mode"}}
 CHANGES.unreadable = {from = ANY, by = {"supervision"}, reason = true, writes = {}}
 CHANGES.identify = {from = {"starting", "running", "stopping", "exited", "start_failed", "uncertain"}, by = {"supervision"}, writes = {"identity_json", "exit_code", "exit_source"}}
-CHANGES.lose = {from = {"starting", "running", "stopping", "uncertain"}, to = "uncertain", by = {"runner", "supervisor", "supervision"}, writes = {}}
+CHANGES.lose = {from = {"starting", "running", "stopping", "uncertain"}, to = "uncertain", by = {"runner", "supervision"}, writes = {}}
 -- What placement itself observed proves the end.
 CHANGES.prove = {from = {"starting", "running", "stopping", "uncertain"}, to = "exited", by = {"supervision"}, sets = {exit_source = "reconcile"}, writes = {"exit_code", "identity_json"}}
 CHANGES.clear = {from = {"uncertain"}, to = "exited", by = {"person"}, sets = {exit_source = "person"}, writes = {}}
@@ -89,6 +92,12 @@ end
 -- exited, never uncertain, never while anything may still run.
 function M.may_clean(execution: types.ExecutionState): boolean
     return execution == "exited"
+end
+function M.ended(execution: unknown): boolean
+    return execution == "exited" or execution == "start_failed"
+end
+function M.connects(execution: unknown): boolean
+    return execution ~= nil and execution ~= "stopping" and not M.ended(execution)
 end
 function M.live(execution: types.ExecutionState): boolean
     return member(LIVE, execution)

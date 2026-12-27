@@ -1,10 +1,10 @@
 -- MIT. Native placement execution regressions.
 local test = require("test")
+local operations = require("operations")
 local bounds = require("bounds")
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
-local service = require("service")
 local hash = require("hash")
 local store = require("store")
 local arrange = require("arrange")
@@ -19,7 +19,7 @@ local native_fixture = require("native_fixture")
 
 local function execution_tests()
     test.describe("Native placement execution", function()
-        local measured = native_fixture.value(service.capabilities())
+        local measured = native_fixture.value(operations.capabilities())
         local capability = tostring(measured.capability)
         local observation = tostring(measured.exit_observation)
         test.it("refuses a duplicate runner before it can materialize the claimed attempt", function()
@@ -39,8 +39,8 @@ local function execution_tests()
             if not selected.ok or selected.channel ~= replies then db:release(); error("duplicate runner did not answer") end
             test.eq(tostring(selected.value:from()), tostring(duplicate))
             local reply = selected.value:payload():data()
-            test.is_false(reply.started)
-            test.is_true((reply.reason or ""):find("attempt belongs to another runner", 1, true) ~= nil)
+            test.is_false(reply.ok)
+            test.eq(reply.error and reply.error.code, "CONFLICT")
             local row = store.row(db, prepared.attempt_id)
             if not row then db:release(); error("attempt disappeared") end
             test.eq(row.runner_pid, winner)
@@ -281,9 +281,8 @@ local function execution_tests()
                 test.is_false(liveness.observed)
             end
             local recorded = native_fixture.kinds(prepared.attempt_id)
-            for _, expected in ipairs({"intent.recorded", "attach", "runner.start_accepted", "runner.started", "home.created", "runner.materialized",
-                "child.start_returned", "child.streams_ready", "child.identity_requested", "child.identity_returned",
-                "child.started", "runner.ack_sending", "runner.ack_sent", "runner.ack_received", "child.exited"}) do
+            for _, expected in ipairs({"intent.recorded", "attach", "runner.started", "home.created", "runner.materialized",
+                "child.creating", "child.started", "child.exited"}) do
                 test.is_true(native_fixture.has(recorded, expected))
             end
             test.eq(attempt.cleanup_state, "pending")
@@ -333,7 +332,7 @@ local function execution_tests()
             local image = native_fixture.value(native_fixture.call(native_fixture.OWNER, "measure_executable", {path = "/bin/sh"}))
             test.eq(image.kind, "elf")
             test.eq(tostring(image.digest):len(), 64)
-            local reported = assert(bounds.object(native_fixture.value(service.capabilities()).executable_measurement))
+            local reported = assert(bounds.object(native_fixture.value(operations.capabilities()).executable_measurement))
             test.eq(type(reported.streaming), "boolean")
             test.eq(type(reported.read_only_volume), "boolean")
             test.is_true(#tostring(reported.detail) > 0)
@@ -398,7 +397,7 @@ local function execution_tests()
             local unknown = native_fixture.call(native_fixture.OWNER, "close_stdin", {attempt_id = native_fixture.fresh("attempt")})
             test.is_false(unknown.ok)
             local closed = native_fixture.value(native_fixture.call(native_fixture.OWNER, "close_stdin", {attempt_id = prepared.attempt_id}))
-            local supported = native_fixture.value(service.capabilities()).stdin_close == true
+            local supported = native_fixture.value(operations.capabilities()).stdin_close == true
             local recorded = native_fixture.kinds(prepared.attempt_id)
             if supported then
                 test.eq(closed.closed, true)

@@ -14,6 +14,7 @@ local listener_store = require("listener_store")
 local part_model = require("part_model")
 local part_records = require("part_records")
 local part_values = require("part_values")
+local transitions = require("transitions")
 local M = {}
 type Reply = part_model.Reply
 type Row = part_model.Row
@@ -134,7 +135,7 @@ end
 -- from its commit on the agent gets nothing new.
 local function lives(expires_at: unknown, attempt_state: unknown): (boolean, string)
     if expires_at == nil then
-        local live = attempt_state ~= nil and attempt_state ~= "stopping" and attempt_state ~= "exited" and attempt_state ~= "start_failed"
+        local live = transitions.connects(attempt_state)
         return live, live and "" or "the attempt of this binding ended"
     end
     local expires = time.parse(FORMAT, tostring(expires_at))

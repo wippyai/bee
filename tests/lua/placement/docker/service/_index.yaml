@@ -65,6 +65,10 @@ entries:
 - name: runners_fixture
   kind: library.lua
   source: file://runners_fixture.lua
+- name: attempts_fixture
+  kind: library.lua
+  source: file://attempts_fixture.lua
+  modules: [process]
 - name: runner_service_fixture
   kind: process.lua
   source: file://runner_service.lua
@@ -73,11 +77,13 @@ entries:
   meta: {type: test_support}
   imports:
     resources: bee.tests.placement.docker.service:runners_fixture
+    service: bee.tests.placement.docker.service:attempts_fixture
+    bounds: bee.drivers.values:bounds
   security:
     policies: [bee.tests.placement.docker.service:owner_fixture_policy]
-- name: supervisor_fixture
+- name: runner_fixture
   kind: process.lua
-  source: file://supervisor_fixture.lua
+  source: file://runner_fixture.lua
   method: main
   modules: [process, channel]
   meta: {type: test_support}
@@ -94,5 +100,6 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
+    attempts: bee.tests.placement.docker.service:attempts_fixture
   security:
     policies: [bee.tests.placement.docker.service:owner_fixture_policy]

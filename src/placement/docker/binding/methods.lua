@@ -11,11 +11,8 @@ local profiles = require("profiles")
 local spec_codec = require("spec")
 local store = require("store")
 local local_attempts = require("local_attempts")
-local operations = require("operations")
-local homes = require("homes")
 local profile_home = require("profile_home")
 local types = require("types")
-local workdir_preparers = require("workdir_preparers")
 local daemon = require("daemon")
 local paths = require("paths")
 local resources = require("resources")
@@ -24,6 +21,7 @@ local environment = require("environment")
 local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
 local seam = require("seam")
+local transitions = require("transitions")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
@@ -201,9 +199,6 @@ function M.prepare_environment(value: unknown): Reply
     if error then return fail("UNAVAILABLE", error) end
     return succeed({address = address})
 end
-function M.start(value: unknown): Reply
-    return with_loaded(value, function(_loaded: Loaded): Reply return local_attempts.start_local(value, "bee.placement.docker.service:runner") end)
-end
 function M.reconcile(value: unknown): Reply
     return with_loaded(value, function(loaded: Loaded): Reply return M.reconcile_loaded(loaded) end)
 end
@@ -299,19 +294,17 @@ function M.cleanup_preparers(value: unknown): Reply
     return with_loaded(value, M.cleanup_preparers_loaded)
 end
 function M.cleanup_preparers_loaded(loaded: Loaded): Reply
-    if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then return fail("CONFLICT", "cleanup requires proven exit") end
+    if not transitions.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven exit") end
     local found, find_error, absent = M.find(loaded)
     if find_error then return fail("UNAVAILABLE", find_error) end
     if not absent and (not found or (found.state ~= "stopped" and found.state ~= "exited")) then return fail("CONFLICT", "container remains live") end
-    local cleaned, cleanup_error = workdir_preparers.cleanup(loaded.attempt)
-    if not cleaned then return fail("UNAVAILABLE", cleanup_error or "workdir cleanup failed") end
-    return M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "workdir_preparers.settled", detail = "all planned preparers cleaned or retained after container exit"}})
+    return local_attempts.clean(loaded.attempt, loaded.row, "container ended", true)
 end
 function M.cleanup(value: unknown): Reply
     local loaded, load_error = M.load(value)
     if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
     if loaded.attempt.cleanup_state == "complete" then return succeed(loaded.attempt) end
-    if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
+    if not transitions.ended(loaded.attempt.execution_state) then
         return fail("CONFLICT", "cleanup requires proven container exit")
     end
     local feed = attempt_feed.open()
@@ -345,7 +338,7 @@ function M.cleanup_loaded(loaded: Loaded): Reply
     local refusal = seam.call("bee.placement.docker.binding.methods.cleanup_loaded", {attempt_id = loaded.attempt.attempt_id})
     if type(refusal) == "string" then return fail("UNAVAILABLE", refusal) end
     if loaded.attempt.cleanup_state == "complete" then return succeed(loaded.attempt) end
-    if loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then return fail("CONFLICT", "cleanup requires proven container exit") end
+    if not transitions.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven container exit") end
     local found, find_error, absent = M.find(loaded)
     if find_error then return fail("UNAVAILABLE", find_error) end
     if found then
@@ -360,14 +353,7 @@ function M.cleanup_loaded(loaded: Loaded): Reply
         local recorded = M.change(loaded.attempt.attempt_id, {change = "note", evidence = {kind = "docker.removed", detail = "removed container " .. found.backend_ref .. " after exit evidence"}})
         if not recorded.ok then return recorded end
     elseif not absent then return fail("UNAVAILABLE", "container absence is unproven") end
-    local preparers = M.cleanup_preparers_loaded(loaded)
-    if not preparers.ok then return preparers end
-    local home_key = bounds.id(loaded.row.home_key)
-    if home_key then
-        local home_error = homes.remove_attempt(home_key)
-        if home_error then return fail("UNAVAILABLE", home_error) end
-    end
-    return M.change(loaded.attempt.attempt_id, {change = "clean", evidence = {kind = "cleanup.complete", detail = "container absent; attempt scratch removed; provider session home retained"}})
+    return local_attempts.clean(loaded.attempt, loaded.row, "container absent; provider session home retained", false)
 end
 function M.pending(): boolean
     local db, problem = store.open()
@@ -429,13 +415,13 @@ function M.sweep(): Reply
         end
         if loaded and loaded.attempt.execution_state == "intended" then
             result = local_attempts.await_starter(loaded.attempt, loaded.row)
-        elseif loaded and loaded.attempt.execution_state ~= "exited" and loaded.attempt.execution_state ~= "start_failed" then
+        elseif loaded and not transitions.ended(loaded.attempt.execution_state) then
             result = M.reconcile_loaded(loaded)
             -- An exit this pass proves is settled in this pass: no later
             -- container event announces an exit that already happened.
             if result.ok then loaded = M.load({attempt_id = row.attempt_id}, true) end
         end
-        if loaded and (loaded.attempt.execution_state == "exited" or loaded.attempt.execution_state == "start_failed") then
+        if loaded and transitions.ended(loaded.attempt.execution_state) then
             local present = local_attempts.runner_present(loaded.row)
             if present == false or loaded.row.cleanup_requested == 1 then result = M.cleanup_loaded(loaded)
             else
@@ -455,15 +441,6 @@ function M.sweep(): Reply
     end
     seam.hold("bee.placement.docker.binding.methods.swept")
     return failure or succeed({reconciled = count})
-end
-function M.attach(value: unknown): Reply
-    return with_loaded(value, function(_loaded: Loaded): Reply return operations.attach(value) end)
-end
-function M.evidence(value: unknown): Reply
-    return with_loaded(value, function(_loaded: Loaded): Reply return operations.evidence(value) end)
-end
-function M.close_stdin(value: unknown): Reply
-    return with_loaded(value, function(_loaded: Loaded): Reply return operations.close_stdin(value) end)
 end
 function M.measure_executable(_value: unknown): Reply
     return fail("UNSUPPORTED_CAPABILITY", "Docker measures the runtime image; host executable bytes are not mounted")

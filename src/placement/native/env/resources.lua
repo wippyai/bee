@@ -7,6 +7,7 @@ local folders = require("folders")
 local M = {}
 M.ROOT_REF = "bee.placement.native.env:root_ref"
 M.RUNNER = "bee.placement.native.service:runner"
+M.DOCKER_RUNNER = "bee.placement.docker.service:runner"
 M.RUNNER_HOST_REF = "bee.placement.native.env:runner_host_ref"
 M.EXECUTOR_REF = "bee.placement.native.env:executor_ref"
 M.HOST_FILES_REF = "bee.placement.native.env:host_files_ref"

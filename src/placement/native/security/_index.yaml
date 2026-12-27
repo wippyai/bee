@@ -106,11 +106,12 @@ entries:
 - name: runner_service_policy
   kind: security.policy
   meta:
-    comment: The runner service holds its node-local name and observes, answers and cancels the attempt supervisors it adopts
+    comment: The runner service holds its node-local name and observes, answers and cancels the runners it adopts
   policy:
     actions:
     - process.registry.register
     - process.registry.unregister
+    - process.registry.lookup
     - process.monitor
     - process.unmonitor
     - process.send
@@ -141,6 +142,7 @@ entries:
     - process.send
     - process.monitor
     - process.unmonitor
+    - process.registry.lookup
     - bee.placement.workdir_preparer.setup
     - bee.placement.workdir_preparer.cleanup
     resources: '*'

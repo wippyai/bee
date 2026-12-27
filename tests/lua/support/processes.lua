@@ -45,6 +45,6 @@ function M.owned(host: string, cancelled: {[string]: boolean}, joined: {[string]
     end
 end
 function M.native(): () -> ()
-    return M.owned("bee:workers", {["bee.placement.native.service:runner"] = true}, {["bee.placement.native.service:startup"] = true})
+    return M.owned("bee:workers", {["bee.placement.native.service:runner"] = true}, {})
 end
 return M

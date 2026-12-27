@@ -52,7 +52,7 @@ local function startup_tests()
             local admitted = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", successor))
             test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = admitted.attempt_id})).cleanup_state, "complete")
         end)
-        test.it("returns a monitored starting attempt without waiting for acknowledgement", function()
+        test.it("returns a claimed attempt without waiting for its child", function()
             local request = native_fixture.launch({"sh", "-c", "true"}, "direct_process")
             local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
             local pending = assert(process.listen("bee.test.startup.pending", {message = true}))
@@ -89,12 +89,11 @@ local function startup_tests()
             assert(process.cancel(runner, "startup fixture complete"))
             native_fixture.join(runner)
             local recorded = native_fixture.kinds(prepared.attempt_id)
-            test.is_true(native_fixture.has(recorded, "runner.start_accepted"))
-            test.is_false(native_fixture.has(recorded, "runner.start_deadline"))
+            test.is_true(native_fixture.has(recorded, "runner.started"))
             test.is_true(native_fixture.has(recorded, "child.started"))
         end)
-        for _, command in ipairs({"acknowledge", "refuse", "crash"}) do
-            test.it("retains monitored startup until runner " .. command, function()
+        for _, command in ipairs({"run", "refuse", "crash"}) do
+            test.it("keeps an attempt starting until its runner says how the start went: " .. command, function()
                 local mode = command == "crash" and "exit" or command
                 local request = native_fixture.launch({"sh", mode}, "direct_process")
                 local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
@@ -114,18 +113,15 @@ local function startup_tests()
                 local ok, failure = pcall(function()
                     test.eq(data.attempt_id, prepared.attempt_id)
                     test.eq(accepted.runner, runner)
-                    assert(type(data.supervisor) == "string" and type(data.reply_topic) == "string")
                     local current = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt
                     test.eq(current.execution_state, "starting")
                     test.eq(current.runner, runner)
                     test.is_false(native_fixture.has(native_fixture.kinds(prepared.attempt_id), "child.started"))
-                    assert(process.send(data.supervisor, data.reply_topic, {started = true}))
                     assert(process.send(runner, "bee.test.startup.advance", {}))
-                    local expected = command == "acknowledge" and "running" or "start_failed"
+                    local expected = command == "run" and "running" or "start_failed"
                     while true do
                         local observed = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt
-                        local acknowledged = command == "crash" or native_fixture.has(native_fixture.kinds(prepared.attempt_id), "runner.ack_received")
-                        if observed.execution_state == expected and acknowledged then break end
+                        if observed.execution_state == expected then break end
                         local selected = channel.select({states:case_receive(), events:case_receive()})
                         assert(selected.ok, "startup state observation channel closed")
                         if selected.channel == events then
@@ -134,24 +130,19 @@ local function startup_tests()
                             if event.kind == process.event.EXIT and tostring(event.from) == runner then runner_ended = true end
                         end
                     end
-                    local acknowledgements = 0
-                    for _, kind in ipairs(native_fixture.kinds(prepared.attempt_id)) do
-                        if kind == "runner.ack_received" then acknowledgements = acknowledgements + 1 end
-                    end
-                    test.eq(acknowledgements, command == "crash" and 0 or 1)
                     local observed = native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = prepared.attempt_id})).attempt
-                    if command == "acknowledge" then
+                    if command == "run" then
                         test.eq(observed.attempt_id, prepared.attempt_id)
                         test.is_nil(observed.start_failure)
                     elseif command == "refuse" then
                         test.eq(observed.start_failure, "fixture daemon refused containers/create")
                     else
                         local detail = tostring(observed.start_failure)
-                        test.is_true(detail:find("runner exited before acknowledging startup", 1, true) ~= nil)
-                        test.is_true(detail:find("fixture runner crashed before acknowledgement", 1, true) ~= nil)
+                        test.contains(detail, "the runner ended before it started the agent")
+                        test.contains(detail, "fixture runner crashed before its child ran")
                     end
                 end)
-                if command == "acknowledge" or not ok then assert(process.cancel(runner, "startup fixture complete")) end
+                if command == "run" or not ok then assert(process.cancel(runner, "startup fixture complete")) end
                 while not runner_ended do
                     local ended = assert((events:receive()), "startup supervision channel closed")
                     assert(ended.kind ~= process.event.CANCEL, "startup observation cancelled")

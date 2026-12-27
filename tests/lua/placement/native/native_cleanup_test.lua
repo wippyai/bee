@@ -1,5 +1,6 @@
 -- MIT. Native placement cleanup regressions.
 local test = require("test")
+local operations = require("operations")
 local bounds = require("bounds")
 local principals = require("principals")
 local process = require("process")
@@ -22,7 +23,7 @@ local tty = require("tty")
 
 local function cleanup_tests()
     test.describe("Native placement cleanup", function()
-        local measured = native_fixture.value(service.capabilities())
+        local measured = native_fixture.value(operations.capabilities())
         local capability = tostring(measured.capability)
         local observation = tostring(measured.exit_observation)
         test.it("sweeps live attempts in bounded batches that make progress and survives a sweeper restart", function()

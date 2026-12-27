@@ -6,6 +6,8 @@ entries:
   source: file://binding_store.lua
   modules:
   - sql
+  imports:
+    transitions: bee.placement:transitions
 - name: profile_consent
   kind: library.lua
   source: file://profile_consent.lua

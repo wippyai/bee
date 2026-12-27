@@ -1,9 +1,9 @@
 version: '1.0'
 namespace: bee.placement.docker.service
 entries:
-- name: execution
+- name: executor
   kind: library.lua
-  source: file://execution.lua
+  source: file://executor.lua
   modules:
   - exec
   - registry
@@ -13,7 +13,8 @@ entries:
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
     materialization: bee.placement.native.service:materialization
-    process_backend: bee.placement.native.binding:process_backend
+    executor: bee.placement.native.service:executor
+    store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     homes: bee.placement.native.service:homes
     profile_home: bee.placement.docker.service:profile_home
@@ -27,7 +28,7 @@ entries:
   method: main
   imports:
     runner: bee.placement.native.service:process_runner
-    execution: bee.placement.docker.service:execution
+    executor: bee.placement.docker.service:executor
   security:
     policies:
     - bee.placement.native.security:placement_store_policy
@@ -46,7 +47,7 @@ entries:
   source: file://window.lua
   imports:
     window: bee.placement.native.service:window
-    execution: bee.placement.docker.service:execution
+    executor: bee.placement.docker.service:executor
 - name: image
   kind: library.lua
   source: file://image.lua

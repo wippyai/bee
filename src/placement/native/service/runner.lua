@@ -1,282 +1,144 @@
--- MIT. The attempt runner: one Wippy process per attempt that owns the
--- executor handle, materializes the home, starts the child, records its
--- identity, pumps bounded output to the bound recipient, accepts
--- acknowledged input, signals on request, and records the exit it
--- observed. Startup failures retain their cause; cleanup still requires
--- proof that the admitted execution scope is gone.
+-- MIT. The runner of an attempt whose child has pipes: one process per
+-- attempt that owns the executor handle, pumps bounded output to the bound
+-- recipient, accepts acknowledged input, signals on request, and records the
+-- exit it observed.
 local process = require("process")
 local channel = require("channel")
 local time = require("time")
 local exec = require("exec")
 local store = require("store")
 local resources = require("resources")
-local executable = require("executable")
 local protocol = require("protocol")
 local quote = require("quote")
-local types = require("types")
 local materialization = require("materialization")
 local output_buffer = require("output_buffer")
 local service = require("service")
-local process_backend = require("process_backend")
+local executors = require("executor")
+local runs = require("run")
 local bounds = require("bounds")
 local seam = require("seam")
 type Stream = "stdout" | "stderr"
 type Chunk = {stream: Stream, data: string?, eof: boolean}
 type Pending = {sequence: integer, stream: Stream, data: string?, eof: boolean, bytes: integer, truncated: boolean?}
-local function evidence(db, attempt_id: string, kind: string, detail: string): (boolean, string?)
-    local result = store.transition(db, attempt_id, {change = "note", evidence = {kind = kind, detail = detail}})
-    if not result.ok then return false, result.message end
-    return true, nil
-end
-local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, materialization_epoch: integer, backend: process_backend.Backend?)
-    local function cleanup(attempt: types.Attempt): (boolean, string?)
-        if backend then return backend.cleanup(attempt, true) end
-        local reply = service.cleanup_attempt(attempt, true)
-        return reply.ok, reply.error and reply.error.message or nil
+-- adopt places this runner under the runner service, which cancels it when
+-- the node stops, before the attempt is claimed.
+local function adopt(events: channel.Channel<process.Event>, attempt_id: string): string?
+    local owner = process.registry.lookup(resources.RUNNERS, process.registry.LOCAL)
+    if not owner or not process.monitor(owner) then return "the runner service is not running" end
+    local adopted = assert(process.listen(resources.RUNNERS_ADOPTED, {message = true}))
+    local refusal: string? = nil
+    if not process.send(owner, resources.RUNNERS_ADOPT, {attempt_id = attempt_id}) then refusal = "the runner service is not running" end
+    while not refusal do
+        local selected = channel.select({adopted:case_receive(), events:case_receive()})
+        if not selected.ok then refusal = "runner adoption was interrupted"
+        elseif selected.channel == adopted then
+            local message = selected.value
+            if tostring(message:from()) == tostring(owner) then
+                local value = bounds.object(message:payload():data())
+                if value and value.adopted == true then break end
+                refusal = "the runner service is stopping"
+            end
+        else
+            local event = selected.value
+            if event.kind == process.event.CANCEL then refusal = "runner adoption was cancelled"
+            elseif tostring(event.from) == tostring(owner) then refusal = "the runner service stopped" end
+        end
     end
+    process.unlisten(adopted)
+    process.unmonitor(owner)
+    return refusal
+end
+local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, given: executors.Executor?)
+    local executor = given or executors
     local events = assert(process.events())
     local controls = assert(process.listen(protocol.TOPIC_CONTROL, {message = true}))
-    local db, open_error = store.open()
-    if not db then error("open placement store: " .. tostring(open_error)) end
-    -- The gateway binding this runner materialized, retired by this runner
-    -- when the child never starts, exits, or outlives its carrier. Only the
-    -- binding id is held; the token bytes live in the child's environment.
-    local gateway_binding: string? = nil
-    local function seal_gateway(why: string)
-        if gateway_binding then service.end_binding(db, attempt_id, "seal", gateway_binding, why) end
+    local function refuse_claim(code: string, message: string)
+        process.send(starter, reply_topic, {ok = false, error = {code = code, message = message}})
     end
-    local function retire_gateway(why: string)
-        local binding = gateway_binding
-        gateway_binding = nil
-        if binding then service.end_binding(db, attempt_id, "revoke", binding, why) end
-    end
-    local owned = false
-    local child_created = false
-    local function acknowledge_start(value: unknown)
-        if owned then
-            assert(evidence(db, attempt_id, "runner.ack_sending", "from " .. process.pid() .. " to " .. starter .. " topic " .. reply_topic))
-        end
-        local sent, send_error = process.send(starter, reply_topic, value)
-        if owned then
-            assert(evidence(db, attempt_id, sent and "runner.ack_sent" or "runner.ack_failed", send_error and tostring(send_error) or "startup acknowledgement queued"))
-        end
-        if not sent then error("startup acknowledgement: " .. tostring(send_error)) end
-    end
-    local function refuse(reason: string)
-        if owned and not child_created then
-            local current = store.attempt(db, attempt_id)
-            if not current or (not current.start_failure and not current.start_cancelled) then
-                local recorded = store.fail_start(db, attempt_id, reason)
-                if not recorded.ok then reason = reason .. "; record failed start: " .. tostring(recorded.message) end
-            end
-            local attempt = store.attempt(db, attempt_id)
-            if attempt then
-                local cleaned: boolean
-                local cleanup_error: string?
-                if backend then cleaned, cleanup_error = backend.cleanup(attempt)
-                else cleaned, cleanup_error = cleanup(attempt) end
-                if not cleaned then reason = reason .. "; cleanup: " .. tostring(cleanup_error) end
-            end
-        end
-        retire_gateway("start refused: " .. reason)
-        acknowledge_start({started = false, reason = reason})
-        db:release()
-    end
-    local row, row_error = store.row(db, attempt_id)
-    if not row then return refuse(row_error or "attempt is not recorded") end
-    local request, request_error = store.spec(row)
-    if not request then return refuse(request_error or "request unreadable") end
-    local recipient: string? = type(row.recipient) == "string" and row.recipient or nil
-    local generation = type(row.attachment_generation) == "number" and math.floor(row.attachment_generation) or 0
-    local group = row.capability == "process_group"
-    if row.runner_pid ~= nil and row.runner_pid ~= process.pid() then return refuse("attempt belongs to another runner") end
-    local control_token = row.control_token
-    local launch = assert(process.listen(reply_topic .. ".launch", {message = true}))
-    assert(process.send(starter, reply_topic, {ready = true}))
-    while true do
-        local selected = channel.select({launch:case_receive(), events:case_receive()})
-        assert(selected.ok, "runner launch interrupted")
-        if selected.channel == events then return end
-        local message = selected.value
-        local data = bounds.object(message:payload():data())
-        if tostring(message:from()) == starter and data and data.control_token == control_token then break end
-    end
-    process.unlisten(launch)
-    row = assert(store.row(db, attempt_id))
-    recipient = type(row.recipient) == "string" and row.recipient or nil
-    generation = type(row.attachment_generation) == "number" and math.floor(row.attachment_generation) or 0
-    if row.runner_pid ~= process.pid() then return refuse("attempt belongs to another runner") end
-    owned = true
-    if row.execution_state == "stopping" then
-        local cancelled = store.fail_start(db, attempt_id, "explicit stop before runner materialization")
-        assert(cancelled.ok, cancelled.message)
-        acknowledge_start({started = false, reason = "explicit stop before runner materialization"})
-        db:release()
-        return
-    end
-    seam.hold("bee.placement.native.service.runner.claimed", {attempt_id = attempt_id, environment = request.environment})
-    local starting = store.transition(db, attempt_id, {change = "run", evidence = {kind = "runner.started", detail = "runner " .. process.pid()}})
-    if not starting.ok then return refuse(starting.message or "attempt is not starting") end
-    local initial_carrier_loss: string? = nil
+    local unowned = adopt(events, attempt_id)
+    if unowned then return refuse_claim("UNAVAILABLE", unowned) end
+    local claimed, code, unclaimed = runs.claim(attempt_id, executor, "claim", "runner " .. process.pid())
+    if not claimed then return refuse_claim(code or "STORAGE", unclaimed or "claim attempt") end
+    local run: runs.Run = claimed
+    local db, spec = run.db, run.spec
+    local recipient, generation = run.recipient, run.generation
+    local function note(kind: string, detail: string) runs.note(run, kind, detail) end
+    service.wake_supervision(db, attempt_id, executor.kind)
+    process.send(starter, reply_topic, {ok = true, value = run.attempt})
+    local initial_carrier_loss = false
     if recipient then
         local monitored, monitor_error = process.monitor(recipient)
         if not monitored then
-            initial_carrier_loss = "monitor carrier " .. recipient .. ": " .. tostring(monitor_error)
-            assert(evidence(db, attempt_id, "carrier.lost", initial_carrier_loss))
+            initial_carrier_loss = true
+            note("carrier.lost", "monitor carrier " .. recipient .. ": " .. tostring(monitor_error))
         end
     end
-    local materialized, materialization_error, bound_gateway = materialization.prepare(db, request, attempt_id, materialization_epoch, expected_binding, materialization_key, backend and backend.guest_home or nil)
-    gateway_binding = bound_gateway
-    if not materialized then return refuse(materialization_error or "attempt materialization") end
-    assert(evidence(db, attempt_id, "runner.materialized", "attempt launch materialization complete"))
-    local executor: exec.Executor? = nil
-    local proc: exec.Process? = nil
-    local stdin_materialized = false
-    if backend then
-        local selected, argv, options, prepare_error = backend.prepare(db, request, materialized)
-        if not selected or not argv or not options then return refuse(prepare_error or "placement executor unavailable") end
-        executor = selected
-        stdin_materialized = options.stdin_materialized == true
-        proc = selected:exec(quote.line(argv), {work_dir = options.work_dir, env = options.env, mounts = options.mounts, process_group = options.process_group})
-    else
-        local environment, work_dir = materialized.environment, materialized.working_directory
-        local executor_ref, reference_error = resources.executor()
-        local executor_error
-        if executor_ref then executor, executor_error = exec.get(executor_ref) else executor_error = reference_error end
-        if not executor then
-            evidence(db, attempt_id, "executor.failed", tostring(executor_error))
-            return refuse("executor unavailable: " .. tostring(executor_error))
-        end
-        -- The plan's measurement is checked against what the path opens,
-        -- immediately before exec; a change refuses the start on record.
-        if request.executable then
-            local verified, verify_error = executable.verify(request.launch.executable, request.executable)
-            if not verified then
-                evidence(db, attempt_id, "executable.changed", tostring(verify_error))
-                executor:release()
-                return refuse(verify_error or "executable changed")
-            end
-            evidence(db, attempt_id, "executable.measured", verified.revision .. " " .. verified.kind .. " digest " .. verified.digest .. " size " .. tostring(verified.size) .. (verified.identity and ", file identity unchanged" or ""))
-        end
-        local argv: {string} = {request.launch.executable}
-        for _, argument in ipairs(materialized.arguments) do argv[#argv + 1] = argument end
-        proc = executor:exec(quote.line(argv), {work_dir = work_dir, env = environment, process_group = group})
-    end
-    if not executor then return refuse("placement executor unavailable") end
-    if not proc then
-        if backend then executor:release(); return refuse("executor refused the command") end
+    local child: exec.Process? = nil
+    local stdout, stderr
+    local refused = runs.launch(run, expected_binding, materialization_key, false, function(ready: executors.Ready): runs.Opened
+        local options = ready.options
+        local created = ready.runtime:exec(quote.line(ready.argv), {work_dir = options.work_dir, env = options.env, mounts = options.mounts, process_group = options.process_group})
         -- The executor's own text is not recorded: it may quote the command
         -- or the environment it refused.
-        evidence(db, attempt_id, "child.refused", "executor refused the command")
-        executor:release()
-        return refuse("executor refused the command")
-    end
-    local stdout = not backend and proc:stdout_stream() or nil
-    local stderr = not backend and proc:stderr_stream() or nil
-    local unasked = service.ask_child(db, attempt_id, request, "executor process start")
-    if unasked then executor:release(); return refuse(unasked) end
-    seam.hold("bee.placement.native.service.runner.starting", {attempt_id = attempt_id, environment = request.environment, recipient = recipient})
-    local started, start_error = proc:start()
-    assert(evidence(db, attempt_id, "child.start_returned", started and "executor start returned success" or tostring(start_error)))
-    if not started then
-        if backend then
-            proc:close(true)
-            executor:release()
-            return refuse(tostring(start_error))
+        if not created then return {refused = "executor refused the command", absent = true} end
+        -- A host process gives its pipes before it starts, a container after.
+        local host = executor.kind == "native"
+        if host then stdout, stderr = created:stdout_stream(), created:stderr_stream() end
+        local started, start_error = created:start()
+        if not started then
+            if not host then created:close(true) end
+            return {refused = tostring(start_error), absent = host}
         end
-        executor:release()
-        -- The executor returns this refusal only when no child was created.
-        store.transition(db, attempt_id, {change = "child_refused", evidence = {kind = "child.refused", detail = tostring(start_error)}})
-        return refuse(tostring(start_error))
+        if not host then stdout, stderr = created:stdout_stream(), created:stderr_stream() end
+        child = created
+        run.close = function() created:close(true) end
+        return {pid = (created:pid())}
+    end)
+    local running: boolean? = nil
+    if not refused then running, refused = runs.started(run, "runtime process handle") end
+    local proc = child
+    if running == nil or not proc then
+        runs.refuse(run, refused or "start child")
+        return service.tell_carrier(attempt_id)
     end
-    child_created = true
-    if backend then
-        stdout = proc:stdout_stream()
-        stderr = proc:stderr_stream()
-    end
-    assert(evidence(db, attempt_id, "child.streams_ready", "executor stdout and stderr streams acquired"))
-    local fields: store.Facts = {}
-    assert(evidence(db, attempt_id, "child.identity_requested", "resolve execution identity before acknowledgement"))
-    if backend then
-        local identified, identify_error = backend.identity(request)
-        if not identified then proc:signal(9); executor:release(); return refuse(identify_error or "Docker identity unavailable") end
-        fields = {identity_json = identified.identity_json}
-    end
-    local pid = proc:pid()
-    if not backend and pid then fields = service.child_identity(pid, group) end
-    assert(evidence(db, attempt_id, "child.identity_returned", "runtime process handle acquired"))
-    local detail = "runtime process handle pid " .. tostring(pid)
-    local running = store.transition(db, attempt_id, {change = "started", facts = fields, evidence = {kind = "child.started", detail = detail}})
-    if not running.ok then
-        local current = store.row(db, attempt_id)
-        if current and current.execution_state == "stopping" and current.runner_pid == process.pid() then
-            local recorded_start = store.transition(db, attempt_id, {change = "started_stopping", facts = fields,
-                evidence = {kind = "child.started", detail = detail .. "; stop requested during startup"}})
-            if not recorded_start.ok then
-                proc:close(true)
-                executor:release()
-                return refuse(recorded_start.message or "record child identity after startup stop")
-            end
-            acknowledge_start({started = false, reason = "stop requested during startup"})
-        else
-            proc:close(true)
-            executor:release()
-            return refuse(running.message or "record start")
-        end
-    else
-        acknowledge_start({started = true, attempt = running.attempt})
-    end
+    service.tell_carrier(attempt_id)
     local stdin_closed = false
-    if stdin_materialized then
+    local input = spec.launch.stdin
+    if run.ready and run.ready.input_given then
         stdin_closed = true
-        evidence(db, attempt_id, "stdin.materialized", "initial input supplied through an admitted source with EOF")
-    elseif request.launch.stdin then
+        note("stdin.materialized", "initial input supplied through an admitted source with EOF")
+    elseif input then
         -- The complete initial input goes first, then stdin is closed once
         -- for a launch that reads until end of file; each step leaves
         -- evidence so accepted input, closure and uncertainty stay distinct.
-        local accepted, write_error = proc:write_stdin(request.launch.stdin)
-        if accepted then
-            evidence(db, attempt_id, "stdin.accepted", tostring(#request.launch.stdin) .. " bytes of initial input")
-        else
-            evidence(db, attempt_id, "stdin.uncertain", "initial input write failed")
-        end
-        if request.launch.stdin_eof == true then
-            if accepted then
-                local closed, close_error = proc:close_stdin()
-                if closed then
-                    stdin_closed = true
-                    evidence(db, attempt_id, "stdin.closed", "stdin closed after the initial input")
-                else
-                    evidence(db, attempt_id, "stdin.uncertain", "stdin close failed")
-                end
+        local accepted = proc:write_stdin(input)
+        if accepted then note("stdin.accepted", tostring(#input) .. " bytes of initial input") else note("stdin.uncertain", "initial input write failed") end
+        if accepted and spec.launch.stdin_eof == true then
+            if proc:close_stdin() then
+                stdin_closed = true
+                note("stdin.closed", "stdin closed after the initial input")
+            else
+                note("stdin.uncertain", "stdin close failed")
             end
         end
     end
     -- Pumps hand chunks to the loop through a small channel; a full channel
     -- blocks the pump, and a blocked pump blocks the child. The exit is
     -- learned independently from the runtime's done channel.
-    local function chunk_value(value: Chunk): Chunk return {stream = value.stream, data = value.data, eof = value.eof} end
-    local chunks = channel.new(4)
-    local exits = channel.new(1)
+    local chunks: channel.Channel<Chunk> = channel.new(4)
     local function pump(name: Stream, stream)
         coroutine.spawn(function()
             while true do
                 local data = stream:read(protocol.MAX_CHUNK_BYTES)
                 if not data or #tostring(data) == 0 then break end
-                local chunk: Chunk = {stream = name, data = tostring(data), eof = false}
-                chunks:send(chunk_value(chunk))
+                chunks:send({stream = name, data = tostring(data), eof = false})
             end
-            local chunk: Chunk = {stream = name, data = nil, eof = true}
-            chunks:send(chunk_value(chunk))
+            chunks:send({stream = name, data = nil, eof = true})
         end)
     end
     pump("stdout", stdout)
     pump("stderr", stderr)
-    local done = assert(proc:done())
-    coroutine.spawn(function()
-        local outcome = assert((done:receive()))
-        exits:send({code = outcome.code, error = outcome.error})
-    end)
+    local exits = assert(proc:done())
     -- The recipient is watched: a carrier that dies while the child lives
     -- has its binding retired here, independently of any replacement.
     if recipient then
@@ -332,14 +194,14 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     -- drains for a bounded time, then the streams are closed and the drain
     -- is recorded. Time spent with pipe reads paused by spool backpressure
     -- does not consume this drain budget; retention still bounds that wait.
-    local drain_point = {attempt_id = attempt_id, environment = request.environment}
+    local drain_point = {attempt_id = attempt_id, environment = spec.environment}
     local function drain_now(): time.Time
         return seam.now("bee.placement.native.service.runner.drain_clock", drain_point)
     end
     local drain_timer = time.after("1ms")
     local drain_armed = false
     local drain_expired = false
-    local drain_remaining = request.timeouts.drain_ms
+    local drain_remaining = spec.timeouts.drain_ms
     local drain_started = drain_now()
     -- A lost carrier's binding outlives it only for the takeover grace: a
     -- replacement that attaches under a newer generation inherits it, and
@@ -347,7 +209,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     local takeover_timer = time.after("1ms")
     local takeover_armed = false
     local lost_generation = 0
-    if initial_carrier_loss and gateway_binding then
+    if initial_carrier_loss and run.binding then
         lost_generation = generation
         takeover_timer = time.after(tostring(protocol.TAKEOVER_GRACE_MS) .. "ms")
         takeover_armed = true
@@ -401,10 +263,18 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     local function signal(number: integer, kind: string, why: string)
         local ok, err = proc:signal(number)
         local detail = why .. (ok and "" or ("; signal failed: " .. tostring(err)))
-        if group then detail = detail .. "; delivered to the group" else detail = detail .. "; delivered to the direct process only" end
+        if run.group then detail = detail .. "; delivered to the group" else detail = detail .. "; delivered to the direct process only" end
         store.transition(db, attempt_id, {change = "stop", evidence = {kind = kind, detail = detail}})
     end
     local stop_requested = false
+    local cancelled = false
+    local function report_exit(to: string)
+        process.send(to, protocol.TOPIC_EXIT, {attempt_id = attempt_id, generation = generation, code = exit_code, signal = nil, uncertain = exit_code == nil, stopped = stop_requested})
+    end
+    local function status(): runs.Status
+        return {execution = exited and "exited" or kill_armed and "stopping" or "running", exit_code = exit_code, eof_seen = eof_seen,
+            pending_outputs = unacknowledged(), remembered_writes = #remembered, truncated = truncated}
+    end
     local function request_stop(mode: string, grace_ms: integer, why: string)
         if stop_requested and mode ~= "forced" then return end
         stop_requested = true
@@ -420,7 +290,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     while true do
         local reads_paused = spooled >= protocol.MAX_SPOOL_BYTES
         if reads_paused then
-            seam.call("bee.placement.native.service.runner.spool_full", {attempt_id = attempt_id, environment = request.environment, spooled = spooled})
+            seam.call("bee.placement.native.service.runner.spool_full", {attempt_id = attempt_id, environment = spec.environment, spooled = spooled})
         end
         if retain_armed and eof_seen < 2 and not reads_paused then retain_armed = false end
         if drain_armed and reads_paused then
@@ -432,9 +302,10 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             drain_armed = true
             drain_expired = false
         end
-        seam.call("bee.placement.native.service.runner.drain_state", {attempt_id = attempt_id, environment = request.environment, exited = exited,
+        seam.call("bee.placement.native.service.runner.drain_state", {attempt_id = attempt_id, environment = spec.environment, exited = exited,
             reads_paused = reads_paused, remaining = drain_remaining, armed = drain_armed, spooled = spooled})
-        local cases = {controls:case_receive(), inputs:case_receive(), acks:case_receive(), events:case_receive(), exits:case_receive()}
+        local cases = {controls:case_receive(), inputs:case_receive(), acks:case_receive(), events:case_receive()}
+        if not exited then cases[#cases + 1] = exits:case_receive() end
         if spooled < protocol.MAX_SPOOL_BYTES and eof_seen < 2 then cases[#cases + 1] = chunks:case_receive() end
         if coalesce_armed then cases[#cases + 1] = coalesce_timer:case_receive() end
         if kill_armed then cases[#cases + 1] = kill_timer:case_receive() end
@@ -443,7 +314,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         if drain_armed and drain_expired then cases.default = true end
         if takeover_armed then cases[#cases + 1] = takeover_timer:case_receive() end
         local drain_only = drain_armed and not drain_expired
-            and seam.call("bee.placement.native.service.runner.drain_only", {environment = request.environment}) == true
+            and seam.call("bee.placement.native.service.runner.drain_only", {environment = spec.environment}) == true
         local selected = channel.select(drain_only and {drain_timer:case_receive()} or cases)
         if drain_armed and selected.default then selected = {ok = true, channel = drain_timer} end
         if not selected.ok then break end
@@ -458,13 +329,13 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             drain_armed = false
             if eof_seen < 2 then
                 truncated = true
-                evidence(db, attempt_id, "output.drain_elapsed", "drain of " .. tostring(request.timeouts.drain_ms) .. " ms elapsed after exit with " .. tostring(2 - eof_seen) .. " stream(s) still open; the streams are closed, which is forced truncation, not observed end of output")
+                note("output.drain_elapsed", "drain of " .. tostring(spec.timeouts.drain_ms) .. " ms elapsed after exit with " .. tostring(2 - eof_seen) .. " stream(s) still open; the streams are closed, which is forced truncation, not observed end of output")
                 close_streams()
             end
         elseif retain_armed and selected.channel == retain_timer then
             flush_buffers()
             local bytes = spooled
-            evidence(db, attempt_id, "output.lost", "retention of " .. tostring(request.timeouts.retain_ms) .. " ms elapsed with " .. tostring(unacknowledged()) .. " unacknowledged chunks (" .. tostring(bytes) .. " bytes); consumed through " .. tostring(consumed_through) .. ", sent through " .. tostring(sent_through) .. (eof_seen < 2 and "; unread pipe output is also lost" or ""))
+            note("output.lost", "retention of " .. tostring(spec.timeouts.retain_ms) .. " ms elapsed with " .. tostring(unacknowledged()) .. " unacknowledged chunks (" .. tostring(bytes) .. " bytes); consumed through " .. tostring(consumed_through) .. ", sent through " .. tostring(sent_through) .. (eof_seen < 2 and "; unread pipe output is also lost" or ""))
             pending = {}
             break
         end
@@ -473,18 +344,11 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             flush_buffers()
             flush()
         elseif selected.channel == chunks then
-            local raw_chunk = bounds.object(selected.value)
-            if not raw_chunk then error("invalid pipe chunk") end
-            local stream, data, eof = raw_chunk.stream, raw_chunk.data, raw_chunk.eof
-            if (stream ~= "stdout" and stream ~= "stderr") or (data ~= nil and type(data) ~= "string")
-                or type(eof) ~= "boolean" then error("invalid pipe chunk") end
-            local chunk: Chunk = {stream = stream, data = data, eof = eof}
-            local marked: boolean? = nil
-            if chunk.eof and truncated then marked = true end
+            local chunk = selected.value
             if chunk.data then buffer_data(chunk.stream, chunk.data) end
             if chunk.eof then
                 flush_buffer(chunk.stream)
-                enqueue(chunk.stream, nil, true, marked)
+                enqueue(chunk.stream, nil, true, truncated or nil)
                 eof_seen = eof_seen + 1
             end
             flush()
@@ -494,34 +358,34 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
             if type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
             local detail = exit_code and ("exit code " .. tostring(exit_code)) or ("wait returned no code: " .. tostring(outcome.error))
             service.finish_child(db, attempt_id, {exit_code = exit_code, exit_source = "runner"}, detail, stop_requested)
-            service.wake_supervision(db, attempt_id, row.placement_kind)
+            service.wake_supervision(db, attempt_id, executor.kind)
             -- The child's end seals intake; the carrier drains what was
             -- accepted and revokes when it closes.
-            seal_gateway("child exited")
+            runs.end_binding(run, "seal", "child exited")
             kill_armed = false
-            if recipient then
-                process.send(recipient, protocol.TOPIC_EXIT, {attempt_id = attempt_id, generation = generation, code = exit_code, signal = nil, uncertain = exit_code == nil, stopped = stop_requested})
-            end
+            if recipient then report_exit(recipient) end
         elseif kill_armed and selected.channel == kill_timer then
             if not exited then signal(9, "signal.kill", "grace elapsed after " .. kill_why) end
             kill_armed = false
         elseif selected.channel == controls then
             local message = selected.value
-            local data: unknown = message:payload():data()
             local sender = tostring(message:from())
-            -- The per-attempt token authenticates placement-service controls.
+            local asked = bounds.object(message:payload():data())
+            local data = runs.control(run, message, status)
             -- The bound carrier may ask only whether its pending write was seen.
-            if type(data) == "table" and (data.control_token == control_token
-                or recipient ~= nil and sender == recipient and data.command == "write_status") then
+            if recipient ~= nil and sender == recipient and asked and asked.command == "write_status" and type(asked.write_id) == "string" then
+                process.send(sender, protocol.TOPIC_WRITE_STATUS, {attempt_id = attempt_id, generation = generation, write_id = asked.write_id,
+                    status = remembered_set[asked.write_id] and "accepted" or "unknown"})
+            elseif data then
                 if data.command == "stop" and not exited then
                     local mode = data.mode == "forced" and "forced" or "cooperative"
-                    local grace = type(data.grace_ms) == "number" and math.floor(data.grace_ms) or request.timeouts.stop_grace_ms
+                    local grace = type(data.grace_ms) == "number" and math.floor(data.grace_ms) or spec.timeouts.stop_grace_ms
                     request_stop(mode, grace, mode .. " stop requested")
                 elseif data.command == "attach" and type(data.recipient) == "string" and type(data.generation) == "number" then
                     local next_generation = math.floor(data.generation)
                     local installed = false
                     local refusal_reason: string? = nil
-                    seam.hold("bee.placement.native.service.runner.attach_installing", {environment = request.environment})
+                    seam.hold("bee.placement.native.service.runner.attach_installing", {environment = spec.environment})
                     if next_generation > generation then
                         local same_recipient = recipient == data.recipient
                         local monitored, monitor_error = true, nil
@@ -530,12 +394,13 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                             if recipient and not same_recipient then process.unmonitor(recipient) end
                             if takeover_armed then
                                 takeover_armed = false
-                                evidence(db, attempt_id, "carrier.replaced", "generation " .. tostring(next_generation) .. " took over from lost generation " .. tostring(lost_generation) .. "; gateway binding kept")
+                                note("carrier.replaced", "generation " .. tostring(next_generation) .. " took over from lost generation " .. tostring(lost_generation) .. "; gateway binding kept")
                             end
                             generation = next_generation
+                            run.generation = generation
                             recipient = data.recipient
                             -- Installation and its durable evidence precede both acknowledgements.
-                            assert(evidence(db, attempt_id, "attach.fenced", "runner installed generation " .. tostring(generation)))
+                            note("attach.fenced", "runner installed generation " .. tostring(generation))
                             installed = true
                             process.send(recipient, protocol.TOPIC_ATTACHED, {attempt_id = attempt_id, generation = generation})
                             for _, item in ipairs(pending) do
@@ -546,27 +411,19 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                             end
                             sent_through = consumed_through
                             flush()
-                            if exited then process.send(recipient, protocol.TOPIC_EXIT, {attempt_id = attempt_id, generation = generation, code = exit_code, signal = nil, uncertain = exit_code == nil, stopped = stop_requested}) end
+                            if exited then report_exit(recipient) end
                         else
                             refusal_reason = "recipient is not monitorable: " .. tostring(monitor_error)
-                            evidence(db, attempt_id, "attach.refused", "generation " .. tostring(next_generation) .. " recipient is not monitorable: " .. tostring(monitor_error))
+                            note("attach.refused", "generation " .. tostring(next_generation) .. " recipient is not monitorable: " .. tostring(monitor_error))
                         end
                     else
                         refusal_reason = "generation is not newer than the attached generation"
                     end
                     -- The fence answer goes to the service that asked: from here on
                     -- only the named generation writes or acknowledges.
-                    seam.hold("bee.placement.native.service.runner.attach_installed", {environment = request.environment})
-                    process.send(tostring(message:from()), protocol.TOPIC_FENCED, {attempt_id = attempt_id, generation = next_generation,
+                    seam.hold("bee.placement.native.service.runner.attach_installed", {environment = spec.environment})
+                    process.send(sender, protocol.TOPIC_FENCED, {attempt_id = attempt_id, generation = next_generation,
                         fenced = installed, refused = not installed, reason = refusal_reason})
-                elseif data.command == "write_status" and type(data.write_id) == "string" then
-                    local status = remembered_set[data.write_id] and "accepted" or "unknown"
-                    process.send(tostring(message:from()), protocol.TOPIC_WRITE_STATUS, {attempt_id = attempt_id, generation = generation, write_id = data.write_id, status = status})
-                elseif data.command == "status" and data.attempt_id == attempt_id and type(data.probe) == "string" then
-                    local execution = "running"
-                    if exited then execution = "exited" elseif kill_armed then execution = "stopping" end
-                    process.send(tostring(message:from()), protocol.TOPIC_STATUS, {attempt_id = attempt_id, generation = generation, probe = data.probe, execution = execution, exit_code = exit_code,
-                        eof_seen = eof_seen, pending_outputs = unacknowledged(), remembered_writes = #remembered, truncated = truncated})
                 elseif data.command == "close_stdin" and data.attempt_id == attempt_id and type(data.probe) == "string" then
                     -- The owner ends a settled session by closing stdin; the
                     -- fact is recorded apart from input acceptance and exit.
@@ -581,16 +438,13 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                         if closed then
                             stdin_closed = true
                             closed_now = true
-                            evidence(db, attempt_id, "stdin.closed", "stdin closed at the owner's request after settlement")
+                            note("stdin.closed", "stdin closed at the owner's request after settlement")
                         else
                             reason = "stdin close failed: " .. tostring(close_error)
-                            evidence(db, attempt_id, "stdin.uncertain", reason)
+                            note("stdin.uncertain", reason)
                         end
                     end
-                    process.send(tostring(message:from()), protocol.TOPIC_STDIN, {attempt_id = attempt_id, generation = generation, probe = data.probe, closed = closed_now, reason = reason})
-                elseif data.command == "detach" and type(data.generation) == "number" and math.floor(data.generation) >= generation then
-                    recipient = nil
-                    generation = math.floor(data.generation)
+                    process.send(sender, protocol.TOPIC_STDIN, {attempt_id = attempt_id, generation = generation, probe = data.probe, closed = closed_now, reason = reason})
                 end
             end
         elseif selected.channel == inputs then
@@ -612,7 +466,7 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                     reply.accepted = true
                 elseif exited then
                     reply.reason = "the child has exited"
-                elseif request.launch.stdin_eof == true or stdin_closed then
+                elseif spec.launch.stdin_eof == true or stdin_closed then
                     reply.reason = "stdin is closed after its input"
                 elseif (store.row(db, attempt_id) or {}).execution_state ~= "running" then
                     -- A requested stop is committed before its control message
@@ -644,16 +498,9 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
         elseif selected.channel == events then
             local event = selected.value
             if event.kind == process.event.CANCEL then
-                if not exited then
-                    signal(9, "signal.kill", "runner cancelled")
-                    local outcome = exits:receive()
-                    if type(outcome) == "table" and type(outcome.code) == "number" then exit_code = math.floor(outcome.code) end
-                    service.finish_child(db, attempt_id, {exit_code = exit_code, exit_source = "runner"}, "after runner cancellation, exit code " .. tostring(exit_code), true)
-                    service.wake_supervision(db, attempt_id, row.placement_kind)
-                    exited = true
-                end
-                retire_gateway("runner cancelled")
-                break
+                cancelled = true
+                if not exited then request_stop("forced", 0, "runner cancelled") end
+                runs.end_binding(run, "revoke", "runner cancelled")
             elseif event.kind == process.event.EXIT and recipient ~= nil and tostring(event.from) == recipient then
                 -- A carrier that returns has closed the attempt; one that ends
                 -- in an error, a crash or a termination, is lost, whether or
@@ -661,55 +508,47 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
                 -- observes the two exits decides nothing.
                 local result: unknown = event.result
                 local closed = type(result) == "table" and (result).error == nil
-                if gateway_binding and not takeover_armed and not closed then
+                if run.binding and not takeover_armed and not closed then
                     lost_generation = generation
                     takeover_timer = time.after(tostring(protocol.TAKEOVER_GRACE_MS) .. "ms")
                     takeover_armed = true
-                    evidence(db, attempt_id, "carrier.lost", "carrier " .. tostring(recipient) .. " exited under generation " .. tostring(generation) .. "; gateway binding retired unless a newer generation attaches within " .. tostring(protocol.TAKEOVER_GRACE_MS) .. " ms")
+                    note("carrier.lost", "carrier " .. tostring(recipient) .. " exited under generation " .. tostring(generation) .. "; gateway binding retired unless a newer generation attaches within " .. tostring(protocol.TAKEOVER_GRACE_MS) .. " ms")
                 end
             elseif event.kind == process.event.EXIT then
-                evidence(db, attempt_id, "carrier.stale_exit", "exit of " .. tostring(event.from) .. " is not the attached generation " .. tostring(generation) .. "; ignored")
+                note("carrier.stale_exit", "exit of " .. tostring(event.from) .. " is not the attached generation " .. tostring(generation) .. "; ignored")
             end
         elseif takeover_armed and selected.channel == takeover_timer then
             takeover_armed = false
-            retire_gateway("carrier lost under generation " .. tostring(lost_generation) .. "; no takeover within " .. tostring(protocol.TAKEOVER_GRACE_MS) .. " ms")
+            runs.end_binding(run, "revoke", "carrier lost under generation " .. tostring(lost_generation) .. "; no takeover within " .. tostring(protocol.TAKEOVER_GRACE_MS) .. " ms")
         end
-        if exited and eof_seen >= 2 and unacknowledged() == 0 then break end
+        -- A cancelled runner has sent what its child wrote and waits for nobody.
+        if exited and eof_seen >= 2 and (cancelled or unacknowledged() == 0) then break end
         if exited and (eof_seen >= 2 or spooled >= protocol.MAX_SPOOL_BYTES) and not retain_armed then
-            retain_timer = seam.after("bee.placement.native.service.runner.retention", tostring(request.timeouts.retain_ms) .. "ms", {attempt_id = attempt_id, environment = request.environment})
+            retain_timer = seam.after("bee.placement.native.service.runner.retention", tostring(spec.timeouts.retain_ms) .. "ms", {attempt_id = attempt_id, environment = spec.environment})
             retain_armed = true
         end
     end
     close_streams()
-    if not backend then proc:close(true) end
-    if exited and #materialized.writebacks > 0 then
-        local writeback_ready = true
-        local scope_error = "backend cleanup is incomplete"
-        if backend then writeback_ready, scope_error = backend.absent(request) end
-        if writeback_ready then
-            for _, result in ipairs(materialization.write_back(materialized.home_path, materialized.writebacks, attempt_id)) do
+    if executor.kind == "native" then proc:close(true) end
+    if exited and #run.writebacks > 0 then
+        local gone, scope_error = executor.gone(spec)
+        if gone then
+            for _, result in ipairs(materialization.write_back(run.home_path, run.writebacks, attempt_id)) do
                 if result.ok then
-                    evidence(db, attempt_id, "credential.write_back", "credential " .. result.name .. (result.written and " refreshed token persisted" or " token unchanged"))
+                    note("credential.write_back", "credential " .. result.name .. (result.written and " refreshed token persisted" or " token unchanged"))
                 else
-                    evidence(db, attempt_id, "credential.write_back_failed", "credential " .. result.name .. ": " .. tostring(result.message))
+                    note("credential.write_back_failed", "credential " .. result.name .. ": " .. tostring(result.message))
                 end
             end
         else
-            for _, candidate in ipairs(materialized.writebacks) do
-                evidence(db, attempt_id, "credential.write_back_failed", "credential " .. candidate.name .. ": " .. scope_error)
+            for _, candidate in ipairs(run.writebacks) do
+                note("credential.write_back_failed", "credential " .. candidate.name .. ": " .. tostring(scope_error or "the child is not gone"))
             end
         end
     end
-    executor:release()
-    process.unlisten(controls)
-    process.unlisten(inputs)
-    process.unlisten(acks)
+    -- Supervision removes what an ended attempt leaves only once no runner is
+    -- named, and its last wake comes with the end of the run.
     store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.finished", detail = "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through)}})
-    local ended = store.attempt(db, attempt_id)
-    if ended and ended.execution_state == "exited" then cleanup(ended) end
-    -- Supervision removes what an ended attempt leaves only once its runner
-    -- is gone, and the runner's end is that change.
-    service.wake_supervision(db, attempt_id, row.placement_kind)
-    db:release()
+    runs.finish(run, false)
 end
 return {main = main}

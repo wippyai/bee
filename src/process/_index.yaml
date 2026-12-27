@@ -121,13 +121,13 @@ entries:
     path: .imports.seam
   - entry: bee.placement.native.service:runner
     path: .imports.seam
+  - entry: bee.placement.native.service:run
+    path: .imports.seam
   - entry: bee.placement.native.service:process_runner
     path: .imports.seam
-  - entry: bee.placement.native.service.attempt:operations
+  - entry: bee.placement.native.service:operations
     path: .imports.seam
   - entry: bee.placement.native.service:workdir_preparers
-    path: .imports.seam
-  - entry: bee.placement.docker.binding:start
     path: .imports.seam
   - entry: bee.placement.docker.binding:status
     path: .imports.seam
@@ -139,15 +139,9 @@ entries:
     path: .imports.seam
   - entry: bee.placement.docker.binding:cleanup
     path: .imports.seam
-  - entry: bee.placement.docker.binding:evidence
-    path: .imports.seam
-  - entry: bee.placement.docker.binding:attach
-    path: .imports.seam
   - entry: bee.placement.docker.binding:capabilities
     path: .imports.seam
   - entry: bee.placement.docker.binding:measure_executable
-    path: .imports.seam
-  - entry: bee.placement.docker.binding:close_stdin
     path: .imports.seam
   - entry: bee.placement.docker.binding:prepare_environment
     path: .imports.seam

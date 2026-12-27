@@ -82,6 +82,7 @@ entries:
     actions:
     - funcs.call
     resources:
+    - bee.placement.native.binding:*
     - bee.placement.docker.binding:*
     - bee.tests.placement:record
     - bee.tests.resources:revoke

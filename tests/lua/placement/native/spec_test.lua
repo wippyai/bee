@@ -213,7 +213,7 @@ local function define_tests()
             local function allowed(change: string, state: types.ExecutionState, spawn: transitions.Spawn, cleanup: types.CleanupState?): boolean
                 return transitions.plan(change, state, cleanup or "pending", spawn, {}) ~= nil
             end
-            test.is_true(allowed("supervise", "intended", "none"))
+            test.is_true(allowed("claim", "intended", "none"))
             test.is_true(allowed("started", "starting", "intended"))
             test.is_true(allowed("stop", "running", "seen"))
             test.is_false(allowed("started", "exited", "seen"))

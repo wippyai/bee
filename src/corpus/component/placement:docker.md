@@ -49,8 +49,7 @@ A failed create or start records `child.start_failed` with the original cause,
 projected as `start_failure` in status and placement events, without an
 invented exit code. Cancellation before runner claim records that no container
 was dispatched. After dispatch, cleanup requires an observed container exit.
-The runner follows the native startup timeline; `child.start_returned` records
-the executor start result. The sweeper reconciles live attempts and stops
+The runner is the native one with another executor. The sweeper reconciles live attempts and stops
 containers whose resource projections were revoked.
 
 `capabilities` optionally accepts `placement_profile_ref` and `runtime_name`

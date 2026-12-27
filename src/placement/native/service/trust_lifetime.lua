@@ -38,7 +38,7 @@ end
 function M.publish(db: sql.DB, attempt: string, content: string, created: {[string]: boolean}): (string?, string?, boolean?)
     local tx, begin_error = db:begin()
     if not tx then return nil, tostring(begin_error), false end
-    local held = store.change(tx, attempt, {change = "run", evidence = {kind = "trust.publishing", detail = "folder trust"}})
+    local held = store.change(tx, attempt, {change = "trust", evidence = {kind = "trust.publishing", detail = "folder trust"}})
     local row = held.ok and store.row(tx, attempt) or nil
     local trusted = row and recorded(row) or nil
     local grant = trusted and grants.read(tx, trusted.grant_id) or nil

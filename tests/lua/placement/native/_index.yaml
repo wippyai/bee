@@ -205,6 +205,8 @@ entries:
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
+    operations: bee.placement.native.service:operations
+    resources: bee.placement.native.env:resources
 - name: fixture_start_unacknowledged
   kind: function.lua
   source: file://startup_runner.lua
@@ -226,6 +228,8 @@ entries:
     protocol: bee.placement.native:protocol
     service: bee.placement.native.service:service
     store: bee.placement.native.persist:store
+    operations: bee.placement.native.service:operations
+    resources: bee.placement.native.env:resources
 - name: preparer_temp_root
   kind: env.variable
   meta:
@@ -524,6 +528,7 @@ entries:
     claude_launch: bee.tests.support.driver:claude_launch
     test: wippy.test:test
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     launch_checks: bee.placement.native.service.launch:checks
     launch_environment: bee.placement.native.service.launch:environment
@@ -630,6 +635,7 @@ entries:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     supervision: bee.placement.native.persist:supervision
     materialization: bee.placement.native.service:materialization
@@ -676,6 +682,7 @@ entries:
     preferences: bee.drivers.descriptor:effective
     test: wippy.test:test
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     homes: bee.placement.native.service:homes
     quote: bee.drivers.binding:quote
@@ -713,6 +720,7 @@ entries:
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     protocol: bee.placement.native:protocol
     quote: bee.drivers.binding:quote
@@ -753,6 +761,7 @@ entries:
     test: wippy.test:test
     runner_fixture: bee.tests.placement.native:materialization_runner
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     resources: bee.placement.native.env:resources
     protocol: bee.placement.native:protocol
@@ -796,6 +805,7 @@ entries:
     principals: bee.tests.support.principals:bound
     test: wippy.test:test
     service: bee.placement.native.service:service
+    operations: bee.placement.native.service:operations
     store: bee.placement.native.persist:store
     protocol: bee.placement.native:protocol
     quote: bee.drivers.binding:quote

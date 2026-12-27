@@ -432,6 +432,7 @@ entries:
   - crypto
   - http_client
   imports:
+    transitions: bee.placement:transitions
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     configuration: bee.gateway.env:configuration

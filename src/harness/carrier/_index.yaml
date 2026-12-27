@@ -20,6 +20,15 @@ entries:
   source: file://settle.lua
   imports:
     driver_types: bee.drivers:types
+- name: session
+  kind: library.lua
+  source: file://session.lua
+  imports:
+    checkpoint: bee.harness.carrier:checkpoint
+    driver_types: bee.drivers:types
+    placement_types: bee.placement:types
+    settle: bee.harness.carrier:settle
+    stream_json: bee.drivers:stream_types
 - name: policy
   kind: library.lua
   source: file://policy.lua
@@ -145,6 +154,7 @@ entries:
     observation_decode: bee.drivers.records:observation
     placement_protocol: bee.placement.native:protocol
     carrier_types: bee.harness:types
+    carrier_session: bee.harness.carrier:session
     placement_types: bee.placement:types
     permission_exchange: bee.harness.permission:exchange
     part_planning: bee.harness.carrier:planning

@@ -11,12 +11,8 @@ entries:
     placement_profiles: bee.placement.profiles:profiles
     writable_roots: bee.drivers.descriptor:writable_roots
     classify: bee.harness:classification
-    driver_types: bee.drivers:types
     placement_types: bee.placement:types
     policy: bee.harness:policy_types
-    checkpoint: bee.harness.carrier:checkpoint
-    stream_json: bee.drivers:stream_types
-    settle: bee.harness.carrier:settle
 - name: profiles
   kind: contract.definition
   methods:

@@ -55,8 +55,8 @@ class ContractSchemaTests(unittest.TestCase):
         with self.assertRaises(jsonschema.ValidationError):
             jsonschema.validate({'ok': False, 'error': 'No authority'}, output)
         request = schema('bee.threads:carrier', 'claim', 'input_schemas')
-        jsonschema.validate({'turn': 'turn', 'claim': 'fence-token'}, request)
+        jsonschema.validate({'thread_id': 'thread', 'attempt_id': 'attempt', 'idempotency_key': 'key'}, request)
         with self.assertRaises(jsonschema.ValidationError):
-            jsonschema.validate({'turn': 'turn', 'claim': {}}, request)
+            jsonschema.validate({'thread_id': 'thread', 'attempt_id': {}, 'idempotency_key': 'key'}, request)
         jsonschema.validate(None, schema('bee.drivers:locate_facet', 'locate', 'output_schemas'))
         jsonschema.validate('probe failed', schema('bee.drivers:locate_facet', 'locate', 'output_schemas', 1))

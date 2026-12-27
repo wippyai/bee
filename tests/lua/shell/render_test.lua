@@ -10,6 +10,8 @@ local render = require("render")
 local workspace_menu = require("workspace_menu")
 local appearance = require("appearance")
 local machines = require("machines")
+local display_state = require("display_state")
+local actions = require("actions")
 
 local function plain(value: string): string return (string.gsub(value, "\27%[[0-9;]*m", "")) end
 
@@ -159,6 +161,20 @@ local function define_tests()
             local updated = table.concat(draw(model.new(100, 30), {}, {workspaces = opened}), "\n")
             test.contains(updated, "● Desktop 1")
         end)
+
+        test.it("marks the desktop the display switched to while the workspace menu is open", function()
+            local surface: any = {}
+            local state = display_state.new("n1", nil, nil, surface, 100, 30, "d1")
+            state.desktops = {{id = "d1", title = "Desktop 1", workspace = "w1", shown = false},
+                {id = "d2", title = "Desktop 2", workspace = "w1", shown = true}}
+            state.workspaces = {{id = "w1", path = "/work/a/bee", label = "bee"}}
+            local opened = workspace_menu.new("d1", state.desktops, state.workspaces, {}, {"n1"}, "n1")
+            state.workspaces_open = opened
+            actions.show(state, "d2")
+            local text = table.concat(draw(model.new(100, 30), {}, {workspaces = opened}), "\n")
+            test.contains(text, "● Desktop 2")
+            test.is_nil((text:find("other display", 1, true)))
+        end)
     end)
 
     test.describe("workspace menu", function()
@@ -247,10 +263,10 @@ local function define_tests()
             test.is_nil(response.node)
             test.eq(#opened.rows, 0)
             test.eq(opened.status, "Asking site…")
-            workspace_menu.update(opened, "n1", desktops, workspaces, {})
+            workspace_menu.update(opened, "n1", desktops, workspaces, {}, "d1")
             test.eq(#opened.rows, 0)
             workspace_menu.update(opened, "n2", {{id = "e1", title = "Remote", workspace = "v1", shown = false}},
-                {{id = "v1", path = "/r", label = "r"}}, {e1 = 1})
+                {{id = "v1", path = "/r", label = "r"}}, {e1 = 1}, "d1")
             test.eq((opened.rows[1].desktop or {id = ""}).id, "e1")
             test.is_false(workspace_menu.respond(opened, key("n")).create)
             local text = table.concat(draw(model.new(100, 30), {}, {workspaces = opened}), "\n")
@@ -328,7 +344,7 @@ local function define_tests()
             workspace_menu.label(opened, "n2", "site")
             workspace_menu.respond(opened, key("right"))
             workspace_menu.update(opened, "n2", {{id = "e1", title = "Remote", workspace = "v1", shown = true}},
-                {{id = "v1", path = "/r", label = "r"}}, {})
+                {{id = "v1", path = "/r", label = "r"}}, {}, "d1")
             local refused = workspace_menu.respond(opened, key("enter"))
             test.is_nil(refused.switch)
             test.is_nil(refused.node)

@@ -191,7 +191,7 @@ function M.apply(state: State, result: Result)
     elseif result.kind == "browsed" and result.node and result.state then
         local open = state.workspaces_open
         if open then
-            workspace_menu.update(open, result.node, result.state.desktops, result.state.workspaces, display_state.counts_of(result.state.running))
+            workspace_menu.update(open, result.node, result.state.desktops, result.state.workspaces, display_state.counts_of(result.state.running), state.desktop)
         end
     elseif result.kind == "labelled" and result.id and result.title then
         local open = state.workspaces_open

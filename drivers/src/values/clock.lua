@@ -55,7 +55,8 @@ function M.local_deadline(value: string): string
     if not deadline then return value end
     local minutes = math.ceil((M.epoch_seconds(deadline) - M.epoch_seconds(time.now())) / 60)
     local relative = minutes <= 0 and "passed" or (minutes < 60 and ("in " .. tostring(minutes) .. " min")
-        or (minutes < 1440 and ("in " .. tostring(math.ceil(minutes / 60)) .. " hr") or ("in " .. tostring(math.ceil(minutes / 1440)) .. " days")))
+        or (minutes < 1440 and ("in " .. tostring(math.ceil(minutes / 60)) .. " hr")
+            or ("in " .. tostring(math.ceil(minutes / 1440)) .. (minutes == 1440 and " day" or " days"))))
     return relative .. " · " .. M.local_time(value)
 end
 

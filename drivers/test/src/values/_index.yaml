@@ -9,6 +9,14 @@ entries:
   imports:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
+- name: clock_test
+  kind: function.lua
+  source: file://clock_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    clock: bee.drivers.values:clock
 - name: canonical_test
   kind: function.lua
   source: file://canonical_test.lua

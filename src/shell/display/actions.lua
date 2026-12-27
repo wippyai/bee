@@ -84,7 +84,7 @@ function M.follow_hive(state: State, change: membership.Change)
             if not open.labels[node] then label_node(state, node) end
         end
     elseif workspace_menu.leave(open, change.node) then
-        workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state))
+        workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state), state.desktop)
     end
 end
 
@@ -102,6 +102,8 @@ M.attach = attach
 function M.show(state: State, next_desktop: string)
     if next_desktop ~= state.desktop then display_state.detach(state) end
     state.desktop = next_desktop
+    local open = state.workspaces_open
+    if open then workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state), next_desktop) end
     local live: {[string]: boolean} = {}
     for _, instance in ipairs(state.running) do
         if instance.desktop == state.desktop then
@@ -302,7 +304,7 @@ function M.browse_node(state: State, node: string?)
     local open = state.workspaces_open
     if not node or not open then return end
     if node == state.target then
-        workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state))
+        workspace_menu.update(open, state.target, state.desktops, state.workspaces, display_state.app_counts(state), state.desktop)
         return
     end
     run(state, function(): Result

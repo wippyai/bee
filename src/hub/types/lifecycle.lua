@@ -128,6 +128,13 @@ local function retained_code_unchanged(id: string, before: {[string]: Entry}, af
     end
     return true, nil
 end
+-- process_of names the process a service runs: a bare name is an entry of the
+-- service's own namespace.
+local function process_of(service: string, data: {[string]: unknown}?): string?
+    local name = data and bounds.id(data.process)
+    if not name or name:find(":", 1, true) then return name end
+    return (service:match("^(.*):") or "") .. ":" .. name
+end
 function M.capture(raw: unknown, changes: {Change}, candidates: {Entry}): (Work?, string?)
     local entries, problem = M.entries(raw)
     if not entries then return nil, problem end
@@ -141,7 +148,7 @@ function M.capture(raw: unknown, changes: {Change}, candidates: {Entry}): (Work?
     local function select(entry: Entry): string?
         if seen[entry.id] then return nil end
         local data = bounds.object(entry.data)
-        local source = data and bounds.id(data.process)
+        local source = process_of(entry.id, data)
         local old_source, new_source = source and before[source], source and after[source]
         local owner = old_source and old_source.owner or new_source and new_source.owner or entry.owner
         local change = changed[owner]
@@ -166,7 +173,7 @@ function M.capture(raw: unknown, changes: {Change}, candidates: {Entry}): (Work?
         local handler = bounds.id(entry.meta.component_lifecycle)
         local replacement = after[entry.id]
         local replacement_data = replacement and bounds.object(replacement.data)
-        if replacement and (replacement.meta.component_lifecycle ~= handler or not replacement_data or replacement_data.process ~= source) then
+        if replacement and (replacement.meta.component_lifecycle ~= handler or not replacement_data or process_of(entry.id, replacement_data) ~= source) then
             return "service lifecycle identity changes require owner review: " .. entry.id
         end
         if not new_source and replacement then return "host service still references removed component: " .. entry.id end

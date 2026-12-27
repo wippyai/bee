@@ -145,10 +145,10 @@ end
 -- update replaces node's catalog with its latest answer, keeping the
 -- selection on the same row when it still exists; an answer from a node the
 -- menu does not browse is dropped.
-function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, current: string?)
+function M.update(menu: Menu, node: string, desktops: {Desktop}, workspaces: {Workspace}, counts: {[string]: integer}, current: string)
     if node ~= menu.tab then return end
     local keep = row_key(menu.rows[menu.selected])
-    if current and node == menu.node then menu.current = current end
+    if node == menu.node then menu.current = current end
     menu.desktops, menu.workspaces, menu.counts, menu.loaded = desktops, workspaces, counts, true
     rebuild(menu)
     for index, item in ipairs(menu.rows) do
@@ -484,7 +484,7 @@ local function hints(menu: Menu, row: Row?): string
         return "Browsing " .. node_name(menu, menu.tab) .. " · Enter on a desktop shows it here · M machine name"
     end
     if not row then return "N new desktop · A add folder · M machine name" end
-    if row.kind == "new_desktop" then return "Enter make a desktop on " .. node_name(menu, menu.node) end
+    if row.kind == "new_desktop" then return "Enter make a desktop here" end
     if row.kind == "add_folder" then return "Enter add a folder this node works in" end
     if row.desktop then
         if row.desktop.id == menu.current then return "Shown here · R rename · M machine name" end

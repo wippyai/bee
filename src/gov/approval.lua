@@ -42,7 +42,13 @@ local function build_approval_payload(review: admission.Review, review_digest: s
     elseif review.replaces and #review.replaces > 0 then payload.subject = "self_edit"; payload.replaces = review.replaces end
     if review.capability_lines and #review.capability_lines > 0 then
         payload.resolved_capabilities = review.capability_lines
-        payload.permission_changes = review.capability_lines
+        local held: {[string]: boolean} = {}
+        for _, line in ipairs(prev_review and prev_review.capability_lines or {}) do held[line] = true end
+        local added: {string} = {}
+        for _, line in ipairs(review.capability_lines) do
+            if not held[line] then added[#added + 1] = line end
+        end
+        payload.permission_changes = added
     end
     if #review.migrations > 0 then
         local rows: {Object} = {}

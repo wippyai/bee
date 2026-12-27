@@ -104,6 +104,14 @@ local function run()
             test.is_nil(work)
             test.eq(problem, "service needs an explicit lifecycle function from its owner: host:worker")
         end)
+        test.it("reads a process a service names within its own namespace", function()
+            local candidates = assert(lifecycle.entries({entries = {
+                {id = "acme.jobs:worker", kind = "process.lua", data = {source = "worker"}, registry = {owner = "acme/jobs"}},
+                {id = "acme.jobs:worker.service", kind = "process.service", data = {process = "worker"}, registry = {owner = "acme/jobs"}}}}))
+            local work, problem = lifecycle.capture({entries = {}}, {{component = "acme/jobs", change = "install"}}, candidates)
+            test.is_nil(work)
+            test.eq(problem, "service needs an explicit lifecycle function from its owner: acme.jobs:worker.service")
+        end)
     end)
 end
 local cases = test.run_cases(run)

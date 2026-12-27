@@ -69,6 +69,30 @@ local function define_tests()
             test.is_nil(stale)
             test.eq(assert(serr).code, "CONFLICT")
         end)
+
+        test.it("names as changes only the permissions the installed version did not have", function()
+            local art, review = sample_review()
+            local _, installed = sample_review()
+            installed.capability_lines = {"Use an isolated application database named notes"}
+            review.capability_lines = {"Use an isolated application database named notes", "Read owned threads"}
+            local filed: {[string]: unknown} = {}
+            local fake: any = {
+                call = function(_self: any, method: string, request: unknown): (unknown?, unknown?)
+                    if method == "bee.approvals.binding:request" then
+                        filed = assert(bounds.object(assert(bounds.object(assert(bounds.object(request)).proposal)).payload))
+                        return {ok = true, value = {approval_id = "appr-unit-2", state = "pending"}}, nil
+                    end
+                    return {ok = true, value = {}}, nil
+                end,
+            }
+            local slot: admission.Slot = {workspace = WS, name = SLOT}
+            local existing = store.get_install(slot)
+            local out, err = approval.propose({slot = slot, expected_generation = existing and existing.generation or 0, artifact = art.digest, review = review},
+                {executor = fake, prev_review = installed})
+            test.not_nil(out, tostring(err and err.message))
+            test.eq(#(filed.resolved_capabilities :: {string}), 2)
+            test.eq(table.concat(filed.permission_changes :: {string}, "; "), "Read owned threads")
+        end)
     end)
 end
 

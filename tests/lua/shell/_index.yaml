@@ -85,6 +85,8 @@ entries:
     render: bee.shell:render
     workspace_menu: bee.shell:workspace_menu
     machines: bee.node:machines
+    display_state: bee.shell.display:state
+    actions: bee.shell.display:actions
     appearance: bee.ui:appearance
 - name: display_test
   kind: function.lua

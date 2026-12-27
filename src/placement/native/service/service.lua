@@ -39,6 +39,8 @@ M.authorize_materialization = part_preparation.authorize_materialization
 M.record = part_preparation.record
 M.RECONCILE_TIMEOUT_MS = 5000
 M.SWEEP_BOUND = 64
+-- How a start failure names a runner that ended before its child ran.
+M.UNSTARTED = "the runner ended before it started the agent"
 M.host_boot = store.host_boot
 local function owned(attempt: types.Attempt): Reply?
     local caller = actor()
@@ -317,6 +319,24 @@ function M.await_starter(attempt: types.Attempt, row: store.Row): Reply
     if monitored or (problem and problem:kind() ~= errors.NOT_FOUND) then return succeed(attempt) end
     return transition(attempt.attempt_id, {change = "abandon", evidence = {kind = "stop.before_start", detail = "the window that was to start it closed; no child was created"}})
 end
+-- tell_carrier hints to the attempt's recipient that its state changed; the
+-- recipient reads the row.
+function M.tell_carrier(attempt_id: string)
+    local row = recorded_row(attempt_id)
+    local recipient = row and bounds.id(row.recipient)
+    if row and recipient then process.send(recipient, protocol.TOPIC_STARTED, {attempt_id = attempt_id, generation = bounds.count(row.attachment_generation)}) end
+end
+-- A runner that was killed, or whose node is gone, recorded nothing: its
+-- start failed without a cause of its own.
+local function fail_unrecorded_start(attempt_id: string): Reply
+    local db, open_error = store.open()
+    if not db then return fail("STORAGE", open_error or "open placement store") end
+    local failed = store.fail_start(db, attempt_id, M.UNSTARTED)
+    db:release()
+    if not failed.ok then return fail(failed.code or "STORAGE", failed.message or "record failed start") end
+    M.tell_carrier(attempt_id)
+    return succeed(failed.attempt)
+end
 function M.reconcile_attempt(attempt: types.Attempt): Reply
     if attempt.execution_state == "uncertain" then
         local proof, detail = M.exit_proof(recorded_row(attempt.attempt_id))
@@ -333,6 +353,9 @@ function M.reconcile_attempt(attempt: types.Attempt): Reply
         local present = M.runner_present(row)
         if present == false and row.spawn == "none" then
             M.retire_gateway(attempt, "runtime owner ended before child creation")
+            -- A runner's start fails. A window, and a start that names no
+            -- runner, end with proof that nothing ran.
+            if row.is_window ~= 1 and bounds.id(row.runner_pid) then return fail_unrecorded_start(attempt.attempt_id) end
             return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
         end
         if present then
@@ -364,13 +387,6 @@ function M.runners(): {[string]: string}
     for _, row in ipairs(rows) do found[tostring(row.runner_pid)] = tostring(row.attempt_id) end
     return found
 end
--- tell_carrier hints to the attempt's recipient that its state changed; the
--- recipient reads the row.
-function M.tell_carrier(attempt_id: string)
-    local row = recorded_row(attempt_id)
-    local recipient = row and bounds.id(row.recipient)
-    if row and recipient then process.send(recipient, protocol.TOPIC_STARTED, {attempt_id = attempt_id, generation = bounds.count(row.attachment_generation)}) end
-end
 -- runner_ended settles what a runner that ended still held: a start that asked
 -- for no child failed with the runner's cause; a child it left is lost until
 -- something proves its end.
@@ -380,12 +396,18 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
     local row = store.row(db, attempt_id)
     if row and row.runner_pid == runner then
         local state = row.execution_state
+        local settled: store.Result? = nil
         if state == "starting" or (state == "stopping" and row.spawn == "none") then
-            store.fail_start(db, attempt_id, "the runner ended before it started the agent: " .. cause)
+            settled = store.fail_start(db, attempt_id, M.UNSTARTED .. ": " .. cause)
         elseif (state == "running" or state == "stopping") and not M.leftovers(row) then
-            store.transition(db, attempt_id, {change = "lose", evidence = {kind = "runner.exited", detail = "the runner ended without its child's result: " .. cause}})
+            settled = store.transition(db, attempt_id, {change = "lose", evidence = {kind = "runner.exited", detail = "the runner ended without its child's result: " .. cause}})
         end
-        store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = cause}})
+        -- The attempt names its runner until what it held is recorded.
+        if settled and not settled.ok then
+            logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(settled.message)})
+        else
+            store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = cause}})
+        end
         M.wake_supervision(db, attempt_id, row.placement_kind)
     end
     db:release()
@@ -503,12 +525,12 @@ function M.sweep(): Reply
         elseif present == false or attempt.exit_source then
             result = M.reconcile_attempt(attempt)
             local reconciled = result.ok and bounds.object(result.value) or nil
-            if reconciled and reconciled.execution_state == "exited" then
+            if reconciled and (reconciled.execution_state == "exited" or reconciled.execution_state == "start_failed") then
                 local db_after = store.open()
                 local settled = db_after and store.attempt(db_after, attempt.attempt_id) or nil
                 if db_after then db_after:release() end
                 if settled then
-                    if session and present == false then result = report_window_exit(settled, session) end
+                    if session and present == false and settled.execution_state == "exited" then result = report_window_exit(settled, session) end
                     if owner and present then watched[#watched + 1] = owner end
                     local cleanup = M.cleanup_attempt(settled, true)
                     if result.ok then result = cleanup end

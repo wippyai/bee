@@ -19,6 +19,7 @@ M.MAX_EVIDENCE_PAGE = 64
 -- An attempt keeps the last lines of its log; thread records tell the rest.
 M.MAX_LOG = 64
 M.MAX_DETAIL_BYTES = 2048
+M.MAX_FAILURE_BYTES = 4096
 M.MAX_PREPARER_STATE_BYTES = 65536
 -- The right to run an attempt: to attach to it, start it, open its window and
 -- end its input. Only the processes that carry an agent hold it; the owner
@@ -105,7 +106,7 @@ local function project(row: Row): (types.Attempt?, string?)
     if home_key then home = "home:" .. home_key end
     local failure: string? = nil
     if row.start_failure ~= nil then
-        failure = bounds.text(row.start_failure, 4096)
+        failure = bounds.text(row.start_failure, M.MAX_FAILURE_BYTES)
         if not failure then return nil, "attempt start failure is corrupt" end
     end
     local cancelled = execution == "exited" and not failure and row.spawn == "none" and row.stop_reason ~= nil
@@ -306,7 +307,7 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     -- The claim of a native attempt names the boot it starts in, before any
     -- child exists: a later boot then proves that whatever ran has ended.
     if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
-    if after == "start_failed" and execution ~= after then fields.start_failure = update.evidence.detail end
+    if after == "start_failed" and execution ~= after then fields.start_failure = update.evidence.detail:sub(1, M.MAX_FAILURE_BYTES) end
     local at = M.now()
     local lines, sequence = log(row, update.evidence.kind, update.evidence.detail, at)
     if not lines or not sequence then return refuse("STORAGE", "attempt log is corrupt") end
@@ -329,33 +330,44 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     if not attempt then return refuse("STORAGE", attempt_error or "read changed attempt") end
     return {ok = true, attempt = attempt}
 end
--- transition commits one named change by itself.
-function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
+-- commit keeps what changes made in one transaction only when they succeeded.
+local function commit(db: sql.DB, changes: (sql.Transaction) -> Result): Result
     local tx = db:begin()
     if not tx then return {ok = false, code = "STORAGE", message = "begin transition"} end
-    local changed = M.change(tx, attempt_id, update)
+    local changed = changes(tx)
     if not changed.ok then tx:rollback(); return changed end
     local committed, commit_err = tx:commit()
     if commit_err or committed ~= true then tx:rollback(); return {ok = false, code = "STORAGE", message = "commit transition"} end
     return changed
 end
+-- transition commits one named change by itself.
+function M.transition(db: sql.DB, attempt_id: string, update: Update): Result
+    return commit(db, function(tx: sql.Transaction): Result return M.change(tx, attempt_id, update) end)
+end
 -- fail_start ends a start that made no child. One that asked for a child
 -- without a definite refusal may have one, so only a later proof ends it. The
--- inventory of a container runtime is such a proof.
+-- inventory of a container runtime is such a proof. An attempt that already
+-- ended is answered as it stands.
 function M.fail_start(db: sql.DB, attempt_id: string, reason: string): Result
-    local row, row_error = state(db, attempt_id)
-    if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
-    if row.execution_state == "start_failed" then return {ok = true, attempt = M.attempt(db, attempt_id)} end
-    local stopping = row.execution_state == "stopping"
-    if row.placement_kind ~= "docker" and row.spawn ~= "none" then
-        return M.transition(db, attempt_id, {change = "lose", evidence = {kind = "child.unproven", detail = reason .. "; a child may exist"}})
-    end
-    if stopping then return M.transition(db, attempt_id, {change = "not_started", evidence = {kind = "child.not_started", detail = reason}}) end
-    if row.placement_kind ~= "docker" then
-        local absent = M.transition(db, attempt_id, {change = "note", evidence = {kind = "child.not_started", detail = reason}})
-        if not absent.ok then return absent end
-    end
-    return M.transition(db, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
+    return commit(db, function(tx: sql.Transaction): Result
+        local row, row_error = state(tx, attempt_id)
+        if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
+        local execution = placement_decode.execution(row.execution_state)
+        if execution and types.ended(execution) then
+            local attempt, invalid = project(row)
+            if not attempt then return {ok = false, code = "STORAGE", message = invalid} end
+            return {ok = true, attempt = attempt}
+        end
+        if row.placement_kind ~= "docker" and row.spawn ~= "none" then
+            return M.change(tx, attempt_id, {change = "lose", evidence = {kind = "child.unproven", detail = reason .. "; a child may exist"}})
+        end
+        if execution == "stopping" then return M.change(tx, attempt_id, {change = "not_started", evidence = {kind = "child.not_started", detail = reason}}) end
+        if row.placement_kind ~= "docker" then
+            local absent = M.change(tx, attempt_id, {change = "note", evidence = {kind = "child.not_started", detail = reason}})
+            if not absent.ok then return absent end
+        end
+        return M.change(tx, attempt_id, {change = "fail_start", evidence = {kind = "child.start_failed", detail = reason}})
+    end)
 end
 -- The preparers one attempt planned, in order.
 function M.preparers(db: sql.DB, attempt_id: string): ({Preparer}?, string?)

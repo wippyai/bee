@@ -48,19 +48,10 @@ local function adopt(events: channel.Channel<process.Event>, attempt_id: string)
     process.unmonitor(owner)
     return refusal
 end
-local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, given: executors.Executor?)
-    local executor = given or executors
-    local events = assert(process.events())
-    local controls = assert(process.listen(protocol.TOPIC_CONTROL, {message = true}))
-    local function refuse_claim(code: string, message: string)
-        process.send(starter, reply_topic, {ok = false, error = {code = code, message = message}})
-    end
-    local unowned = adopt(events, attempt_id)
-    if unowned then return refuse_claim("UNAVAILABLE", unowned) end
-    local claimed, code, unclaimed = runs.claim(attempt_id, executor, "claim", "runner " .. process.pid())
-    if not claimed then return refuse_claim(code or "STORAGE", unclaimed or "claim attempt") end
-    local run: runs.Run = claimed
-    local db, spec = run.db, run.spec
+-- supervise takes a claimed attempt to its end.
+local function supervise(run: runs.Run, events: channel.Channel<process.Event>, controls: channel.Channel<process.Message>, executor: executors.Executor,
+    starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?)
+    local attempt_id, db, spec = run.attempt_id, run.db, run.spec
     local recipient, generation = run.recipient, run.generation
     local function note(kind: string, detail: string) runs.note(run, kind, detail) end
     service.wake_supervision(db, attempt_id, executor.kind)
@@ -550,5 +541,21 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     -- named, and its last wake comes with the end of the run.
     store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.finished", detail = "pending chunks " .. tostring(unacknowledged()) .. ", consumed through " .. tostring(consumed_through)}})
     runs.finish(run, false)
+end
+local function main(attempt_id: string, starter: string, reply_topic: string, expected_binding: string?, materialization_key: string?, given: executors.Executor?)
+    local executor = given or executors
+    local events = assert(process.events())
+    local controls = assert(process.listen(protocol.TOPIC_CONTROL, {message = true}))
+    local function refuse_claim(code: string, message: string)
+        process.send(starter, reply_topic, {ok = false, error = {code = code, message = message}})
+    end
+    local unowned = adopt(events, attempt_id)
+    if unowned then return refuse_claim("UNAVAILABLE", unowned) end
+    local claimed, code, unclaimed = runs.claim(attempt_id, executor, "claim", "runner " .. process.pid())
+    if not claimed then return refuse_claim(code or "STORAGE", unclaimed or "claim attempt") end
+    local run: runs.Run = claimed
+    runs.settling(run, function()
+        supervise(run, events, controls, executor, starter, reply_topic, expected_binding, materialization_key)
+    end)
 end
 return {main = main}

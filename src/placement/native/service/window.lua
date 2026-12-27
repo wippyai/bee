@@ -72,16 +72,9 @@ local function options(value: unknown): (Options?, string?)
     return {generation = generation, width = width, height = height, term = term, expected_binding = expected_binding}, nil
 end
 
--- open_local claims the attempt for the calling process and starts its child
--- in that process's terminal.
-function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
-    local id = bounds.id(attempt_id)
-    if not id then return nil, "attempt_id is invalid" end
-    local chosen, option_error = options(value)
-    if not chosen then return nil, option_error end
-    local claimed, _, unclaimed = runs.claim(id, executor, "open_window", "managed window " .. process.pid())
-    if not claimed then return nil, unclaimed or "the attempt cannot be opened" end
-    local run: runs.Run = claimed
+-- open_claimed starts the child of a claimed attempt in this process's
+-- terminal.
+local function open_claimed(run: runs.Run, id: string, chosen: Options, executor: executors.Executor): (Window?, string?)
     if chosen.generation and (run.generation ~= chosen.generation or run.recipient ~= process.pid()) then
         return nil, runs.refuse(run, "window attachment generation is not admitted")
     end
@@ -192,6 +185,22 @@ function M.open_local(attempt_id: string, value: unknown, executor: executors.Ex
             return acknowledged.ok, acknowledged.error and acknowledged.error.message or nil
         end,
     }, nil
+end
+
+-- open_local claims the attempt for the calling process and starts its child
+-- in that process's terminal.
+function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
+    local id = bounds.id(attempt_id)
+    if not id then return nil, "attempt_id is invalid" end
+    local chosen, option_error = options(value)
+    if not chosen then return nil, option_error end
+    local claimed, _, unclaimed = runs.claim(id, executor, "open_window", "managed window " .. process.pid())
+    if not claimed then return nil, unclaimed or "the attempt cannot be opened" end
+    local run: runs.Run = claimed
+    local opened: Window? = nil
+    local refused: string? = nil
+    runs.settling(run, function() opened, refused = open_claimed(run, id, chosen, executor) end)
+    return opened, refused
 end
 
 function M.open(attempt_id: string, value: unknown): (Window?, string?)

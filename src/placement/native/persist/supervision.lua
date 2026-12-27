@@ -8,11 +8,10 @@ local NATIVE = [[(placement_kind = 'native' AND (
     (execution_state = 'intended' AND starter_pid IS NOT NULL) OR
     execution_state IN ('starting', 'running', 'stopping') OR
     (execution_state IN ('exited', 'start_failed') AND trust_json IS NOT NULL) OR
-    (execution_state = 'exited' AND (
-        (cleanup_state != 'complete' AND EXISTS (
-            SELECT 1 FROM json_each(prepared_json) WHERE json_extract(value, '$.outcome') = 'planned')) OR
-        (exit_source IS NOT NULL AND session_ref LIKE 'bs:%' AND is_window = 1 AND exit_reported = 0)
-    ))))]]
+    (execution_state IN ('exited', 'start_failed') AND cleanup_state != 'complete' AND EXISTS (
+        SELECT 1 FROM json_each(prepared_json) WHERE json_extract(value, '$.outcome') = 'planned')) OR
+    (execution_state = 'exited' AND exit_source IS NOT NULL AND session_ref LIKE 'bs:%' AND is_window = 1 AND exit_reported = 0)
+    ))]]
 local DOCKER = [[placement_kind = 'docker' AND (
     (execution_state = 'intended' AND starter_pid IS NOT NULL) OR
     execution_state IN ('starting', 'running', 'stopping', 'uncertain') OR

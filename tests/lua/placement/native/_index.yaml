@@ -105,6 +105,8 @@ entries:
     - bee.credentials.binding:select
     - bee.tests.placement.native:fixture_stop_materialization
     - bee.tests.placement.native:fixture_start_unacknowledged
+    - bee.tests.placement.native:fixture_start_raising
+    - bee.tests.placement.native:fixture_open_window
     effect: allow
 - name: any_function_policy
   kind: security.policy
@@ -200,6 +202,8 @@ entries:
   - process
   - channel
   imports:
+    run: bee.placement.native.service:run
+    executor: bee.placement.native.service:executor
     arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
@@ -223,6 +227,8 @@ entries:
     - bee.placement.native.security:placement_exec_policy
     - bee.placement.native.security:placement_service_policy
   imports:
+    run: bee.placement.native.service:run
+    executor: bee.placement.native.service:executor
     arrange: bee.tests.placement:arrange
     bounds: bee.drivers.values:bounds
     protocol: bee.placement.native:protocol
@@ -230,6 +236,115 @@ entries:
     store: bee.placement.native.persist:store
     operations: bee.placement.native.service:operations
     resources: bee.placement.native.env:resources
+- name: raising_runner
+  kind: process.lua
+  source: file://start_outcome_fixture.lua
+  method: raising_runner
+  meta:
+    type: test_support
+  modules: [process, channel, time, exec, tty]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_runner_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.security.gateway:gateway_materialize_policy
+    - bee.process:client_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    runner: bee.placement.native.service:process_runner
+    run: bee.placement.native.service:run
+    window: bee.placement.native.service:window
+    executor: bee.placement.native.service:executor
+    operations: bee.placement.native.service:operations
+- name: claimed_runner
+  kind: process.lua
+  source: file://start_outcome_fixture.lua
+  method: claimed
+  meta:
+    type: test_support
+  modules: [process, channel, time, exec, tty]
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    runner: bee.placement.native.service:process_runner
+    run: bee.placement.native.service:run
+    window: bee.placement.native.service:window
+    executor: bee.placement.native.service:executor
+    operations: bee.placement.native.service:operations
+- name: fixture_start_raising
+  kind: function.lua
+  source: file://start_outcome_fixture.lua
+  method: start
+  meta:
+    type: test_support
+  modules: [process, channel, time, exec, tty]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    runner: bee.placement.native.service:process_runner
+    run: bee.placement.native.service:run
+    window: bee.placement.native.service:window
+    executor: bee.placement.native.service:executor
+    operations: bee.placement.native.service:operations
+- name: fixture_open_window
+  kind: function.lua
+  source: file://start_outcome_fixture.lua
+  method: open_window
+  meta:
+    type: test_support
+  modules: [process, channel, time, exec, tty]
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.placement.native.security:placement_runner_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    runner: bee.placement.native.service:process_runner
+    run: bee.placement.native.service:run
+    window: bee.placement.native.service:window
+    executor: bee.placement.native.service:executor
+    operations: bee.placement.native.service:operations
+- name: start_outcome_test
+  kind: function.lua
+  source: file://start_outcome_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+  modules: [process, channel, time, funcs, security]
+  security:
+    policies:
+    - bee.tests.placement.native:apply_test_policy
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.placement.native.security:placement_runner_policy
+  imports:
+    arrange: bee.tests.placement:arrange
+    spec_fixture: bee.tests.placement:spec_fixture
+    spec: bee.placement:spec
+    test: wippy.test:test
+    service: bee.placement.native.service:service
+    store: bee.placement.native.persist:store
+    principals: bee.tests.support.principals:bound
+    decode: bee.placement:decode
+    protocol: bee.placement.native:protocol
+    bounds: bee.drivers.values:bounds
 - name: preparer_temp_root
   kind: env.variable
   meta:

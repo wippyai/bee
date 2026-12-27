@@ -356,9 +356,38 @@ local function define_tests()
             local recovered = service.reconcile_attempt(attempt)
             test.is_true(recovered.ok)
             local ended = assert(store.attempt(db, req.attempt_id))
-            test.eq(ended.execution_state, "exited")
+            test.eq(ended.execution_state, "start_failed")
             db:release()
             test.is_true(service.sweep().ok)
+            local _, present = run_cmd({"test", "-e", path})
+            test.is_true(present ~= 0)
+            cleanup_dir(repo)
+        end)
+
+        test.it("cleans the worktree of a failed start in the sweep that finds it", function()
+            local repo = temp_dir()
+            init_repo(repo)
+            local db = assert(store.open())
+            local req = make_request(fresh("crash-sweep"), {worktree = "dedicated"})
+            claim_attempt(db, req)
+            local path = assert((workdir_preparers.setup(db, req, req.attempt_id, repo, {repo})))
+            local owner = assert(store.row(db, req.attempt_id)).runner_pid
+            assert(type(owner) == "string")
+            assert(process.monitor(owner))
+            local events = assert(process.events())
+            assert(process.terminate(owner))
+            while true do
+                local event = assert((events:receive()))
+                if event.kind == process.event.EXIT and tostring(event.from) == owner then break end
+            end
+            process.unmonitor(owner)
+            for index, held in ipairs(owners) do
+                if held == owner then table.remove(owners, index); break end
+            end
+            test.is_true(service.sweep().ok)
+            local ended = assert(store.attempt(db, req.attempt_id))
+            test.eq(ended.execution_state, "start_failed")
+            db:release()
             local _, present = run_cmd({"test", "-e", path})
             test.is_true(present ~= 0)
             cleanup_dir(repo)

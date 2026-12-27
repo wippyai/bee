@@ -459,7 +459,7 @@ local function define_tests()
             local db = assert(store.open())
             assert(arrange.put(db, attempt_id, {execution = "starting", fields = {runner_pid = (tostring(process.pid()):gsub("|0x%x+}$", "|0x7ffffff0}"))},
                 evidence = {kind = "runner.started", detail = "its runner died before it asked for a child"}}).ok)
-            test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "exited")
+            test.eq(native_fixture.attempt_of(native_fixture.call(OWNER, "reconcile", {attempt_id = attempt_id})).execution_state, "start_failed")
             assert(arrange.put(db, attempt_id, {fields = {runner_pid = process.pid()}, evidence = {kind = "test.late", detail = "its runner lives on"}}).ok)
             local late = store.transition(db, attempt_id, {change = "ask_child", evidence = {kind = "child.creating", detail = "late"}})
             db:release()

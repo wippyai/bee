@@ -74,6 +74,30 @@ function M.refuse(run: Run, reason: string): string
     run.db:release()
     return reason
 end
+-- settling runs the work of a claimed start. An error that ends the work while
+-- the attempt is still starting is recorded here as the start's failure, with
+-- its cause, and raised again.
+function M.settling(run: Run, work: () -> ())
+    local completed, failure = pcall(work)
+    if completed then return end
+    local db, problem = store.open()
+    if db then
+        local attempt = store.attempt(db, run.attempt_id)
+        if attempt and attempt.execution_state == "starting" then
+            local failed = store.fail_start(db, run.attempt_id, service.UNSTARTED .. ": " .. tostring(failure))
+            if failed.ok then
+                M.end_binding(run, "revoke", "start failed")
+                service.wake_supervision(db, run.attempt_id, run.executor.kind)
+                service.tell_carrier(run.attempt_id)
+            else
+                problem = failed.message
+            end
+        end
+        db:release()
+    end
+    if problem then failure = tostring(failure) .. "; record failed start: " .. problem end
+    error(failure, 0)
+end
 -- launch takes a claimed attempt to its child, which open starts, and answers
 -- why there is none.
 function M.launch(run: Run, gateway_binding: string?, key: string?, terminal: boolean, open: (executors.Ready) -> Opened): string?

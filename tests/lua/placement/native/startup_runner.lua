@@ -6,6 +6,8 @@ local operations = require("operations")
 local resources = require("resources")
 local store = require("store")
 local arrange = require("arrange")
+local runs = require("run")
+local executors = require("executor")
 local protocol = require("protocol")
 local bounds = require("bounds")
 local M = {}
@@ -20,9 +22,10 @@ function M.main(attempt_id: string, starter: string, reply_topic: string, _bindi
     assert(process.send(assert(process.registry.lookup(resources.RUNNERS, process.registry.LOCAL)), resources.RUNNERS_ADOPT, {attempt_id = attempt_id}))
     assert((adopted:receive()))
     process.unlisten(adopted)
-    local db = assert(store.open())
-    local claimed = store.transition(db, attempt_id, {change = "claim", evidence = {kind = "runner.started", detail = "controllable fixture"}})
-    assert(claimed.ok, claimed.message)
+    local claimed, _, refused = runs.claim(attempt_id, executors, "claim", "controllable fixture")
+    assert(claimed, refused)
+    local run: runs.Run = claimed
+    local db = run.db
     local function retire()
         local current = assert(store.attempt(db, attempt_id))
         if current.execution_state == "running" or current.execution_state == "starting" or current.execution_state == "stopping" then
@@ -33,7 +36,7 @@ function M.main(attempt_id: string, starter: string, reply_topic: string, _bindi
     end
     local row = assert(store.row(db, attempt_id))
     local control_token = row.control_token
-    assert(process.send(starter, reply_topic, {ok = true, value = claimed.attempt}))
+    assert(process.send(starter, reply_topic, {ok = true, value = run.attempt}))
     local function status(message: process.Message, data: {[string]: unknown}): boolean
         if data.command ~= "status" then return false end
         assert(data.control_token == control_token and data.attempt_id == attempt_id and type(data.probe) == "string")
@@ -66,8 +69,7 @@ function M.main(attempt_id: string, starter: string, reply_topic: string, _bindi
     end
     if not cancelled then
         if request.launch.argv[1] == "exit" then
-            db:release()
-            error("fixture runner crashed before its child ran")
+            runs.settling(run, function() error("fixture runner crashed before its child ran") end)
         elseif request.launch.argv[1] == "refuse" then
             assert(store.fail_start(db, attempt_id, "fixture daemon refused containers/create").ok)
             service.tell_carrier(attempt_id)

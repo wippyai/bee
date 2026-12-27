@@ -75,6 +75,7 @@ entries:
     policy_groups: bee.hub.package:policy_groups
     requirements: bee.hub.package:requirements
     semver: bee.hub.package:semver
+    broad: bee.approvals.types:broad
 - name: inventory_reader
   kind: library.lua
   source: file://inventory_reader.lua

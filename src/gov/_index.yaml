@@ -33,7 +33,7 @@ entries:
   kind: registry.entry
   meta:
     type: bee.gov.activation_profiles
-    comment: Host-selected capability ceilings and explicit profiles; libraries is the ceiling of Hub packages that carry no application, and its broad authority is what a person approves item by item; remote artifacts cannot edit this entry
+    comment: Host-selected capability ceilings and explicit profiles; libraries is the ceiling of Hub packages that carry no application, and broad names the power a person approves for each module and kind; remote artifacts cannot edit this entry
   data:
     profiles: []
     workspace_applications:
@@ -63,12 +63,12 @@ entries:
       reserved_namespaces: [app, bee]
       broad:
         modules:
-          registry: can read and change Bee's registry
-          security: can grant itself any permission
-          system: can read and control this Bee
+          registry: registry
+          security: self_grant
+          system: control
         kinds:
-          env.storage.os: can read this machine's environment variables
-          fs.directory: can use a folder on this machine
+          env.storage.os: environment
+          fs.directory: folders
 - name: publication_profiles
   kind: registry.entry
   meta:
@@ -316,6 +316,7 @@ entries:
   modules: [registry, hash, json, time]
   imports:
     entry_facts: bee.gov:entry_facts
+    broad: bee.approvals.types:broad
     hive_operations: bee.hive:operations
     requirements: bee.hub.package:requirements
     store: bee.gov:store

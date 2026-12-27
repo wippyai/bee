@@ -19,7 +19,8 @@ function M.payload_lines(value: unknown): {string}
     local lines: {string} = {}
     local payload = view.proposal.payload
     local keys: {string} = {}
-    for key in pairs(payload) do keys[#keys + 1] = tostring(key) end
+    -- permission_lines names each part of the broad list.
+    for key in pairs(payload) do if key ~= "broad" then keys[#keys + 1] = tostring(key) end end
     table.sort(keys)
     for _, key in ipairs(keys) do
         if #lines >= M.MAX_PAYLOAD_LINES then break end
@@ -36,7 +37,7 @@ function M.payload_lines(value: unknown): {string}
     return lines
 end
 local MAX_REVIEW_ITEMS = 128
-type Review = {broad: {string}, capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
+type Review = {broad: {broad_authority.Item}, capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
 
 local function review_strings(raw: unknown, label: string): ({string}?, string?)
     local result: {string} = {}
@@ -79,7 +80,22 @@ local function review(payload: Object): (Review?, string?)
     return {broad = broad, capabilities = capabilities, changes = changes, migrations = migrations, replaces = replaces}, nil
 end
 
-function M.permission_lines(value: unknown): {string}
+local BROAD = "Broad authority you approve"
+-- broad_lines puts the broad authority of a request above its other lines.
+local function broad_lines(broad: {broad_authority.Item}, rest: {string}, named: boolean): {string}
+    if #broad == 0 then return rest end
+    local lines: {string} = {BROAD .. (named and "" or " · Details names each part")}
+    for _, text in ipairs(named and broad_authority.details(broad) or broad_authority.lines(broad)) do
+        local indent = text:match("^ *")
+        lines[#lines + 1] = indent .. (indent == "" and glyphs.capability .. " " or "  ") .. wire.text(text:sub(#indent + 1), broad_authority.MAX_BYTES)
+    end
+    for _, line in ipairs(rest) do lines[#lines + 1] = line end
+    return lines
+end
+
+-- permission_lines lists what a request asks for: broad authority grouped by
+-- what it lets the package do or, when named is set, with every entry.
+function M.permission_lines(value: unknown, named: boolean?): {string}
     local view = wire.decode_view(value)
     if not view then return {} end
     local payload = view.proposal.payload
@@ -95,8 +111,6 @@ function M.permission_lines(value: unknown): {string}
         lines[#lines + 1] = "Review unavailable: " .. wire.text(review_error, wire.LINE_LIMIT)
         return lines
     end
-    -- Every broad item is shown, whatever the bound on the other lines.
-    for _, item in ipairs(shown.broad) do lines[#lines + 1] = "Broad authority: " .. wire.text(item, broad_authority.MAX_BYTES) end
     append(shown.changes, "Change: ")
     append(shown.capabilities, "Allows: ")
     -- A migration changes the application's database for good; the person
@@ -106,7 +120,8 @@ function M.permission_lines(value: unknown): {string}
         lines[#lines + 1] = "Migration: " .. wire.text(row.id, 160) .. " on " .. wire.text(row.target_db, 160)
             .. ", changes the database for good"
     end
-    return lines
+    -- Broad authority leads, whole, whatever the bound on the other lines.
+    return broad_lines(shown.broad, lines, named == true)
 end
 -- One section of the install card: its heading and its statements.
 type CardSection = {heading: string, lines: {string}}
@@ -331,8 +346,8 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
     end
     if #shown.broad > 0 then
         local statements: {string} = {}
-        for _, item in ipairs(shown.broad) do statements[#statements + 1] = glyphs.capability .. " " .. wire.text(item, broad_authority.MAX_BYTES) end
-        sections[1] = {heading = "Broad authority you approve", lines = statements}
+        for _, text in ipairs(broad_authority.lines(shown.broad)) do statements[#statements + 1] = glyphs.capability .. " " .. wire.text(text, broad_authority.MAX_BYTES) end
+        sections[1] = {heading = BROAD, lines = statements}
     end
     for _, raw in ipairs(shown.capabilities) do can[#can + 1] = glyphs.capability .. " " .. wire.text(raw, wire.LINE_LIMIT) end
     if self_edit then

@@ -74,6 +74,7 @@ entries:
     wire: bee.approvals.inbox.app:wire
     view: bee.approvals.inbox.app:view
     question_form: bee.approvals.inbox.app:question_form
+    broad: bee.approvals.types:broad
     review_lines: bee.approvals.inbox.app:review_lines
     appearance: bee.ui:appearance
 - name: surface_test

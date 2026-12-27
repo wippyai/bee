@@ -9,6 +9,7 @@ local view = require("view")
 local question_form = require("question_form")
 local review_lines = require("review_lines")
 local appearance = require("appearance")
+local broad = require("broad")
 type Object = {[string]: unknown}
 local function reply(raw: Object): model.Reply
     local decoded = wire.decode_reply(raw)
@@ -30,12 +31,14 @@ local function new_state(workspaces: {string}): model.State
 end
 local function define_tests()
     test.describe("Inbox card wording", function()
-        test.it("shows every statement of broad authority on the opened card and decides it only there", function()
-            local statements = {"acme.lib:rules allows " .. string.rep("acme.verb, ", 30) .. "acme.last on everything", "acme.lib:main can grant itself any permission"}
+        test.it("shows broad authority on the opened card in plain groups, names each part in Details and decides it only there", function()
+            local statement = string.rep("acme.verb, ", 30) .. "acme.last on everything"
+            local items = {{entry = "acme.lib:rules", kind = "security.policy", power = "allows", of = statement},
+                {entry = "acme.lib:main", kind = "function.lua", power = "self_grant"}}
             for ref, payload in pairs({["bee.hub:apply"] = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {}},
                 ["bee.gov:establish-overlay"] = {title = "Notes", version = "1.0.0", source_workspace = "notes", migrations = {}}} :: {[string]: Object}) do
                 local state = new_state({"ws-1"})
-                local function shown(broad: unknown): (string, boolean)
+                local function shown(broad: unknown, technical: boolean?): (string, boolean)
                     payload.broad = broad
                     local item = request("broad", "pending", "Install acme/lib 1.0.0 from the Hub?")
                     item.proposal = {kind = "operation", ref = ref, revision = string.rep("a", 64), input_digest = string.rep("a", 64), payload = payload}
@@ -44,19 +47,62 @@ local function define_tests()
                     local quick = view.quick_decidable(model.rows(state)[1], state.displays)
                     model.select(state, "broad")
                     model.apply_read(state, "broad", reply({ok = true, value = item}))
-                    local drawn = view.draw(100, 40, appearance.defaults(), state, model.rows(state), 0, "")
+                    state.technical = technical == true
+                    local drawn = view.draw(100, 60, appearance.defaults(), state, model.rows(state), 0, "")
                     return (tty.text.plain(table.concat(drawn.rows, "\n")):gsub("%s+", " ")), quick
                 end
-                local text, quick = shown(statements)
+                local text, quick = shown(items)
                 test.is_false(quick, ref)
-                for _, statement in ipairs(statements) do test.contains(text, statement) end
-                test.contains(text, "Broad authority")
-                text, quick = shown({count = 1})
-                test.is_false(quick, ref)
-                test.contains(text, "Review unavailable")
+                test.contains(text, "Broad authority you approve")
+                test.contains(text, "Can grant itself any permission (1 part)")
+                test.contains(text, "Is allowed " .. statement .. " (1 rule)")
+                test.is_nil((text:find("acme.lib:", 1, true)), ref)
+                text = shown(items, true)
+                test.contains(text, "acme.lib:rules is allowed " .. statement)
+                test.contains(text, "acme.lib:main can grant itself any permission")
+                for _, malformed in ipairs({{count = 1}, {"acme.lib:main can grant itself any permission"}, {{entry = "acme.lib:main", kind = "function.lua", power = "unheard_of"}},
+                    {{entry = "acme.lib:main", kind = "function.lua", power = "host"}}, {items[2], items[2]}} :: {unknown}) do
+                    text, quick = shown(malformed)
+                    test.is_false(quick, ref)
+                    test.contains(text, "Review unavailable")
+                end
                 text = shown({})
                 test.is_nil((text:find("Broad authority", 1, true)), ref)
             end
+        end)
+        test.it("reads the card of a library with many powerful parts as six short lines, most powerful first", function()
+            local items: {Object} = {}
+            local function add(entry: string, kind: string, power: string, of: string?) items[#items + 1] = {entry = "wippy.llm." .. entry, kind = kind, power = power, of = of} end
+            for _, service in ipairs({"bedrock:credential_refresher.service", "google.oauth2:token_refresher.service"}) do
+                add(service, "process.service", "group", "wippy.security:process of wippy/security")
+                add(service, "process.service", "host", "bee:workers")
+                add(service, "process.service", "starts")
+            end
+            add("bedrock:system_env", "env.storage.os", "environment"); add("env:envs", "env.storage.os", "environment")
+            add("discovery:models", "library.lua", "registry"); add("discovery:providers", "library.lua", "registry")
+            add("openai:client", "library.lua", "self_grant"); add("openai_compat:client", "library.lua", "self_grant")
+            local state = new_state({"ws-1"})
+            local item = request("llm", "pending", "Install wippy/llm 0.5.32 from the Hub? It asks for broad authority:\nCan grant itself any permission (2 parts)")
+            item.proposal = {kind = "operation", ref = "bee.hub:apply", revision = string.rep("a", 64), input_digest = string.rep("a", 64),
+                payload = {action = "install", component = "wippy/llm", version = "0.5.32", permission_changes = {}, broad = items,
+                    review = {title = "Install wippy/llm 0.5.32 from the Hub?"}}}
+            model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+            model.select(state, "llm")
+            model.apply_read(state, "llm", reply({ok = true, value = item}))
+            local lines: {string} = {}
+            for _, row in ipairs(view.draw(88, 30, appearance.defaults(), state, model.rows(state), 0, "").rows) do
+                lines[#lines + 1] = (tty.text.plain(row):gsub("^[%s›]+", ""):gsub("%s+$", ""))
+            end
+            test.contains(table.concat(lines, "\n"), table.concat({"Install wippy/llm 0.5.32 from the Hub?", "", "From: bee.test.requester", "Access: This action",
+                "Broad authority you approve · Details names each part",
+                "◆ Can grant itself any permission (2 parts)",
+                "◆ Runs in Bee's own worker group with all its permissions (2 services)",
+                "◆ Can read and change Bee's registry (2 parts)",
+                "◆ Starts 2 background services by itself",
+                "◆ Reads this machine's environment variables (2 parts)"}, "\n"))
+            state.technical = true
+            local named = tty.text.plain(table.concat(view.draw(120, 60, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
+            for _, one in ipairs(assert(broad.items(items))) do test.contains(named, broad.statement(one)) end
         end)
         test.it("names the asking agent on a question card and quotes the agent's own words", function()
             local state = new_state({"ws-1"})

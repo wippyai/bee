@@ -11,6 +11,7 @@ local native_compat = require("native_compat")
 local requirements = require("requirements")
 local semver = require("semver")
 local policy_groups = require("policy_groups")
+local broad_authority = require("broad")
 local M = {}
 type Request = {action: string, component: string, version: string, parameters: {requirements.Parameter}, migration_policy: string}
 type Module = {component: string, version: string, previous_version: string, digest: string,
@@ -22,7 +23,7 @@ type PolicyChange = {id: string, component: string, change: string, actions: {st
     groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
     modules: {Module}, missing: {string}, migrations: {Migration}, starts: {string}, capabilities: {string},
-    policy_changes: {PolicyChange}, broad: {string}, ready: boolean, conversion: inventory.Conversion?}
+    policy_changes: {PolicyChange}, broad: {broad_authority.Item}, ready: boolean, conversion: inventory.Conversion?}
 type Prepared = {plan: Plan, resolved: graph.Result, installed: inventory.Result, baseline: unknown}
 
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange

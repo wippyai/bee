@@ -21,7 +21,7 @@ type EntryFacts = {
     modules: {string}, policies: {string}, groups: {string},
     actors: {string}, security_groups: {string}, meta_type: string?,
     command: boolean, role: boolean, application_ref: string?,
-    binding_defaults: {string}, binding_methods: {Binding}, runs: {string}, reach: {{words: string, ref: string?}},
+    binding_defaults: {string}, binding_methods: {Binding}, runs: {string}, reach: {{power: string, of: string, ref: string?}},
     targets: {{entry: string, path: string}},
     auto_start: boolean, migrations: {Migration},
     config_lists: {string}, config_empty: {string},
@@ -136,23 +136,24 @@ local LAUNCH_TYPES: {[string]: boolean} = {["bee.launch_definition"] = true, ["b
 local RUNS: {[string]: string} = {["http.endpoint"] = "func", ["process.service"] = "process"}
 
 -- The fields that place an entry on the host or connect it to something
--- outside its package: refs name an entry, which may be the package's own.
-type Reach = {field: string, words: string, ref: boolean?, meta: boolean?, list: boolean?}
-local MIDDLEWARE: Reach = {field = "middleware", words = "handles requests with", list = true}
+-- outside its package, each with the power it takes: refs name an entry, which
+-- may be the package's own.
+type Reach = {field: string, power: string, ref: boolean?, meta: boolean?, list: boolean?}
+local MIDDLEWARE: Reach = {field = "middleware", power = "middleware", list = true}
 local REACH: {[string]: {Reach}} = {
-    ["process.service"] = {{field = "host", words = "runs on the host", ref = true}},
-    ["http.service"] = {{field = "addr", words = "listens on the network address"}},
-    ["http.router"] = {{field = "server", words = "adds routes to the server", ref = true, meta = true}, MIDDLEWARE,
-        {field = "post_middleware", words = "handles requests with", list = true}},
-    ["http.endpoint"] = {{field = "router", words = "answers requests to the router", ref = true, meta = true}},
-    ["http.static"] = {{field = "server", words = "serves files on the server", ref = true, meta = true},
-        {field = "fs", words = "serves the files of", ref = true}, MIDDLEWARE},
-    ["db.sql.sqlite"] = {{field = "file", words = "opens the database file"}},
-    ["db.sql.postgres"] = {{field = "host", words = "connects to the database server"}},
-    ["db.sql.mysql"] = {{field = "host", words = "connects to the database server"}},
-    ["store.sql"] = {{field = "database", words = "keeps data in the database", ref = true}},
-    ["env.variable"] = {{field = "storage", words = "is read from", ref = true}},
-    ["fs.directory"] = {{field = "directory", words = "can use the folder"}},
+    ["process.service"] = {{field = "host", power = "host", ref = true}},
+    ["http.service"] = {{field = "addr", power = "listens"}},
+    ["http.router"] = {{field = "server", power = "routes", ref = true, meta = true}, MIDDLEWARE,
+        {field = "post_middleware", power = "middleware", list = true}},
+    ["http.endpoint"] = {{field = "router", power = "answers", ref = true, meta = true}},
+    ["http.static"] = {{field = "server", power = "serves", ref = true, meta = true},
+        {field = "fs", power = "serves_folder", ref = true}, MIDDLEWARE},
+    ["db.sql.sqlite"] = {{field = "file", power = "database_file"}},
+    ["db.sql.postgres"] = {{field = "host", power = "database_server"}},
+    ["db.sql.mysql"] = {{field = "host", power = "database_server"}},
+    ["store.sql"] = {{field = "database", power = "database", ref = true}},
+    ["env.variable"] = {{field = "storage", power = "variable", ref = true}},
+    ["fs.directory"] = {{field = "directory", power = "folder"}},
 }
 
 function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (EntryFacts?, Refusal?)
@@ -220,17 +221,17 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
         runs[1] = id:find(":", 1, true) and id or namespace_of(entry.id) .. ":" .. id
     end
 
-    local reach: {{words: string, ref: string?}} = {}
+    local reach: {{power: string, of: string, ref: string?}} = {}
     for _, item in ipairs(REACH[entry.kind] or {}) do
         local holder = item.meta and (data.meta == nil and meta or bounds.object(data.meta) or {}) or data
         local variable, value = holder[item.field .. "_env"], holder[item.field]
         local names, names_err = authority_names(entry.id, item.field, item.list and value or value ~= nil and {value} or nil)
         if not names then return nil, names_err end
         if variable ~= nil then
-            reach[#reach + 1] = {words = item.words .. " that the variable " .. tostring(variable) .. " names"}
+            reach[#reach + 1] = {power = item.power, of = "that the variable " .. tostring(variable) .. " names"}
         elseif #names > 0 then
             local name = table.concat(names, ", ")
-            reach[#reach + 1] = {words = item.words .. " " .. name, ref = item.ref and (name:find(":", 1, true) and name or namespace_of(entry.id) .. ":" .. name) or nil}
+            reach[#reach + 1] = {power = item.power, of = name, ref = item.ref and (name:find(":", 1, true) and name or namespace_of(entry.id) .. ":" .. name) or nil}
         end
     end
 

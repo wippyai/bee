@@ -60,7 +60,7 @@ local function define_tests()
                 test.eq(assert(model.confirm_intent(state)).expected_digest, string.rep("a", 64))
             end
         end)
-        test.it("lists every statement of broad authority whole and refuses a plan whose list it cannot read", function()
+        test.it("lists broad authority in plain groups with each part in Details, and refuses a plan whose list it cannot read", function()
             local function planned(broad: unknown): model.State
                 local state = model.new()
                 model.select(state, "acme/lib")
@@ -74,10 +74,15 @@ local function define_tests()
                     request = {action = "install", component = "acme/lib", version = "1.0.0", parameters = {}, migration_policy = "up"}}})
                 return state
             end
-            local statement = "acme.lib:rules allows " .. string.rep("acme.verb, ", 30) .. "acme.last on everything"
-            local text = tty.text.plain(table.concat(draw(100, 40, planned({statement}), 0, "").rows, "")):gsub("%s+", "")
-            test.contains(text, "BROADAUTHORITYYOUAPPROVE")
-            test.contains(text, (statement:gsub("%s+", "")))
+            local verbs = string.rep("acme.verb, ", 30) .. "acme.last on everything"
+            local state = planned({{entry = "acme.lib:rules", kind = "security.policy", power = "allows", of = verbs},
+                {entry = "acme.lib:one", kind = "function.lua", power = "self_grant"}, {entry = "acme.lib:two", kind = "library.lua", power = "self_grant"}})
+            local text = tty.text.plain(table.concat(draw(100, 40, state, 0, "").rows, "")):gsub("%s+", "")
+            test.contains(text, "BROADAUTHORITYYOUAPPROVECangrantitselfanypermission(2parts)Isallowed" .. verbs:gsub("%s+", "") .. "(1rule)")
+            test.is_nil((text:find("acme.lib:", 1, true)))
+            local named = tty.text.plain(table.concat(view.draw(100, 50, appearance.defaults(), state, 0, "", false, nil, nil,
+                {tabs = CHROME.tabs, active = CHROME.active, technical = true}).rows, "")):gsub("%s+", "")
+            for _, entry in ipairs({"rulesisallowed", "onecangrantitself", "twocangrantitself"}) do test.contains(named, "acme.lib:" .. entry) end
             local unreadable = planned({count = 1})
             test.is_nil(unreadable.plan)
             test.neq(unreadable.notice, "")

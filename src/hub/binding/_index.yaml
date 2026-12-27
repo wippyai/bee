@@ -70,6 +70,7 @@ entries:
     service_lifecycle: bee.hub.binding:lifecycle
     review: bee.hub.package:review
     admission: bee.gov:admission
+    broad: bee.approvals.types:broad
 - name: lifecycle
   kind: library.lua
   source: file://lifecycle.lua

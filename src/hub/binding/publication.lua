@@ -20,6 +20,7 @@ local service_lifecycle = require("service_lifecycle")
 local operations = require("operations")
 local review = require("review")
 local admission = require("admission")
+local broad_authority = require("broad")
 local M = {}
 type Result = hub_result.Result
 type ExpectedModule = {component: string, version: string, change: string}
@@ -700,7 +701,7 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
     local displayed = prepared.plan
     if displayed.digest ~= measured then return hub_result.failure("STALE", "the install plan changed; refresh and confirm it again") end
     if #displayed.broad > 0 and approved ~= true then
-        return hub_result.failure("DENIED", "only the person approves this package; it " .. table.concat(displayed.broad, "; "))
+        return hub_result.failure("DENIED", "only the person approves this package. " .. table.concat(broad_authority.lines(displayed.broad), "; "))
     end
     if not displayed.ready then return hub_result.failure("INCOMPLETE", "fill the missing package requirements") end
     local baseline, baseline_error = registry.snapshot()

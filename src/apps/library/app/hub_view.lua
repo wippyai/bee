@@ -8,6 +8,7 @@ local appearance = require("appearance")
 local frame = require("frame")
 local model = require("model")
 local contents = require("contents")
+local broad_authority = require("broad")
 local M = {}
 local RESET = "\27[0m"
 type Frame = {rows: {string}, hits: {frame.Hit}, controls: frame.Controls?, capacity: integer, offset: integer, operation_detail_offset: integer}
@@ -407,7 +408,7 @@ local function draw_base(width: integer, height: integer, preferences: appearanc
     end
     if #plan.broad > 0 then
         heading("Broad authority you approve")
-        for _, text in ipairs(plan.broad) do item(text) end
+        for _, text in ipairs(chrome.technical and broad_authority.details(plan.broad) or broad_authority.lines(plan.broad)) do item(text) end
     end
     if #changes > 0 or unchanged > 0 then
         heading("Packages", unchanged > 0 and (tostring(unchanged) .. " installed modules unchanged") or nil)

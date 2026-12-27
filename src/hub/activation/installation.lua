@@ -197,18 +197,20 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
         if not id then return nil, nil, "Hub plan auto start is malformed" end
         starts[#starts + 1] = id
     end
-    -- Broad authority leads what the person reads, one plain statement each.
+    -- Broad authority leads what the person reads, in the wording every surface
+    -- shares; the proposal carries each power of each entry.
     local broad = broad_authority.items(plan.broad)
     if not broad then return nil, nil, "Hub plan broad authority is malformed" end
+    local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
+    local question = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
     local proposal: Object = {kind = "operation", ref = M.REF, revision = digest, input_digest = digest,
-        payload = {action = action, component = component, version = version, source = M.SOURCE,
+        payload = {action = action, component = component, version = version, source = M.SOURCE, review = {title = question},
             plan_digest = digest, base_revision = revision, migration_policy = migration_policy, parameters = parameters,
             dependency_changes = dependencies, permission_changes = policies, broad = broad, migrations = migrations,
             auto_start = starts, binding_id = context.binding_id, thread_id = context.thread_id, action_id = context.action_id,
             attempt_id = context.attempt_id}}
-    local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
-    local prompt = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
-    if #broad > 0 then prompt = prompt .. " It asks for broad authority." end
+    local prompt = question
+    if #broad > 0 then prompt = question .. " It asks for broad authority:\n" .. table.concat(broad_authority.lines(broad), "\n") end
     return proposal, prompt, nil
 end
 

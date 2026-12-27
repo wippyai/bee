@@ -80,6 +80,7 @@ entries:
     libraries: bee.tests.hub:libraries_data
     installation: bee.hub.activation:installation
     requirements: bee.hub.package:requirements
+    broad: bee.approvals.types:broad
     replica_fixture: bee.tests.gov:replica_fixture
 - name: admission_security_test
   kind: function.lua

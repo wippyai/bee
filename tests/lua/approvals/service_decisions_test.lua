@@ -63,7 +63,7 @@ local function define_tests()
             local workspace = "ws-batch-broad-" .. key()
             local plain = value(call(requester, "request", request_of(workspace)))
             local asked = proposal()
-            assert(bounds.object(asked.payload)).broad = {"acme.lib:main can grant itself any permission"}
+            assert(bounds.object(asked.payload)).broad = {{entry = "acme.lib:main", kind = "function.lua", power = "self_grant"}}
             local broad = value(call(requester, "request", request_of(workspace, {proposal = asked})))
             local function item(view: {[string]: unknown}, decision: string): {[string]: unknown}
                 return {approval_id = view.approval_id, expected_revision = view.revision, proposal_digest = view.proposal_digest,

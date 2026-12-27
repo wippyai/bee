@@ -12,6 +12,7 @@ local json = require("json")
 local installation = require("installation")
 local libraries = require("libraries")
 local requirements = require("requirements")
+local broad_authority = require("broad")
 local security = require("security")
 local artifact = require("artifact")
 local admission = require("admission")
@@ -43,6 +44,13 @@ local function refused(reply: Object): Refused?
     end
     local fault = bounds.object(reply.error) or reply
     return {code = tostring(fault.code), message = tostring(fault.message), remedy = tostring(fault.remedy or value.remedy or "")}
+end
+
+-- stated reads broad authority as the statement of each entry.
+local function stated(raw: unknown): string
+    local statements: {string} = {}
+    for _, item in ipairs(assert(broad_authority.items(raw))) do statements[#statements + 1] = broad_authority.statement(item) end
+    return table.concat(statements, "\n")
 end
 
 local function mismatch(case: Case, got: Refused?): string?
@@ -174,7 +182,7 @@ local function define_tests()
             local shown = harness.value(hub("plan", "1.1.0"))
             test.eq(shown.ready, true)
             local _, approved = cases.library()
-            test.eq(table.concat(shown.broad :: {string}, "\n"), table.concat(approved, "\n"))
+            test.eq(stated(shown.broad), table.concat(approved, "\n"))
             test.eq(table.concat(shown.starts :: {string}, ","), "acme.attack:service")
             test.eq(assert(bounds.object((shown.policy_changes :: {unknown})[1])).id, "acme.attack:read")
         end)
@@ -187,7 +195,7 @@ local function define_tests()
             local request = {action = "install", component = "acme/attack", version = "1.2.0"}
             local planned = harness.value(harness.reply(caller("bee.apps.library:hub_operations"):call("bee.hub.binding:call", {operation = "plan", request = request})))
             local _, statements = cases.broad()
-            test.eq(table.concat(planned.broad :: {string}, "\n"), table.concat(statements, "\n"))
+            test.eq(stated(planned.broad), table.concat(statements, "\n"))
             -- An application the person let manage packages cannot confirm it.
             local managed = refused(harness.reply(caller("bee.tests.gov:hub_manage_policy"):call("bee.hub.binding:call", {operation = "apply", request = request,
                 expected_digest = planned.digest})))
@@ -197,20 +205,26 @@ local function define_tests()
             assert(bounds.object(planned.request)).migration_policy = "up"
             local proposal, prompt = installation.proposal(planned, {binding_id = "b", thread_id = "t", action_id = "a", attempt_id = "x"})
             local payload = assert(bounds.object(assert(proposal).payload))
-            test.eq(table.concat(payload.broad :: {string}, "\n"), table.concat(statements, "\n"))
-            test.eq(prompt, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority.")
+            test.eq(stated(payload.broad), table.concat(statements, "\n"))
+            -- The agent's request reads as the card does: what the library may do,
+            -- grouped, most powerful first, each with how many entries do it.
+            local asked = tostring(prompt)
+            test.contains(asked, "Install acme/attack 1.2.0 from the Hub? It asks for broad authority:\nCan grant itself any permission (1 part)\nCan do anything in this Bee (1 rule)\n")
+            test.contains(asked, "Starts 1 background service by itself")
+            test.is_nil((asked:find("acme.attack:service", 1, true)))
+            test.eq(assert(bounds.object(payload.review)).title, "Install acme/attack 1.2.0 from the Hub?")
         end)
 
         test.it("installs Wippy's own libraries with the review each one needs", function()
             local broad_of: {[string]: string} = {}
             -- phrases drops the entry each statement names, leaving every kind of
             -- authority the library asks for once.
-            local function phrases(package: any, broad: {string}): string
+            local function phrases(package: any, broad: {broad_authority.Item}): string
                 local seen: {[string]: boolean}, found: {string} = {}, {}
                 for _, item in ipairs(broad) do
-                    local id, phrase = item:match("^(%S+) (.+)$")
-                    test.eq(assert(id):sub(1, 6), "wippy.", package.component)
-                    if not seen[assert(phrase)] then seen[assert(phrase)] = true; found[#found + 1] = assert(phrase) end
+                    test.eq(item.entry:sub(1, 6), "wippy.", package.component)
+                    local phrase = broad_authority.phrase(item.power, item.of)
+                    if not seen[phrase] then seen[phrase] = true; found[#found + 1] = phrase end
                 end
                 table.sort(found)
                 return #found == 0 and "narrow" or table.concat(found, "; ")
@@ -247,12 +261,12 @@ local function define_tests()
                 ["wippy/agent"] = "can grant itself any permission; can read and change Bee's registry",
                 ["wippy/docs"] = "narrow",
                 ["wippy/embeddings"] = "can read and change Bee's registry; changes the database bee:db",
-                ["wippy/facade"] = "adds routes to the server bee:server; allows contract.call on resolve; allows contract.open on everything; allows env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; allows fs.get on everything; allows funcs.call on everything; allows registry.find on everything; allows registry.get on everything; answers requests to the router bee:router; can read and change Bee's registry; can use the folder ./public/; serves files on the server bee:server",
-                ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; has every permission of the group wippy.security:process of wippy/security; runs on the host wippy.terminal:host; starts by itself",
-                ["wippy/relay"] = "allows anything on everything; allows process.registry.register, process.registry.unregister on user.*; allows process.send on everything; can grant itself any permission; can read and change Bee's registry; can read this machine's environment variables; runs on the host bee:workers; runs under the identity relay.central; starts by itself",
+                ["wippy/facade"] = "adds routes to the server bee:server; answers requests to the router bee:router; can read and change Bee's registry; can use the folder ./public/; is allowed contract.call on resolve; is allowed contract.open on everything; is allowed env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; is allowed fs.get on everything; is allowed funcs.call on everything; is allowed registry.find on everything; is allowed registry.get on everything; serves files on the server bee:server",
+                ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; has every permission of the group wippy.security:process of wippy/security; reads this machine's environment variables; runs on the host wippy.terminal:host; starts by itself",
+                ["wippy/relay"] = "acts under the identity relay.central; can do anything in this Bee; can grant itself any permission; can read and change Bee's registry; is allowed process.registry.register, process.registry.unregister on user.*; is allowed process.send on everything; reads this machine's environment variables; runs in Bee's own worker group; starts by itself",
                 ["wippy/session-util"] = "answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry",
-                ["wippy/usage"] = "allows db.get on bee:db; becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; runs under the identity system:wippy.usage.retention",
-                ["wippy/views"] = "adds routes to the server app:gateway; allows env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; allows fs.get on everything; allows funcs.call on *.views:*; allows funcs.call on wippy.facade:host_url; allows http_client.private_ip on everything; allows http_client.request on http://*, https://*; allows registry.find, registry.get on everything; answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry; handles requests with compress; is read from bee:os"}
+                ["wippy/usage"] = "acts under the identity system:wippy.usage.retention; becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; is allowed db.get on bee:db",
+                ["wippy/views"] = "adds routes to the server app:gateway; answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry; handles requests with compress; is allowed env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; is allowed fs.get on everything; is allowed funcs.call on *.views:*; is allowed funcs.call on wippy.facade:host_url; is allowed http_client.private_ip on everything; is allowed http_client.request on http://*, https://*; is allowed registry.find, registry.get on everything; keeps a setting in bee:os"}
             local wrong: {string} = {}
             for component, text in pairs(expected) do
                 if broad_of[component] ~= text then wrong[#wrong + 1] = component .. ": " .. tostring(broad_of[component]) end
@@ -288,7 +302,7 @@ local function define_tests()
                 for _, row in ipairs(base) do rows[#rows + 1] = row end
                 for _, row in ipairs(extra) do rows[#rows + 1] = row end
                 local broad, refusal = admission.libraries(rows, packages, changes, root)
-                return broad and "admitted" or assert(refusal).code, broad and table.concat(broad, "\n") or assert(refusal).message
+                return broad and "admitted" or assert(refusal).code, broad and stated(broad) or assert(refusal).message
             end
             local member = {component = "acme/one", version = "1.0.0", digest = string.rep("0", 64), entries = {
                 entry("acme.one:needs", "ns.dependency", {component = "acme/two", version = "1.0.0"}),

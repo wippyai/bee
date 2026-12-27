@@ -215,7 +215,7 @@ function M.library(): ({Object}, {string})
         {id = ns .. ":binding", kind = "contract.binding", meta = {}, data = {contracts = {{contract = ns .. ":contract", methods = {call = ns .. ":main"}}}}},
         requirement(ns .. ":host", ns .. ":service", ".host", "bee:workers"),
         record(ns .. ":record", {type = "acme.record"}),
-    }, {ns .. ":service runs on the host bee:workers", ns .. ":service starts by itself"}
+    }, {ns .. ":service runs in Bee's own worker group", ns .. ":service starts by itself"}
 end
 
 -- broad is a library that asks for every kind of broad authority, and the
@@ -225,20 +225,20 @@ function M.broad(): ({Object}, {string})
     local function rule(name: string, actions: unknown, resources: unknown, effect: string?): Object
         return {id = ns .. ":" .. name, kind = "security.policy", meta = {}, data = {policy = {actions = actions, resources = resources, effect = effect or "allow"}}}
     end
-    local statements = {ns .. ":all allows anything on everything", ns .. ":env can read this machine's environment variables",
-        ns .. ":files allows fs.get on everything", ns .. ":folder can use the folder /srv",
+    local statements = {ns .. ":all can do anything in this Bee", ns .. ":env reads this machine's environment variables",
+        ns .. ":files is allowed fs.get on everything", ns .. ":folder can use the folder /srv",
         ns .. ":main can grant itself any permission", ns .. ":main can read and change Bee's registry", ns .. ":main can read and control this Bee",
         ns .. ":provider becomes the default provider of acme.dependency:contract from acme/dependency",
         ns .. ":answerer answers the contract bee.node.binding:contract",
-        ns .. ":one allows funcs.call on bee.hub.service:worker", ns .. ":own_action allows bee.hub.execute on " .. ns .. ":main",
-        ns .. ":named allows env.get on PUBLIC_API_URL", ns .. ":refusing denies fs.get on everything",
-        ns .. ":service runs on the host bee:workers", ns .. ":placed runs on the host that the variable bee:host names",
+        ns .. ":one is allowed funcs.call on bee.hub.service:worker", ns .. ":own_action is allowed bee.hub.execute on " .. ns .. ":main",
+        ns .. ":named is allowed env.get on PUBLIC_API_URL", ns .. ":refusing denies fs.get on everything",
+        ns .. ":service runs in Bee's own worker group", ns .. ":placed runs on the host that the variable bee:host names",
         ns .. ":server listens on the network address :8080", ns .. ":web_router adds routes to the server bee:server",
         ns .. ":web_router handles requests with cors, token_auth", ns .. ":web_router handles requests with resource_firewall",
         ns .. ":web_route answers requests to the router bee:router", ns .. ":assets serves files on the server bee:server",
         ns .. ":assets serves the files of bee:files", ns .. ":db opens the database file /srv/bee.db", ns .. ":pg connects to the database server db.example",
-        ns .. ":rows keeps data in the database bee:db", ns .. ":secret is read from bee:os",
-        ns .. ":service runs under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
+        ns .. ":rows keeps data in the database bee:db", ns .. ":secret keeps a setting in bee:os",
+        ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
     table.sort(statements)
     return {
         rule("one", {"funcs.call"}, {"bee.hub.service:worker"}), rule("own_action", {"bee.hub.execute"}, {ns .. ":main"}),

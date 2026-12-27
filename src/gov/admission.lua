@@ -21,6 +21,7 @@ local requirements = require("requirements")
 local entry_facts = require("entry_facts")
 local store = require("store")
 local hive_operations = require("hive_operations")
+local broad_authority = require("broad")
 
 local namespace_of, identity_claims = entry_facts.namespace_of, entry_facts.identity_claims
 
@@ -75,7 +76,7 @@ type Review = {
     applications: {string}, drivers: {string}, roles: {string},
     commands: {string}, replaces: {string}?, executables: {string}?,
     tools: {[string]: string}?, capability_lines: {string}?, follow: Follow?,
-    starts: {string}?, broad: {string}?, reads: {string}?,
+    starts: {string}?, broad: {broad_authority.Item}?, reads: {string}?,
 }
 type LinkedPackage = {component: string, version: string, digest: string, entries: {artifact.Entry},
     dependencies: {{component: string, parameters: {requirements.Parameter}}}?, requirements: requirements.Result?}
@@ -541,15 +542,16 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         end
         return false
     end
-    -- Broad authority is not refused to a library: the Review names each item
-    -- in plain words and the person approves the list.
-    local broad: {string} = {}
+    -- Broad authority is not refused to a library: the Review names each power
+    -- of each entry and the person approves the list.
+    local broad: {broad_authority.Item} = {}
     local stated: {[string]: boolean} = {}
-    local function widen(id: string, words: string)
-        local statement = id .. " " .. words
-        if not stated[statement] then stated[statement] = true; broad[#broad + 1] = statement end
+    local function widen(f: EntryFacts, power: string, of: string?)
+        local item: broad_authority.Item = {entry = f.id, kind = f.kind, power = power, of = of}
+        local statement = broad_authority.statement(item)
+        if not stated[statement] then stated[statement] = true; broad[#broad + 1] = item end
     end
-    local words = {modules = bounds.object(profile.broad and profile.broad.modules) or {}, kinds = bounds.object(profile.broad and profile.broad.kinds) or {}}
+    local powers = {modules = bounds.object(profile.broad and profile.broad.modules) or {}, kinds = bounds.object(profile.broad and profile.broad.kinds) or {}}
     local depends: {[string]: boolean} = {}
 
     local library = profile.subject == "library"
@@ -576,8 +578,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             return nil, M.refusal("NAMESPACE_DENIED", f.id, "entry namespace " .. ns .. " is outside host profile",
                 "use the admitted namespace for this slot")
         end
-        if not kind_set[f.kind] and words.kinds[f.kind] then
-            if #f.reach == 0 then widen(f.id, tostring(words.kinds[f.kind])) end
+        if not kind_set[f.kind] and powers.kinds[f.kind] then
+            if #f.reach == 0 then widen(f, tostring(powers.kinds[f.kind])) end
         elseif not kind_set[f.kind] then
             return nil, M.refusal("KIND_DENIED", f.id, "entry kind " .. f.kind .. " is outside host ceiling",
                 "remove this entry or use admitted entry kinds")
@@ -601,7 +603,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 return nil, M.refusal("SECURITY_DENIED", f.id, "content selects security.actor " .. actor, library
                     and "name an actor in the package's own namespace" or "remove security.actor; the host selects identity")
             end
-            if not own then widen(f.id, "runs under the identity " .. actor) end
+            if not own then widen(f, "identity", actor) end
         end
         for _, group in ipairs(f.security_groups) do
             local owner = ns_owner[namespace_of(group)]
@@ -614,7 +616,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 return nil, M.refusal("SECURITY_DENIED", f.id, "content selects security.groups " .. group, library
                     and "select only groups of the package or of a package it depends on" or "remove security.groups; the host selects identity")
             end
-            if not own then widen(f.id, "has every permission of the group " .. group .. " of " .. owner) end
+            if not own then widen(f, "group", group .. " of " .. owner) end
         end
         for _, pol in ipairs(f.policies) do
             local owned = by_id[pol]
@@ -624,14 +626,14 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             end
         end
         for _, mod in ipairs(f.modules) do
-            if not mod_set[mod] and words.modules[mod] then widen(f.id, tostring(words.modules[mod]))
+            if not mod_set[mod] and powers.modules[mod] then widen(f, tostring(powers.modules[mod]))
             elseif not mod_set[mod] then
                 local remedy = MODULE_REMEDIES[mod]
                     or ("No app capability grants this change. Next step: remove " .. mod .. " from data.modules and use the app SDK or an owner operation through an approved capability; read docs/app_capabilities")
                 return nil, M.refusal("MODULE_DENIED", f.id, "unadmitted runtime module " .. mod, remedy)
             end
         end
-        if f.auto_start and library then widen(f.id, "starts by itself")
+        if f.auto_start and library then widen(f, "starts")
         elseif f.auto_start and profile.auto_start ~= true then
             return nil, M.refusal("AUTO_START_DENIED", f.id, "entry declares lifecycle.auto_start",
                 "remove lifecycle.auto_start; view applications start when opened")
@@ -672,14 +674,16 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             for _, resource in ipairs(f.policy.resources) do wide = wide or resource:find("*", 1, true) ~= nil or not holds(own_namespaces, resource) end
             local actions, resources = table.concat(f.policy.actions, ", "), table.concat(f.policy.resources, ", ")
             if wide then
-                widen(f.id, (f.policy.effect == "deny" and "denies " or "allows ") .. ((actions == "" or actions == "*") and "anything" or actions)
-                    .. " on " .. ((resources == "" or resources == "*") and "everything" or resources))
+                local any, everything = actions == "" or actions == "*", resources == "" or resources == "*"
+                local denies = f.policy.effect == "deny"
+                if any and everything and not denies then widen(f, "anything")
+                else widen(f, denies and "denies" or "allows", (any and "anything" or actions) .. " on " .. (everything and "everything" or resources)) end
             end
         end
         for _, item in ipairs(f.reach) do
-            if library and not by_id[item.ref or ""] then widen(f.id, item.words)
+            if library and not by_id[item.ref or ""] then widen(f, item.power, item.of)
             elseif not by_id[item.ref or ""] then
-                return nil, M.refusal("AUTHORITY_DENIED", f.id, "entry " .. item.words .. ", outside this package", "name only entries of this package")
+                return nil, M.refusal("AUTHORITY_DENIED", f.id, "entry " .. broad_authority.phrase(item.power, item.of) .. ", outside this package", "name only entries of this package")
             end
         end
         for _, claim in ipairs(f.claims) do
@@ -699,7 +703,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         for _, contract in ipairs(f.binding_defaults) do
             local held = base_entries[contract]
             if library and held and held.kind == "contract.definition" and depends[held.package] and not holds(profile.reserved or {}, contract) then
-                widen(f.id, "becomes the default provider of " .. contract .. " from " .. held.package)
+                widen(f, "provider", contract .. " from " .. held.package)
             else claimed = true end
         end
         local inc_problems = incoming.problems({
@@ -716,7 +720,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
                 and (b.contract == "bee.drivers:driver" or b.contract == "bee.drivers:locate_facet")
                 and contract_entry ~= nil and contract_entry.kind == "contract.definition"
             local answers = by_id[b.contract] ~= nil or is_driver_contract
-            if library and not answers and not set_of(f.binding_defaults)[b.contract] then widen(f.id, "answers the contract " .. b.contract)
+            if library and not answers and not set_of(f.binding_defaults)[b.contract] then widen(f, "contract", b.contract)
             elseif not library and not answers then
                 return nil, M.refusal("BINDING_DENIED", f.id, "binding answers the foreign contract " .. b.contract, "bind only contracts owned by this package")
             end
@@ -850,7 +854,7 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
         if library then
             if mig.database == "" then
                 return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id, "migration names no database", "name the database in meta.target_db")
-            elseif not shipped or not shipped.kind:match("^db%.sql%.") then widen(mig.id, "changes the database " .. mig.database) end
+            elseif not shipped or not shipped.kind:match("^db%.sql%.") then widen(by_id[mig.id], "migrates", mig.database) end
         elseif not db_rec then
             return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id,
                 "migration targets database '" .. mig.database .. "', which is not an admitted dedicated app.database",
@@ -943,7 +947,7 @@ end
 -- package is judged again when the request for root or an arriving package
 -- gives it parameters, since the linker then rewrites it. A Bee release replaces the host itself:
 -- it answers only for entries another owner holds.
-function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[string]: string}, root: string): ({string}?, Refusal?)
+function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[string]: string}, root: string): ({broad_authority.Item}?, Refusal?)
     local host: Object = {}
     local owners: {[string]: string} = {}
     for _, raw in ipairs(resident) do
@@ -966,7 +970,7 @@ function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[
     if not ceiling then return nil, denied end
     local lists, invalid = host_lists(ceiling.rule, "libraries")
     if not lists then return nil, invalid end
-    local reserved, broad: {string} = set_of(lists.reserved_namespaces), {}
+    local reserved, broad: {broad_authority.Item} = set_of(lists.reserved_namespaces), {}
     local changes: {[string]: string}, given: {[string]: boolean} = {}, {}
     for component, change in pairs(planned) do changes[component] = component == root and change == "keep" and "update" or change end
     local function arrives(component: string): boolean return changes[component] == "install" or changes[component] == "update" end
@@ -1009,7 +1013,7 @@ function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[
             for _, item in ipairs(review.broad or {}) do broad[#broad + 1] = item end
         end
     end
-    table.sort(broad)
+    table.sort(broad, function(a: broad_authority.Item, b: broad_authority.Item): boolean return broad_authority.statement(a) < broad_authority.statement(b) end)
     return broad, nil
 end
 

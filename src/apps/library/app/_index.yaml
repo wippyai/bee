@@ -48,6 +48,7 @@ entries:
     model: bee.apps.library.app:hub
     contents: bee.apps.library.app:contents
     form: bee.apps.library.app:form
+    broad: bee.approvals.types:broad
 - name: view
   kind: library.lua
   source: file://view.lua

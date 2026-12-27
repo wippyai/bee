@@ -222,7 +222,7 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         local assurance = model.assurance(open)
         if assurance then lines[#lines + 1] = "Confirmed gesture: " .. assurance end
         if open.requesting_session then lines[#lines + 1] = "Source session: " .. open.requesting_session end
-        for _, value in ipairs(review_lines.permission_lines(open)) do lines[#lines + 1] = value end
+        for _, value in ipairs(review_lines.permission_lines(open, true)) do lines[#lines + 1] = value end
         for _, value in ipairs(review_lines.payload_lines(open)) do lines[#lines + 1] = value end
         local wrapped: {string} = {}
         for _, value in ipairs(lines) do for _, row in ipairs(prompt_lines(value, width, "")) do wrapped[#wrapped + 1] = row end end

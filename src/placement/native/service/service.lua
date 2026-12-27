@@ -433,8 +433,8 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
     if not db then logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(open_error)}); return end
     local row = store.row(db, attempt_id)
     if row and row.runner_pid == runner then
-        local state = row.execution_state
-        if state == "starting" and row.spawn == "none" then
+        local state, asked = row.execution_state, row.spawn ~= "none"
+        if state == "starting" and not asked then
             db:release()
             local unstarted = settle_ended_start(attempt_id, row.placement_kind, cause)
             if not unstarted.ok then
@@ -447,15 +447,19 @@ function M.runner_ended(attempt_id: string, runner: string, cause: string)
             return
         end
         local settled: store.Result? = nil
-        if state == "starting" or (state == "stopping" and row.spawn == "none") then
-            settled = store.fail_start(db, attempt_id, M.UNSTARTED .. ": " .. cause)
+        if state == "starting" or (state == "stopping" and not asked) then
+            -- A native child that was asked for may exist, so this start is
+            -- not recorded as one that ran none.
+            local reason = asked and row.placement_kind ~= "docker" and "the runner ended" or M.UNSTARTED
+            settled = store.fail_start(db, attempt_id, reason .. ": " .. cause)
         elseif (state == "running" or state == "stopping") and not M.leftovers(row) then
             settled = store.transition(db, attempt_id, {change = "lose", evidence = {kind = "runner.exited", detail = "the runner ended without its child's result: " .. cause}})
         end
-        -- The attempt names its runner until what it held is recorded.
+        -- The attempt names its runner until what it held is recorded; a
+        -- settlement that ends a stopped start names it no more.
         if settled and not settled.ok then
             logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(settled.message)})
-        else
+        elseif not settled or (settled.attempt and settled.attempt.runner) then
             local released = store.transition(db, attempt_id, {change = "release", evidence = {kind = "runner.exited", detail = cause}})
             if not released.ok then logger:error("A runner was not released", {attempt_id = attempt_id, cause = tostring(released.message)}) end
         end

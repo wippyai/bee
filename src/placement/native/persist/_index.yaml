@@ -17,7 +17,7 @@ entries:
   - process
   - security
   imports:
-    display: bee.ui:text
+    utf8_text: bee.values:text
     spec: bee.placement:spec
     bounds: bee.drivers.values:bounds
     node_database: bee.persist:database

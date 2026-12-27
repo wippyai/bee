@@ -4,6 +4,8 @@ entries:
 - name: text
   kind: library.lua
   source: file://text.lua
+  imports:
+    utf8_text: bee.values:text
 - name: glyphs
   kind: library.lua
   source: file://glyphs.lua

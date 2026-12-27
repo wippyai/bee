@@ -7,6 +7,7 @@
 local tty = require("tty")
 local frame = require("frame")
 local appearance = require("appearance")
+local utf8_text = require("utf8_text")
 local M = {}
 
 M.TEXT_MAX_LENGTH = 4096
@@ -53,15 +54,6 @@ local function shift(text: string): (string, string)
     end
     return text, ""
 end
--- Trims a byte string to at most limit bytes without splitting a UTF-8
--- sequence, for bounding pasted or overflowing insert text.
-local function safe_cut(text: string, limit: integer): string
-    if limit <= 0 then return "" end
-    if #text <= limit then return text end
-    local cut = limit
-    while cut > 0 and text:byte(cut + 1) and text:byte(cut + 1) >= 0x80 and text:byte(cut + 1) < 0xC0 do cut = cut - 1 end
-    return text:sub(1, cut)
-end
 -- The number of UTF-8 characters (lead bytes) in value.
 local function count(value: string): integer
     local n = 0
@@ -93,12 +85,12 @@ end
 -- A single-line text field: value, empty, cursor at the end.
 function M.text_new(value: string, placeholder: string, max_length: integer, masked: boolean): TextField
     local clean = strip_control((value or ""):gsub("\n", ""))
-    local bound = safe_cut(clean, max_length)
+    local bound = utf8_text.cut(clean, max_length)
     return {value = bound, cursor = #bound, selected = false, placeholder = placeholder or "", max_length = max_length, masked = masked}
 end
 -- Replaces the value programmatically (for example on reset); cursor moves to the end.
 function M.text_set(field: TextField, value: string)
-    local clean = safe_cut(strip_control((value or ""):gsub("\n", "")), field.max_length)
+    local clean = utf8_text.cut(strip_control((value or ""):gsub("\n", "")), field.max_length)
     field.value, field.cursor, field.selected = clean, #clean, false
 end
 local function text_insert(field: TextField, text: string): boolean
@@ -108,7 +100,7 @@ local function text_insert(field: TextField, text: string): boolean
     local right = field.selected and "" or field.value:sub(field.cursor + 1)
     local room = field.max_length - #left - #right
     if room <= 0 then return false end
-    clean = safe_cut(clean, room)
+    clean = utf8_text.cut(clean, room)
     field.value = left .. clean .. right
     field.cursor = #left + #clean
     field.selected = false
@@ -414,11 +406,11 @@ end
 
 -- A multi-line text area: value with embedded "\n", cursor at the end.
 function M.area_new(value: string, max_length: integer): TextArea
-    local clean = safe_cut(strip_control(value or ""), max_length)
+    local clean = utf8_text.cut(strip_control(value or ""), max_length)
     return {value = clean, cursor = #clean, selected = false, max_length = max_length, scroll = 0}
 end
 function M.area_set(field: TextArea, value: string)
-    local clean = safe_cut(strip_control(value or ""), field.max_length)
+    local clean = utf8_text.cut(strip_control(value or ""), field.max_length)
     field.value, field.cursor, field.selected, field.scroll = clean, #clean, false, 0
 end
 local function area_insert(field: TextArea, text: string): boolean
@@ -428,7 +420,7 @@ local function area_insert(field: TextArea, text: string): boolean
     local right = field.selected and "" or field.value:sub(field.cursor + 1)
     local room = field.max_length - #left - #right
     if room <= 0 then return false end
-    clean = safe_cut(clean, room)
+    clean = utf8_text.cut(clean, room)
     field.value = left .. clean .. right
     field.cursor = #left + #clean
     field.selected = false

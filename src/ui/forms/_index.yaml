@@ -9,3 +9,4 @@ entries:
   imports:
     appearance: bee.ui:appearance
     frame: bee.ui:frame
+    utf8_text: bee.values:text

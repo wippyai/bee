@@ -1,0 +1,6 @@
+version: '1.0'
+namespace: bee.values
+entries:
+- name: text
+  kind: library.lua
+  source: file://text.lua

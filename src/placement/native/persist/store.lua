@@ -14,7 +14,7 @@ local placement_decode = require("placement_decode")
 local transitions = require("transitions")
 local spec_codec = require("spec")
 local bounds = require("bounds")
-local display = require("display")
+local utf8_text = require("utf8_text")
 local M = {}
 M.MAX_EVIDENCE_PAGE = 64
 -- An attempt keeps the last lines of its log; thread records tell the rest.
@@ -216,19 +216,13 @@ end
 function M.spec(row: Row): (types.Spec?, string?)
     return spec_codec.decode(row.spec_json, row)
 end
--- bounded cuts a recorded text to its limit in bytes on a character boundary
--- and marks the cut.
-local function bounded(value: string, limit: integer): string
-    if #value <= limit then return value end
-    return display.bound(value, limit - #"…")
-end
 -- log is an attempt's log with one more line, of which the last are kept, and
 -- that line's number.
 local function log(row: Row, kind: string, detail: string, at: string): (string?, integer?)
     local count = integer(row.evidence_count)
     local lines = bounds.array((json.decode(tostring(row.log_json))))
     if not count or count < 0 or not lines then return nil, nil end
-    lines[#lines + 1] = {sequence = count + 1, at = at, kind = kind, detail = bounded(detail, M.MAX_DETAIL_BYTES)}
+    lines[#lines + 1] = {sequence = count + 1, at = at, kind = kind, detail = utf8_text.cut(detail, M.MAX_DETAIL_BYTES)}
     if #lines > M.MAX_LOG then table.remove(lines, 1) end
     return json.encode(lines), count + 1
 end
@@ -310,12 +304,12 @@ function M.change(tx: sql.Transaction | sql.DB, attempt_id: string, update: Upda
     for name, value in pairs(plan.sets or {}) do fields[name] = value end
     for _, name in ipairs(plan.clears or {}) do fields[name] = sql.NULL end
     if plan.own then fields[plan.own] = process.pid() end
-    if plan.reason and row.stop_reason == nil then fields.stop_reason = (update.evidence.kind .. ": " .. update.evidence.detail):sub(1, M.MAX_DETAIL_BYTES) end
+    if plan.reason and row.stop_reason == nil then fields.stop_reason = utf8_text.cut(update.evidence.kind .. ": " .. update.evidence.detail, M.MAX_DETAIL_BYTES) end
     local after, cleaned = plan.to or execution, plan.cleanup or cleanup
     -- The claim of a native attempt names the boot it starts in, before any
     -- child exists: a later boot then proves that whatever ran has ended.
     if after == "starting" and execution == "intended" and row.placement_kind ~= "docker" then fields.boot_id = M.host_boot() or sql.NULL end
-    if after == "start_failed" and execution ~= after then fields.start_failure = bounded(update.evidence.detail, M.MAX_FAILURE_BYTES) end
+    if after == "start_failed" and execution ~= after then fields.start_failure = utf8_text.cut(update.evidence.detail, M.MAX_FAILURE_BYTES) end
     local at = M.now()
     local lines, sequence = log(row, update.evidence.kind, update.evidence.detail, at)
     if not lines or not sequence then return refuse("STORAGE", "attempt log is corrupt") end

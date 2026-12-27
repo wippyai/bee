@@ -204,7 +204,7 @@ function M.get(raw_request: unknown): Reply
         local current, result = replies.describe(session)
         if not current then return replies.answer(result) end
         local value = replies.snapshot(current)
-        value.admission_refusal = admission_refusal(current)
+        value.admission_refusal = admission_refusal(current) or value.admission_refusal
         return succeed({kind = "session", value = value})
     elseif work then
         local value, result = described(work)

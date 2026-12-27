@@ -101,7 +101,6 @@
   "bee.tests.harness.profiles:editor_test": 0.9430000000000001,
   "bee.tests.harness.profiles:form_test": 6.0360000000000005,
   "bee.tests.harness.profiles:grants_migration_test": 1.329,
-  "bee.tests.harness.profiles:migration_test": 1.051,
   "bee.tests.harness.profiles:observations_test": 2.74,
   "bee.tests.harness.profiles:option_controls_test": 0.85,
   "bee.tests.harness.profiles:preferences_test": 0.835,

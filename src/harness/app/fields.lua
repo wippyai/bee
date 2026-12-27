@@ -259,16 +259,19 @@ function M.rows(state: State): {Row}
     end
     for _, reason in ipairs(form.unsupported or {}) do info(reason, true) end
     if form.repair_json then
-        local row = text("repair", "Migration repair", form.repair_json, 65536)
+        local row = text("repair", "Profile repair", form.repair_json, 65536)
         row.basic, row.edit = true, function(value: string): string? form.repair_json = value; return nil end
     end
 
     if not draft.placement or draft.placement.kind == "native" then
         choice("home", "Native home: " .. (draft.placement and draft.placement.home or "Definition default"), function(_direction: integer): string? return refusal(editor.cycle_home(draft)) end)
     end
-    local diagnostic = form.migration_diagnostic
+    local diagnostic = form.diagnostic
     if diagnostic then
-        for _, reason in ipairs(bounds.ids(diagnostic.reasons, true) or {}) do info(reason) end
+        for _, raw in ipairs(bounds.array(diagnostic.reasons, 64) or {}) do
+            local reason = bounds.text(raw, 512)
+            if reason then info(reason) end
+        end
         info("Original: " .. (canonical.encode(diagnostic.source) or "Unavailable"))
     end
     if draft._allowed.thread then

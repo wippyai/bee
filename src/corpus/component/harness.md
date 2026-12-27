@@ -89,7 +89,7 @@ Saved profiles use `bee.agent-profile@3`, stored in the Sync feed
 `harness.profiles:<workspace digest>` with `harness.profile.changed` events.
 
 - Identity: `schema_revision`, `definition_ref`, `driver_binding_ref`, `name`; optional `agent_ref`, `owner_component_revision`, `spec_digest`. Revisions stay in the CAS store envelope.
-- `provider`: `{schema_ref, schema_revision, values}`. Values use descriptor option IDs. Legacy named fields and `options` flatten into that map; unknown or invalid values retain their source in a repair diagnostic. Role, context and traits remain profile fields.
+- `provider`: `{schema_ref, schema_revision, values}`. Values use descriptor option IDs. Named fields and `options` flatten into that map; unknown or invalid values retain their source in a repair diagnostic. Role, context and traits remain profile fields.
 - `bee`: scoped `mcp`, `files`, `workspaces`, `credential_refs`, `approval_leases`, `permission_answers`. References describe requested authority and never grant it.
 - `placement`: `{kind="native", home="private"|"machine"}` or `{kind="docker", profile_ref, overrides?}`; optional `workdir` and `thread`. Every session runs in an interactive window, so a profile names no presentation, budgets or supervision.
 
@@ -103,8 +103,9 @@ rendering. Rights narrow by subsets, denies combine by union, limits take minima
 and permission modes compare declared capabilities. Person-only values require
 a person write; consent never raises host ceilings. The catalog accepts `definition_ref`, `query`
 and `sort` (`name` or `driver`). A saved profile that no longer validates keeps
-its source and CAS revision in a JSON repair form (`bee.agent-profile-migration@1`
-diagnostic) and blocks launch until repaired. Docker overrides narrow memory,
+its source and CAS revision in a JSON repair form and blocks launch until
+repaired. A stored profile in another schema revision is refused: the reply
+names both revisions, and the person removes it and creates it again. Docker overrides narrow memory,
 CPU, pids and admitted mounts, or keep the pinned image and non-root user.
 
 ## Agents application

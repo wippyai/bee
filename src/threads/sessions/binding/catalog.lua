@@ -31,7 +31,7 @@ type Object = {[string]: unknown}
 type Kind = "definition" | "profile"
 type Status = locate.Status
 type Fault = {code: string, message: string, retry: "never" | "same_key" | "refresh" | "reconcile"}
-type ProfileRow = {workspace_id: string, profile_id: string, revision: integer, tombstone: boolean, profile: profile_protocol.Profile?, migration_diagnostic: Object?}
+type ProfileRow = {workspace_id: string, profile_id: string, revision: integer, tombstone: boolean, profile: profile_protocol.Profile?, diagnostic: Object?}
 type ProfilePage = {workspace_id: string, items: {ProfileRow}, cursor: integer, next_key: string?, complete: boolean}
 type Slot = {kind: string, ref: string, title: string, driver: string, measure: () -> (locate.Candidate?, Fault?)}
 
@@ -131,7 +131,7 @@ end
 local function decode_profile_row(workspace: string, raw: unknown): (ProfileRow?, string?)
     local row = object(raw)
     if not row then return nil, "profile snapshot row is not an object" end
-    local extra = bounds.fields(row, {"workspace_id", "profile_id", "revision", "tombstone", "profile", "migration_diagnostic", "grant_id", "grant_state", "approving_grant_id"})
+    local extra = bounds.fields(row, {"workspace_id", "profile_id", "revision", "tombstone", "profile", "diagnostic", "grant_id", "grant_state", "approving_grant_id"})
     if extra then return nil, "profile snapshot row: " .. extra end
     if row.grant_id ~= nil and not bounds.id(row.grant_id) then return nil,"profile grant identity is invalid" end
     if row.approving_grant_id ~= nil and not bounds.id(row.approving_grant_id) then return nil,"approving profile grant identity is invalid" end
@@ -147,11 +147,11 @@ local function decode_profile_row(workspace: string, raw: unknown): (ProfileRow?
         if row.profile ~= nil then return nil, "profile tombstone contains a value" end
         return {workspace_id = workspace, profile_id = profile_id, revision = revision, tombstone = true, profile = nil}, nil
     end
-    if row.migration_diagnostic ~= nil then
-        local diagnostic = bounds.object(row.migration_diagnostic)
-        if not diagnostic then return nil, "migration diagnostic is invalid" end
+    if row.diagnostic ~= nil then
+        local diagnostic = bounds.object(row.diagnostic)
+        if not diagnostic then return nil, "profile diagnostic is invalid" end
         return {workspace_id = workspace, profile_id = profile_id, revision = revision, tombstone = false,
-            profile = nil, migration_diagnostic = diagnostic}, nil
+            profile = nil, diagnostic = diagnostic}, nil
     end
     if row.profile == nil then return nil, "profile snapshot row has no value" end
     local profile, profile_error = profile_protocol.profile(row.profile)
@@ -420,13 +420,15 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
             diagnostics[#diagnostics + 1] = diagnostic_from(profile_failure)
         end
         for _, row in ipairs(rows or {}) do
-            if row.migration_diagnostic then
-                local draft = bounds.object(row.migration_diagnostic.draft) or {}
-                local title = bounds.line(draft.name, 80) or "Profile needs migration repair"
+            if row.diagnostic then
+                local draft = bounds.object(row.diagnostic.draft) or {}
+                local title = bounds.line(draft.name, 80) or "Profile needs repair"
+                local reasons = bounds.array(row.diagnostic.reasons, 64)
+                local reason = reasons and bounds.text(reasons[1], 512) or "Edit this profile before launching"
                 slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = "",
                     measure = function(): (locate.Candidate?, Fault?)
                         return (unavailable_candidate(locate_cache, "profile", row.profile_id, title, row.revision,
-                            "unknown", "Migration diagnostic: edit this profile before launching", generation)), nil
+                            "unknown", reason, generation)), nil
                     end}
             elseif not row.tombstone and row.profile then
                 local profile = row.profile

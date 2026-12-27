@@ -470,7 +470,6 @@ return {
     "bee.harness.permission:hook_exchange",
     "bee.harness.profiles.binding:validation",
     "bee.harness.profiles.persist:grants",
-    "bee.harness.profiles.persist:migration",
     "bee.harness.profiles.persist:store",
     "bee.harness.profiles:grants",
     "bee.harness.profiles:protocol",

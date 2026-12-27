@@ -1,5 +1,4 @@
 -- SPDX-License-Identifier: MIT
-local registry = require("registry")
 local sql = require("sql")
 local hash = require("hash")
 local canonical = require("canonical")
@@ -8,7 +7,6 @@ local sync = require("sync")
 local transaction = require("transaction")
 local protocol = require("protocol")
 local proposal = require("proposal")
-local migration = require("migration")
 
 local authority = require("authority")
 local clock = require("clock")
@@ -17,7 +15,7 @@ local M = {}
 type Result = transaction.Result
 type Request = protocol.Request
 type Profile = protocol.Profile
-type Stored = {profile_id: string, revision: integer, profile: Profile?, tombstone: boolean, migration_diagnostic: {[string]: unknown}?}
+type Stored = {profile_id: string, revision: integer, profile: Profile?, tombstone: boolean, diagnostic: {[string]: unknown}?}
 
 local FEED_PREFIX = "harness.profiles:"
 local EVENT_TYPE = "harness.profile.changed"
@@ -62,21 +60,18 @@ local function projection(value: unknown): (Stored?, Result?)
         if object.value ~= nil then return nil, failure("INTERNAL", "profile tombstone contains a value") end
         return {profile_id = profile_id, revision = revision, profile = nil, tombstone = true}, nil
     end
-    local stored = bounds.object(object.value)
-    if stored and stored.schema_revision == migration.DIAGNOSTIC then
-        return {profile_id = profile_id, revision = revision, profile = nil, tombstone = false, migration_diagnostic = stored}, nil
-    end
     local profile, profile_error = protocol.profile(object.value)
-    if not profile then
-        return {profile_id = profile_id, revision = revision, tombstone = false,
-            migration_diagnostic = {schema_revision = migration.DIAGNOSTIC, source = object.value, draft = object.value,
-                reasons = {profile_error or "Stored profile requires repair"}}}, nil
-    end
-    return {profile_id = profile_id, revision = revision, profile = profile, tombstone = false}, nil
+    if profile then return {profile_id = profile_id, revision = revision, profile = profile, tombstone = false}, nil end
+    -- A stored value that cannot be used carries the reason; one in the current
+    -- schema is also a draft the person repairs.
+    local stored = bounds.object(object.value)
+    local diagnostic: {[string]: unknown} = {source = object.value, reasons = {profile_error or "Stored profile requires repair"}}
+    if stored and stored.schema_revision == protocol.SCHEMA then diagnostic.draft = stored end
+    return {profile_id = profile_id, revision = revision, tombstone = false, diagnostic = diagnostic}, nil
 end
 
 local function reply(input: Request, profile_id: string, revision: integer, profile: Profile?, tombstone: boolean, diagnostic: {[string]: unknown}?): {[string]: unknown}
-    local value: {[string]: unknown} = {workspace_id = input.workspace_id, profile_id = profile_id, revision = revision, tombstone = tombstone, migration_diagnostic = diagnostic}
+    local value: {[string]: unknown} = {workspace_id = input.workspace_id, profile_id = profile_id, revision = revision, tombstone = tombstone, diagnostic = diagnostic}
     if not tombstone then value.profile = profile end
     return value
 end
@@ -106,7 +101,7 @@ local function get(store: sync.Store, tx: sql.Transaction, input: Request, feed_
     if result.value == nil then return failure("NOT_FOUND", "profile does not exist") end
     local item, item_error = projection(result.value)
     if not item then return item_error or failure("INTERNAL", "decode profile") end
-    local value = reply(input, item.profile_id, item.revision, item.profile, item.tombstone, item.migration_diagnostic)
+    local value = reply(input, item.profile_id, item.revision, item.profile, item.tombstone, item.diagnostic)
     local err = authority.decorate(tx,owner,value)
     if err then return failure("STORAGE",err) end
     return transaction.success(value, false)
@@ -151,7 +146,7 @@ local function list(store: sync.Store, tx: sql.Transaction, input: Request, feed
     local collected: {Stored} = {}
     local cursor, walk_failure = every(store, tx, input, feed_name, function(item: Stored)
         local profile = item.profile
-        local diagnostic = item.migration_diagnostic
+        local diagnostic = item.diagnostic
         local draft = diagnostic and bounds.object(diagnostic.draft)
         local definition_ref = profile and profile.definition_ref or (draft and bounds.id(draft.definition_ref))
         local name = profile and profile.name or (draft and bounds.line(draft.name, protocol.MAX_NAME_BYTES)) or item.profile_id
@@ -181,7 +176,7 @@ local function list(store: sync.Store, tx: sql.Transaction, input: Request, feed
     local last = math.floor(math.min(#collected, start + input.limit - 1))
     for index = start, last do
         local item = collected[index]
-        local value = reply(input, item.profile_id, item.revision, item.profile, item.tombstone, item.migration_diagnostic)
+        local value = reply(input, item.profile_id, item.revision, item.profile, item.tombstone, item.diagnostic)
         local err = authority.decorate(tx,owner,value)
         if err then return failure("STORAGE",err) end
         items[#items + 1] = value
@@ -280,7 +275,7 @@ local function remove(store: sync.Store, tx: sql.Transaction, input: Request, no
     return transaction.success(reply(input, input.profile_id, revision, nil, true), result.replayed)
 end
 
-function M.call(input: Request, node: string, actor: string, pinned: registry.Snapshot, validate: (registry.Snapshot, Profile) -> string?, home: ((sql.Transaction, boolean) -> string?)?): Result
+function M.call(input: Request, node: string, actor: string, home: ((sql.Transaction, boolean) -> string?)?): Result
     local feed_name, feed_error = feed(input.workspace_id)
     if not feed_name then return failure("INTERNAL", feed_error or "profile feed failed") end
     local owner: string = node
@@ -288,10 +283,6 @@ function M.call(input: Request, node: string, actor: string, pinned: registry.Sn
     local selected_feed: string = feed_name
     local store, open_error = open(owner)
     if not store then return failure("UNAVAILABLE", open_error or "profile store unavailable") end
-    local migrated = store:migrate(FEED_PREFIX, migration.ID, function(source: unknown): (unknown?, string?)
-        return migration.registered(source, pinned, function(profile: Profile): string? return validate(pinned, profile) end), nil
-    end)
-    if not migrated.ok then store:close(); return clean(migrated) end
     local request: Request = {operation = input.operation, workspace_id = input.workspace_id,
         profile_id = input.profile_id, profile = input.profile, expected_revision = input.expected_revision,
         idempotency_key = input.idempotency_key, approval_id = input.approval_id, after_key = input.after_key,

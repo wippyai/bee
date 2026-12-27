@@ -33,7 +33,7 @@ type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?
     credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
     save_key: string, remove_key: string, pending: string?, submitted: protocol.Profile?,
     fields: {[string]: Option}?, unsupported: {string}?,
-    migration_diagnostic: Object?, repair_json: string?, driver_note: string?}
+    diagnostic: Object?, repair_json: string?, driver_note: string?}
 
 function M.permission_summary(form: Form): string?
     local pinned = catalog.pin()
@@ -119,7 +119,7 @@ end
 
 -- The saved profile at the selected revision, or the reason it cannot be used.
 function M.refresh(form: Form): (Form?, string?)
-    if form.pending or form.repair_json then return nil, "Finish the pending save or definition repair first" end
+    if form.pending or form.diagnostic then return nil, "Finish the pending save or definition repair first" end
     local profile, err = editor.snapshot(form.draft)
     if not profile then return nil, err end
     local refreshed, refresh_error = M.load(form.workspace_id, {definition_ref = profile.definition_ref, title = profile.name}, false, profile)
@@ -136,7 +136,7 @@ function M.saved(workspace: string, id: string, revision: integer): (protocol.Pr
     if saved.workspace_id ~= workspace or saved.profile_id ~= id or saved.revision ~= revision or saved.tombstone ~= false then
         return nil, "Profile changed. Refresh and select it again."
     end
-    local diagnostic = bounds.object(saved.migration_diagnostic)
+    local diagnostic = bounds.object(saved.diagnostic)
     if diagnostic then return nil, nil, diagnostic end
     return protocol.profile(saved.profile)
 end
@@ -161,23 +161,23 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         if value and choice.definition_ref and value.definition_ref ~= choice.definition_ref then return nil, "Profile definition changed" end
         profile = value
     end
-    local migration_draft = diagnostic and bounds.object(diagnostic.draft)
-    local definition_ref = profile and profile.definition_ref or choice.definition_ref or (migration_draft and bounds.id(migration_draft.definition_ref))
+    local repair_draft = diagnostic and bounds.object(diagnostic.draft)
+    local definition_ref = profile and profile.definition_ref or choice.definition_ref or (repair_draft and bounds.id(repair_draft.definition_ref))
     -- repair_only opens stored values that cannot be used as they are, for
     -- the person to repair.
     local function repair_only(reason: string?): (Form?, string?)
         local cause = reason or "Agent definition is missing"
         if initial and not choice.saved_profile_id then return nil, cause end
-        if not migration_draft and profile then migration_draft, diagnostic = profile, {source = profile, reasons = {cause}} end
-        if not diagnostic or not migration_draft then return nil, cause end
-        local base: protocol.Profile = {schema_revision = protocol.SCHEMA, definition_ref = definition_ref or "migration:repair", driver_binding_ref = "migration:repair", name = bounds.line(migration_draft.name, protocol.MAX_NAME_BYTES) or "Migration repair", provider = {}, bee = {}}
+        if not repair_draft and profile then repair_draft, diagnostic = profile, {source = profile, reasons = {cause}} end
+        if not diagnostic then return nil, cause end
+        local base: protocol.Profile = {schema_revision = protocol.SCHEMA, definition_ref = definition_ref or "profile:repair", driver_binding_ref = "profile:repair", name = repair_draft and bounds.line(repair_draft.name, protocol.MAX_NAME_BYTES) or protocol.name(choice.title) or "Profile repair", provider = {}, bee = {}}
         local draft, err = editor.new(base, {options = {}, mcp_tools = {}, instructions = false, placements = {}})
         if not draft then return nil, err end
         if duplicate then id, revision = fresh(), 0 end
         return {workspace_id = workspace, profile_id = id, revision = revision, draft = draft, save_key = fresh(), remove_key = fresh(),
-            migration_diagnostic = diagnostic, repair_json = canonical.encode(migration_draft), fields = {}, unsupported = {}}, nil
+            diagnostic = diagnostic, repair_json = repair_draft and canonical.encode(repair_draft) or nil, fields = {}, unsupported = {}}, nil
     end
-    if not definition_ref then return repair_only() end
+    if not definition_ref or (diagnostic and not repair_draft) then return repair_only() end
     local pinned = catalog.pin()
     if not pinned then return repair_only("Agent definitions could not be read") end
     local selected, terms_error = validation.terms(pinned, definition_ref, profile and profile.driver_binding_ref or nil, profile and editor.placement_ref(profile) or nil)
@@ -333,7 +333,7 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
         driver_name = selected.driver_name, placement_names = placement_names, leases = leases, readiness = probed.result and (probed.result.reason or ("Runtime " .. (probed.result.executable.version or "version unavailable"))) or probed.error,
         save_key = fresh(), remove_key = fresh(), fields = metadata, unsupported = unsupported,
         credential_keys = credential_keys, credential_set = credential_set, credential_definition = decoded, definition_digest = decoded.digest, default_private_home = default_private,
-        migration_diagnostic = diagnostic, repair_json = migration_draft and canonical.encode(migration_draft) or nil}, nil
+        diagnostic = diagnostic, repair_json = repair_draft and canonical.encode(repair_draft) or nil}, nil
 end
 
 function M.option_errors(form: Form): ({[string]: string}, string?)
@@ -402,12 +402,20 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     return selected, nil
 end
 
+-- refusal is why the stored value behind the form cannot be used.
+function M.refusal(form: Form): string
+    local reasons = bounds.array(form.diagnostic and form.diagnostic.reasons, 64)
+    return reasons and bounds.text(reasons[1], 512) or "Stored profile cannot be used"
+end
+
 function M.save(form: Form): (boolean, string?)
     if form.pending == "remove" then return false, "Resolve profile removal before saving" end
+    -- A stored value with no repair draft is only shown and removed.
+    if form.diagnostic and not form.repair_json then return false, M.refusal(form) end
     local profile, err = editor.result(form.draft)
     if form.repair_json then
         local decoded, decode_error = json.decode(form.repair_json)
-        if decode_error then return false, "Migration repair is invalid JSON" end
+        if decode_error then return false, "Profile repair is invalid JSON" end
         profile, err = protocol.profile(decoded)
     end
     if form.submitted then profile = form.submitted end

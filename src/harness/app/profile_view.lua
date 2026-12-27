@@ -33,7 +33,7 @@ local ACTION_KEYS: {[string]: string} = {["ctrl+r"] = "revoke_docker", ["ctrl+p"
 
 function M.new(form: forms.Form, ask: Ask, drivers: {Driver}?, origin: Object?): State
     local state: State = {fields = fields.new(form, drivers), selected = 1,
-        status = form.migration_diagnostic and "Migration needs repair before launch. Original values are retained." or form.driver_note or "",
+        status = form.diagnostic and (form.repair_json and "Profile needs repair before launch. Original values are retained." or forms.refusal(form)) or form.driver_note or "",
         confirmation = confirmation.new({workspace_id = form.workspace_id, origin = origin or {app_id = "bee.harness.app:app", instance_id = form.profile_id}}, ask),
         ask = ask, browsing = nil, threads = nil, list_offset = 0}
     state.confirmation.ask = function(target: string, request: Object): caller.Reply return state.ask(target, request) end

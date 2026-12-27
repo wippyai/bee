@@ -54,7 +54,7 @@ local function handle(raw: unknown): Result
         local ceiling_error = validation.ceiling(pinned, input.profile, bounds.ids(ctx.get("bee.agent.trait_ceiling"), true), ctx.get("bee.agent.profile_write") ~= true)
         if ceiling_error then return failure("DENIED", ceiling_error) end
     end
-    return store.call(input, node, actor, pinned, validation.check, function(tx: sql.Transaction, reset: boolean): string?
+    return store.call(input, node, actor, function(tx: sql.Transaction, reset: boolean): string?
         return profile_home.destroy(tx, node, input.workspace_id, input.profile_id, reset)
     end)
 end

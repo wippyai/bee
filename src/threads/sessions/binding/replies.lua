@@ -110,6 +110,15 @@ function M.snapshot(session: Description): protocol.SessionSnapshot
     local saved: protocol.ProfileRef? = nil
     if route.saved_profile_id and route.saved_profile_revision then saved = {id = route.saved_profile_id, revision = route.saved_profile_revision} end
     local actions: {protocol.Action} = {}
+    -- A recorded profile the current schema does not read is not shown; the
+    -- snapshot carries why.
+    local effective: protocol.EffectiveProfile? = nil
+    local refusal: string? = nil
+    if route.effective_profile ~= nil then
+        local _, unread = profile_values.profile(route.effective_profile)
+        if unread then refusal = "This session's " .. unread
+        else effective = route.effective_profile :: protocol.EffectiveProfile end
+    end
     return {terminal = route.delivery == "hook", session = session.session, thread_ref = session.thread_ref, thread_shared = session.thread_shared,
         name = session.name, workspace = session.workspace, driver = route.driver_binding_ref, provider = route.provider, definition = route.definition,
         last_result = session.last_result :: protocol.LastResult?, revision = session.revision, incarnation = 1, title = session.title,
@@ -117,7 +126,7 @@ function M.snapshot(session: Description): protocol.SessionSnapshot
         execution = {state = session.execution_running and "running" or "quiescent", evidence_at = session.updated_at, stale = false},
         queue_count = session.queued, effective_limits = limits :: protocol.Limits,
         saved_profile = saved, actions = actions,
-        effective_profile = profile_values.upgrade(route.effective_profile) :: protocol.EffectiveProfile?, profile_digest = route.profile_digest,
+        effective_profile = effective, admission_refusal = refusal, profile_digest = route.profile_digest,
         budget_consumption = session.budget_consumption, continuity = {mode = "provider_resume"}}
 end
 

@@ -6,8 +6,6 @@ local profile_values = require("profile_values")
 local placement_profiles = require("placement_profiles")
 local M = {}
 M.SCHEMA = "bee.agent-profile@3"
-M.PRIOR = "bee.agent-profile@2"
-M.RETIRED = {"presentation", "budgets", "supervision"}
 M.MAX_OPTIONS = 128
 M.MAX_NAME_BYTES = 80
 type Context = {[string]: string | number | boolean}
@@ -164,18 +162,6 @@ function M.placement(value: unknown): (Placement?, string?)
         return {kind = "docker", profile_ref = ref, overrides = overrides}
     else return nil, "placement must be native or docker" end
 
-end
--- A recorded v2 profile in the current schema: the same fields without the
--- retired presentation, budgets and supervision. Other values pass unchanged.
-function M.upgrade(value: unknown): unknown
-    local raw = bounds.object(value)
-    if not raw or raw.schema_revision ~= M.PRIOR then return value end
-    local result: Object = {}
-    for key, item in pairs(raw) do
-        if not bounds.member(key, M.RETIRED) then result[key] = item end
-    end
-    result.schema_revision = M.SCHEMA
-    return result
 end
 local INVISIBLE = {"\194[\128-\159]", "\226\128[\139-\143\168-\174]", "\226\129[\166-\169]", "\239\187\191"}
 -- name is one printable line: no control characters, including the Unicode
@@ -420,7 +406,11 @@ end
 function M.profile(value: unknown): (Profile?, string?)
     local raw = bounds.object(value)
     if not raw then return nil, "profile must be an object" end
-    if raw.schema_revision ~= M.SCHEMA then return nil, "profile.schema_revision must be " .. M.SCHEMA end
+    if raw.schema_revision ~= M.SCHEMA then
+        local held = bounds.line(raw.schema_revision, 128)
+        local found = held and held ~= "" and "schema_revision " .. held or "no readable schema_revision"
+        return nil, "profile has " .. found .. "; Bee reads " .. M.SCHEMA .. ". Create the profile again."
+    end
     local input: Object = {}
     for key, item in pairs(raw) do if key ~= "schema_revision" then input[key] = item end end
     local driver, stored = bounds.id(raw.driver_binding_ref), bounds.object(raw.provider)

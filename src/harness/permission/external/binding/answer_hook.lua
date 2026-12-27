@@ -68,7 +68,7 @@ local function handle(raw: unknown): Reply
     -- The session's carrier runs under the plan admitted for its attempt:
     -- the hook judges each permission under that plan's profile and answer
     -- mode, while the choices it was admitted under stand.
-    local effective_profile, profile_error = profiles.profile(profiles.upgrade(request.effective_profile))
+    local effective_profile, profile_error = profiles.profile(request.effective_profile)
     if not effective_profile then return fail("session records no admitted profile: " .. tostring(profile_error)) end
     local answers = effective_profile.bee.permission_answers
     if not answers then return fail("session's admitted profile records no permission answer mode") end

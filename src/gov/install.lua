@@ -308,6 +308,46 @@ local function resolve_expected_generation(slot: admission.Slot, supplied: integ
     return existing and existing.generation or 0, nil
 end
 
+-- Removing, going back and recovering change the registry, which no app may do
+-- itself: the facade authorizes the caller, then runs them in its own scope.
+local EFFECTS: {[string]: boolean} = {remove = true, back = true, recover = true}
+local EFFECT_SCOPE = "bee.gov:install_effect_scope"
+local EXECUTE = "bee.gov.install.execute"
+
+function M.install_effect(raw: unknown): FacadeReply
+    local req = bounds.object(raw)
+    local op = req and bounds.id(req.operation) or nil
+    local workspace = req and bounds.id(req.workspace_id) or nil
+    if not req or not op or not EFFECTS[op] or not workspace then return transaction.failure("INVALID", "install effect is malformed") end
+    if not security.can(EXECUTE, workspace) then return transaction.failure("DENIED", "install effects run in the install owner's scope") end
+    local extra = bounds.fields(req, {"operation", "workspace_id", "slot", "source_workspace", "expected_generation"})
+    if extra then return transaction.failure("INVALID", extra) end
+    local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
+    if not slot_name then return transaction.failure("INVALID", "slot is required") end
+    local slot: admission.Slot = {workspace = workspace, name = slot_name}
+    local out: Outcome?, err: Refusal? = nil, nil
+    if op == "recover" then
+        out, err = reconcile.reconcile(slot)
+    else
+        local supplied, gen_err = parse_expected_generation(req.expected_generation)
+        if gen_err then return gen_err end
+        local expected, gerr = resolve_expected_generation(slot, supplied)
+        if expected == nil then return assert(gerr) end
+        out, err = M.choose({slot = slot, expected_generation = expected, operation = op == "back" and "back" or "remove"})
+    end
+    if not out then return fail_reply(assert(err)) end
+    return transaction.success(install_summary(out.install), false)
+end
+
+local function run_effect(req: Object): FacadeReply
+    local scope, scope_error = security.named_scope(EFFECT_SCOPE)
+    if not scope then return transaction.failure("UNAVAILABLE", tostring(scope_error or "install scope is unavailable")) end
+    local raw, call_error = funcs.new():with_scope(scope):call("bee.gov:install_effect", req)
+    local reply = bounds.object(raw)
+    if not reply then return transaction.failure("UNAVAILABLE", tostring(call_error or "the install owner returned no reply")) end
+    return reply :: FacadeReply
+end
+
 -- Destination facade (Library app & Gateway Hub installation).
 local function destination_impl(raw: unknown): FacadeReply
     local req = bounds.object(raw)
@@ -317,9 +357,13 @@ local function destination_impl(raw: unknown): FacadeReply
     local action = read_ops[op] and "bee.gov.delivery.read" or (op == "follow" and "bee.gov.delivery.follow" or "bee.gov.delivery.activate")
     local workspace, auth_err = authorize_workspace(req.workspace_id, action, true)
     if not workspace then return assert(auth_err) end
+    if EFFECTS[op] then
+        req.workspace_id = workspace
+        return run_effect(req)
+    end
     local node_id = bounds.id(system.node.id())
     if not node_id then return transaction.failure("UNAVAILABLE", "local node identity is unavailable") end
-    local gen_ops: {[string]: boolean} = {install = true, install_hub = true, remove = true, back = true, follow = true}
+    local gen_ops: {[string]: boolean} = {install = true, install_hub = true, follow = true}
     if (op == "install" or op == "install_hub") and req.follow == true and not security.can("bee.gov.delivery.follow", workspace) then
         return transaction.failure("DENIED", "delivery operation is not authorized")
     end
@@ -419,24 +463,6 @@ local function destination_impl(raw: unknown): FacadeReply
             row = followed
         end
         return transaction.success(install_summary(row), false)
-    elseif op == "remove" or op == "back" then
-        local extra = bounds.fields(req, {"operation", "workspace_id", "slot", "source_workspace", "expected_generation"})
-        if extra then return transaction.failure("INVALID", extra) end
-        local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name then return transaction.failure("INVALID", "slot is required") end
-        local slot: admission.Slot = {workspace = workspace, name = slot_name}
-        local expected, gerr = resolve_expected_generation(slot, supplied_gen)
-        if expected == nil then return assert(gerr) end
-        local chosen_op: "remove" | "back" = op == "back" and "back" or "remove"
-        local out, err = M.choose({slot = slot, expected_generation = expected, operation = chosen_op})
-        if not out then return fail_reply(assert(err)) end
-        return transaction.success(install_summary(out.install), false)
-    elseif op == "recover" then
-        local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
-        if not slot_name then return transaction.failure("INVALID", "slot is required") end
-        local out, err = reconcile.reconcile({workspace = workspace, name = slot_name})
-        if not out then return fail_reply(assert(err)) end
-        return transaction.success(install_summary(out.install), false)
     elseif op == "follow" then
         local slot_name = bounds.id(req.slot) or bounds.id(req.source_workspace)
         if not slot_name or type(req.enabled) ~= "boolean" then return transaction.failure("INVALID", "slot and boolean enabled are required") end

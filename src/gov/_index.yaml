@@ -169,6 +169,15 @@ entries:
     actions: [fs.get, process.registry.lookup, process.send, db.get, registry.get, registry.snapshot, registry.preview, hub.versions.open, hub.versions.list, system.read, funcs.call, funcs.security, security.actor.get, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.shadow, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
+- name: install_effect_facade_policy
+  kind: security.policy
+  policy: {actions: [security.policy_group.get], resources: [bee.gov:install_effect_scope], effect: allow}
+- name: install_effect_policy
+  kind: security.policy
+  groups: [install_effect_scope]
+  meta:
+    comment: The install owner's own scope, entered only after the destination facade authorized who removes, takes back or recovers an application
+  policy: {actions: [bee.gov.install.execute], resources: '*', effect: allow}
 - name: driver_bindings_policy
   kind: security.policy.expr
   policy:
@@ -433,6 +442,18 @@ entries:
   method: destination_call
   modules: [security, system, registry, funcs]
   imports: *install_imports
+  security:
+    policies:
+    - bee.gov:service_policy
+    - bee.gov:install_effect_facade_policy
+    - bee.security.approvals:approval_request_policy
+- name: install_effect
+  kind: function.lua
+  source: file://install.lua
+  method: install_effect
+  modules: [security, system, registry, funcs]
+  imports: *install_imports
+  meta: {type: internal}
   security:
     policies:
     - bee.gov:service_policy

@@ -218,12 +218,13 @@ entries:
   kind: function.lua
   source: file://headless_revert_test.lua
   method: run
-  modules: [uuid]
+  modules: [uuid, funcs, security, registry]
   meta: {type: test, suite: bee}
   security:
     policies:
     - bee.gov:service_policy
     - bee.tests.gov:plan_test_policy
+    - bee.tests.support.principals:application_scope_policy
   imports:
     test: wippy.test:test
     fixtures: bee.tests.support:fixtures
@@ -233,6 +234,8 @@ entries:
     store: bee.gov:store
     materialize: bee.gov:materialize
     migrate: bee.gov:migrate
+    bounds: bee.drivers.values:bounds
+    app_scope: bee.tests.support.principals:application
 - name: workspace_applications_test
   kind: function.lua
   source: file://workspace_applications_test.lua

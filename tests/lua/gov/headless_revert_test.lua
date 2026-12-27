@@ -11,6 +11,11 @@ local install = require("install")
 local store = require("store")
 local materialize = require("materialize")
 local migrate = require("migrate")
+local funcs = require("funcs")
+local security = require("security")
+local registry = require("registry")
+local bounds = require("bounds")
+local app_scope = require("app_scope")
 
 local WS = string.rep("f", 32)
 
@@ -39,6 +44,17 @@ local function app_with_migrations(slot: string, version: string, migs: {{id: st
         }
     end
     return assert((artifact.create(entries, {node = "local", component = "app." .. slot, version = version, maker = "test"})))
+end
+
+-- library asks the destination as the Library app: inside the boundary every
+-- app runs in, with the delivery operations the Library holds.
+local function library(operation: string, slot: string): {[string]: unknown}
+    local actor = assert(security.new_actor("bee.application:" .. WS .. ":library", {workspace_id = WS}))
+    local scope = app_scope.boundary({"bee.apps.library:destination_client", "bee.apps.library:delivery_operations"})
+    local raw, err = funcs.new():with_actor(actor):with_scope(scope)
+        :call("bee.gov:destination_call", {operation = operation, workspace_id = WS, slot = slot})
+    test.is_nil(err, tostring(err))
+    return assert(bounds.object(raw))
 end
 
 local function define_tests()
@@ -98,6 +114,39 @@ local function define_tests()
                 test.is_nil(refused)
                 test.eq(assert(rerr).code, "BLOCKED")
                 test.contains(assert(rerr).message, "m2")
+            end)
+            assert((materialize.clear(profile.owner)))
+            assert(ok_run, tostring(run_err))
+        end)
+
+        test.it("takes back and removes an installed application at the Library's request", function()
+            local slot_name = "lrev" .. assert(uuid.v4()):gsub("-", ""):sub(1, 8)
+            local slot: admission.Slot = {workspace = WS, name = slot_name}
+            local profile = assert((admission.profile_for(WS, slot_name, "local", {local_node = "local"})))
+            local m1 = {id = "m1", ordinal = 1, sql = "CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)"}
+            local v1, v2 = app_with_migrations(slot_name, "1.0.0", {m1}), app_with_migrations(slot_name, "2.0.0", {m1})
+            assert((artifact.save(v1))); assert((artifact.save(v2)))
+            local r1, r2 = assert((admission.admission(v1, profile))), assert((admission.admission(v2, profile)))
+            local ok_run, run_err = pcall(function()
+                assert((materialize.provide_databases(profile.owner, r1.databases)))
+                assert((store.save_databases(slot, r1.databases)))
+                assert((migrate.run(v2, r2)))
+                assert((materialize.apply(v2, r2, 1, "appr-1")))
+                assert((store.cas_install(slot, 0, {
+                    wanted_digest = v2.digest, set_wanted = true, review = r2, set_review = true,
+                    applied_digest = v2.digest, set_applied = true, applied_review = r2, set_applied_review = true,
+                    previous_digest = v1.digest, set_previous = true, previous_review = r1, set_previous_review = true,
+                })))
+                local back = library("back", slot_name)
+                local taken = bounds.object(back.value) or {}
+                test.is_true(back.ok == true, tostring(taken.message or back.error and (back.error :: any).message))
+                test.eq(taken.phase, "installed")
+                test.eq(taken.version, "1.0.0")
+                local removed = library("remove", slot_name)
+                test.is_true(removed.ok == true)
+                test.eq((bounds.object(removed.value) or {}).phase, "removed")
+                test.is_nil((registry.get("app." .. slot_name .. ":app")))
+                test.not_nil((registry.get("bee.gov:destination_call")))
             end)
             assert((materialize.clear(profile.owner)))
             assert(ok_run, tostring(run_err))

@@ -43,50 +43,6 @@ def check_restarted_attachment(toolchain, root, workspace, application, environm
     print("PASS: display attaches after its first watched owner exits on a restarted node")
 
 
-def check_app_namespaces(toolchain, root, workspace, application, environment):
-    apps = ("help", "library", "processes", "settings", "terminal")
-    with sqlite3.connect(root / "bee.db") as connection:
-        desktop, workspace_id = connection.execute(
-            "SELECT id, workspace_id FROM bee_node_desktops ORDER BY id LIMIT 1").fetchone()
-        assert not connection.execute(
-            "SELECT 1 FROM _migrations WHERE id = 'bee.node.migrations:app_namespaces'").fetchone()
-        for name in apps:
-            connection.execute(
-                "INSERT INTO bee_node_instances(id, desktop_id, app, args, created_at, workspace_id) VALUES (?, ?, ?, ?, ?, ?)",
-                ("namespace-" + name, desktop, "bee.apps." + name + ":app",
-                 json.dumps({"retained": name}), "2026-10-01T00:00:00Z", workspace_id))
-        writer = json.loads(connection.execute(
-            "SELECT description FROM _migrations WHERE id = 'bee.persist:state_writer'").fetchone()[0])
-        writer["version"] = "0.2.0-dev"
-        connection.execute("UPDATE _migrations SET description = ? WHERE id = 'bee.persist:state_writer'",
-                           (json.dumps(writer),))
-    identity = application / "src/env/identity/_index.yaml"
-    document = json.loads(identity.read_text())
-    for entry in document["entries"]:
-        if entry["name"] == "state_writer_version":
-            entry["source"] = 'return {version = "0.2.0-alpha.5", build = "fixture", format_revision = 3}'
-    identity.write_text(json.dumps(document))
-    shutil.copy2(REPO / "src/node/migrations/_index.yaml", application / "src/node/migrations/_index.yaml")
-    result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
-                             "--set", "security.strict_mode=true",
-                             "-o", "bee:gateway_listener:addr=127.0.0.1:0",
-                             "bee.tests.node:app_namespace_restart_test"],
-                            cwd=workspace, env=environment, capture_output=True, text=True, timeout=60)
-    output = result.stdout + result.stderr
-    (root / "app-namespace-restart.log").write_text(output)
-    assert result.returncode == 0, output
-    with sqlite3.connect(root / "bee.db") as connection:
-        for name in apps:
-            row = connection.execute(
-                "SELECT app, args, desktop_id, workspace_id, created_at FROM bee_node_instances WHERE id = ?",
-                ("namespace-" + name,)).fetchone()
-            assert row is not None, (name, output)
-            assert row[0] == "bee.apps." + name + ".app:app", row
-            assert json.loads(row[1]) == {"retained": name}, row
-            assert row[2:] == (desktop, workspace_id, "2026-10-01T00:00:00Z"), row
-    print("PASS: dev-labelled older state opens on alpha.5; five saved app definitions migrate and reopen")
-
-
 def check_future_writer(toolchain, root, workspace, application, environment):
     database = root / "bee.db"
     with sqlite3.connect(database) as connection:
@@ -131,11 +87,6 @@ def run(toolchain, fault):
     application = root / "application"
     shutil.copytree(REPO / "src", application / "src")
     shutil.copy2(REPO / "wippy.yaml", application / "wippy.yaml")
-    if not fault:
-        migration_path = application / "src/node/migrations/_index.yaml"
-        migrations = yaml.safe_load(migration_path.read_text())
-        migrations["entries"] = [entry for entry in migrations["entries"] if entry["name"] != "app_namespaces"]
-        migration_path.write_text(yaml.safe_dump(migrations, sort_keys=False))
     if fault:
         gateway_index = application / "src/gateway/service/_index.yaml"
         document = yaml.safe_load(gateway_index.read_text())
@@ -149,8 +100,8 @@ def run(toolchain, fault):
     source.mkdir(parents=True)
     index = yaml.safe_load((REPO / "tests/lua/node/_index.yaml").read_text())
     entries = [entry for entry in index["entries"] if entry["name"] in
-               ("boot_residency_test", "idle_services_test", "app_namespace_restart_test", "attach_restart_test", "seams")]
-    assert len(entries) == 5
+               ("boot_residency_test", "idle_services_test", "attach_restart_test", "seams")]
+    assert len(entries) == 4
     for entry in entries:
         shutil.copy2(REPO / "tests/lua/node" / entry["source"].removeprefix("file://"), source)
         # The display boot case runs only in this fresh runtime; it must not
@@ -225,7 +176,6 @@ def run(toolchain, fault):
         print("PASS: " + ("failing probe retries without restarting Hive or losing its display" if fault else "fresh strict boot retains resident names, serves a display desktop and dispatches Gateway effects"))
         if not fault:
             check_restarted_attachment(toolchain, root, workspace, application, environment)
-            check_app_namespaces(toolchain, root, workspace, application, environment)
             check_future_writer(toolchain, root, workspace, application, environment)
     return result.returncode
 

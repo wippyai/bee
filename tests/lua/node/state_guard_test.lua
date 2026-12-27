@@ -76,7 +76,7 @@ local function define_tests()
         end)
         test.it("opens older schema and applies its registered forward migration", function()
             local db = reset()
-            local id = "bee.node.migrations:workspaces"
+            local id = "bee.node.migrations:node"
             assert(guard.record(db, "0.2.0-dev", "fixture", {}))
             test.is_nil(guard.check(db, "/fixture", "0.2.0-alpha.5", {[id] = true}))
             db:release()

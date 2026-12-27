@@ -468,41 +468,6 @@ entries:
     test: wippy.test:test
     client: bee.node:client
 
-- name: app_namespace_db
-  kind: db.sql.sqlite
-  meta: {type: test_support}
-  file: .wippy/app-namespace-test.db
-  lifecycle: {auto_start: true}
-- name: app_namespace_policy
-  kind: security.policy
-  meta: {type: test_support}
-  policy:
-    actions: [db.get]
-    resources: [bee.tests.node:app_namespace_db]
-    effect: allow
-- name: app_namespace_migration_test
-  kind: function.lua
-  source: file://app_namespace_migration_test.lua
-  method: run
-  modules: [sql, funcs, system]
-  meta: {type: test, suite: bee}
-  security:
-    policies: [bee.tests.node:app_namespace_policy, bee.tests.support:schema_policy]
-  imports:
-    test: wippy.test:test
-    bounds: bee.drivers.values:bounds
-    client: bee.node:client
-- name: app_namespace_restart_test
-  kind: function.lua
-  source: file://app_namespace_migration_test.lua
-  method: restart
-  modules: [sql, funcs, system]
-  meta: {type: boot_test, suite: a_idle_node, timeout: 30s}
-  imports:
-    test: wippy.test:test
-    bounds: bee.drivers.values:bounds
-    client: bee.node:client
-
 - name: backlog_overflow_test
   kind: function.lua
   source: file://backlog_overflow_test.lua
@@ -737,3 +702,26 @@ entries:
     external: bee.gateway.binding:external
     context: bee.gateway.catalog:context
     workspace_remote: bee.node.binding:workspace_remote
+- name: migration_test_db
+  kind: db.sql.sqlite
+  meta: {type: test_support}
+  file: .wippy/node-migration-test.db
+  lifecycle: {auto_start: true}
+- name: migration_test
+  kind: function.lua
+  source: file://migration_test.lua
+  method: run
+  meta: {type: test, suite: bee, timeout: "60s"}
+  modules: [sql, funcs]
+  imports:
+    test: wippy.test:test
+    schema: bee.node.migrations:schema
+  security:
+    policies: [bee.tests.node:migration_test_policy, bee.tests.support:schema_policy]
+- name: migration_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [db.get]
+    resources: [bee.tests.node:migration_test_db]
+    effect: allow

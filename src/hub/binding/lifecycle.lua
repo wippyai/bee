@@ -1,35 +1,27 @@
--- MIT. Owner drains and readiness use the runtime's existing supervisor.
+-- MIT. Hub stops the services a change touches before its definitions change
+-- and starts what the approved definitions start. The runtime supervisor owns
+-- each transition and its order: it stops dependents first and starts
+-- requirements first; Hub asks for the state and follows the updates.
 local registry = require("registry")
 local events = require("events")
 local system = require("system")
-local funcs = require("funcs")
 local security = require("security")
-local bounds = require("bounds")
 local lifecycle = require("lifecycle")
 local M = {}
-local function definitions(work: lifecycle.Work, candidate: boolean): string?
+local function installed(): ({[string]: lifecycle.Entry}?, string?)
     local snapshot, problem = registry.snapshot()
-    local state = snapshot and snapshot:state()
-    local entries, entry_error = lifecycle.entries(state)
-    if not entries then return tostring(problem or entry_error) end
-    local by_id: {[string]: lifecycle.Entry} = {}
-    for _, entry in ipairs(entries) do by_id[entry.id] = entry end
+    local entries, entry_error = lifecycle.entries(snapshot and snapshot:state())
+    if not entries then return nil, tostring(problem or entry_error) end
+    return lifecycle.index(entries), nil
+end
+local function definitions(work: lifecycle.Work, candidate: boolean): string?
+    local by_id, problem = installed()
+    if not by_id then return problem end
     for _, service in ipairs(work.services) do
-        local expected = candidate and service.candidate or service.before
-        local handler_expected = candidate and service.handler_candidate or service.handler_before
-        local registration = by_id[service.id]
-        local registration_expected = candidate and service.registration_candidate or service.registration_before
-        if registration_expected == "" then
-            if registration then return "departed service registration remains: " .. service.id end
-        elseif not registration or lifecycle.fingerprint(registration) ~= registration_expected then
-            return "service registration differs from captured intent: " .. service.id
-        end
-        local source, handler = by_id[service.process], by_id[service.handler]
-        if expected == "" then
-            if source or handler then return "departed service definitions remain: " .. service.id end
-        elseif not source or source.owner ~= service.owner or lifecycle.fingerprint(source) ~= expected
-            or not handler or handler.owner ~= service.owner or lifecycle.fingerprint(handler) ~= handler_expected then
-            return "service candidate differs from captured intent: " .. service.id
+        local actual, unreadable = lifecycle.measure(by_id, service.id)
+        if not actual then return unreadable end
+        if actual ~= (candidate and service.candidate or service.before) then
+            return "service " .. service.id .. " differs from the captured change"
         end
     end
     return nil
@@ -52,96 +44,113 @@ local function removal_obligations(): string?
     return nil
 end
 function M.allowed(work: lifecycle.Work): string?
-    for _, service in ipairs(work.services) do
-        if not security.can("funcs.call", service.handler) then return "host lifecycle grant required: " .. service.handler end
-        if not security.can("events.send", "supervisor") or not security.can("system.read", "supervisor") then
-            return "host supervisor lifecycle grants required"
+    if #work.services == 0 then return nil end
+    if security.can("events.send", "supervisor") and security.can("events.subscribe", "supervisor")
+        and security.can("system.read", "supervisor") then return nil end
+    return "host supervisor lifecycle grants required"
+end
+type Transition = {action: string, desired: string, settled: (string, string, string?) -> boolean}
+local STOP: Transition = {action = "stop", desired = "stopped", settled = function(status: string): boolean
+    return status == "stopped" or status == "exited" or status == "unknown"
+end}
+-- A service that finished its work without an error is as started as one that
+-- keeps running.
+local START: Transition = {action = "start", desired = "running", settled = function(status: string, desired: string, details: string?): boolean
+    return desired == "running" and (status == "running" or (status == "exited" and details == nil))
+end}
+-- transition asks the supervisor for one state of every service and follows
+-- the updates it publishes until all are there or one fails. A service the
+-- supervisor does not hold is stopped; one it has yet to take from the
+-- registry publishes its first update when it does.
+local function transition(ids: {string}, wanted: Transition): string?
+    local waiting: {[string]: boolean} = {}
+    local function settle()
+        for id in pairs(waiting) do
+            local state = system.supervisor.state(id)
+            if not state then
+                if wanted.action == "stop" then waiting[id] = nil end
+            elseif wanted.settled(state.status, state.desired, state.details) then waiting[id] = nil end
         end
     end
-    return nil
-end
-local function owner(service: lifecycle.Service, digest: string, phase: string): string?
-    local scope, scope_error = security.named_scope("bee.hub.security:lifecycle_scope")
-    if not scope then return tostring(scope_error) end
-    local executor, executor_error = funcs.new():with_scope(scope)
-    if not executor then return tostring(executor_error) end
-    local reply, problem = executor:call(service.handler, {version = 1, digest = digest, service = service.id,
-        phase = phase, definition = phase == "quiesce" and service.before or service.candidate, retention = service.retention})
-    if problem then return "owner lifecycle result is uncertain: " .. tostring(problem) end
-    local value = bounds.object(reply)
-    if not value or bounds.fields(value, {"version", "digest", "service", "phase", "definition", "retention", "ok", "message"})
-        or value.version ~= 1 or value.digest ~= digest or value.service ~= service.id or value.phase ~= phase
-        or value.definition ~= (phase == "quiesce" and service.before or service.candidate)
-        or value.retention ~= "retain" or value.ok ~= true then
-        return "owner has not verified " .. phase .. " for " .. service.id
-    end
-    return nil
-end
--- supervisor asks the runtime supervisor to start or stop service id and
--- follows the status updates it publishes until the service reaches
--- expected or fails.
-local function supervisor(id: string, action: string, expected: string): string?
-    local function reached(status: string, desired: string): boolean
-        return desired == expected and (status == expected or (expected == "stopped" and status == "exited"))
-    end
-    local current, read_error = system.supervisor.state(id)
-    if not current then return tostring(read_error or "service is not supervised: " .. id) end
-    if reached(current.status, current.desired) then return nil end
+    for _, id in ipairs(ids) do waiting[id] = true end
+    settle()
+    if next(waiting) == nil then return nil end
     local subscription, subscribe_error = events.subscribe("supervisor", "service.update")
     if not subscription then return tostring(subscribe_error or "supervisor updates are unavailable") end
     local updates = subscription:channel()
-    local sent, send_error = events.send("supervisor", "service." .. action, id)
-    if not sent then
-        subscription:close()
-        return tostring(send_error or "supervisor refused service transition")
+    local function follow(): string?
+        for _, id in ipairs(ids) do
+            if waiting[id] then
+                local sent, send_error = events.send("supervisor", "service." .. wanted.action, id)
+                if not sent then return tostring(send_error or "supervisor refused service transition") end
+            end
+        end
+        while true do
+            settle()
+            local pending = next(waiting)
+            if not pending then return nil end
+            local update, open = updates:receive()
+            if not open then return "supervisor updates ended before " .. pending .. " could " .. wanted.action end
+            local id = tostring(update.path)
+            local state = waiting[id] and system.supervisor.state(id) or nil
+            if state and state.desired == wanted.desired and not wanted.settled(state.status, state.desired, state.details)
+                and (state.status == "failed" or state.status == "exited") then
+                return "service " .. id .. " did not " .. wanted.action .. ": " .. tostring(state.details or state.status)
+            end
+        end
     end
-    while true do
-        local state, problem = system.supervisor.state(id)
-        if not state then
-            subscription:close()
-            return tostring(problem or "service state unavailable")
-        end
-        if reached(state.status, state.desired) then
-            subscription:close()
-            return nil
-        end
-        if state.status == "failed" then
-            subscription:close()
-            return "service " .. action .. " failed: " .. id .. ": " .. tostring(state.details or "no details")
-        end
-        local _, open = updates:receive()
-        if not open then return "supervisor updates ended before " .. id .. " was " .. expected end
-    end
+    local problem = follow()
+    subscription:close()
+    return problem
 end
-function M.quiesce(work: lifecycle.Work, digest: string): string?
+-- resume starts again what quiesce stopped, where it is still installed.
+function M.resume(work: lifecycle.Work): string?
+    local by_id, problem = installed()
+    if not by_id then return problem end
+    local starting: {string} = {}
+    for _, id in ipairs(work.resume) do if by_id[id] then starting[#starting + 1] = id end end
+    return transition(starting, START)
+end
+-- quiesce stops every service the change updates or removes, and records what
+-- ran before: the supervisor also stops the services that depend on them.
+function M.quiesce(work: lifecycle.Work): string?
     local problem = definitions(work, false) or M.allowed(work)
     if problem then return problem end
+    local stopping: {string} = {}
     for _, service in ipairs(work.services) do
-        if service.change ~= "install" then
-            if work.phase ~= "quiesced" then
-                local drained = owner(service, digest, "quiesce")
-                if drained then return drained end
-            end
-            local stopped = supervisor(service.id, "stop", "stopped")
-            if stopped then return stopped end
+        if service.change ~= "install" then stopping[#stopping + 1] = service.id end
+    end
+    if #stopping > 0 then
+        local running, unreadable = system.supervisor.states()
+        if not running then return tostring(unreadable or "service states are unavailable") end
+        problem = transition(stopping, STOP)
+        local recorded: {[string]: boolean} = {}
+        for _, id in ipairs(work.resume) do recorded[id] = true end
+        for _, earlier in ipairs(running) do
+            local now = earlier.desired == "running" and not recorded[earlier.id] and system.supervisor.state(earlier.id) or nil
+            if now and now.desired == "stopped" then work.resume[#work.resume + 1] = earlier.id end
         end
     end
-    return definitions(work, false) or removal_obligations()
+    return problem or definitions(work, false) or removal_obligations()
 end
-function M.ready(work: lifecycle.Work, digest: string): string?
+-- published checks that the installed definitions are the captured ones and
+-- that no removed service is left running.
+function M.published(work: lifecycle.Work): string?
     local problem = definitions(work, true) or M.allowed(work)
     if problem then return problem end
     for _, service in ipairs(work.services) do
-        if service.change ~= "remove" then
-            local started = supervisor(service.id, "start", "running")
-            if started then return started end
-            local verified = owner(service, digest, "ready")
-            if verified then return verified end
-        else
-            local state = system.supervisor.state(service.id)
-            if state and state.status ~= "stopped" and state.status ~= "exited" then return "removed service remains running: " .. service.id end
-        end
+        local state = service.change == "remove" and system.supervisor.state(service.id) or nil
+        if state and not STOP.settled(state.status, state.desired, state.details) then return "removed service remains running: " .. service.id end
     end
-    return definitions(work, true)
+    return nil
+end
+-- start brings up the services the approved definitions start by themselves
+-- and those that ran before; a service that does neither stays down.
+function M.start(work: lifecycle.Work): string?
+    local starting: {string} = {}
+    for _, service in ipairs(work.services) do
+        if service.starts then starting[#starting + 1] = service.id end
+    end
+    return transition(starting, START) or M.resume(work)
 end
 return M

@@ -247,13 +247,22 @@ local function failed_apply(receipt: Receipt, problem: unknown): Result
     local services = receipt.lifecycle_work
     receipt.state, receipt.code = services and #services.services > 0 and "recovery_required" or "failed", "FAILED"
     if services and #services.services > 0 then services.phase = "quiesced" end
-    receipt.message = hub_result.message(tostring(problem)) or "Hub apply failed"
+    local down = services and service_lifecycle.resume(services) or nil
+    receipt.message = hub_result.message(tostring(problem) .. (down and "; " .. down or "")) or "Hub apply failed"
     local recorded = save(receipt)
     local message = receipt.message
     if not recorded.ok then
         message = hub_result.message(message .. "; failed to record receipt: " .. tostring(recorded.message)) or message
     end
     return hub_result.failure("FAILED", message, receipt)
+end
+
+-- abandoned leaves an unpublished change for recovery with the services it
+-- stopped running again on their unchanged definitions.
+local function abandoned(receipt: Receipt, work: lifecycle.Work, message: string): Result
+    local down = service_lifecycle.resume(work)
+    receipt.state, receipt.message = "recovery_required", down and message .. "; " .. down or message
+    return save(receipt)
 end
 
 local function incomplete_removal(receipt: Receipt, message: string): Result
@@ -330,10 +339,16 @@ end
 local function complete_services(receipt: Receipt): Result
     local work = receipt.lifecycle_work
     if receipt.state ~= "complete" or not work or #work.services == 0 or work.phase == "ready" then return save(receipt) end
-    local problem = service_lifecycle.ready(work, receipt.digest)
-    receipt.state = problem and "recovery_required" or "complete"
-    receipt.message = problem or "Dependency change, owner drain and service readiness verified"
-    if not problem then work.phase = "ready" end
+    local problem = service_lifecycle.published(work)
+    if problem then
+        receipt.state, receipt.message = "recovery_required", problem
+        return save(receipt)
+    end
+    -- The packages are installed; a service that fails belongs to the runtime
+    -- supervisor and its restart policy, and the person reads why.
+    local failed = service_lifecycle.start(work)
+    if failed then receipt.message = "The packages are installed, but " .. failed
+    else work.phase, receipt.message = "ready", "Dependency change completed and its services are running" end
     return save(receipt)
 end
 
@@ -452,7 +467,7 @@ local function effect(displayed: plan.Plan): string?
 end
 -- Native linking supplies the candidate definitions, including host requirement
 -- parameters. Publication stages these exact dependency operations again after
--- the admitted owners drain and the registry base has been revalidated.
+-- the services stop and the registry base has been revalidated.
 local function dependency_changes(prepared: plan.Prepared, baseline: registry.Snapshot): (registry.Changes?, string?)
     local request = prepared.plan.request
     local displayed = prepared.plan
@@ -554,7 +569,7 @@ local function service_work(prepared: plan.Prepared): (lifecycle.Work?, string?)
     end
     local entries: {lifecycle.Entry} = {}
     for _, entry in pairs(final) do entries[#entries + 1] = entry end
-    return lifecycle.capture(state, changes, entries)
+    return lifecycle.capture(before, changes, entries)
 end
 local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Result
     local request = receipt.request and plan.decode(receipt.request)
@@ -571,23 +586,23 @@ local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Resul
     if canonical.encode(captured.services, 1048576) ~= canonical.encode(intent.services, 1048576) then
         return incomplete_removal(receipt, "service definitions changed after lifecycle intent")
     end
-    local drained = service_lifecycle.quiesce(intent, receipt.digest)
-    if drained then return incomplete_removal(receipt, drained) end
+    local busy = service_lifecycle.quiesce(intent)
+    if busy then return abandoned(receipt, intent, busy) end
     local observed = registry.snapshot()
     if not observed or observed:version():id() ~= prepared.plan.base_revision then
-        return incomplete_removal(receipt, "registry changed during service drain")
+        return abandoned(receipt, intent, "registry changed while services stopped")
     end
     intent.phase = "quiesced"
     local checkpoint = save(receipt)
     if not checkpoint.ok then return checkpoint end
     local refreshed, refresh_error = rebase(prepared)
     if not refreshed or effect(refreshed.plan) ~= receipt.effect_digest then
-        return incomplete_removal(receipt, refresh_error or "candidate or registry changed during owner drain")
+        return abandoned(receipt, intent, refresh_error or "candidate or registry changed while services stopped")
     end
     prepared = refreshed
     local baseline, baseline_error = registry.snapshot()
     if not baseline then return hub_result.failure("UNAVAILABLE", tostring(baseline_error)) end
-    if baseline:version():id() ~= prepared.plan.base_revision then return incomplete_removal(receipt, "registry changed after drain revalidation") end
+    if baseline:version():id() ~= prepared.plan.base_revision then return abandoned(receipt, intent, "registry changed after services stopped") end
     local displayed = prepared.plan
     local changes, changes_error = dependency_changes(prepared, baseline)
     if not changes then return hub_result.failure("FAILED", tostring(changes_error)) end

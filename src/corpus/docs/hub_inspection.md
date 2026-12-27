@@ -144,11 +144,11 @@ version constrain compatibility; the active Hub installer code remains protected
 The review lists retained components with the dependency or compatibility reason.
 One digest, confirmation and receipt cover the core and component root changes.
 Removed optional components stay removed.
-Changed component services require a host-granted owner drain/readiness callback,
-including component changes selected by Update Bee. The core retains its existing
-process lifecycles.
-Removal retains their owned data and refuses migration `down`; unsupported
-service and process-host owners are refused. Open applications reload through
+A package's services start only when the person approved its broad-authority list.
+An update stops the services it changes and starts them on the new definitions;
+removal stops them first. A service that fails to start is named with its error in
+the operation's message. The core retains its existing process lifecycles.
+Removal keeps owned data and refuses migration `down` for a package with services. Open applications reload through
 the existing broker on update; removal fences new launches and requires the
 person to close departing processes before recovering the receipt.
 

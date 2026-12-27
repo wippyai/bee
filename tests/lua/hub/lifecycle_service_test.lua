@@ -1,53 +1,146 @@
--- MIT. Hub stops and starts a changed component service through the runtime
--- supervisor, following its status updates, and completes a start only on
--- its owner's readiness acknowledgement.
+-- MIT. A component's services follow its installation through the runtime
+-- supervisor: they start when it is installed, restart when it is updated and
+-- stop before it is removed.
 local test = require("test")
 local registry = require("registry")
 local system = require("system")
 local lifecycle = require("lifecycle")
 local service_lifecycle = require("service_lifecycle")
+local materialize = require("materialize")
 
-local SERVICE = "bee.tests.hub:lifecycle_service"
-local PROCESS = "bee.tests.hub:lifecycle_process"
-local HANDLER = "bee.tests.hub:lifecycle_owner"
-local DIGEST = string.rep("c", 64)
+type Object = {[string]: unknown}
+local OWNER = "bee.gov.apps:lifecycle.services"
+local NS = "app.lifecycle"
+-- The composed registry shows an overlay's entries as the host's own.
+local COMPONENT = ""
+local WORKER, QUIET, WATCHER = NS .. ":worker.service", NS .. ":quiet.service", NS .. ":watcher.service"
 
-local function measured(entry: lifecycle.Entry?): string
-    if not entry then error("lifecycle fixture entry is missing") end
-    return assert(lifecycle.fingerprint(entry))
+local function source(version: string): string
+    return "-- " .. version .. [[
+
+local process = require("process")
+local function main()
+    local events = process.events()
+    while true do
+        local event, ok = events:receive()
+        if not ok or event.kind == process.event.CANCEL then return end
+    end
+end
+return {main = main}
+]]
 end
 
--- work describes an update of the fixture service whose definitions stay as
--- installed, at phase.
-local function work(phase: string): lifecycle.Work
-    local state = assert(assert(registry.snapshot()):state())
-    local by_id: {[string]: lifecycle.Entry} = {}
-    for _, entry in ipairs(assert(lifecycle.entries(state))) do by_id[entry.id] = entry end
-    local source = by_id[PROCESS]
-    if not source then error("lifecycle fixture process is missing") end
-    return {version = 1, phase = phase, services = {{id = SERVICE, owner = source.owner, handler = HANDLER, process = PROCESS,
-        change = "update", before = measured(source), candidate = measured(source),
-        handler_before = measured(by_id[HANDLER]), handler_candidate = measured(by_id[HANDLER]),
-        registration_before = measured(by_id[SERVICE]), registration_candidate = measured(by_id[SERVICE]), retention = "retain"}}}
+local function process_entry(name: string, version: string): Object
+    return {id = NS .. ":" .. name, kind = "process.lua", meta = {comment = "Lifecycle fixture"}, data = {source = source(version), method = "main", modules = {"process"}}}
 end
 
-local function status(): string
-    local state = system.supervisor.state(SERVICE)
-    return state and state.status or "unknown"
+local function service(id: string, process: string, declared: Object, host: string?): Object
+    return {id = id, kind = "process.service", meta = {comment = "Lifecycle fixture"}, data = {process = process, host = host or "bee:workers", lifecycle = declared}}
+end
+
+-- component is one version of the fixture: a service that starts by itself, one
+-- that does not, and a service that requires the first.
+local function component(version: string): {Object}
+    return {process_entry("worker", version), process_entry("watch", "steady"),
+        service(WORKER, "worker", {auto_start = true}),
+        service(QUIET, "worker", {auto_start = false}),
+        service(WATCHER, "watch", {auto_start = true, requires = {WORKER}})}
+end
+
+local function current(): {lifecycle.Entry}
+    return assert(lifecycle.entries(assert(assert(registry.snapshot()):state())))
+end
+
+-- after is the registry once the fixture's entries are exactly these.
+local function after(entries: {Object}): {lifecycle.Entry}
+    local result: {lifecycle.Entry} = {}
+    for _, entry in ipairs(current()) do
+        if entry.id:sub(1, #NS + 1) ~= NS .. ":" then result[#result + 1] = entry end
+    end
+    for _, entry in ipairs(entries) do
+        result[#result + 1] = {id = entry.id :: string, kind = entry.kind :: string, meta = entry.meta :: Object, data = entry.data, owner = COMPONENT}
+    end
+    return result
+end
+
+local function captured(change: string, entries: {Object}): lifecycle.Work
+    local work, problem = lifecycle.capture(current(), {{component = COMPONENT, change = change}}, after(entries))
+    return assert(work, problem)
+end
+
+local function publish(entries: {Object})
+    local written, problem = materialize.reconcile_entries(OWNER, entries :: any)
+    assert(written, problem and problem.message)
+end
+
+local function status(id: string): string
+    local state = system.supervisor.state(id)
+    return state and state.status or "absent"
 end
 
 local function define_tests()
     test.describe("Hub service lifecycle", function()
-        test.after_all(function() assert(not service_lifecycle.quiesce(work("quiesced"), DIGEST)) end)
-        test.it("stops a drained service once the supervisor reports it stopped", function()
-            local problem = service_lifecycle.quiesce(work("quiesced"), DIGEST)
-            test.is_nil(problem)
-            test.is_true(status() == "stopped" or status() == "exited", status())
+        test.after_all(function() assert((materialize.clear(OWNER))) end)
+
+        test.it("starts what an installation starts by itself and nothing else", function()
+            local work = captured("install", component("one"))
+            test.is_nil(service_lifecycle.allowed(work))
+            test.is_nil(service_lifecycle.quiesce(work))
+            test.eq(status(WORKER), "absent")
+            publish(component("one"))
+            test.is_nil(service_lifecycle.published(work))
+            test.is_nil(service_lifecycle.start(work))
+            test.eq(status(WORKER), "running")
+            test.eq(status(WATCHER), "running")
+            test.is_false(status(QUIET) == "running")
         end)
-        test.it("starts the service again and requires its owner's readiness acknowledgement", function()
-            local problem = service_lifecycle.ready(work("published"), DIGEST)
-            test.eq(status(), "running")
-            test.eq(problem, "owner has not verified ready for " .. SERVICE)
+
+        test.it("restarts an updated service and the services that depend on it", function()
+            local started = assert(system.supervisor.state(WORKER)).started_at
+            local work = captured("update", component("two"))
+            test.eq(#work.services, 2)
+            test.is_nil(service_lifecycle.quiesce(work))
+            test.is_true(status(WORKER) == "stopped" or status(WORKER) == "exited", status(WORKER))
+            test.is_true(status(WATCHER) == "stopped" or status(WATCHER) == "exited", status(WATCHER))
+            table.sort(work.resume)
+            test.eq(table.concat(work.resume, ","), WATCHER .. "," .. WORKER)
+            publish(component("two"))
+            test.is_nil(service_lifecycle.published(work))
+            test.is_nil(service_lifecycle.start(work))
+            test.eq(status(WORKER), "running")
+            test.eq(status(WATCHER), "running")
+            test.is_true(assert(system.supervisor.state(WORKER)).started_at > started)
+        end)
+
+        test.it("runs the stopped services again when the change is not published", function()
+            local work = captured("update", component("three"))
+            test.is_nil(service_lifecycle.quiesce(work))
+            test.eq(service_lifecycle.published(work), "service " .. QUIET .. " differs from the captured change")
+            test.is_nil(service_lifecycle.resume(work))
+            test.eq(status(WORKER), "running")
+            test.eq(status(WATCHER), "running")
+        end)
+
+        test.it("names a service that does not start and why", function()
+            local entries = component("two")
+            entries[#entries + 1] = service(NS .. ":lost.service", "worker", {auto_start = true}, NS .. ":nowhere")
+            local work = captured("update", entries)
+            test.is_nil(service_lifecycle.quiesce(work))
+            publish(entries)
+            test.is_nil(service_lifecycle.published(work))
+            test.contains(assert(service_lifecycle.start(work)), "service " .. NS .. ":lost.service did not start: ")
+            test.eq(status(WORKER), "running")
+        end)
+
+        test.it("stops every service before a removal, one that keeps failing included", function()
+            local work = captured("remove", {})
+            test.eq(#work.services, 4)
+            test.is_nil(service_lifecycle.quiesce(work))
+            test.is_true(status(WORKER) == "stopped" or status(WORKER) == "exited", status(WORKER))
+            publish({})
+            test.is_nil(service_lifecycle.published(work))
+            test.is_nil(service_lifecycle.start(work))
+            test.is_false(status(WORKER) == "running")
         end)
     end)
 end

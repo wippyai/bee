@@ -68,8 +68,7 @@ root together, independent or required, through one measured plan and receipt.
 It preserves parameters, removed components and third-party root selections.
 Retained components include a reason when a newer compatible release is unavailable;
 native requirements and active Hub installer code constrain candidates.
-Changed component services use the same owner drain and readiness evidence as
-independent updates; the core retains its existing process lifecycles.
+Changed component services stop and start as in independent updates; the core retains its existing process lifecycles.
 
 Ordinary component planning preserves other
 roots, resolves dependencies and measures the request, registry revision and
@@ -117,43 +116,37 @@ review and confirmation. Unconverted hosts without the host selection refuse Bee
 component management. Required roots and the installer dependency closure refuse
 independent replacement or removal. Dependency constraints and entry collisions
 still apply. Removal retains owned data and uses the existing migration policies;
-service transitions follow the owner lifecycle described below. A first removal
+service transitions follow the lifecycle described below. A first removal
 with migration rollback requires root conversion through an update first.
 
 
-Independent component service transitions use the runtime's existing supervisor.
-An unchanged registration, process and retained library imports need no service
-transition when only the package version advances. Changed code or registration
-still requires owner drain and readiness evidence. Candidate service definitions
-come from the native registry plan for the exact dependency-root transaction,
-including the preserved host requirement parameters. Unlinked artifact entries
-are not compared with installed, linked definitions.
-Each changed `process.service` names an owner `function.lua` in
-`meta.component_lifecycle`; the host grants Hub the exact call through
-`bee.hub.security:lifecycle_owner_policy`, which admits no owner function yet, so a
-change to a service-bearing component is refused. Metadata grants no permission.
-Services without that owner protocol, changed service/process identities,
-and process hosts or HTTP services without supported drain evidence are refused.
-Hub itself remains protected; its code replacement uses the existing `bee/bee`
-self-update path.
+Admission (`src/gov/admission.lua`) is the one place that decides what a package may
+contain. A package may ship services; each one that starts by itself is a broad-authority
+statement in the plan, and only the person approves that list. Hub then carries out what
+was approved, and a package whose list was not approved installs and starts nothing.
 
-Before effects, the existing operation receipt records `prepared` plus optional
-`effect_digest` and version-one `lifecycle_work` (phases `prepared`, `quiesced`,
-`published`, `ready`). The owner derives its admission fence from that receipt,
-drains accepted obligations and acknowledges retained data, revoked grants and
-closed resources. Hub then stops the service through the runtime supervisor,
-rechecks captured process/handler fingerprints and the registry revision, and
-publishes the dependency change with its receipt. Update/install starts the
-selected service through that same supervisor and requires the owner's exact
-boot-definition readiness acknowledgement before `complete`. A lost reply or
-crash leaves recoverable intent; recovery uses the original request/digest and
-rechecks candidate definitions, current grants and installed versions.
-Unfinished lifecycle intent blocks another Hub operation.
+Service transitions use the runtime's existing supervisor, which stops dependents first
+and starts requirements first. Candidate definitions come from the native registry plan
+for the exact dependency-root transaction, including requirement values. An update
+restarts a service whose registration, process or retained library imports change and
+leaves the others running. A change that would leave an installed service without the
+process it runs, or a new one without a service it requires, is refused by name.
 
-The current retention policy is `retain`: files and database rows stay at their
-host-owned locations, queued work stays in its owner journal, and removal never
-runs migration `down` for a service-bearing component. No data export or data
-rollback is claimed.
+Before effects, the operation receipt records `prepared` with `effect_digest` and
+version-one `lifecycle_work`: the services with their measured definitions, `resume`
+(services that ran before Hub stopped them) and a phase (`prepared`, `quiesced`,
+`published`, `ready`). Hub stops the updated and removed services, checks the captured
+definitions and the registry revision again, and publishes the dependency change with
+its receipt. It then starts the services the approved definitions start by themselves
+and those that ran before. When the change is not published, the stopped services run
+again on their unchanged definitions and the receipt stays recoverable; recovery repeats
+the original request and digest. When the packages are installed and a service fails,
+the operation completes and its message names the service and its error; the supervisor's
+restart policy owns further attempts. An unpublished or unverified change blocks another
+Hub operation until it is recovered.
+
+Files and database rows stay at their host-owned locations; removing a package with
+services never runs migration `down`.
 
 Open applications continue their existing definition-change replacement on
 update. Removal withdraws their catalog bindings immediately and refuses while

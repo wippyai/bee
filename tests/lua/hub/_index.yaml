@@ -202,9 +202,12 @@ entries:
   source: file://lifecycle_test.lua
   method: run
   meta: {type: test, suite: bee}
+  modules: [json]
   imports:
     test: wippy.test:test
     lifecycle: bee.hub.types:lifecycle
+    requirements: bee.hub.package:requirements
+    libraries: bee.tests.hub:libraries_data
 - name: catalog_test
   kind: function.lua
   source: file://catalog_test.lua
@@ -294,34 +297,17 @@ entries:
   modules: [funcs, security]
   imports:
     test: wippy.test:test
-- name: lifecycle_process
-  kind: process.lua
-  source: file://lifecycle_process.lua
-  method: main
-  modules: [process]
-  meta: {type: test_support}
-- name: lifecycle_owner
-  kind: function.lua
-  source: file://lifecycle_owner.lua
-  method: handle
-  meta: {type: test_support}
-- name: lifecycle_service
-  kind: process.service
-  process: bee.tests.hub:lifecycle_process
-  host: bee:workers
-  meta: {type: test_support, component_lifecycle: bee.tests.hub:lifecycle_owner}
-  lifecycle:
-    auto_start: true
 - name: lifecycle_service_test
   kind: function.lua
   source: file://lifecycle_service_test.lua
   method: run
-  meta: {type: test, suite: bee}
+  meta: {type: test, suite: bee, timeout: 120s}
   modules: [registry, system]
   imports:
     test: wippy.test:test
     lifecycle: bee.hub.types:lifecycle
     service_lifecycle: bee.hub.binding:lifecycle
+    materialize: bee.gov:materialize
 - name: binary_identity_test
   kind: function.lua
   source: file://binary_identity_test.lua

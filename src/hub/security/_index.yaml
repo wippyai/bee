@@ -124,21 +124,3 @@ entries:
     actions: [events.send, events.subscribe, system.read]
     resources: [supervisor, hosts]
     effect: allow
-- name: lifecycle_owner_policy
-  kind: security.policy
-  groups: [execution_scope, lifecycle_scope]
-  meta:
-    comment: Owner lifecycle functions Hub may call to drain and verify a changed service; none is admitted yet, so changes to service-bearing components are refused
-  policy:
-    actions: [funcs.call]
-    resources: ['']
-    effect: allow
-- name: lifecycle_scope_policy
-  kind: security.policy
-  groups: [execution_scope]
-  meta:
-    comment: Hub calls owner lifecycle functions in the lifecycle scope only
-  policy:
-    actions: [security.policy_group.get]
-    resources: [bee.hub.security:lifecycle_scope]
-    effect: allow

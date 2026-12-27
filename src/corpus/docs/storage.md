@@ -12,40 +12,47 @@ writes them. A shared database does not share table authority.
 
 | Component | Tables |
 |---|---|
-| `bee.node` | `bee_node_workspaces`, `bee_node_desktops`, `bee_node_instances`, `bee_node_settings`, `bee_node_folders` |
-| `bee.threads` | `bee_thread_*`, `bee_session_*` |
+| `bee.node` | `bee_node_*` (workspaces, folders, desktops, instances, settings, test runs) |
+| `bee.threads` | `bee_thread_*`, `bee_sessions`, `bee_session_*` |
 | `bee.approvals` | `bee_approval_*` |
-| `bee.gov` | `bee_governance_*` |
+| `bee.gov` | `gov_*` |
 | `bee.gateway` | `bee_gateway_*` |
-| `bee.credentials` | `bee_secret_sources`, `bee_secret_values`, `bee_configuration_admissions` |
-| `bee.placement` | `bee_attempts`, `bee_attempt_texts`, `bee_placement_*` |
+| `bee.credentials` | `bee_secret_*`, `bee_configuration_*` |
+| `bee.placement.native` | `bee_attempts`, `bee_attempt_texts`, `bee_placement_*` |
+| `bee.hive` | `bee_hive_*` |
 | `bee.sync` | `bee_sync_*` |
 
 Aggregates and caches are projections an owner can rebuild.
 
 ## Schema
 
-A table is created by a migration entry in the component's `migrations`
-namespace:
+Each component's `migrations` namespace holds one baseline: the `schema` library
+with the statements and table names, and one migration that creates them.
 
 ```yaml
-- name: workspaces
+- name: node
   kind: function.lua
   meta:
     type: migration
     target_db: bee:db
     timestamp: '2026-10-03T00:00:00Z'
-  source: file://workspaces.lua
+  source: file://node.lua
   method: run
   imports:
     migration: wippy.migration:migration
+    schema: bee.node.migrations:schema
+- name: schema
+  kind: library.lua
+  source: file://schema.lua
 ```
 
 `bee.deps:migration` depends on `wippy/migration` with `app_db = bee:db`; it
 applies every pending migration that targets `bee:db` at boot, in `timestamp`
-order, and records each in its ledger. The source defines `up` and `down`
-inside `migration(...)` and `database("sqlite", ...)` blocks. An applied
-migration is not edited; a schema change is a new entry with a later timestamp.
+order, and records each in its ledger. The baseline creates its tables on a
+fresh database and refuses one that already holds any of them, leaving it
+untouched. A schema change edits the baseline and raises the state format
+revision, and `bee.persist:state_guard` then refuses a database of an earlier
+revision: a person starts fresh with a new state folder.
 
 ## Access
 

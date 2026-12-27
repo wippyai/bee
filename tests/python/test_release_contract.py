@@ -14,6 +14,11 @@ class ReleaseContractTest(unittest.TestCase):
         bee = [p for p in manifest["application"]["packs"] if p["module"] == "bee/bee"]
         self.assertEqual(bee[0]["version"], "0.2.0-dev")
 
+    def test_the_pack_publishes_the_registry_configuration_the_repository_boots_with(self):
+        self.assertIn("registry", yaml.safe_load((ROOT / ".wippy.yaml").read_text()))
+        publish = yaml.safe_load((ROOT / "wippy.yaml").read_text()).get("publish", {})
+        self.assertIn("registry", publish.get("runtime", {}).get("sections", []))
+
 
 if __name__ == "__main__":
     unittest.main()

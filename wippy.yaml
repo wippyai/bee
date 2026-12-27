@@ -8,3 +8,8 @@ license: MIT
 # wippy pack turns bee.env:docs_corpus into a read-only fs.embed volume.
 embed:
 - bee.env:docs_corpus
+# The registry settings of .wippy.yaml travel with the pack: a built Bee boots
+# with the entry kinds the repository does.
+publish:
+  runtime:
+    sections: [registry]

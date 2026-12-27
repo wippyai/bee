@@ -61,6 +61,21 @@ local function run()
             tx:rollback()
             db:release()
         end)
+        test.it("admits a gateway surface consent only when it projects this binding's surface", function()
+            local db = open()
+            local tx = begin(db)
+            local declaration: {[string]: unknown} = {authority_grant_id = "unprojected", base_tools = {"app_tools"}}
+            local record: grants.Grant = {grant_id = "unprojected",domain = "gateway_access",owner_node = "node",workspace_id = "workspace",requester_id = "author",granted_by = "person",subject = {principal_id = "author",audience = "unprojected-binding"},scope = {type = "exact",parameters = {configuration = {base_tools = {"app_tools"}}}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "host_policy"},metadata = {binding_id = "unprojected-binding",legacy_surface = true},state = "active",revision = 1,used = 0,created_at = clock.now()}
+            assert(not grants.create(tx,record))
+            assert(tx:execute([[INSERT INTO bee_gateway_bindings
+                (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at)
+                VALUES ('unprojected-binding','author','unprojected-action','unprojected-attempt','thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z')]]))
+            local admitted, refusal = store.profile_authority(tx,"unprojected-binding","workspace",declaration)
+            test.is_nil(admitted)
+            test.eq(assert(refusal).message,"surface consent belongs to another context")
+            tx:rollback()
+            db:release()
+        end)
         test.it("retains selection across reopen, fences stale writes and isolates bindings", function()
             local db = open()
             for _, id in ipairs({"surface-a", "surface-b"}) do

@@ -57,13 +57,17 @@ local function define_tests()
         end)
     end)
     test.describe("Launch-policy executable environment", function()
-        test.it("retires the persisted revision-two startup deadline explicitly", function()
+        test.it("refuses a policy of another revision naming the one it has and the one Bee reads", function()
             local raw = entry({sh = "/bin/sh"})
             local data = assert(bounds.object(raw.data))
-            data.schema_revision = "bee.launch-policy@2"
             data.start_ms = 1
-            local decoded = assert(policy.decode("test:policy", raw))
-            test.eq(decoded.stop_grace_ms, 5000)
+            for _, revision in ipairs({"bee.launch-policy@1", "bee.launch-policy@2", "bee.launch-policy@4"}) do
+                data.schema_revision = revision
+                local refused, reason = policy.decode("test:policy", raw)
+                test.is_nil(refused)
+                test.eq(reason, "test:policy: has schema_revision " .. revision
+                    .. "; Bee reads bee.launch-policy@3. Declare the policy in that revision.")
+            end
             data.schema_revision = policy.SCHEMA
             local rejected, reason = policy.decode("test:policy", raw)
             test.is_nil(rejected)

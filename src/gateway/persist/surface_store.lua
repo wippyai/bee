@@ -48,12 +48,12 @@ function M.profile_authority(tx: sql.Transaction, binding_id: string, workspace:
         end
         return grant,nil
     end
-    if grant.domain ~= "gateway_access" or (grant.metadata.legacy_surface ~= true and grant.metadata.surface_projection ~= true) or grant.metadata.binding_id ~= binding_id or grant.subject.audience ~= binding_id then return nil,fault("DENIED","surface consent belongs to another context") end
+    if grant.domain ~= "gateway_access" or grant.metadata.surface_projection ~= true or grant.metadata.binding_id ~= binding_id or grant.subject.audience ~= binding_id then return nil,fault("DENIED","surface consent belongs to another context") end
     local parameters = bounds.object(grant.scope.parameters)
     local expected = parameters and bounds.object(parameters.configuration)
     local configuration: {[string]: unknown} = {}
     for key, value in pairs(declaration) do if key ~= "authority_grant_id" then configuration[key] = value end end
-    if not expected or canonical.encode(expected) ~= canonical.encode(configuration) then return nil,fault("DENIED","surface exceeds legacy consent") end
+    if not expected or canonical.encode(expected) ~= canonical.encode(configuration) then return nil,fault("DENIED","surface exceeds its recorded consent") end
     return grant,nil
 end
 -- pinned_trait reports whether the installed application trait is still the

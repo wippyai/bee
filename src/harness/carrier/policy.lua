@@ -148,21 +148,12 @@ function M.decode(ref: string, entry: {[string]: unknown}, resolver: vocabulary.
     if meta.type ~= M.TYPE then return nil, ref .. " is not a launch policy" end
     local data = bounds.object(entry.data)
     if not data then return nil, ref .. " has no data" end
-    -- Revision two persisted a caller startup deadline. Its decoder validates
-    -- the retired field and removes it before revision-three validation.
-    if data.schema_revision == "bee.launch-policy@2" then
-        if data.start_ms ~= nil then
-            local retired = bounds.integer(data.start_ms)
-            if not retired or retired < 1 then return nil, ref .. ": legacy start_ms must be a positive integer" end
-        end
-        local revised: {[string]: unknown} = {}
-        for key, item in pairs(data) do if key ~= "start_ms" then revised[key] = item end end
-        revised.schema_revision = M.SCHEMA
-        data = revised
+    if data.schema_revision ~= nil and data.schema_revision ~= M.SCHEMA then
+        return nil, ref .. ": has schema_revision " .. tostring(data.schema_revision) .. "; Bee reads " .. M.SCHEMA
+            .. ". Declare the policy in that revision."
     end
     local unknown_field = bounds.fields(data, {"schema_revision", "required_cleanup", "required_exit_observation", "stop_grace_ms", "drain_ms", "runner_drain_ms", "retain_ms", "executables", "executable_env", "environment", "environment_refs", "allow_host_home", "fixture", "permission_exchange", "provider_ref", "instructions", "instruction_builder", "prepare_options", "profile_restrictions", "option_constraints", "profile_instructions", "gateway_tools", "gateway_surface", "agent_model_map", "agent_delegates", "gateway_hooks", "hook_command_ref", "placement_binding", "placement_options", "placement_profiles", "allowed_overrides"})
     if unknown_field then return nil, ref .. ": " .. unknown_field end
-    if data.schema_revision ~= nil and data.schema_revision ~= M.SCHEMA then return nil, ref .. ": schema_revision must be " .. M.SCHEMA end
     local pinned, pin_error = registry.snapshot()
     if not pinned then return nil, ref .. ": " .. tostring(pin_error) end
     local expanded, host, host_error = surface.expand(pinned, data, selected ~= nil)

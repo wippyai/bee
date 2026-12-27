@@ -10,7 +10,6 @@ local TABLES: {string} = {
     "bee_sync_distribution_cursors",
     "bee_sync_events",
     "bee_sync_feeds",
-    "bee_sync_projection_migrations",
     "bee_sync_projections",
     "bee_sync_receipts",
     "bee_sync_replica_chunks",

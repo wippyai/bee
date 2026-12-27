@@ -1,6 +1,6 @@
 -- MIT. Schema of the sync store: the owner-local feeds with their projections, events,
--- receipts and completed projection data migrations, then the source-qualified
--- replicas with their content transfers and the distribution cursors.
+-- receipts, then the source-qualified replicas with their content transfers
+-- and the distribution cursors.
 -- TABLES lists them in drop order.
 local M = {}
 local STATEMENTS: {string} = {
@@ -57,13 +57,6 @@ local STATEMENTS: {string} = {
 )]],
     [[CREATE INDEX bee_sync_events_window ON bee_sync_events(owner_id, feed, sequence)]],
     [[CREATE INDEX bee_sync_projection_snapshot ON bee_sync_projections(owner_id, feed, projection_key)]],
-    [[CREATE TABLE bee_sync_projection_migrations (
-  owner_id TEXT NOT NULL,
-  prefix TEXT NOT NULL,
-  migration_id TEXT NOT NULL,
-  completed_at TEXT NOT NULL,
-  PRIMARY KEY(owner_id, prefix, migration_id)
-)]],
     [[CREATE TABLE bee_sync_replica_sources (
   source_owner TEXT NOT NULL,
   feed TEXT NOT NULL,
@@ -121,7 +114,6 @@ M.TABLES = {
     "bee_sync_replica_transfers",
     "bee_sync_replica_versions",
     "bee_sync_replica_sources",
-    "bee_sync_projection_migrations",
     "bee_sync_receipts",
     "bee_sync_events",
     "bee_sync_projections",

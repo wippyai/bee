@@ -287,6 +287,7 @@ entries:
     suite: bee
   modules:
   - json
+  - tty
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -2870,6 +2871,7 @@ entries:
     principals: bee.tests.support.principals:bound
     resolution: bee.harness.launch:resolve
     bounds: bee.drivers.values:bounds
+    admission: bee.harness.launch:admission
     fixture: bee.tests.harness:launch_fixture
 - name: launch_provider_test
   kind: function.lua

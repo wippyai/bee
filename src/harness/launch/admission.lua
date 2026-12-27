@@ -142,6 +142,14 @@ function M.open(request: Request, opening: Opening): ({thread_id: string, sessio
     if not session then return nil, attach_refused end
     return {thread_id = thread_id, session_ref = session}, nil
 end
+-- environment_request asks for the network a Docker agent runs in. A window has
+-- its own process, so its start waits for the person's decision and goes on
+-- from it, whether or not anyone watches; a batch start answers its caller.
+function M.environment_request(request: Request, mode: string, placement_profile_ref: string): {[string]: unknown}
+    return {placement_profile_ref = placement_profile_ref, workspace_id = request.workspace_id,
+        progress_recipient = request.progress_recipient or tostring(process.pid()), requester_session = request.requester_session,
+        wait_ms = mode ~= "window" and 5000 or nil}
+end
 -- admit: for the authenticated requester, settle the plan's thread, find the
 -- folders it works in, select its credentials in the requester's
 -- own authority, and return what planning freezes.
@@ -156,11 +164,8 @@ function M.admit(request: Request, plan: resolution.Plan, workdir: string?, sess
         or (request.thread_id ~= nil and launch.thread_policy.kind ~= "caller" and not defined_thread)
     if thread_override and not resolution.overrides(plan, "thread") then return nil, resolution.fail("FORBIDDEN", "the launch does not allow a thread override") end
     if plan.choice.placement_binding.placement_kind == "docker" and plan.choice.placement_profile then
-        local prepare_req: {[string]: unknown} = {placement_profile_ref = plan.choice.placement_profile.ref,
-            workspace_id = request.workspace_id, progress_recipient = request.progress_recipient or tostring(process.pid())}
-        if not request.origin_view then prepare_req.wait_ms = 5000 end
-        if request.requester_session then prepare_req.requester_session = request.requester_session end
-        local prepared, prepare_error = call("bee.placement.docker.binding:prepare_environment", prepare_req)
+        local prepared, prepare_error = call("bee.placement.docker.binding:prepare_environment",
+            M.environment_request(request, plan.mode, plan.choice.placement_profile.ref))
         if not prepared then return nil, prepare_error end
     end
     local ids = M.identities(request.request_id)

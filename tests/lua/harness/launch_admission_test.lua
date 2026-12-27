@@ -5,6 +5,7 @@ local registry = require("registry")
 local resolution = require("resolution")
 local bounds = require("bounds")
 local fixture = require("fixture")
+local admission = require("admission")
 local DEFINITION = fixture.DEFINITION
 local POLICY = fixture.POLICY
 local ROOT = fixture.ROOT
@@ -274,6 +275,14 @@ local function define_tests()
             local matching_plan = assert(bounds.object(matching.plan))
             test.eq(matching_plan.plan_digest, selected.plan_digest)
             test.eq(matching.thread_id, "thread:" .. matching_request)
+        end)
+        test.it("lets a session's window wait for the decision on its Docker network and answers a batch caller", function()
+            local request = {request_id = "docker-start", definition_ref = DEFINITION, workspace_id = workspace, brief = "", requester_session = "bs:node:home:one"}
+            local window = admission.environment_request(request, "window", "bee.tests:boxed")
+            test.is_nil(window.wait_ms)
+            test.eq(window.placement_profile_ref, "bee.tests:boxed")
+            test.eq(window.requester_session, "bs:node:home:one")
+            test.eq(admission.environment_request(request, "batch", "bee.tests:boxed").wait_ms, 5000)
         end)
         test.it("rejects a malformed expected plan digest", function()
             local request_id = fresh("plan-malformed")

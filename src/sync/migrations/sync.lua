@@ -6,7 +6,7 @@ return require("migration").define(function()
     migration("Create the sync store", function()
         database("sqlite", function()
             up(function(db)
-                local rows, query_error = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'bee_sync_%' ORDER BY name LIMIT 1")
+                local rows, query_error = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'bee_sync_*' ORDER BY name LIMIT 1")
                 if query_error then error(query_error) end
                 if rows and #rows > 0 then
                     error("Incompatible sync schema: table " .. tostring(rows[1].name) .. " already exists; the fresh baseline does not upgrade legacy sync stores or delete database files. Start fresh with a new state folder.")

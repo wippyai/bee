@@ -23,7 +23,8 @@ local INDEXES: {string} = {
 local function reset(): sql.DB
     local db = assert(sql.get(DATABASE))
     for _, name in ipairs(schema.TABLES) do assert(db:execute("DROP TABLE IF EXISTS " .. name)) end
-    assert(db:execute("DROP TABLE IF EXISTS _migrations"))
+    local rows = assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"))
+    for _, row in ipairs(rows) do assert(db:execute("DROP TABLE " .. tostring(row.name))) end
     return db
 end
 local function run_baseline(): (unknown, unknown)
@@ -65,6 +66,23 @@ local function define_tests()
             test.eq(table.concat(names(db, "table"), " "), "gov_artifact")
             test.eq(#names(db, "index"), 0)
             test.eq(assert(db:query("SELECT id FROM gov_artifact"))[1].id, "keep-me")
+            db:release()
+        end)
+        test.it("creates the baseline beside tables that only resemble its names", function()
+            local db = reset()
+            local lookalikes: {string} = {"govXmeta"}
+            for _, name in ipairs(lookalikes) do assert(db:execute("CREATE TABLE " .. name .. " (id TEXT PRIMARY KEY)")) end
+            db:release()
+            local reply, err = run_baseline()
+            assert(not err, tostring(err))
+            assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            db = assert(sql.get(DATABASE))
+            for _, name in ipairs(lookalikes) do
+                test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE name = ?", {name})), 1)
+            end
+            for _, name in ipairs(schema.TABLES) do
+                test.eq(#assert(db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", {name})), 1)
+            end
             db:release()
         end)
     end)

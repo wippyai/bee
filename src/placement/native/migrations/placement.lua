@@ -6,7 +6,7 @@ return require("migration").define(function()
     migration("Create the placement store", function()
         database("sqlite", function()
             up(function(db)
-                local rows, query_error = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND (name LIKE 'bee_attempt%' OR name LIKE 'bee_placement_%') ORDER BY name LIMIT 1")
+                local rows, query_error = db:query("SELECT name FROM sqlite_master WHERE type = 'table' AND (name = 'bee_attempts' OR name GLOB 'bee_attempt_*' OR name GLOB 'bee_placement_*') ORDER BY name LIMIT 1")
                 if query_error then error(query_error) end
                 if rows and #rows > 0 then
                     error("Incompatible placement schema: table " .. tostring(rows[1].name) .. " already exists; the fresh baseline does not upgrade legacy placement stores or delete database files. Start fresh with a new state folder.")

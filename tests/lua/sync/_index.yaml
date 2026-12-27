@@ -154,3 +154,26 @@ entries:
   source: file://seams.lua
   meta: {type: test_support}
   modules: [process]
+- name: migration_test_db
+  kind: db.sql.sqlite
+  meta: {type: test_support}
+  file: .wippy/sync-migration-test.db
+  lifecycle: {auto_start: true}
+- name: migration_test
+  kind: function.lua
+  source: file://migration_test.lua
+  method: run
+  meta: {type: test, suite: bee, timeout: "60s"}
+  modules: [sql, funcs]
+  imports:
+    test: wippy.test:test
+    schema: bee.sync.migrations:schema
+  security:
+    policies: [bee.tests.sync:migration_test_policy, bee.tests.support:schema_policy]
+- name: migration_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [db.get]
+    resources: [bee.tests.sync:migration_test_db]
+    effect: allow

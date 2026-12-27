@@ -75,15 +75,16 @@ function M.refuse(run: Run, reason: string): string
     return reason
 end
 -- settling runs the work of a claimed start. An error that ends the work while
--- the attempt is still starting is recorded here as the start's failure, with
--- its cause, and raised again.
+-- the attempt is still starting and asked for no child is recorded here as the
+-- start's failure, with its cause, and raised again. Once a child was asked
+-- for, the rules of its placement decide.
 function M.settling(run: Run, work: () -> ())
     local completed, failure = pcall(work)
     if completed then return end
     local db, problem = store.open()
     if db then
-        local attempt = store.attempt(db, run.attempt_id)
-        if attempt and attempt.execution_state == "starting" then
+        local row = store.row(db, run.attempt_id)
+        if row and row.execution_state == "starting" and row.spawn == "none" then
             local failed = store.fail_start(db, run.attempt_id, service.UNSTARTED .. ": " .. tostring(failure))
             if failed.ok then
                 M.end_binding(run, "revoke", "start failed")

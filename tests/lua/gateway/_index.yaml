@@ -140,11 +140,12 @@ entries:
   modules: [registry, funcs, events, system, channel, time]
   meta: {type: test, suite: bee}
   security:
-    policies: [bee.tests.gateway:address_test_policy]
+    policies: [bee.tests.gateway:address_test_policy, bee.tests.support:schema_policy]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     configuration: bee.gateway.env:configuration
+    gateway: bee.gateway.binding:gateway
 - name: policy_reference_admin
   kind: security.policy
   meta: {type: test_support}

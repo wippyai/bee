@@ -473,7 +473,7 @@ function M.authenticate(token: string, action_id: string, kind: string): (Bindin
 end
 function M.admit_transport_on(token: string, action_id: string, kind: string, host: string): (sql.DB?, Binding?, part_model.Drain?, Reply?)
     local current = configuration.current()
-    if not current or not configuration.host_matches(host, current.address) then
+    if not current or not part_listener.accepts_host(host) then
         return nil, nil, nil, fail("DENIED", "host is not the selected listener")
     end
     local db, open_failure = open()

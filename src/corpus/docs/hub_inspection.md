@@ -187,22 +187,23 @@ failure, including after restart.
 Apply records durable intent before drain. Service-bearing changes stop
 admission and wait for the owner before publication; update/install restarts
 through the existing runtime supervisor and verifies owner readiness before
-`complete`. Lost replies remain recoverable with the original request/digest. Package functions run only under host-selected exact database
-and function grants. They do not receive Bee's private publication, receipt,
-worker or scope-editing policies. Registry definitions are never restored after
-migration execution.
+`complete`. Lost replies remain recoverable with the original request/digest. A
+package's migrations run in a scope that reaches its own database and those
+migrations alone. They do not receive Bee's private publication, receipt,
+worker or scope-editing policies.
 
 ## Migration and removal policy
 
-Install and update default to migration policy `none`; `up` requires the
-necessary host grants. The worker records selected migration identity and
-measured definitions before execution. Recovery rechecks the original request,
-installed inventory, definitions and current grants. Completed ledger entries
-can be idempotent; changed definitions, missing grants or incomplete work remain
-`recovery_required`.
+A library that keeps tables gets a database of its own. Give its database
+requirement (`target_db` and the like) no value: Bee binds it, and refuses a
+value that names Bee's database or another package's. The plan lists the
+database and its migrations under `databases`. Install and update run what that
+database has not run yet before anything of the library is installed, under
+either migration policy; a migration that fails, or that changed after it ran,
+installs nothing. Removal keeps the database, and installing the library again
+goes on with it.
 
-Uninstall defaults to `block` when an applied migration would be removed.
-`leave` permits removal while retaining schema effects. `down` is explicit and
+`leave` permits removal of other migrations while retaining schema effects. `down` is explicit and
 requires the same measured definitions and host grants. Partial migration or
 rollback results stay in the receipt for review and recovery; no automatic
 retry is scheduled.
@@ -229,14 +230,13 @@ asks the person:
 
 `install` resolves the exact plan in the agent's own workspace: the
 newest release that is not yanked when `version` is omitted, and an update when
-the component already has a Hub dependency root. Install and update run the
-package's migrations (`up`) under the host's migration grants; uninstall uses
-`block`. The host files one approval, bound to the agent's thread and attempt,
+the component already has a Hub dependency root. A library's migrations run in
+its own database; uninstall keeps that database. The host files one approval, bound to the agent's thread and attempt,
 under the approval policy the host configuration `bee.gateway.env:module_installation`
 names (`module-installation`, decided in Approvals). The approval shows the
 package, version, source, dependency changes, the security policies the change
-adds, replaces or removes with their actions and resources, migrations and
-auto-start entries; the plan digest binds all of them. Filing changes nothing
+adds, replaces or removes with their actions and resources, the database it
+keeps and auto-start entries; the plan digest binds all of them. Filing changes nothing
 and returns `request_id` and `status: pending`. A retry for the same plan by the
 same attempt replays the same request. A package whose plan needs requirement
 values is refused with `INCOMPLETE`; the person installs it in the Library.

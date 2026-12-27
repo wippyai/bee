@@ -21,7 +21,7 @@ type EntryFacts = {
     modules: {string}, policies: {string}, groups: {string},
     actors: {string}, security_groups: {string}, meta_type: string?,
     command: boolean, role: boolean, application_ref: string?,
-    binding_defaults: {string}, binding_methods: {Binding}, runs: {string}, reach: {{power: string, of: string, ref: string?}},
+    binding_defaults: {string}, binding_methods: {Binding}, runs: {string}, reach: {{power: string, of: string, ref: string?}}, databases: {{of: string, ref: string?}},
     targets: {{entry: string, path: string}},
     auto_start: boolean, migrations: {Migration},
     config_lists: {string}, config_empty: {string},
@@ -151,7 +151,6 @@ local REACH: {[string]: {Reach}} = {
     ["db.sql.sqlite"] = {{field = "file", power = "database_file"}},
     ["db.sql.postgres"] = {{field = "host", power = "database_server"}},
     ["db.sql.mysql"] = {{field = "host", power = "database_server"}},
-    ["store.sql"] = {{field = "database", power = "database", ref = true}},
     ["env.variable"] = {{field = "storage", power = "variable", ref = true}},
     ["fs.directory"] = {{field = "directory", power = "folder"}},
 }
@@ -235,6 +234,15 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
         end
     end
 
+    -- A store keeps its data in the database it names.
+    local databases: {{of: string, ref: string?}} = {}
+    if entry.kind == "store.sql" then
+        local named, named_err = authority_names(entry.id, "database", data.database ~= nil and {data.database} or nil)
+        if not named then return nil, named_err end
+        if data.database_env ~= nil then databases[1] = {of = "that the variable " .. tostring(data.database_env) .. " names"}
+        elseif named[1] then databases[1] = {of = named[1], ref = named[1]:find(":", 1, true) and named[1] or namespace_of(entry.id) .. ":" .. named[1]} end
+    end
+
     local targets: {{entry: string, path: string}} = {}
     if entry.kind == "ns.requirement" and type(data.targets) == "table" then
         local ns = namespace_of(entry.id)
@@ -298,7 +306,7 @@ function M.read(entry: artifact.Entry, pkg: string, check_source: boolean?): (En
         modules = mods, policies = pol_refs, groups = policy and policy.groups or {},
         actors = actors, security_groups = sec_groups, meta_type = inc.meta_type,
         command = inc.command, role = inc.role, application_ref = inc.application_ref,
-        binding_defaults = binding_defaults, binding_methods = binding_methods, runs = runs, reach = reach,
+        binding_defaults = binding_defaults, binding_methods = binding_methods, runs = runs, reach = reach, databases = databases,
         targets = targets,
         auto_start = lc.auto_start == true, migrations = migrations,
         config_lists = cfg_lst, config_empty = cfg_emp,

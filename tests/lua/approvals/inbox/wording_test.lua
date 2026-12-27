@@ -91,9 +91,9 @@ local function define_tests()
             model.apply_read(state, "llm", reply({ok = true, value = item}))
             local lines: {string} = {}
             for _, row in ipairs(view.draw(88, 30, appearance.defaults(), state, model.rows(state), 0, "").rows) do
-                lines[#lines + 1] = (tty.text.plain(row):gsub("^[%s›]+", ""):gsub("%s+$", ""))
+                lines[#lines + 1] = (tty.text.plain(row):gsub("›", ""):gsub("^%s+", ""):gsub("%s+$", ""))
             end
-            test.contains(table.concat(lines, "\n"), table.concat({"Install wippy/llm 0.5.32 from the Hub?", "", "From: bee.test.requester", "Access: This action",
+            test.eq(table.concat(lines, "\n", 3, 12), table.concat({"Install wippy/llm 0.5.32 from the Hub?", "", "From: App", "Access: This action",
                 "Broad authority you approve · Details names each part",
                 "◆ Can grant itself any permission (2 parts)",
                 "◆ Runs in Bee's own worker group with all its permissions (2 services)",
@@ -101,7 +101,7 @@ local function define_tests()
                 "◆ Starts 2 background services by itself",
                 "◆ Reads this machine's environment variables (2 parts)"}, "\n"))
             state.technical = true
-            local named = tty.text.plain(table.concat(view.draw(120, 60, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
+            local named = tty.text.plain(table.concat(view.draw(120, 60, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n")):gsub("%s+", " ")
             for _, one in ipairs(assert(broad.items(items))) do test.contains(named, broad.statement(one)) end
         end)
         test.it("names the asking agent on a question card and quotes the agent's own words", function()
@@ -196,16 +196,19 @@ local function define_tests()
         end)
         test.it("lists a package's broad authority once and names its maker only when it has one", function()
             local state = new_state({"ws-1"})
-            local statement = "acme.lib:main can grant itself any permission"
-            local item = request("broad-once", "pending", "Install acme/lib 1.0.0 from the Hub? It asks for broad authority.")
+            local item = request("broad-once", "pending", "Install acme/lib 1.0.0 from the Hub? It asks for broad authority:\nCan grant itself any permission (1 part)")
             item.proposal = {kind = "operation", ref = "bee.hub:apply", revision = string.rep("a", 64), input_digest = string.rep("a", 64),
-                payload = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {}, broad = {statement}}}
+                payload = {action = "install", component = "acme/lib", version = "1.0.0", permission_changes = {},
+                    review = {title = "Install acme/lib 1.0.0 from the Hub?"}, broad = {{entry = "acme.lib:main", kind = "library.lua", power = "self_grant"}},
+                    databases = {{component = "acme/lib", id = "bee.gov.grants:database.a", migrations = {"acme.lib:one", "acme.lib:two"}}}}}
             model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
             model.select(state, "broad-once")
             model.apply_read(state, "broad-once", reply({ok = true, value = item}))
             local text = tty.text.plain(table.concat(view.draw(120, 40, appearance.defaults(), state, model.rows(state), 0, "").rows, "\n"))
-            local _, count = text:gsub("acme%.lib:main can grant itself any permission", "")
+            local _, count = text:gsub("Can grant itself any permission", "")
             test.eq(count, 1)
+            test.contains(text, "◆ Keeps its own database, which stays after removal (2 migrations)")
+            test.is_nil((text:find("bee.gov.grants:", 1, true)))
             local card = assert(review_lines.card(assert(wire.decode_view((function()
                 local install = request("made", "pending", "Install Notes?")
                 install.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64), input_digest = string.rep("a", 64),

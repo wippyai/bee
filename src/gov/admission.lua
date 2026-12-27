@@ -35,6 +35,8 @@ M.DRIVER_OWNER_PREFIX = "bee.gov.drivers:"
 M.APP_OWNER_PREFIX = "bee.gov.apps:"
 M.HUB_OWNER_PREFIX = "bee.packages:"
 M.REVIEW_VERSION = 1
+-- Libraries belong to the node, so their install slots name no workspace.
+M.LIBRARY_WORKSPACE = "hub"
 
 M.CONFIG_OBJECTS = {
     ["function.lua"] = {imports = true, security = true, pool = true},
@@ -214,6 +216,19 @@ function M.overlay_owner(workspace: string, slot_name: string): (string?, string
     end
 end
 
+-- library_slot is the install slot of a library and its owner.
+function M.library_slot(component: string): (Slot, string)
+    return {workspace = M.LIBRARY_WORKSPACE, name = "hub:" .. component}, M.HUB_OWNER_PREFIX .. component
+end
+
+-- library_database is the database the host keeps for a library.
+function M.library_database(component: string): Database
+    local _, owner = M.library_slot(component)
+    local entry, problem = capabilities.library_database(owner)
+    if not entry then error(problem or "library database identity") end
+    return {name = "library", id = tostring(entry.id), path = tostring((bounds.object(entry.data) or {}).file)}
+end
+
 function M.resolve_owner(slot: Slot, rev_a: Object?, rev_b: Object?): string?
     local owner = M.overlay_owner(slot.workspace, slot.name)
     if owner then return owner end
@@ -358,6 +373,8 @@ function M.profile_for(workspace: string, slot_name: string, source_node: string
     local root_ns = "app." .. slot_name
     return make_profile("workspace_applications:" .. slot_name, slot, owner, root_ns, ceiling, {root_ns}, "app", cfg.workspace_folder), nil
 end
+
+local OWN_DATABASE = "name the database with a requirement and give it no value; Bee binds it to a database of this library alone"
 
 local MODULE_REMEDIES: {[string]: string} = {
     registry = "No app capability grants this change. Next step: remove registry from data.modules. For installed components, use the agent's components tool with operation installed (its host policy grants bee.hub.read). Apps can request hub.manage for Hub reads and changes; no read-only app capability exists",
@@ -555,6 +572,8 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     local depends: {[string]: boolean} = {}
 
     local library = profile.subject == "library"
+    -- A library keeps its data in the one database the host provides for it.
+    local own_database = library and M.library_database(profile.component).id or nil
     local own_logins: {[string]: boolean} = {}
     for _, entry in ipairs(library and entries or {}) do
         local component = entry.kind == "ns.dependency" and bounds.id((bounds.object(entry.data) or {}).component) or nil
@@ -671,13 +690,26 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
             for _, action in ipairs(f.policy.actions) do
                 wide = wide or action:find("*", 1, true) ~= nil or (not holds(own_namespaces, action) and (holds(ns_owner, action) or holds(profile.reserved or {}, action)))
             end
-            for _, resource in ipairs(f.policy.resources) do wide = wide or resource:find("*", 1, true) ~= nil or not holds(own_namespaces, resource) end
+            local opens = false
+            for _, action in ipairs(f.policy.actions) do opens = opens or action == "db.get" or action == "*" end
+            for _, resource in ipairs(f.policy.resources) do
+                local held = base_entries[resource]
+                if opens and f.policy.effect ~= "deny" and held and held.kind:match("^db%.sql%.") and resource ~= own_database then
+                    return nil, M.refusal("AUTHORITY_DENIED", f.id, "policy opens the database " .. resource .. " of " .. owner_name(held.package), OWN_DATABASE)
+                end
+                wide = wide or resource:find("*", 1, true) ~= nil or (resource ~= own_database and not holds(own_namespaces, resource))
+            end
             local actions, resources = table.concat(f.policy.actions, ", "), table.concat(f.policy.resources, ", ")
             if wide then
                 local any, everything = actions == "" or actions == "*", resources == "" or resources == "*"
                 local denies = f.policy.effect == "deny"
                 if any and everything and not denies then widen(f, "anything")
                 else widen(f, denies and "denies" or "allows", (any and "anything" or actions) .. " on " .. (everything and "everything" or resources)) end
+            end
+        end
+        for _, item in ipairs(f.databases) do
+            if not by_id[item.ref or ""] and (not library or item.ref ~= own_database) then
+                return nil, M.refusal("AUTHORITY_DENIED", f.id, "entry keeps data in the database " .. item.of .. ", outside this package", OWN_DATABASE)
             end
         end
         for _, item in ipairs(f.reach) do
@@ -850,11 +882,11 @@ function M.admission(art: artifact.Artifact, profile: Profile, opts: {
     for idx, mig in ipairs(all_migrations) do mig.ordinal = idx end
     for _, mig in ipairs(all_migrations) do
         local db_rec = db_by_name[mig.database]
-        local shipped = by_id[mig.database]
         if library then
-            if mig.database == "" then
-                return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id, "migration names no database", "name the database in meta.target_db")
-            elseif not shipped or not shipped.kind:match("^db%.sql%.") then widen(by_id[mig.id], "migrates", mig.database) end
+            if mig.database ~= own_database then
+                return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id, mig.database == "" and "migration names no database"
+                    or "migration changes the database " .. mig.database .. "; a library changes only its own", OWN_DATABASE)
+            end
         elseif not db_rec then
             return nil, M.refusal("MIGRATION_TARGET_DENIED", mig.id,
                 "migration targets database '" .. mig.database .. "', which is not an admitted dedicated app.database",
@@ -1004,7 +1036,8 @@ function M.libraries(resident: {unknown}, packages: {LinkedPackage}, planned: {[
             end
             local exposure = hive_operations.validate(pkg.entries)
             if exposure then return nil, M.refusal("INVALID", pkg.component, exposure) end
-            local profile = make_profile("libraries:" .. pkg.component, {workspace = "hub", name = pkg.component}, M.HUB_OWNER_PREFIX .. pkg.component,
+            local slot, owner = M.library_slot(pkg.component)
+            local profile = make_profile("libraries:" .. pkg.component, slot, owner,
                 pkg.component, ceiling, names, "library", nil)
             profile.broad, profile.reserved = bounds.object(ceiling.rule.broad), reserved
             local review, refusal = M.admission({digest = pkg.digest, bytes = "", title = pkg.component,
@@ -1103,6 +1136,9 @@ function M.widens(installed: Review, other: Review): boolean
 end
 
 M.hub_configuration = hub_expand.configuration
-M.read_hub = hub_expand.read
+-- read_hub reads a package as this node would install it.
+function M.read_hub(root: hub_expand.Edge, local_node: string?): (hub_expand.HubExpanded?, string?, hub_expand.HubConfig?)
+    return hub_expand.read(root, local_node, function(component: string): string return M.library_database(component).id end)
+end
 
 return M

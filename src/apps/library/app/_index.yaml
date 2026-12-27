@@ -21,6 +21,7 @@ entries:
     text: bee.ui:text
     form: bee.apps.library.app:form
     broad: bee.approvals.types:broad
+    own_data: bee.approvals.types:own_data
 - name: contents
   kind: library.lua
   source: file://contents.lua
@@ -49,6 +50,7 @@ entries:
     contents: bee.apps.library.app:contents
     form: bee.apps.library.app:form
     broad: bee.approvals.types:broad
+    own_data: bee.approvals.types:own_data
 - name: view
   kind: library.lua
   source: file://view.lua

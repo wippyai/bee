@@ -115,8 +115,9 @@ local function open_overlay_map(owner: string): (registry.Snapshot?, {[string]: 
 end
 
 -- Reconcile exact entry list into registry overlay `owner`; `keep` leaves its
--- other entries in place.
-function M.reconcile_entries(owner: string, desired: {Object}, keep: boolean?): (boolean, Refusal?)
+-- other entries in place. `resident` names the entries that stand over an
+-- installed entry of the same id until the overlay is cleared.
+function M.reconcile_entries(owner: string, desired: {Object}, keep: boolean?, resident: {[string]: boolean}?): (boolean, Refusal?)
     local snap, current, err = open_overlay_map(owner)
     if not snap or not current then return false, err end
     local changes = snap:changes()
@@ -128,7 +129,8 @@ function M.reconcile_entries(owner: string, desired: {Object}, keep: boolean?): 
         wanted[id] = true
         local present = current[id]
         if not present then
-            local ok, cerr = changes:create(entry :: any)
+            local ok, cerr
+            if resident and resident[id] then ok, cerr = changes:update(entry :: any) else ok, cerr = changes:create(entry :: any) end
             if not ok then return false, refuse("APPLY_FAILED", tostring(cerr or "create overlay entry"), id) end
             changed = true
         elseif canonical_entry(present) ~= canonical_entry(entry) then
@@ -184,6 +186,25 @@ function M.provide_databases(owner: string, databases: {admission.Database}): (b
     end
     if #entries == 0 then return true, nil end
     return M.reconcile_entries(owner, entries, true)
+end
+
+-- provide_library_database gives a library its database as an installed entry:
+-- the library's own entries are installed for good and depend on it, which an
+-- overlay's entry cannot carry, and it is there when the node starts. It stays
+-- after the library is removed.
+function M.provide_library_database(owner: string): (boolean, Refusal?)
+    local entry, invalid = capabilities.library_database(owner)
+    if not entry then return false, refuse("INVALID", invalid or "invalid database entry", owner) end
+    local snapshot, unread = registry.snapshot()
+    if not snapshot then return false, refuse("UNAVAILABLE", tostring(unread), owner) end
+    if snapshot:get(tostring(entry.id)) then return true, nil end
+    local changes, unstaged = snapshot:changes()
+    if not changes then return false, refuse("UNAVAILABLE", tostring(unstaged), owner) end
+    local created, refused = changes:create(entry :: any)
+    if not created then return false, refuse("APPLY_FAILED", tostring(refused), tostring(entry.id)) end
+    local applied, failed = changes:apply()
+    if not applied then return false, refuse("APPLY_FAILED", tostring(failed), tostring(entry.id)) end
+    return true, nil
 end
 
 -- Materialize an approved Artifact + Review into the slot's overlay.

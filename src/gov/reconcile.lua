@@ -349,7 +349,8 @@ function M.recover_all(): (boolean, string?, {string}?)
     if dberr then return false, dberr.message, refused end
     local by_owner: {[string]: {admission.Database}} = {}
     for _, row in ipairs(all_dbs) do
-        local owner = admission.overlay_owner(row.workspace, row.slot)
+        -- A library's database is an installed entry, there since the node started.
+        local owner = row.workspace ~= admission.LIBRARY_WORKSPACE and admission.overlay_owner(row.workspace, row.slot) or nil
         if owner then
             by_owner[owner] = by_owner[owner] or {}
             table.insert(by_owner[owner], {name = row.name, id = row.id, path = row.path})

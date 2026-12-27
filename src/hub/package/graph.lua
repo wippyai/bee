@@ -13,7 +13,10 @@ type Source = {
     versions: (string, integer) -> ({string}?, boolean?, string?),
     artifact: (string, string) -> (inspection.Inspection?, string?),
 }
-type Result = {packages: {Package}, missing: {string}}
+type Result = {packages: {Package}, missing: {string}, bound: {requirements.Parameter}}
+-- Bind names the database the host keeps for a package, or nil for a package
+-- the host itself brought.
+type Bind = (string) -> string?
 
 function M.edge(raw: unknown): (Edge?, string?)
     local value = bounds.object(raw)
@@ -129,8 +132,10 @@ end
 -- selection, otherwise choose the best catalog match. Explicit newest roots
 -- use catalog selection even when the installed version remains compatible. Retract superseded
 -- dependencies and resolve their intersections again; never choose a lower
--- parent version to make its descendants succeed.
-function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?, newest: {[string]: boolean}?): (Result?, string?)
+-- parent version to make its descendants succeed. A requirement that names a
+-- package's database and is given no value takes the one the host binds; bound
+-- lists those values.
+function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?, newest: {[string]: boolean}?, database: Bind?): (Result?, string?)
     if #roots > 128 then return nil, "too many dependency roots" end
     local assigned: {[string]: Package} = {}
     local demands: {[string]: {[string]: string}} = {}
@@ -297,6 +302,15 @@ function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?
     for _, item in pairs(assigned) do
         for _, edge in ipairs(item.dependencies) do local problem = bind(edge); if problem then return nil, problem end end
     end
+    local host_bound: {requirements.Parameter} = {}
+    for component, item in pairs(assigned) do
+        local kept = database and database(component) or nil
+        for _, id in ipairs(kept and requirements.databases(item.entries, item.requirements.requirements) or {}) do
+            if not parameters[id] then parameters[id] = {name = id, value = kept} end
+            if parameters[id].value == kept then host_bound[#host_bound + 1] = parameters[id] end
+        end
+    end
+    table.sort(host_bound, function(a: requirements.Parameter, b: requirements.Parameter): boolean return a.name < b.name end)
     local packages: {Package} = {}
     local missing: {string} = {}
     local used: {[string]: boolean} = {}
@@ -330,6 +344,6 @@ function M.resolve(roots: {Edge}, source: Source, installed: {[string]: string}?
     for name in pairs(parameters) do if not used[name] then return nil, "parameter names no requirement " .. name end end
     table.sort(projected_packages, function(a: Package, b: Package): boolean return a.component < b.component end)
     table.sort(missing)
-    return {packages = projected_packages, missing = missing}, nil
+    return {packages = projected_packages, missing = missing, bound = host_bound}, nil
 end
 return M

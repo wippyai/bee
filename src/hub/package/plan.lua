@@ -17,13 +17,17 @@ type Request = {action: string, component: string, version: string, parameters: 
 type Module = {component: string, version: string, previous_version: string, digest: string,
     change: string, reason: string?, entries: integer, requirements: requirements.Result}
 type Migration = {id: string, component: string, target_db: string, timestamp: string}
+-- Database is the one a package of the plan keeps its data in, which the host
+-- provides for it alone, with the migrations it runs there.
+type Database = {component: string, id: string, migrations: {string}}
 -- One security policy the plan adds, replaces with a new package version, or
 -- removes with its departing package, summarized from the policy definition.
 type PolicyChange = {id: string, component: string, change: string, actions: {string}, resources: {string},
     groups: {string}, expression: boolean}
 type Plan = {request: Request, base_revision: integer, root_id: string, root_operation: string, digest: string,
     modules: {Module}, missing: {string}, migrations: {Migration}, starts: {string}, capabilities: {string},
-    policy_changes: {PolicyChange}, broad: {broad_authority.Item}, ready: boolean, conversion: inventory.Conversion?}
+    policy_changes: {PolicyChange}, broad: {broad_authority.Item}, databases: {Database}, bound: {requirements.Parameter}, ready: boolean, conversion: inventory.Conversion?}
+type Entry = inspection.Entry
 type Prepared = {plan: Plan, resolved: graph.Result, installed: inventory.Result, baseline: unknown}
 
 local function policy_change(id: string, component: string, change: string, data: unknown): PolicyChange
@@ -114,8 +118,43 @@ function M.seal(plan: Plan): string?
     return nil
 end
 
+-- kept says whether an entry keeps data in a database: a migration that
+-- changes it or a store over it.
+local function kept(kind: string, meta: {[string]: unknown}, data: unknown, database: string): boolean
+    if meta.type == "migration" then return meta.target_db == database end
+    return kind == "store.sql" and (bounds.object(data) or {}).database == database
+end
+
+-- keep records that an entry of a component uses the component's database.
+local function keep(databases: {Database}, component: string, id: string, entry: string, migration: boolean)
+    local found: Database? = nil
+    for _, item in ipairs(databases) do if item.component == component then found = item end end
+    if not found then
+        found = {component = component, id = id, migrations = {}}
+        databases[#databases + 1] = found
+    end
+    if migration then found.migrations[#found.migrations + 1] = entry end
+end
+
+-- reached lists the components a root brings in, itself included.
+local function reached(packages: {graph.Package}, root: string): {[string]: boolean}
+    local by_name: {[string]: graph.Package}, found: {[string]: boolean}, pending: {string} = {}, {}, {root}
+    for _, item in ipairs(packages) do by_name[item.component] = item end
+    while #pending > 0 do
+        local component = pending[#pending]; pending[#pending] = nil
+        local item = by_name[component]
+        if item and not found[component] then
+            found[component] = true
+            for _, dependency in ipairs(item.dependencies) do pending[#pending + 1] = dependency.component end
+        end
+    end
+    return found
+end
+
+-- prepare plans a change of the dependency roots. host_database names the
+-- database the host keeps for a package; without it no package gets one.
 function M.prepare(state: unknown, revision: integer, request: Request, source: graph.Source,
-	 baked_identity: binary_identity.Baked?): (Prepared?, string?)
+    baked_identity: binary_identity.Baked?, host_database: graph.Bind?): (Prepared?, string?)
     local installed, inventory_error = inventory.decode(state, revision)
     if not installed then return nil, inventory_error end
     local self_update = request.component == "bee/bee"
@@ -311,7 +350,14 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
         }
         for component in pairs(component_roots) do newest[component] = true end
     end
-    local resolved, graph_error = graph.resolve(roots, candidate_source, selections, newest)
+    -- A package the host brought keeps its data where the host said.
+    local hosted: {[string]: boolean} = {}
+    for _, item in ipairs(installed.modules) do hosted[item.component] = not controlled[item.component] end
+    local function database(component: string): string?
+        if self_update or hosted[component] or not host_database then return nil end
+        return host_database(component)
+    end
+    local resolved, graph_error = graph.resolve(roots, candidate_source, selections, newest, database)
     if not resolved then return nil, graph_error end
     for _, item in ipairs(resolved.packages) do
         if removed_components[item.component] then return nil, "Bee self-update would reinstall removed component: " .. item.component end
@@ -351,6 +397,7 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
     for _, item in ipairs(installed.modules) do by_name[item.component] = item end
     local modules: {Module} = {}
     local migrations: {Migration} = {}
+    local databases: {Database} = {}
     local starts: {string} = {}
     local capabilities: {string} = {}
     local policy_changes: {PolicyChange} = {}
@@ -412,6 +459,8 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
                 local data = bounds.object(entry.data)
                 local lifecycle = data and bounds.object(data.lifecycle)
                 if lifecycle and lifecycle.auto_start == true then starts[#starts + 1] = entry.id end
+                local own = database(item.component)
+                if own and kept(entry.kind, entry.meta, entry.data, own) then keep(databases, item.component, own, entry.id, entry.meta.type == "migration") end
                 if entry.meta.type == "migration" then
                     local target, timestamp = bounds.id(entry.meta.target_db), bounds.line(entry.meta.timestamp, 160)
                     if not target or not timestamp then return nil, "migration has unresolved target or timestamp: " .. entry.id end
@@ -472,7 +521,11 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
             local meta = entry and bounds.object(entry.meta) or nil
             local id = entry and bounds.id(entry.id) or nil
             local owner = id and owners[id] or nil
-            if entry and id and meta and meta.type == "migration" and owner and removed[owner] then
+            local own = owner and removed[owner] and database(owner) or nil
+            if entry and id and owner and own and kept(tostring(entry.kind), meta or {}, entry.data, own) then
+                -- What a removed package keeps in its own database stays there.
+                keep(databases, owner, own, id, meta ~= nil and meta.type == "migration")
+            elseif entry and id and meta and meta.type == "migration" and owner and removed[owner] then
                 local target, timestamp = bounds.id(meta.target_db), bounds.line(meta.timestamp, 160)
                 if not target or not timestamp then return nil, "removed migration has unresolved target or timestamp: " .. tostring(entry.id) end
                 migrations[#migrations + 1] = {id = id, component = owner, target_db = target, timestamp = timestamp}
@@ -484,17 +537,31 @@ function M.prepare(state: unknown, revision: integer, request: Request, source: 
     table.sort(policy_changes, function(a: PolicyChange, b: PolicyChange): boolean return a.id < b.id end)
     table.sort(starts); table.sort(capabilities)
     table.sort(missing)
+    table.sort(databases, function(a: Database, b: Database): boolean return a.component < b.component end)
+    for _, item in ipairs(databases) do table.sort(item.migrations) end
+    -- The root carries the host's values of every package it brings in, so each
+    -- keeps its database whichever root goes first.
+    local bound: {requirements.Parameter} = {}
+    if request.action ~= "uninstall" then
+        local members = reached(resolved.packages, request.component)
+        for _, item in ipairs(resolved.packages) do
+            for _, hole in ipairs(members[item.component] and item.requirements.requirements or {}) do
+                for _, parameter in ipairs(resolved.bound) do if parameter.name == hole.id then bound[#bound + 1] = parameter end end
+            end
+        end
+        table.sort(bound, function(a: requirements.Parameter, b: requirements.Parameter): boolean return a.name < b.name end)
+    end
     local root_operation = request.action == "uninstall" and "delete" or (existing and "update" or "create")
     local plan: Plan = {request = request, base_revision = revision, root_id = root_id, root_operation = root_operation,
         digest = "", modules = modules,
         missing = missing, migrations = migrations, starts = starts, capabilities = capabilities,
-        policy_changes = policy_changes, broad = {}, ready = #missing == 0, conversion = installed.conversion}
+        policy_changes = policy_changes, broad = {}, databases = databases, bound = bound, ready = #missing == 0, conversion = installed.conversion}
     local sealed = M.seal(plan)
     if sealed then return nil, sealed end
     return {plan = plan, resolved = resolved, installed = installed, baseline = state}, nil
 end
 function M.rebase(prepared: Prepared, state: unknown, revision: integer,
-    baked_identity: binary_identity.Baked?): (Prepared?, string?)
+    baked_identity: binary_identity.Baked?, databases: graph.Bind?): (Prepared?, string?)
     local verified = prepared.resolved.packages
     local source: graph.Source = {
         versions = function(component: string, _: integer): ({string}?, boolean?, string?)
@@ -515,7 +582,7 @@ function M.rebase(prepared: Prepared, state: unknown, revision: integer,
             return nil, "installation now requires another artifact: " .. component .. "@" .. version
         end,
     }
-    return M.prepare(state, revision, prepared.plan.request, source, baked_identity)
+    return M.prepare(state, revision, prepared.plan.request, source, baked_identity, databases)
 end
 
 return M

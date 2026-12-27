@@ -101,7 +101,7 @@ function M.removal(binding: Binding, component: string, current: Object): (Objec
             action_id = binding.action_id, attempt_id = binding.attempt_id,
             dependency_changes = {"remove " .. component .. " " .. version},
             permission_changes = {"remove the application's grants"},
-            migrations = {"Saved data and its migration ledger remain"}, auto_start = {},
+            migrations = {}, auto_start = {}, consequence = "The application's saved data and its migration ledger remain.",
         },
     }, "Remove " .. component .. " " .. version .. " from this workspace? Saved data stays.", nil
 end

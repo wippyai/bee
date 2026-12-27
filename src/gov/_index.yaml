@@ -169,6 +169,15 @@ entries:
     actions: [fs.get, process.registry.lookup, process.send, db.get, registry.get, registry.snapshot, registry.preview, hub.versions.open, hub.versions.list, system.read, funcs.call, funcs.security, security.actor.get, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.shadow, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
+- name: library_database_policy
+  kind: security.policy.expr
+  meta:
+    comment: A library's own database is installed as an entry of its own, never another one
+  policy:
+    expression: action == "registry.apply" || (action == "registry.create.db.sql.sqlite" && resource startsWith "bee.gov.grants:database.")
+    actions: [registry.apply, registry.create.db.sql.sqlite]
+    resources: '*'
+    effect: allow
 - name: destination_facade_policy
   kind: security.policy.expr
   policy:
@@ -348,7 +357,7 @@ entries:
   kind: library.lua
   source: file://migrate.lua
   modules: [registry, security]
-  imports:
+  imports: &migrate_imports
     bounds: bee.drivers.values:bounds
     artifact: bee.gov:artifact
     admission: bee.gov:admission
@@ -356,6 +365,16 @@ entries:
     store: bee.gov:store
     hub_migrations: bee.hub.activation:migrations
     migration_runner: bee.hub.binding:migration_runner
+    entry_facts: bee.gov:entry_facts
+- name: library_data
+  kind: function.lua
+  source: file://migrate.lua
+  method: library
+  modules: [registry, security]
+  imports: *migrate_imports
+  meta: {type: internal}
+  security:
+    policies: [bee.gov:service_policy, bee.gov:library_database_policy]
 - name: approval
   kind: library.lua
   source: file://approval.lua

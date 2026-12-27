@@ -25,8 +25,6 @@ local POWERS: {Power} = {
     {id = "folders", says = "can use a folder on this machine"},
     {id = "database_file", says = "opens the database file %s"},
     {id = "database_server", says = "connects to the database server %s"},
-    {id = "database", says = "keeps data in the database %s"},
-    {id = "migrates", says = "changes the database %s"},
     {id = "starts", says = "starts by itself"},
     {id = "environment", says = "reads this machine's environment variables"},
     {id = "variable", says = "keeps a setting in %s"},

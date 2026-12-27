@@ -115,6 +115,15 @@ entries:
     actions: [funcs.security, security.scope.create]
     resources: [security, without]
     effect: allow
+- name: library_data_policy
+  kind: security.policy
+  groups: [execution_scope]
+  meta:
+    comment: The install owner provides a library's own database and runs its migrations there, in a scope of their own
+  policy:
+    actions: [funcs.call]
+    resources: [bee.gov:library_data]
+    effect: allow
 - name: lifecycle_policy
   kind: security.policy
   groups: [execution_scope]

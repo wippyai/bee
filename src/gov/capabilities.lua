@@ -276,6 +276,10 @@ function M.database(owner_raw: unknown, name_raw: unknown): (Object?, string?)
         data = {file = M.DATABASE_ROOT .. "/" .. suffix .. ".db"}}, nil
 end
 
+-- library_database is the one database a library keeps its data in, named after
+-- the owner its install belongs to.
+function M.library_database(owner_raw: unknown): (Object?, string?) return M.database(owner_raw, "library") end
+
 local SIMPLE_GRANTS: {[string]: {res: string?, op: string?, scope: string?, actions: {string}, resources: unknown, app: string?}} = {
     ["threads.read"] = {res = "threads", scope = "owned", actions = {"funcs.call"}, resources = {"bee.threads.binding:get", "bee.threads.binding:list", "bee.threads.binding:read_after"}},
     ["threads.message"] = {res = "threads", scope = "children", actions = {"funcs.call"}, resources = {"bee.threads.binding:send", "bee.threads.binding:notify"}},

@@ -469,12 +469,13 @@ reason and the remedy, and no approval admits it.
 
 Broad authority is not refused: reading and changing the registry, granting
 itself permissions, a policy that uses a wildcard or names anything outside the
-library's namespaces, starting by itself, another database, the group of a
+library's namespaces, starting by itself, the group of a
 package it depends on, answering another owner's contract, and whatever places
 it on the host: its process host, HTTP server, router and middleware, network
 address, database file or server, folder and environment storage. The plan lists
-each item in plain words as `broad`, and only the person approves it: in the
-Library, or in Needs you when an agent asks. The request is decided on its own,
+each power of each entry as `broad`, and only the person approves it: in the
+Library, or in Needs you when an agent asks. Both show what the library may do
+in plain words with how many of its parts do it; Details names each part. The request is decided on its own,
 on its opened card. No window, batch or `hub.manage` grant covers it.
 
 What the runtime would read differently is refused as `CONFIG_SHAPE`: field

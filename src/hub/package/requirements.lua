@@ -220,6 +220,28 @@ function M.read(entries: unknown, parameters: {Parameter}): (Result?, string?)
 end
 type Entry = {id: string, kind: string, meta: {[string]: unknown}, data: unknown}
 
+-- databases lists the requirements that name the database a package keeps its
+-- data in: one that writes the target of a migration or the database of a
+-- store. The host chooses that database.
+function M.databases(entries: {Entry}, declared: {Requirement}): {string}
+    local by_id: {[string]: Entry} = {}
+    for _, entry in ipairs(entries) do by_id[entry.id] = entry end
+    local found: {string} = {}
+    for _, requirement in ipairs(declared) do
+        local namespace = requirement.id:match("^[^:]+:") or ""
+        for _, target in ipairs(requirement.targets) do
+            local entry = by_id[target.entry:find(":", 1, true) and target.entry or namespace .. target.entry]
+            local names = target_path(target.path)
+            local field = names and table.concat(names, ".") or ""
+            if entry and ((field == "meta.target_db" and entry.meta.type == "migration") or (field == "data.database" and entry.kind == "store.sql")) then
+                found[#found + 1] = requirement.id
+                break
+            end
+        end
+    end
+    return found
+end
+
 -- linked writes every requirement's value into the entries it targets, by the
 -- native linker's path rules: a path outside meta addresses data and "+="
 -- appends once. Untouched entries are returned as supplied; a target another

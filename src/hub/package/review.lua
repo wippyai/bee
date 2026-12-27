@@ -13,6 +13,8 @@ local function same(a: unknown, b: unknown, metadata: boolean?): boolean
     return left.kind == right.kind and a_data ~= nil and b_data ~= nil and a_data == b_data
         and (not metadata or canonical.encode(left.meta or {}) == canonical.encode(right.meta or {}))
 end
+-- ledger tells whether a migration ran; one on a package's own database is
+-- asked of the owner of that database, which may not be provided yet.
 function M.summarize(prepared: plan.Prepared, state: unknown, ledger: Ledger): (Summary?, string?)
     local snapshot = bounds.object(state)
     if not snapshot or type(snapshot.entries) ~= "table" then return nil, "invalid review baseline" end
@@ -36,17 +38,21 @@ function M.summarize(prepared: plan.Prepared, state: unknown, ledger: Ledger): (
     for _, policy in ipairs(prepared.plan.policy_changes) do
         if policy.change ~= "update" or not same(resident[policy.id], proposed[policy.id]) then policies[#policies + 1] = policy end
     end
+    local own: {[string]: boolean} = {}
+    for _, database in ipairs(prepared.plan.databases) do own[database.id] = true end
     local runs: {plan.Migration} = {}
     local policy = prepared.plan.request.migration_policy
-    if policy == "up" or policy == "down" then
-        for _, migration in ipairs(prepared.plan.migrations) do
+    -- What a library's own database has not run always runs before the library
+    -- is installed; the policy decides the rest.
+    for _, migration in ipairs(prepared.plan.migrations) do
+        if own[migration.target_db] or policy == "up" or policy == "down" then
             local applied = false
-            if resident[migration.target_db] then
+            if resident[migration.target_db] or own[migration.target_db] then
                 local checked, problem = ledger(migration.target_db, migration.id)
                 if checked == nil then return nil, problem or "migration ledger unavailable" end
                 applied = checked
             elseif not proposed[migration.target_db] then return nil, "migration database unavailable: " .. migration.target_db end
-            if (policy == "up" and not applied) or (policy == "down" and applied) then runs[#runs + 1] = migration end
+            if (policy ~= "down" and not applied) or (policy == "down" and applied) then runs[#runs + 1] = migration end
         end
     end
     return {migration_runs = runs, policy_changes = policies, other_entries = other_entries}, nil

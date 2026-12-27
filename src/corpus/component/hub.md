@@ -213,21 +213,21 @@ The Library lists that history under History; recovery reviews the stored
 request and digest before a separate confirmation. The worker serializes Bee
 Hub operations, not all registry writers.
 
-Migration `up` captures exact definitions and verifies SQL ledger evidence across
-restart. Removal checks all departing owners, including orphaned dependencies.
+A library keeps its data in one database Bee provides for it. The plan binds the
+requirements that name it (`bound`) and lists it with its migrations (`databases`); the
+published root carries those values for every package it brings in. Apply runs the
+migrations that database has not run through the install owner (`component/gov`) after the
+services stop and before the definitions are published, whatever the migration policy
+says. A migration that fails ends the operation as `failed` with nothing installed and the
+stopped services running again. Removal checks all departing owners, including orphaned dependencies.
 Explicit `down` records its work before reverting migrations, retains the root on
 partial failure, and commits root removal with its receipt. Recovery checks the
-original definitions and skips ledger work already committed. Database and function
-access require exact host-selected grants. A target may be an existing host resource
-or a SQL database supplied by this installation. Newly supplied database definitions
-are measured and verified after publication; an empty-ledger checkpoint is saved
-before any migration runs. Existing matching ledger IDs refuse migration until
-reviewed. SQL resource fields such as .file and .dsn can use selected/default
-requirement values.
+original definitions and skips ledger work already committed. A library's own database is
+outside both: removal leaves it as it is, and installing the library again goes on with it.
 
 Authored component overlays and application launch/sharing admission remain separate responsibilities.
 
-Package migrations retain host-supplied permissions and registry reads, with
+A rollback retains host-supplied permissions and registry reads, with
 Hub's private publication, receipt, worker and scope-editing policies removed
 from their call scope. The runner also accepts a trusted owner's explicit
 private-policy list so another owner can reuse the execution primitive without

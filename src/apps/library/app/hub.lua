@@ -2,6 +2,7 @@
 local json = require("json")
 local canonical = require("canonical")
 local broad_authority = require("broad")
+local own_data = require("own_data")
 local text = require("text")
 local bounds = require("bounds")
 local form = require("form")
@@ -28,7 +29,7 @@ type Parameter = {name: string, value: unknown, json: string}
 type Root = {id: string, component: string, version: string, parameters: {Parameter}, managed: boolean}
 type Requirement = {id: string, json: string, origin: string, targets: {string}, field: form.Field?}
 type RootSelection = {id: string, component: string}
-type Plan = {conversion: {roots: {RootSelection}}?, digest: string, ready: boolean, base_revision: integer, modules: {Object}, missing: {string}, migrations: {Object}, migration_runs: {Object}?, policy_changes: {Object}?, other_entries: integer?, starts: {string}, broad: {broad_authority.Item}, capabilities: {string}}
+type Plan = {conversion: {roots: {RootSelection}}?, digest: string, ready: boolean, base_revision: integer, modules: {Object}, missing: {string}, migrations: {Object}, migration_runs: {Object}?, policy_changes: {Object}?, other_entries: integer?, starts: {string}, broad: {broad_authority.Item}, databases: {own_data.Item}, capabilities: {string}}
 type Result = {ok: boolean, code: string, message: string, replayed: boolean, state: string}
 type Operation = {digest: string, component: string, action: string, state: string, message: string, baseline_revision: integer, request: Object?, migration_work: {Object}}
 type Recovery = {digest: string, request: Object, operation: Operation}
@@ -1025,8 +1026,9 @@ function M.apply_plan(state: State, reply: Reply)
     local starts, starts_error = string_list(value.starts, "plan starts", M.MAX_PLAN_ITEMS)
     local broad, broad_error = broad_authority.items(value.broad)
     local capabilities, capabilities_error = string_list(value.capabilities, "plan capabilities", M.MAX_PLAN_ITEMS)
-    if not modules or not migrations or not missing or not starts or not broad or not capabilities then
-        state.notice = modules_error or migrations_error or missing_error or starts_error or broad_error or capabilities_error
+    local databases, databases_error = own_data.items(value.databases)
+    if not modules or not migrations or not missing or not starts or not broad or not databases or not capabilities then
+        state.notice = modules_error or migrations_error or missing_error or starts_error or broad_error or databases_error or capabilities_error
             or "The Hub answered something unreadable; try Refresh"
         return
     end
@@ -1052,7 +1054,7 @@ function M.apply_plan(state: State, reply: Reply)
     end
     state.plan = {digest = measured_digest, ready = value.ready, base_revision = base_revision, modules = modules,
         missing = missing, migrations = migrations, migration_runs = value.migration_runs ~= nil and migration_runs or nil,
-        policy_changes = policy_changes, other_entries = other_entries, starts = starts, broad = broad, capabilities = capabilities, conversion = conversion}
+        policy_changes = policy_changes, other_entries = other_entries, starts = starts, broad = broad, databases = databases, capabilities = capabilities, conversion = conversion}
     state.selected_operation, state.recovery = nil, nil
     state.phase, state.notice = "plan", ""
 end

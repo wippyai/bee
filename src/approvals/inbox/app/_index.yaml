@@ -107,6 +107,7 @@ entries:
     wire: bee.approvals.inbox.app:wire
     titles: bee.app:titles
     broad: bee.approvals.types:broad
+    own_data: bee.approvals.types:own_data
 - name: feeds
   kind: library.lua
   source: file://feeds.lua

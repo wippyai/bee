@@ -34,7 +34,7 @@ local eligible = part_authority.eligible
 local settle = part_projections.settle
 local expire_if_due = part_projections.expire_if_due
 -- broad_of reads the broad authority a stored request lists for the person.
-local function broad_of(row: part_model.Row): ({string}?, string?)
+local function broad_of(row: part_model.Row): ({broad_authority.Item}?, string?)
     return broad_authority.items((bounds.object(row.proposal.payload) or {}).broad)
 end
 -- prepare_decision: each owner reads what it needs of the world for the

@@ -14,6 +14,7 @@ local canonical = require("canonical")
 local hash = require("hash")
 local migration_runner = require("migration_runner")
 local migrations = require("migrations")
+local requirements = require("requirements")
 local migration_work = require("migration_work")
 local lifecycle = require("lifecycle")
 local service_lifecycle = require("service_lifecycle")
@@ -21,16 +22,40 @@ local operations = require("operations")
 local review = require("review")
 local admission = require("admission")
 local broad_authority = require("broad")
+local funcs = require("funcs")
 local M = {}
 type Result = hub_result.Result
 type ExpectedModule = {component: string, version: string, change: string}
 type Removal = {root_digest: string, before_modules: {ExpectedModule}, published: boolean}
 type Receipt = {actor_id: string, digest: string, request_digest: string?, component: string, state: string,
     baseline_revision: integer, message: string, action: string, code: string?, expected_modules: {ExpectedModule}?,
-    migration_work: migration_work.Work?, request: {[string]: unknown}?, removal: Removal?, root_id: string?, conversion: inventory.Conversion?, lifecycle_work: lifecycle.Work?, effect_digest: string?}
+    migration_work: migration_work.Work?, request: {[string]: unknown}?, removal: Removal?, root_id: string?, conversion: inventory.Conversion?, lifecycle_work: lifecycle.Work?, effect_digest: string?,
+    bound: {requirements.Parameter}?}
+-- The install owner keeps a library's own database.
+local LIBRARY_DATA = "bee.gov:library_data"
 
 local function receipt_id(digest: string): string return "bee.hub.operations:" .. digest end
 local digest = bounds.digest_hex
+
+-- library_data asks the install owner about the database of one library.
+local function library_data(request: {[string]: unknown}): ({[string]: unknown}?, string?)
+    local raw, call_error = funcs.call(LIBRARY_DATA, request)
+    local reply = bounds.object(raw)
+    if not call_error and reply and reply.ok == true then return bounds.object(reply.value) or {}, nil end
+    local refused = reply and bounds.object(reply.error)
+    return nil, tostring(call_error or (refused and refused.message) or "the library's database did not answer")
+end
+
+local function database_of(component: string): string return admission.library_database(component).id end
+
+-- root_parameters is what a published root carries: what was asked for and the
+-- values the host binds for the packages it brings in.
+local function root_parameters(asked: {requirements.Parameter}, bound: {requirements.Parameter}): {requirements.Parameter}
+    local result: {requirements.Parameter}, given: {[string]: boolean} = {}, {}
+    for _, parameter in ipairs(asked) do result[#result + 1], given[parameter.name] = parameter, true end
+    for _, parameter in ipairs(bound) do if not given[parameter.name] then result[#result + 1] = parameter end end
+    return result
+end
 
 -- admitted passes a prepared plan whose packages the host admits, with the
 -- broad authority they ask for as part of what the person confirms.
@@ -58,7 +83,7 @@ function M.prepare(raw: unknown): (plan.Prepared?, string?, admission.Refusal?)
     local installed, inventory_error = inventory.decode(state, revision)
     if not installed then return nil, inventory_error end
     return admitted(plan.prepare(state, revision, request, artifact_source.new(state, installed, request.component),
-        (binary_identity.read_baked())))
+        (binary_identity.read_baked()), database_of))
 end
 
 function M.review(prepared: plan.Prepared): (review.Summary?, string?)
@@ -67,13 +92,26 @@ function M.review(prepared: plan.Prepared): (review.Summary?, string?)
         entries[#entries + 1] = {id = migration.id, meta = {target_db = migration.target_db, type = "migration"}, registry = {owner = migration.component}}
     end
     local reader = migration_runner.source(entries)
-    return review.summarize(prepared, prepared.baseline, reader.is_applied)
+    local own: {[string]: string}, ran: {[string]: {[string]: boolean}} = {}, {}
+    for _, database in ipairs(prepared.plan.databases) do own[database.id] = database.component end
+    return review.summarize(prepared, prepared.baseline, function(target: string, id: string): (boolean?, string?)
+        local component = own[target]
+        if not component then return reader.is_applied(target, id) end
+        if not ran[target] then
+            local answered, problem = library_data({operation = "applied", component = component})
+            local ids = answered and bounds.ids(answered.migrations, true) or nil
+            if not ids then return nil, problem or "the library's migration ledger is malformed" end
+            ran[target] = {}
+            for _, applied in ipairs(ids) do ran[target][applied] = true end
+        end
+        return ran[target][id] == true, nil
+    end)
 end
 
 local function rebase(prepared: plan.Prepared): (plan.Prepared?, string?)
     local state, revision, state_error = inventory_reader.captured("bee.hub.binding.publication.captured")
     if not state or revision == nil then return nil, state_error end
-    return admitted(plan.rebase(prepared, state, revision, (binary_identity.read_baked())))
+    return admitted(plan.rebase(prepared, state, revision, (binary_identity.read_baked()), database_of))
 end
 
 local function expected_modules(raw: unknown): {ExpectedModule}?
@@ -133,6 +171,11 @@ local function decode_receipt(raw: unknown): Receipt?
         conversion = inventory.conversion(value.conversion)
         if not conversion then return nil end
     end
+    local bound: {requirements.Parameter}? = nil
+    if value.bound ~= nil then
+        bound = requirements.parameters(value.bound)
+        if not bound then return nil end
+    end
     local lifecycle_work: lifecycle.Work? = value.lifecycle_work ~= nil and lifecycle.decode(value.lifecycle_work) or nil
     local effect_digest = digest(value.effect_digest)
     if value.lifecycle_work ~= nil and (not lifecycle_work or not effect_digest) then return nil end
@@ -150,7 +193,8 @@ local function decode_receipt(raw: unknown): Receipt?
     end
     return {actor_id = actor, digest = measured, request_digest = request_digest, component = component, state = state,
         baseline_revision = baseline, message = message, action = action, code = code, expected_modules = expected, migration_work = work,
-        request = request, removal = removal, root_id = root_id, conversion = conversion, lifecycle_work = lifecycle_work, effect_digest = effect_digest}
+        request = request, removal = removal, root_id = root_id, conversion = conversion, lifecycle_work = lifecycle_work, effect_digest = effect_digest,
+        bound = bound}
 end
 
 function M.status(raw: unknown, options: unknown?): Result
@@ -266,6 +310,16 @@ local function abandoned(receipt: Receipt, work: lifecycle.Work, message: string
     return save(receipt)
 end
 
+-- unpublished ends a change that failed before its definitions were published:
+-- nothing of it is installed, and the services it stopped run again.
+local function unpublished(receipt: Receipt, work: lifecycle.Work, message: string): Result
+    local down = service_lifecycle.resume(work)
+    receipt.state, receipt.code = down and "recovery_required" or "failed", "FAILED"
+    receipt.message = hub_result.message("Nothing was installed: " .. message .. (down and "; " .. down or "")) or "Nothing was installed"
+    local recorded = save(receipt)
+    return recorded.ok and hub_result.failure("FAILED", receipt.message, receipt) or recorded
+end
+
 local function incomplete_removal(receipt: Receipt, message: string): Result
     receipt.state, receipt.message = "recovery_required", message
     return save(receipt)
@@ -357,53 +411,19 @@ local function complete_services(receipt: Receipt): Result
     return save(receipt)
 end
 
-local function migrate(receipt: Receipt): Result
+-- migrate provides the libraries' own databases and runs what each has not run
+-- yet, while the definitions that need them are still to be published: a
+-- migration that fails leaves nothing of the change installed.
+local function migrate(receipt: Receipt, prepared: plan.Prepared): string?
+    if receipt.action == "uninstall" then return nil end
+    for _, database in ipairs(prepared.plan.databases) do
+        local _, problem = library_data({operation = "migrate", component = database.component,
+            entries = migration_work.definitions(prepared, database.migrations)})
+        if problem then return problem end
+    end
     local work = receipt.migration_work
-    if not work then return complete_services(receipt) end
-    local snapshot, snapshot_error = registry.snapshot()
-    local state, state_error
-    if snapshot then state, state_error = snapshot:state() end
-    local verified, verify_error = migration_work.verify(work, state)
-    if not verified then
-        receipt.state = "recovery_required"
-        receipt.message = tostring(snapshot_error or state_error or verify_error)
-        return save(receipt)
-    end
-    local entries = migration_work.entries(work)
-    local allowed, grant_error = migration_runner.allowed(entries)
-    if not allowed then
-        receipt.state, receipt.message = "recovery_required", grant_error or "migration permissions changed"
-        return save(receipt)
-    end
-    if work.databases and not work.ledger_checked then
-        local targets: {[string]: boolean} = {}
-        for _, database in ipairs(work.databases) do if database.new then targets[database.id] = true end end
-        local readable = migration_runner.source(entries)
-        for _, entry in ipairs(work.entries) do
-            if targets[entry.target_db] then
-                local applied, ledger_error = readable.is_applied(entry.target_db, entry.id)
-                if applied == nil or applied then
-                    receipt.state = "recovery_required"
-                    receipt.message = ledger_error or "new database already records migration " .. entry.id .. "; review existing schema"
-                    return save(receipt)
-                end
-            end
-        end
-        -- Commit the empty-ledger evidence before any package function runs.
-        -- A restart before this checkpoint repeats only the read, never an up.
-        receipt.migration_work = {entries = work.entries, rows = work.rows, databases = work.databases, ledger_checked = true}
-        receipt.state, receipt.message = "published", "New database ledger checked; migrations have not started"
-        local recorded = save(receipt)
-        if not recorded.ok then return recorded end
-        return migrate(receipt)
-    end
-    local result, problem = migrations.execute(migration_runner.source(entries), migration_work.command(work, "up"))
-    if result then work.rows = result.rows end
-    receipt.state = problem and "recovery_required" or "complete"
-    receipt.message = problem or "Dependency change and selected migrations completed"
-    -- Never restore registry definitions after migration execution: schema
-    -- transactions and registry publication are separate commits.
-    return complete_services(receipt)
+    if work then work.rows = migration_work.applied(work) end
+    return nil
 end
 
 local function reconcile(receipt: Receipt, request: plan.Request): Result
@@ -434,9 +454,9 @@ local function reconcile(receipt: Receipt, request: plan.Request): Result
         local data = bounds.object(root.data)
         local observed = data and plan.decode({action = request.action, component = data.component, version = data.version,
             parameters = data.parameters, migration_policy = request.migration_policy}) or nil
-        local encoded = observed and canonical.encode(observed) or nil
-        local measured = encoded and hash.sha256(encoded) or nil
-        if measured ~= receipt.request_digest then mismatch = "published dependency root differs from the confirmed request" end
+        local published = plan.decode({action = request.action, component = request.component, version = request.version,
+            parameters = root_parameters(request.parameters, receipt.bound or {}), migration_policy = request.migration_policy})
+        if not observed or not published or canonical.encode(observed) ~= canonical.encode(published) then mismatch = "published dependency root differs from the confirmed request" end
     end
     local actual, inventory_error = inventory.decode(state, snapshot:version():id())
     if not actual then return hub_result.failure("UNAVAILABLE", tostring(inventory_error)) end
@@ -454,7 +474,7 @@ local function reconcile(receipt: Receipt, request: plan.Request): Result
     mismatch = mismatch or verify(expected, actual)
     receipt.state = mismatch and "recovery_required" or "complete"
     receipt.message = mismatch or "Published dependency change verified after interruption"
-    local result = mismatch and save(receipt) or migrate(receipt)
+    local result = mismatch and save(receipt) or complete_services(receipt)
     result.replayed = true
     return result
 end
@@ -467,7 +487,8 @@ local function effect(displayed: plan.Plan): string?
     end
     local encoded = canonical.encode({request = displayed.request, root_id = displayed.root_id, root_operation = displayed.root_operation,
         modules = modules, missing = displayed.missing, migrations = displayed.migrations, starts = displayed.starts,
-        capabilities = displayed.capabilities, policy_changes = displayed.policy_changes, broad = displayed.broad}, 1048576)
+        capabilities = displayed.capabilities, policy_changes = displayed.policy_changes, broad = displayed.broad,
+        databases = displayed.databases, bound = displayed.bound}, 1048576)
     return encoded and hash.sha256(encoded) or nil
 end
 -- Native linking supplies the candidate definitions, including host requirement
@@ -518,7 +539,8 @@ local function dependency_changes(prepared: plan.Prepared, baseline: registry.Sn
     local data: {[string]: unknown} = {component = request.component, version = request.version}
     -- Empty Lua tables encode as objects; omit the optional native slice when
     -- no bindings are supplied.
-    if #request.parameters > 0 then data.parameters = request.parameters end
+    local parameters = root_parameters(request.parameters, displayed.bound)
+    if #parameters > 0 then data.parameters = parameters end
     local meta: {[string]: unknown} = {}
     for _, root in ipairs(prepared.installed.roots) do if root.id == displayed.root_id then meta = root.meta; break end end
     local entry = {id = displayed.root_id, kind = "ns.dependency", dependency_root = true, meta = meta, data = data}
@@ -600,6 +622,8 @@ local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Resul
     intent.phase = "quiesced"
     local checkpoint = save(receipt)
     if not checkpoint.ok then return checkpoint end
+    local unmigrated = migrate(receipt, prepared)
+    if unmigrated then return unpublished(receipt, intent, unmigrated) end
     local refreshed, refresh_error = rebase(prepared)
     if not refreshed or effect(refreshed.plan) ~= receipt.effect_digest then
         return abandoned(receipt, intent, refresh_error or "candidate or registry changed while services stopped")
@@ -636,7 +660,7 @@ local function publish_intent(receipt: Receipt, verified: plan.Prepared?): Resul
         return save(receipt)
     end
     receipt.state, receipt.message = "complete", "Dependency root " .. request.action .. " completed"
-    return migrate(receipt)
+    return complete_services(receipt)
 end
 
 -- Called only inside the named publication worker after facade authorization.
@@ -719,32 +743,9 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
         return hub_result.failure("BLOCKED", "service removal retains owner data; select leave")
     end
     local work: migration_work.Work? = nil
-    if request.migration_policy == "up" and #displayed.migrations > 0 then
+    if request.action ~= "uninstall" and #displayed.databases > 0 and #displayed.migrations > 0 then
         local captured, capture_error = migration_work.capture(prepared)
         if not captured then return hub_result.failure("INVALID", capture_error or "cannot capture migration work") end
-        local entries = migration_work.entries(captured)
-        local allowed, grant_error = migration_runner.allowed(entries)
-        if not allowed then return hub_result.failure("DENIED", grant_error or "host migration grants required") end
-        local state, state_error = baseline:state()
-        if not state then return hub_result.failure("UNAVAILABLE", tostring(state_error)) end
-        local deferred, database_error = migration_work.capture_databases(captured, prepared, state)
-        if not deferred then return hub_result.failure("UNAVAILABLE", database_error or "cannot capture new migration databases") end
-        captured = deferred
-        local new_targets: {[string]: boolean} = {}
-        for _, database in ipairs(captured.databases or {}) do if database.new then new_targets[database.id] = true end end
-        local readable = migration_runner.source(entries)
-        for _, entry in ipairs(captured.entries) do
-            if not new_targets[entry.target_db] then
-                local applied, ledger_error = readable.is_applied(entry.target_db, entry.id)
-                if applied == nil then return hub_result.failure("UNAVAILABLE", ledger_error or "cannot read migration ledger") end
-                if applied then
-                    local unchanged, change_error = migration_work.verify({entries = {entry}, rows = {}}, state)
-                    if not unchanged then
-                        return hub_result.failure("BLOCKED", "already-applied migration definition differs: " .. entry.id .. "; " .. tostring(change_error))
-                    end
-                end
-            end
-        end
         work = captured
     end
     -- Removing a root can also remove its orphaned dependencies. Check every
@@ -759,7 +760,9 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
         local selected: {migrations.Entry} = {}
         for _, entry in ipairs(state.entries) do
             local owner = entry.registry and entry.registry.owner
-            if type(owner) == "string" and removed[owner] and entry.meta and entry.meta.type == "migration" then
+            -- What a removed library keeps in its own database stays there.
+            if type(owner) == "string" and removed[owner] and entry.meta and entry.meta.type == "migration"
+                and entry.meta.target_db ~= database_of(owner) then
                 selected[#selected + 1] = {id = entry.id, meta = entry.meta, registry = entry.registry}
             end
         end
@@ -803,7 +806,7 @@ function M.apply(raw: unknown, expected: unknown, approved: unknown): Result
         component = request.component, action = request.action, baseline_revision = displayed.base_revision,
         state = "prepared", message = "Service lifecycle intent recorded; definitions remain installed",
         expected_modules = expected, migration_work = work, request = request_value(request), root_id = displayed.root_id,
-        conversion = displayed.conversion, lifecycle_work = intent, effect_digest = measured_effect}
+        conversion = displayed.conversion, lifecycle_work = intent, effect_digest = measured_effect, bound = displayed.bound}
     local recorded = save(receipt)
     if not recorded.ok then return recorded end
     return publish_intent(receipt, prepared)

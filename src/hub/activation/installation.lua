@@ -8,6 +8,7 @@ local semver = require("semver")
 local requirements = require("requirements")
 local approved = require("approved")
 local broad_authority = require("broad")
+local own_data = require("own_data")
 local M = {}
 M.REF = "bee.hub:apply"
 M.SOURCE = "hub"
@@ -160,7 +161,8 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
     if not version then return nil, nil, "Hub plan version is malformed" end
     local parameters, parameter_error = requirements.parameters(request.parameters or {})
     if not parameters then return nil, nil, parameter_error end
-    local dependencies, policies, migrations, starts = lines(), lines(), lines(), lines()
+    local dependencies, policies, starts = lines(), lines(), lines()
+    local migrations: {Object} = {}
     if plan.conversion ~= nil then
         local conversion = bounds.object(plan.conversion)
         local selected = conversion and bounds.dense_list(conversion.roots, 128, "component roots") or nil
@@ -190,7 +192,7 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
         local id = item and bounds.line(item.id, 160) or nil
         local target = item and bounds.line(item.target_db, 160) or nil
         if not id or not target then return nil, nil, "Hub plan migration is malformed" end
-        migrations[#migrations + 1] = (action == "uninstall" and "blocks removal: " or "runs: ") .. id .. " on " .. target
+        migrations[#migrations + 1] = {id = id, target_db = target}
     end
     for _, raw in ipairs((plan.starts or {})) do
         local id = bounds.line(raw, 160)
@@ -201,16 +203,19 @@ function M.proposal(plan_raw: unknown, context: Context): (Object?, string?, str
     -- shares; the proposal carries each power of each entry.
     local broad = broad_authority.items(plan.broad)
     if not broad then return nil, nil, "Hub plan broad authority is malformed" end
+    local databases = own_data.items(plan.databases)
+    if not databases then return nil, nil, "Hub plan databases are malformed" end
     local verb = action == "uninstall" and "Remove " or (action == "update" and "Update " or "Install ")
     local question = verb .. component .. (version ~= "" and (" " .. version) or "") .. " from the Hub?"
     local proposal: Object = {kind = "operation", ref = M.REF, revision = digest, input_digest = digest,
         payload = {action = action, component = component, version = version, source = M.SOURCE, review = {title = question},
             plan_digest = digest, base_revision = revision, migration_policy = migration_policy, parameters = parameters,
-            dependency_changes = dependencies, permission_changes = policies, broad = broad, migrations = migrations,
+            dependency_changes = dependencies, permission_changes = policies, broad = broad, databases = databases, migrations = migrations,
             auto_start = starts, binding_id = context.binding_id, thread_id = context.thread_id, action_id = context.action_id,
             attempt_id = context.attempt_id}}
     local prompt = question
     if #broad > 0 then prompt = question .. " It asks for broad authority:\n" .. table.concat(broad_authority.lines(broad), "\n") end
+    for _, line in ipairs(own_data.lines(databases, component, action == "uninstall")) do prompt = prompt .. "\n" .. line end
     return proposal, prompt, nil
 end
 

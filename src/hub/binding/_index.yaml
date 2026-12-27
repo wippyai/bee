@@ -52,8 +52,9 @@ entries:
 - name: publication
   kind: library.lua
   source: file://publication.lua
-  modules: [registry, security, hash]
+  modules: [registry, security, hash, funcs]
   imports:
+    requirements: bee.hub.package:requirements
     canonical: bee.drivers.values:canonical
     bounds: bee.drivers.values:bounds
     artifact_source: bee.hub.binding:artifact_source

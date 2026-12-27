@@ -7,6 +7,7 @@ local titles = require("titles")
 local glyphs = require("glyphs")
 local wire = require("wire")
 local broad_authority = require("broad")
+local own_data = require("own_data")
 local M = {}
 M.MAX_PAYLOAD_LINES = 24
 type Object = wire.Object
@@ -19,8 +20,8 @@ function M.payload_lines(value: unknown): {string}
     local lines: {string} = {}
     local payload = view.proposal.payload
     local keys: {string} = {}
-    -- permission_lines names each part of the broad list.
-    for key in pairs(payload) do if key ~= "broad" then keys[#keys + 1] = tostring(key) end end
+    -- permission_lines names each part of these lists.
+    for key in pairs(payload) do if key ~= "broad" and key ~= "databases" then keys[#keys + 1] = tostring(key) end end
     table.sort(keys)
     for _, key in ipairs(keys) do
         if #lines >= M.MAX_PAYLOAD_LINES then break end
@@ -37,7 +38,7 @@ function M.payload_lines(value: unknown): {string}
     return lines
 end
 local MAX_REVIEW_ITEMS = 128
-type Review = {broad: {broad_authority.Item}, capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
+type Review = {databases: {own_data.Item}, broad: {broad_authority.Item}, capabilities: {string}, changes: {string}, migrations: {Object}, replaces: {string}}
 
 local function review_strings(raw: unknown, label: string): ({string}?, string?)
     local result: {string} = {}
@@ -69,6 +70,8 @@ end
 local function review(payload: Object): (Review?, string?)
     local broad, broad_error = broad_authority.items(payload.broad)
     if not broad then return nil, broad_error end
+    local databases, databases_error = own_data.items(payload.databases)
+    if not databases then return nil, databases_error end
     local capabilities, capabilities_error = review_strings(payload.resolved_capabilities, "resolved_capabilities")
     if not capabilities then return nil, capabilities_error end
     local changes, changes_error = review_strings(payload.permission_changes, "permission_changes")
@@ -77,17 +80,22 @@ local function review(payload: Object): (Review?, string?)
     if not migrations then return nil, migrations_error end
     local replaces, replaces_error = review_strings(payload.replaces, "replaces")
     if not replaces then return nil, replaces_error end
-    return {broad = broad, capabilities = capabilities, changes = changes, migrations = migrations, replaces = replaces}, nil
+    return {databases = databases, broad = broad, capabilities = capabilities, changes = changes, migrations = migrations, replaces = replaces}, nil
 end
 
 local BROAD = "Broad authority you approve"
+-- fact marks a statement of a list; one that names a part of it stays indented
+-- under it.
+local function fact(text: string): string
+    local indent = text:match("^ *")
+    return indent .. (indent == "" and glyphs.capability .. " " or "  ") .. wire.text(text:sub(#indent + 1), broad_authority.MAX_BYTES)
+end
 -- broad_lines puts the broad authority of a request above its other lines.
 local function broad_lines(broad: {broad_authority.Item}, rest: {string}, named: boolean): {string}
     if #broad == 0 then return rest end
     local lines: {string} = {BROAD .. (named and "" or " · Details names each part")}
     for _, text in ipairs(named and broad_authority.details(broad) or broad_authority.lines(broad)) do
-        local indent = text:match("^ *")
-        lines[#lines + 1] = indent .. (indent == "" and glyphs.capability .. " " or "  ") .. wire.text(text:sub(#indent + 1), broad_authority.MAX_BYTES)
+        lines[#lines + 1] = fact(text)
     end
     for _, line in ipairs(rest) do lines[#lines + 1] = line end
     return lines
@@ -120,6 +128,8 @@ function M.permission_lines(value: unknown, named: boolean?): {string}
         lines[#lines + 1] = "Migration: " .. wire.text(row.id, 160) .. " on " .. wire.text(row.target_db, 160)
             .. ", changes the database for good"
     end
+    local owned = named and own_data.details or own_data.lines
+    for _, text in ipairs(owned(shown.databases, payload.component, payload.action == "uninstall")) do lines[#lines + 1] = fact(text) end
     -- Broad authority leads, whole, whatever the bound on the other lines.
     return broad_lines(shown.broad, lines, named == true)
 end

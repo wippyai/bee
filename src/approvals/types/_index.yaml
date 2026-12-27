@@ -16,6 +16,11 @@ entries:
   source: file://broad.lua
   imports:
     bounds: bee.drivers.values:bounds
+- name: own_data
+  kind: library.lua
+  source: file://own_data.lua
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: windows
   kind: library.lua
   source: file://windows.lua

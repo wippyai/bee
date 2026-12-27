@@ -229,7 +229,8 @@ local function define_tests()
                 table.sort(found)
                 return #found == 0 and "narrow" or table.concat(found, "; ")
             end
-            local values: {[string]: unknown} = {["wippy.embeddings:target_db"] = "bee:db", ["wippy.usage:target_db"] = "bee:db",
+            local values: {[string]: unknown} = {["wippy.embeddings:target_db"] = admission.library_database("wippy/embeddings").id,
+                ["wippy.usage:target_db"] = admission.library_database("wippy/usage").id,
                 ["wippy.facade:server"] = "bee:server", ["wippy.facade:router"] = "bee:router", ["wippy.session_util:api_router"] = "bee:router",
                 ["wippy.views:api_router"] = "bee:router", ["wippy.views:env_storage"] = "bee:os", ["wippy.relay:application_host"] = "bee:workers",
                 ["wippy.relay:user_security_scope"] = "wippy.relay.security:users"}
@@ -260,12 +261,12 @@ local function define_tests()
                 ["wippy/actor"] = "narrow",
                 ["wippy/agent"] = "can grant itself any permission; can read and change Bee's registry",
                 ["wippy/docs"] = "narrow",
-                ["wippy/embeddings"] = "can read and change Bee's registry; changes the database bee:db",
+                ["wippy/embeddings"] = "can read and change Bee's registry",
                 ["wippy/facade"] = "adds routes to the server bee:server; answers requests to the router bee:router; can read and change Bee's registry; can use the folder ./public/; is allowed contract.call on resolve; is allowed contract.open on everything; is allowed env.get, registry.get, template.get on PUBLIC_API_URL, wippy.facade:*; is allowed fs.get on everything; is allowed funcs.call on everything; is allowed registry.find on everything; is allowed registry.get on everything; serves files on the server bee:server",
                 ["wippy/llm"] = "can grant itself any permission; can read and change Bee's registry; has every permission of the group wippy.security:process of wippy/security; reads this machine's environment variables; runs on the host wippy.terminal:host; starts by itself",
                 ["wippy/relay"] = "acts under the identity relay.central; can do anything in this Bee; can grant itself any permission; can read and change Bee's registry; is allowed process.registry.register, process.registry.unregister on user.*; is allowed process.send on everything; reads this machine's environment variables; runs in Bee's own worker group; starts by itself",
                 ["wippy/session-util"] = "answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry",
-                ["wippy/usage"] = "acts under the identity system:wippy.usage.retention; becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry; changes the database bee:db; is allowed db.get on bee:db",
+                ["wippy/usage"] = "acts under the identity system:wippy.usage.retention; becomes the default provider of wippy.llm:usage_tracker from wippy/llm; can grant itself any permission; can read and change Bee's registry",
                 ["wippy/views"] = "adds routes to the server app:gateway; answers requests to the router bee:router; can grant itself any permission; can read and change Bee's registry; handles requests with compress; is allowed env.get on PUBLIC_*, userspace.dataflow.env:web_host_origin; is allowed fs.get on everything; is allowed funcs.call on *.views:*; is allowed funcs.call on wippy.facade:host_url; is allowed http_client.private_ip on everything; is allowed http_client.request on http://*, https://*; is allowed registry.find, registry.get on everything; keeps a setting in bee:os"}
             local wrong: {string} = {}
             for component, text in pairs(expected) do

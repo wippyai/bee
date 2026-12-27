@@ -82,6 +82,27 @@ entries:
     requirements: bee.hub.package:requirements
     broad: bee.approvals.types:broad
     replica_fixture: bee.tests.gov:replica_fixture
+- name: library_data_test
+  kind: function.lua
+  source: file://library_data_test.lua
+  method: run
+  modules: [registry, uuid, funcs, security, json, sql]
+  meta: {type: test, suite: bee, timeout: 180s}
+  security:
+    policies:
+    - bee.tests.gov:app_database_test_policy
+    - bee.gov:service_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    libraries: bee.tests.hub:libraries_data
+    requirements: bee.hub.package:requirements
+    graph: bee.hub.package:graph
+    plan: bee.hub.package:plan
+    admission: bee.gov:admission
+    store: bee.gov:store
+    installation: bee.hub.activation:installation
+    own_data: bee.approvals.types:own_data
 - name: admission_security_test
   kind: function.lua
   source: file://admission_security_test.lua

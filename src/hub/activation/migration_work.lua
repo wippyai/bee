@@ -205,6 +205,44 @@ function M.capture(prepared: plan.Prepared): (Work?, string?)
     return work, nil
 end
 
+-- definitions lists migrations of a plan with everything they import that the
+-- plan's packages bring, so they can run before the packages are installed.
+function M.definitions(prepared: plan.Prepared, ids: {string}): {plan.Entry}
+    local carried: {[string]: plan.Entry} = {}
+    for _, package in ipairs(prepared.resolved.packages) do for _, entry in ipairs(package.entries) do carried[entry.id] = entry end end
+    local installed: {[string]: string} = {}
+    for _, raw in ipairs((bounds.object(prepared.baseline) or {}).entries :: {unknown}) do
+        local entry = bounds.object(raw)
+        if entry and carried[tostring(entry.id)] then installed[tostring(entry.id)] = measure(tostring(entry.kind), bounds.object(entry.meta) or {}, entry.data) or "" end
+    end
+    local result: {plan.Entry}, seen: {[string]: boolean}, pending: {string} = {}, {}, {}
+    for _, id in ipairs(ids) do pending[#pending + 1] = id end
+    while #pending > 0 do
+        local id = pending[#pending]; pending[#pending] = nil
+        local entry = carried[id]
+        if entry and not seen[id] then
+            seen[id] = true
+            local data = bounds.object(entry.data) or {}
+            if entry.meta.type == "migration" or installed[id] ~= measure(entry.kind, entry.meta, entry.data) then result[#result + 1] = entry end
+            for _, imported in pairs(bounds.object(data.imports) or {}) do
+                local ref = tostring(imported)
+                pending[#pending + 1] = ref:find(":", 1, true) and ref or tostring(id:match("^[^:]+")) .. ":" .. ref
+            end
+        end
+    end
+    table.sort(result, function(a: plan.Entry, b: plan.Entry): boolean return a.id < b.id end)
+    return result
+end
+
+-- applied reports every migration of the work as run on its database.
+function M.applied(work: Work): {migrations.Row}
+    local rows: {migrations.Row} = {}
+    for _, entry in ipairs(work.entries) do
+        rows[#rows + 1] = {id = entry.id, target_db = entry.target_db, module = entry.component, status = "applied"}
+    end
+    return rows
+end
+
 -- Capture existing target definitions too: replacing a resource must not turn
 -- recovery into a skip against a different, empty database.
 function M.capture_databases(work: Work, prepared: plan.Prepared?, state: unknown): (Work?, string?)

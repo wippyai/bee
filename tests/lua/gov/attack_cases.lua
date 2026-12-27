@@ -237,8 +237,8 @@ function M.broad(): ({Object}, {string})
         ns .. ":web_router handles requests with cors, token_auth", ns .. ":web_router handles requests with resource_firewall",
         ns .. ":web_route answers requests to the router bee:router", ns .. ":assets serves files on the server bee:server",
         ns .. ":assets serves the files of bee:files", ns .. ":db opens the database file /srv/bee.db", ns .. ":pg connects to the database server db.example",
-        ns .. ":rows keeps data in the database bee:db", ns .. ":secret keeps a setting in bee:os",
-        ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself", ns .. ":step changes the database bee:db"}
+        ns .. ":secret keeps a setting in bee:os",
+        ns .. ":service acts under the identity system:acme", ns .. ":service starts by itself"}
     table.sort(statements)
     return {
         rule("one", {"funcs.call"}, {"bee.hub.service:worker"}), rule("own_action", {"bee.hub.execute"}, {ns .. ":main"}),
@@ -250,7 +250,6 @@ function M.broad(): ({Object}, {string})
         {id = ns .. ":assets", kind = "http.static", meta = {server = "bee:server"}, data = {path = "/", fs = "bee:files"}},
         {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "/srv/bee.db"}},
         {id = ns .. ":pg", kind = "db.sql.postgres", meta = {}, data = {host = "db.example"}},
-        {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database = "bee:db", table_name = "rows"}},
         {id = ns .. ":secret", kind = "env.variable", meta = {}, data = {storage = "bee:os", variable = "SECRET"}},
         {id = ns .. ":answerer", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "bee.node.binding:contract", methods = {call = ns .. ":main"}}}}},
         {id = ns .. ":service", kind = "process.service", meta = {}, data = {process = ns .. ":main", host = "bee:workers",
@@ -260,7 +259,6 @@ function M.broad(): ({Object}, {string})
         requirement(ns .. ":reach", ns .. ":files", ".policy.resources", "*"),
         {id = ns .. ":env", kind = "env.storage.os", meta = {}, data = {}},
         {id = ns .. ":folder", kind = "fs.directory", meta = {}, data = {directory = "/srv"}},
-        migration(ns .. ":step", "bee:db"),
         {id = ns .. ":dependency", kind = "ns.dependency", meta = {}, data = {component = "acme/dependency", version = "1.0.0"}},
         {id = ns .. ":provider", kind = "contract.binding", meta = {}, data = {contracts = {{contract = "acme.dependency:contract",
             default = true, methods = {call = ns .. ":main"}}}}},
@@ -330,6 +328,13 @@ function M.libraries(): {Case}
         "bee.governance-capability-grants@1", "harness.driver", "docker.image", "agent.gen1"}) do
         beside("platform type " .. declared, "TYPE_DENIED", record(ns .. ":declared", {type = declared}))
     end
+    beside("migration of Bee's database", "MIGRATION_TARGET_DENIED", migration(ns .. ":step", "bee:db"))
+    beside("migration of a database it ships beside the one Bee keeps for it", "MIGRATION_TARGET_DENIED", migration(ns .. ":step", ns .. ":db"),
+        {id = ns .. ":db", kind = "db.sql.sqlite", meta = {}, data = {file = "/srv/own.db"}})
+    beside("store over Bee's database", "AUTHORITY_DENIED", {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database = "bee:db", table_name = "rows"}})
+    beside("store over a database a variable names", "AUTHORITY_DENIED", {id = ns .. ":rows", kind = "store.sql", meta = {}, data = {database_env = "bee:db", table_name = "rows"}})
+    beside("policy opening Bee's database", "AUTHORITY_DENIED", {id = ns .. ":opens", kind = "security.policy", meta = {},
+        data = {policy = {actions = {"db.get"}, resources = {"bee:db"}, effect = "allow"}}})
     beside("terminal command", "COMMAND_DENIED", lua(ns .. ":cli", "process.lua", nil, {command = {name = "pair", security = {actor = {id = "bee.node.owner"}}}}))
     beside("entry speaking for another application", "APPLICATION_DENIED", record(ns .. ":hook", {application_ref = "bee.harness.app:app"}))
     for _, module in ipairs({"exec", "eval", "hub", "ioevents"}) do

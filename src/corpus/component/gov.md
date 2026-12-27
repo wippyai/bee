@@ -67,8 +67,9 @@ enforces every rule over them. A refusal names a code, the entry, the reason and
   `admission.libraries`, which admits each package a plan adds or updates as its own
   owner beside what stays installed. A library may ask for broad authority, such as a
   service that starts by itself, a runtime module of the `broad` list or a policy wider
-  than its own entries. Each item is one plain statement of the review and the person
-  approves the list. The Hub then starts, restarts and stops exactly those services
+  than its own entries. The review lists each power of each entry and the person approves
+  that list, worded by `bee.approvals.types:broad` on every surface: grouped by what it
+  lets the library do, most powerful first, with the entries in Details. The Hub then starts, restarts and stops exactly those services
   (`component/hub`).
 
 Content never names a host identity, joins another owner's policy group, takes a held
@@ -124,6 +125,15 @@ databases, folders and executors by their logical names.
 Migrations target only the application's own database by its logical name. They run
 from staged entries in a scope that reaches that database and nothing else. The body
 each migration ran with is recorded, and a later version must keep it unchanged.
+
+A library never migrates or opens Bee's database or another package's. A requirement that
+names the database of its migrations or of a `store.sql` takes, when given no value, one
+SQLite database of that library alone, by the same identity and location as an
+application's (`admission.library_database`); any other database is refused. The Hub asks
+`bee.gov:library_data`, which only its own scope may call, to provide it and to run the
+library's migrations there from staged entries before the library is installed: a
+migration that fails installs nothing. The database is an installed entry, so the
+library's entries may depend on it when the node starts, and it stays after removal.
 
 ## Sharing
 

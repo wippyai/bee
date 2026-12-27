@@ -409,7 +409,7 @@ function M.profile(value: unknown): (Profile?, string?)
     if raw.schema_revision ~= M.SCHEMA then
         local held = bounds.line(raw.schema_revision, 128)
         local found = held and held ~= "" and "schema_revision " .. held or "no readable schema_revision"
-        return nil, "profile has " .. found .. "; Bee reads " .. M.SCHEMA .. ". Create the profile again."
+        return nil, "profile has " .. found .. "; Bee reads " .. M.SCHEMA
     end
     local input: Object = {}
     for key, item in pairs(raw) do if key ~= "schema_revision" then input[key] = item end end

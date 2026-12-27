@@ -33,7 +33,7 @@ local ACTION_KEYS: {[string]: string} = {["ctrl+r"] = "revoke_docker", ["ctrl+p"
 
 function M.new(form: forms.Form, ask: Ask, drivers: {Driver}?, origin: Object?): State
     local state: State = {fields = fields.new(form, drivers), selected = 1,
-        status = form.diagnostic and (form.repair_json and "Profile needs repair before launch. Original values are retained." or forms.refusal(form)) or form.driver_note or "",
+        status = form.unreadable or form.diagnostic and "Profile needs repair before launch. Original values are retained." or form.driver_note or "",
         confirmation = confirmation.new({workspace_id = form.workspace_id, origin = origin or {app_id = "bee.harness.app:app", instance_id = form.profile_id}}, ask),
         ask = ask, browsing = nil, threads = nil, list_offset = 0}
     state.confirmation.ask = function(target: string, request: Object): caller.Reply return state.ask(target, request) end
@@ -95,12 +95,13 @@ function M.action(state: State, action: string, by: Gesture?): string?
     elseif action == "copy" or action == "reload" then return action
     elseif action == "save" then
         if confirmation.matches(state.confirmation, "profile.remove") then return nil end
+        if form.unreadable then state.status = form.unreadable; return nil end
         return save(state, gesture)
     elseif action == "remove" then
         if form.revision < 1 or form.pending == "save" then return nil end
         return confirmed(state, "profile.remove", gesture, "Remove this profile?", "Remove this profile?") and "remove" or nil
     elseif form.pending then return nil
-    elseif action == "advanced" then state.fields.advanced, state.selected = not state.fields.advanced, 1
+    elseif action == "advanced" and not form.unreadable then state.fields.advanced, state.selected = not state.fields.advanced, 1
     elseif action == "revoke_docker" and docker(form) then
         local ref = editor.placement_ref(form.draft)
         if confirmed(state, "docker.revoke", gesture, "Revoke Docker access?", "Revoke Docker network and gateway access?", {placement_profile_ref = ref}) then
@@ -249,6 +250,7 @@ end
 
 local HINTS = frame.hints({{key = "Tab", verb = "fields"}, {key = "Ctrl+S", verb = "save"},
     {key = "Ctrl+P", verb = "Advanced"}, {key = "Esc", verb = "cancel"}})
+local UNREADABLE_HINTS = frame.hints({{key = "Ctrl+D", verb = "remove"}, {key = "Esc", verb = "cancel"}})
 local FOLDER_HINTS = frame.hints({{key = "Enter", verb = "open"}, {key = "⌫", verb = "up"}, {key = "U", verb = "use this folder"},
     {key = "D", verb = "definition folder"}, {key = "Esc", verb = "back"}})
 local THREAD_HINTS = frame.hints({{key = "Enter", verb = "choose"}, {key = "Esc", verb = "back"}})
@@ -313,7 +315,8 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
             {kind = "cancel", key = "Esc", label = "Cancel", enabled = true}})
         return frame.view(painter)
     end
-    frame.header(painter, form.revision > 0 and "EDIT AGENT PROFILE" or "NEW AGENT PROFILE", state.fields.advanced and "Advanced" or "Name · agent settings")
+    frame.header(painter, form.revision > 0 and "EDIT AGENT PROFILE" or "NEW AGENT PROFILE",
+        form.unreadable and form.draft.name or state.fields.advanced and "Advanced" or "Name · agent settings")
     local rows = fields.rows(state.fields)
     local window = frame.window(#rows, math.floor(math.max(0, height - 7)), state.selected, 0)
     for slot = 1, window.capacity do
@@ -322,23 +325,24 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
         if not row then break end
         frame.row(painter, slot + 2, text.bound(shown(state, row, index == state.selected), 4096), index == state.selected, "field", index, "")
     end
-    frame.line(painter, height - 3, form.pending and "Request submitted. Retry uses the same values." or "Saving does not launch. Ctrl+P toggles advanced.", painter.theme.muted)
+    frame.line(painter, height - 3, form.pending and "Request submitted. Retry uses the same values." or form.unreadable and "This profile can only be removed." or "Saving does not launch. Ctrl+P toggles advanced.", painter.theme.muted)
     local removing, idle = confirmation.matches(state.confirmation, "profile.remove"), not form.pending
-    local buttons: {frame.Button} = {{kind = "save", key = "Ctrl+S", label = "Save", enabled = not removing and form.pending ~= "remove", primary = true}}
+    local buttons: {frame.Button} = {}
     local function button(kind: string, key: string, label: string, enabled: boolean, primary: boolean?)
         buttons[#buttons + 1] = {kind = kind, key = key, label = label, enabled = enabled, primary = primary}
     end
+    if not form.unreadable then button("save", "Ctrl+S", "Save", not removing and form.pending ~= "remove", true) end
     if state.fields.advanced and docker(form) then button("revoke_docker", "Ctrl+R", "Revoke Docker access", idle) end
     if form.revision > 0 and docker(form) then button("reset_home", "", "Reset agent home", idle) end
     if form.revision > 0 then button("remove", "Ctrl+D", removing and "Confirm" or "Remove", form.pending ~= "save", removing) end
     button("cancel", "Esc", "Cancel", true)
-    button("advanced", "Ctrl+P", state.fields.advanced and "Basic fields" or "Advanced", idle)
+    if not form.unreadable then button("advanced", "Ctrl+P", state.fields.advanced and "Basic fields" or "Advanced", idle) end
     if form.conflict then
         button("copy", "", "Save copy", true)
         button("reload", "", "Reload", true)
     end
     if state.status ~= "" and height >= 7 then frame.line(painter, height - 2, text.bound(state.status, 4096), painter.theme.text) end
-    frame.footer(painter, "", HINTS, nil, height >= 3 and buttons or {})
+    frame.footer(painter, "", form.unreadable and UNREADABLE_HINTS or HINTS, nil, height >= 3 and buttons or {})
     return frame.view(painter)
 end
 return M

@@ -105,7 +105,8 @@ a person write; consent never raises host ceilings. The catalog accepts `definit
 and `sort` (`name` or `driver`). A saved profile that no longer validates keeps
 its source and CAS revision in a JSON repair form and blocks launch until
 repaired. A stored profile in another schema revision is refused: the reply
-names both revisions, and the person removes it and creates it again. Docker overrides narrow memory,
+names both revisions, nothing overwrites it, and the person removes it and
+creates it again. Docker overrides narrow memory,
 CPU, pids and admitted mounts, or keep the pinned image and non-root user.
 
 ## Agents application

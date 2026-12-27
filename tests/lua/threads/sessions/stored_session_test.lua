@@ -71,6 +71,16 @@ local function define_tests()
             test.eq(assert(bounds.object(closed.receipt)).effect, "close")
             test.eq(assert(bounds.object(closed.observation)).tag, "ready")
         end)
+        test.it("reports why a session recorded with a profile of another revision has no profile to show", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude",
+                definition = "interactive-fixture", effective_profile = {schema_revision = "bee.agent-profile@2", name = "Recorded",
+                    definition_ref = "interactive-fixture", driver_binding_ref = "bee.drivers.claude.binding:binding", provider = {}, bee = {mcp = {}}}}}))
+            local described = owner_call("get", {session = opened.session})
+            local snapshot = assert(bounds.object(described.value))
+            test.is_nil(snapshot.effective_profile)
+            test.eq(snapshot.admission_refusal, "This session's profile has schema_revision bee.agent-profile@2; Bee reads bee.agent-profile@3. Start a new session.")
+        end)
     end)
 end
 

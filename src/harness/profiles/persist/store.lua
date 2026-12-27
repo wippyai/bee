@@ -49,6 +49,19 @@ local function open(node: string): (sync.Store?, string?)
     return sync.open({owner = node, event_capacity = 128, receipt_capacity = 1024})
 end
 
+-- diagnose words why a stored value cannot be used. One in the current schema
+-- is a draft the person repairs; one of another revision is only removed and
+-- created again.
+local function diagnose(value: unknown, problem: string): {[string]: unknown}
+    local stored = bounds.object(value)
+    local reason = problem:sub(1, 512)
+    if stored and stored.schema_revision == protocol.SCHEMA then
+        return {source = value, draft = stored, title = bounds.line(stored.name, protocol.MAX_NAME_BYTES) or "Profile needs repair",
+            reasons = {reason}}
+    end
+    return {source = value, title = "Unreadable profile", reasons = {reason .. ". Remove it and create it again."}}
+end
+
 local function projection(value: unknown): (Stored?, Result?)
     local object = bounds.object(value)
     if not object then return nil, failure("INTERNAL", "profile projection is malformed") end
@@ -62,12 +75,8 @@ local function projection(value: unknown): (Stored?, Result?)
     end
     local profile, profile_error = protocol.profile(object.value)
     if profile then return {profile_id = profile_id, revision = revision, profile = profile, tombstone = false}, nil end
-    -- A stored value that cannot be used carries the reason; one in the current
-    -- schema is also a draft the person repairs.
-    local stored = bounds.object(object.value)
-    local diagnostic: {[string]: unknown} = {source = object.value, reasons = {profile_error or "Stored profile requires repair"}}
-    if stored and stored.schema_revision == protocol.SCHEMA then diagnostic.draft = stored end
-    return {profile_id = profile_id, revision = revision, tombstone = false, diagnostic = diagnostic}, nil
+    return {profile_id = profile_id, revision = revision, tombstone = false,
+        diagnostic = diagnose(object.value, profile_error or "Stored profile requires repair")}, nil
 end
 
 local function reply(input: Request, profile_id: string, revision: integer, profile: Profile?, tombstone: boolean, diagnostic: {[string]: unknown}?): {[string]: unknown}
@@ -149,7 +158,7 @@ local function list(store: sync.Store, tx: sql.Transaction, input: Request, feed
         local diagnostic = item.diagnostic
         local draft = diagnostic and bounds.object(diagnostic.draft)
         local definition_ref = profile and profile.definition_ref or (draft and bounds.id(draft.definition_ref))
-        local name = profile and profile.name or (draft and bounds.line(draft.name, protocol.MAX_NAME_BYTES)) or item.profile_id
+        local name = profile and profile.name or (diagnostic and tostring(diagnostic.title)) or item.profile_id
         if (not input.definition_ref or input.definition_ref == definition_ref)
             and (not input.query or name:lower():find(input.query:lower(), 1, true)) then collected[#collected + 1] = item end
     end)
@@ -223,6 +232,18 @@ local function put(store: sync.Store, tx: sql.Transaction, input: Request, node:
     if not approved_proposal then
         approving, authorization_error = authority.authorize(tx, input.workspace_id, profile)
         if authorization_error then return failure("DENIED", authorization_error) end
+    end
+    -- A stored value of another revision is never overwritten.
+    local existing = store:projection_in(tx, feed_name, input.profile_id)
+    if not existing.ok then return clean(existing) end
+    if existing.value ~= nil then
+        local current, current_error = projection(existing.value)
+        if not current then return current_error or failure("INTERNAL", "decode profile") end
+        local diagnostic = current.diagnostic
+        if diagnostic and not diagnostic.draft then
+            local reasons = bounds.array(diagnostic.reasons, 1)
+            return failure("INVALID_ARGUMENT", reasons and tostring(reasons[1]) or "Stored profile cannot be replaced")
+        end
     end
     local result = append(store, tx, input, node, actor, feed_name, input.profile_id, profile, false)
     if not result.ok then return clean(result) end

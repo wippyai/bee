@@ -179,6 +179,8 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     form: bee.harness.app:profile_form
+    view: bee.harness.app:profile_view
+    appearance: bee.ui:appearance
     protocol: bee.harness.profiles:protocol
     sync: bee.sync.persist:store
 - name: repair_policy

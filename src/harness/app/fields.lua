@@ -112,6 +112,18 @@ function M.rows(state: State): {Row}
         return row
     end
 
+    local diagnostic = form.diagnostic
+    local function diagnosis(basic: boolean)
+        if not diagnostic then return end
+        for _, raw in ipairs(bounds.array(diagnostic.reasons, 64) or {}) do
+            local reason = bounds.text(raw, 1024)
+            if reason then info(reason, basic) end
+        end
+        info("Original: " .. (canonical.encode(diagnostic.source) or "Unavailable"), basic)
+    end
+    -- A stored value no schema reads offers nothing to edit.
+    if form.unreadable then diagnosis(true); return rows end
+
     field("name")
     choice("driver", "Driver: " .. (form.driver_name or draft.driver_binding_ref), function(direction: integer): string?
         if #state.drivers == 0 then return "Choose an installed driver from Profiles" end
@@ -266,14 +278,7 @@ function M.rows(state: State): {Row}
     if not draft.placement or draft.placement.kind == "native" then
         choice("home", "Native home: " .. (draft.placement and draft.placement.home or "Definition default"), function(_direction: integer): string? return refusal(editor.cycle_home(draft)) end)
     end
-    local diagnostic = form.diagnostic
-    if diagnostic then
-        for _, raw in ipairs(bounds.array(diagnostic.reasons, 64) or {}) do
-            local reason = bounds.text(raw, 512)
-            if reason then info(reason) end
-        end
-        info("Original: " .. (canonical.encode(diagnostic.source) or "Unavailable"))
-    end
+    diagnosis(false)
     if draft._allowed.thread then
         local thread = draft.thread
         open("thread", "Thread: " .. (thread and (state.thread_titles[thread.thread_id] or thread.thread_id) or "New thread"))

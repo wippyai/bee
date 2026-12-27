@@ -31,7 +31,7 @@ type Object = {[string]: unknown}
 type Kind = "definition" | "profile"
 type Status = locate.Status
 type Fault = {code: string, message: string, retry: "never" | "same_key" | "refresh" | "reconcile"}
-type ProfileRow = {workspace_id: string, profile_id: string, revision: integer, tombstone: boolean, profile: profile_protocol.Profile?, diagnostic: Object?}
+type ProfileRow = {workspace_id: string, profile_id: string, revision: integer, tombstone: boolean, profile: profile_protocol.Profile?, diagnosis: {title: string, reason: string}?}
 type ProfilePage = {workspace_id: string, items: {ProfileRow}, cursor: integer, next_key: string?, complete: boolean}
 type Slot = {kind: string, ref: string, title: string, driver: string, measure: () -> (locate.Candidate?, Fault?)}
 
@@ -149,9 +149,12 @@ local function decode_profile_row(workspace: string, raw: unknown): (ProfileRow?
     end
     if row.diagnostic ~= nil then
         local diagnostic = bounds.object(row.diagnostic)
-        if not diagnostic then return nil, "profile diagnostic is invalid" end
+        local title = diagnostic and bounds.line(diagnostic.title, 80)
+        local reasons = diagnostic and bounds.array(diagnostic.reasons, 64)
+        local reason = reasons and bounds.text(reasons[1], 1024)
+        if not title or not reason then return nil, "profile diagnostic is invalid" end
         return {workspace_id = workspace, profile_id = profile_id, revision = revision, tombstone = false,
-            profile = nil, diagnostic = diagnostic}, nil
+            profile = nil, diagnosis = {title = title, reason = reason}}, nil
     end
     if row.profile == nil then return nil, "profile snapshot row has no value" end
     local profile, profile_error = profile_protocol.profile(row.profile)
@@ -420,15 +423,12 @@ function M.list(raw: unknown, workspace: string): (locate.Page?, Fault?)
             diagnostics[#diagnostics + 1] = diagnostic_from(profile_failure)
         end
         for _, row in ipairs(rows or {}) do
-            if row.diagnostic then
-                local draft = bounds.object(row.diagnostic.draft) or {}
-                local title = bounds.line(draft.name, 80) or "Profile needs repair"
-                local reasons = bounds.array(row.diagnostic.reasons, 64)
-                local reason = reasons and bounds.text(reasons[1], 512) or "Edit this profile before launching"
-                slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = title, driver = "",
+            local diagnosis = row.diagnosis
+            if diagnosis then
+                slots[#slots + 1] = {kind = "profile", ref = row.profile_id, title = diagnosis.title, driver = "",
                     measure = function(): (locate.Candidate?, Fault?)
-                        return (unavailable_candidate(locate_cache, "profile", row.profile_id, title, row.revision,
-                            "unknown", reason, generation)), nil
+                        return (unavailable_candidate(locate_cache, "profile", row.profile_id, diagnosis.title, row.revision,
+                            "unknown", diagnosis.reason, generation)), nil
                     end}
             elseif not row.tombstone and row.profile then
                 local profile = row.profile

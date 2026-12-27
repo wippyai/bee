@@ -7,6 +7,8 @@ local hash = require("hash")
 local system = require("system")
 local uuid = require("uuid")
 local form = require("form")
+local view = require("view")
+local appearance = require("appearance")
 local protocol = require("protocol")
 local sync = require("sync")
 type Object = {[string]: unknown}
@@ -21,7 +23,12 @@ local function other(revision: string?): Object
 end
 local function refusal(revision: string?): string
     local held = revision and "schema_revision " .. revision or "no readable schema_revision"
-    return "profile has " .. held .. "; Bee reads bee.agent-profile@3. Create the profile again."
+    return "profile has " .. held .. "; Bee reads bee.agent-profile@3"
+end
+-- stored_refusal is what a stored value of another revision answers: it can
+-- only be removed.
+local function stored_refusal(revision: string): string
+    return refusal(revision) .. ". Remove it and create it again."
 end
 local function call(request: Object): Object
     local raw, err = funcs.call("bee.harness.binding:call", request)
@@ -67,7 +74,8 @@ local function define_tests()
                 test.eq(read.revision, 1)
                 test.is_nil(read.profile)
                 local diagnostic = assert(bounds.object(read.diagnostic))
-                test.eq(assert(bounds.array(diagnostic.reasons, 1))[1], refusal("bee.agent-profile@2"))
+                test.eq(assert(bounds.array(diagnostic.reasons, 1))[1], stored_refusal("bee.agent-profile@2"))
+                test.eq(diagnostic.title, "Unreadable profile")
                 test.is_nil(diagnostic.draft)
                 test.eq(assert(bounds.object(diagnostic.source)).schema_revision, "bee.agent-profile@2")
             end
@@ -84,10 +92,57 @@ local function define_tests()
                 test.is_nil(opened.repair_json)
                 local saved, save_error = form.save(opened)
                 test.is_false(saved)
-                test.eq(save_error, refusal("bee.agent-profile@2"))
+                test.eq(save_error, stored_refusal("bee.agent-profile@2"))
             end
             local opened = assert(form.load(workspace, {title = "Coding", saved_profile_id = profile_id, saved_profile_revision = 1}, false))
             test.is_true(form.remove(opened))
+        end)
+        test.it("keeps a stored profile of another revision unchanged through a driver change and a save", function()
+            local workspace, profile_id = "profile-revision-" .. fresh(), fresh()
+            record(workspace, profile_id, other("bee.agent-profile@2"))
+            local opened = assert(form.load(workspace, {title = "Coding", saved_profile_id = profile_id, saved_profile_revision = 1}, false))
+            local changed, change_error = form.change_driver(opened, {definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"})
+            if not changed then error(tostring(change_error)) end
+            local saved, save_error = form.save(changed)
+            test.is_false(saved)
+            test.eq(save_error, stored_refusal("bee.agent-profile@2"))
+            local raw = assert(funcs.call("bee.harness.binding:call", {operation = "put", workspace_id = workspace, profile_id = profile_id,
+                expected_revision = 1, idempotency_key = fresh(), profile = other("bee.agent-profile@3")}))
+            local reply = assert(bounds.object(raw))
+            test.eq(reply.ok, false)
+            test.eq(reply.message, stored_refusal("bee.agent-profile@2"))
+            local read = call({operation = "get", workspace_id = workspace, profile_id = profile_id})
+            test.eq(read.revision, 1)
+            test.eq(assert(bounds.object(assert(bounds.object(read.diagnostic)).source)).schema_revision, "bee.agent-profile@2")
+        end)
+        test.it("offers only removal on screen for a stored profile of another revision", function()
+            local workspace, profile_id = "profile-revision-" .. fresh(), fresh()
+            record(workspace, profile_id, other("bee.agent-profile@2"))
+            local opened = assert(form.load(workspace, {title = "Coding", saved_profile_id = profile_id, saved_profile_revision = 1}, false))
+            local state = view.new(opened, function(_: string, _: {[string]: unknown})
+                return {ok = false, error = {code = "UNAVAILABLE", message = "No call expected"}, replayed = false}
+            end, {{definition_ref = "bee.driver.claude.profiles:default_window", title = "Claude Code"}})
+            local function screen(): string
+                return (table.concat(view.draw(200, 60, appearance.defaults(), state).rows, "\n"):gsub("\27%[[0-9;]*m", ""))
+            end
+            for _ = 1, 2 do
+                local shown = screen()
+                test.contains(shown, "bee.agent-profile@2")
+                test.contains(shown, "Remove")
+                test.is_nil((shown:find("Driver:", 1, true)))
+                test.is_nil((shown:find("Name:", 1, true)))
+                test.is_nil((shown:find("Save", 1, true)))
+                test.is_nil((shown:find("Advanced", 1, true)))
+                test.is_nil(view.action(state, "save"))
+                view.action(state, "advanced")
+            end
+        end)
+        test.it("copies no profile from a stored value of another revision", function()
+            local workspace, profile_id = "profile-revision-" .. fresh(), fresh()
+            record(workspace, profile_id, other("bee.agent-profile@2"))
+            local copied, reason = form.load(workspace, {title = "Coding", saved_profile_id = profile_id, saved_profile_revision = 1}, true)
+            test.is_nil(copied)
+            test.eq(reason, stored_refusal("bee.agent-profile@2"))
         end)
     end)
 end

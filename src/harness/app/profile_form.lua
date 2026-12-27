@@ -33,7 +33,7 @@ type Form = {naming: Naming?, traits: {TraitRow}?,permission_transport: boolean?
     credential_keys: {[string]: boolean}?, credential_set: {[string]: boolean}?, definition_digest: string?, credential_definition: definition.Definition?, default_private_home: boolean?,
     save_key: string, remove_key: string, pending: string?, submitted: protocol.Profile?,
     fields: {[string]: Option}?, unsupported: {string}?,
-    diagnostic: Object?, repair_json: string?, driver_note: string?}
+    diagnostic: Object?, repair_json: string?, unreadable: string?, driver_note: string?}
 
 function M.permission_summary(form: Form): string?
     local pinned = catalog.pin()
@@ -166,16 +166,21 @@ function M.load(workspace: string, choice: Subject, duplicate: boolean, initial:
     -- repair_only opens stored values that cannot be used as they are, for
     -- the person to repair.
     local function repair_only(reason: string?): (Form?, string?)
-        local cause = reason or "Agent definition is missing"
+        local stored_reasons = diagnostic and bounds.array(diagnostic.reasons, 64)
+        local cause = reason or (stored_reasons and bounds.text(stored_reasons[1], 1024)) or "Agent definition is missing"
+        local unreadable = diagnostic and not repair_draft and cause or nil
+        if unreadable and duplicate then return nil, unreadable end
         if initial and not choice.saved_profile_id then return nil, cause end
         if not repair_draft and profile then repair_draft, diagnostic = profile, {source = profile, reasons = {cause}} end
         if not diagnostic then return nil, cause end
-        local base: protocol.Profile = {schema_revision = protocol.SCHEMA, definition_ref = definition_ref or "profile:repair", driver_binding_ref = "profile:repair", name = repair_draft and bounds.line(repair_draft.name, protocol.MAX_NAME_BYTES) or protocol.name(choice.title) or "Profile repair", provider = {}, bee = {}}
+        local name = protocol.name(repair_draft and repair_draft.name) or protocol.name(diagnostic.title)
+        if not name then return nil, cause end
+        local base: protocol.Profile = {schema_revision = protocol.SCHEMA, definition_ref = definition_ref or "profile:repair", driver_binding_ref = "profile:repair", name = name, provider = {}, bee = {}}
         local draft, err = editor.new(base, {options = {}, mcp_tools = {}, instructions = false, placements = {}})
         if not draft then return nil, err end
         if duplicate then id, revision = fresh(), 0 end
         return {workspace_id = workspace, profile_id = id, revision = revision, draft = draft, save_key = fresh(), remove_key = fresh(),
-            diagnostic = diagnostic, repair_json = repair_draft and canonical.encode(repair_draft) or nil, fields = {}, unsupported = {}}, nil
+            diagnostic = diagnostic, repair_json = repair_draft and canonical.encode(repair_draft) or nil, unreadable = unreadable, fields = {}, unsupported = {}}, nil
     end
     if not definition_ref or (diagnostic and not repair_draft) then return repair_only() end
     local pinned = catalog.pin()
@@ -402,16 +407,9 @@ function M.change_driver(form: Form, choice: Subject): (Form?, string?)
     return selected, nil
 end
 
--- refusal is why the stored value behind the form cannot be used.
-function M.refusal(form: Form): string
-    local reasons = bounds.array(form.diagnostic and form.diagnostic.reasons, 64)
-    return reasons and bounds.text(reasons[1], 512) or "Stored profile cannot be used"
-end
-
 function M.save(form: Form): (boolean, string?)
     if form.pending == "remove" then return false, "Resolve profile removal before saving" end
-    -- A stored value with no repair draft is only shown and removed.
-    if form.diagnostic and not form.repair_json then return false, M.refusal(form) end
+    if form.unreadable then return false, form.unreadable end
     local profile, err = editor.result(form.draft)
     if form.repair_json then
         local decoded, decode_error = json.decode(form.repair_json)

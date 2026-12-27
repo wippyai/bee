@@ -116,7 +116,7 @@ function M.snapshot(session: Description): protocol.SessionSnapshot
     local refusal: string? = nil
     if route.effective_profile ~= nil then
         local _, unread = profile_values.profile(route.effective_profile)
-        if unread then refusal = "This session's " .. unread
+        if unread then refusal = "This session's " .. unread .. ". Start a new session."
         else effective = route.effective_profile :: protocol.EffectiveProfile end
     end
     return {terminal = route.delivery == "hook", session = session.session, thread_ref = session.thread_ref, thread_shared = session.thread_shared,

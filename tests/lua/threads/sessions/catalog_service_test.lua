@@ -148,20 +148,6 @@ local function define_tests()
             until cursor == nil
             test.is_true(found)
         end)
-        test.it("registers every operation of the host-selected Threads journal", function()
-            local binding = assert(registry.get("bee.threads.binding:journal_local"))
-            local data = assert(bounds.object(binding.data))
-            for _, contract in ipairs(principals.objects(data.contracts)) do
-                if contract.contract == "bee.threads:journal" then
-                    for name, target in pairs(assert(bounds.object(contract.methods))) do
-                        assert(type(target) == "string")
-                        local entry = registry.get(target)
-                        if not entry then error("journal operation is missing: " .. name) end
-                        test.eq(entry.kind, "function.lua")
-                    end
-                end
-            end
-        end)
         test.it("offers installed interactive drivers and options before login", function()
             local ref = "bee.drivers.claude.descriptor:cli"
             local original = assert(registry.get(ref))

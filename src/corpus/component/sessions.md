@@ -2,10 +2,11 @@
 
 Managed agent sessions. The contracts, owner bindings, catalog and client
 library live in `bee.threads.sessions`; Threads owns every durable record (the
-session journal, work, turns, results) and Sessions never writes its tables.
-The Threads journal is the host-selected binding named by
-`bee.threads.sessions.env:threads_journal_ref`
-(`meta.type: bee.sessions.threads_journal_ref`).
+session journal, work, turns, results). Each operation verifies its caller once
+and runs the Threads store functions (`bee.threads.persist:session_store` and
+`work_store`) in one transaction; terminal, placement and registry work runs
+outside it. Every caller acts from the workspace its identity names; one
+without a workspace is refused `DENIED`.
 
 Every session runs the agent's own program in a terminal: admission pins the
 definition's window plan and `open` presents it through `bee.harness.binding:present`.
@@ -22,7 +23,7 @@ placement suspends the session and marks unfinished Work uncertain.
 | `bee.threads.sessions.binding:owner_binding` | Default binding of `contract` (`meta.type: bee.sessions.owner_binding`) |
 | `bee.threads.sessions.binding:catalog_binding` | Default binding of `catalog` (`meta.type: bee.sessions.catalog_binding`) |
 | `bee.threads.sessions.client:sessions` | The application client library |
-| `bee.threads.sessions.types:protocol` | Request, reply and fault decoding |
+| `bee.threads.sessions.types:protocol` | The typed values of the contract, and the decoding of what a peer bee answers |
 
 The owner binding also holds the window-session functions the Agent app uses:
 `attach`, `restore`, `launch_prompt`, `idle_check`, `hook_boundary`, and
@@ -53,7 +54,7 @@ Refs are qualified strings: `bs:` session, `bw:` work, `bo:` operation, `bj:` jo
 
 ## Application client
 
-`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. Replies are decoded against closed schemas; a deviation is a Fault.
+`bee.threads.sessions.client:sessions` calls the contracts through their default bindings as the calling process's own actor. It grants nothing; the host admits the caller and the owner authorizes every operation. Each function returns `value, Fault?`; a Fault is `{code, message, retry, operation_key?, ...}` with `retry` one of `never`, `same_key`, `refresh`, `reconcile`. `UNAVAILABLE` may succeed later: repeat a mutation with the same key, which takes effect once (`same_key`), or ask a read again (`refresh`). `INTERNAL` is stored data Bee cannot read. The owner validates each request. A peer bee's reply is decoded once where it enters this bee; a deviation is a Fault.
 
 ```lua
 local sessions = require("sessions") -- imports: sessions: bee.threads.sessions.client:sessions

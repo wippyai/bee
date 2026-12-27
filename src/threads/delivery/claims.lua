@@ -22,10 +22,7 @@ M.CHANNELS = {"wait", "push", "mcp", "native"}
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 local function seconds_later(now: string, seconds: integer): string
     local instant, err = time.parse("2006-01-02T15:04:05.000Z07:00", now)
     if err or not instant then error("claim timestamp is invalid: " .. tostring(err)) end

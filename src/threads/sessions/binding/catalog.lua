@@ -93,7 +93,8 @@ end
 
 -- delivery_refusal is why work sent to a session of the launch definition
 -- cannot be delivered, or nil when its driver receives work in that mode.
--- It names the machine this bee runs on.
+-- It names the machine this bee runs on. It reads the store, so no transaction
+-- may ask it.
 function M.delivery_refusal(definition_ref: string): string?
     local pinned = harness_catalog.pin()
     local entry = pinned and harness_catalog.entry(pinned, definition_ref)

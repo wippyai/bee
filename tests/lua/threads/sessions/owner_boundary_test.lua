@@ -19,6 +19,68 @@ local function define_tests()
                 test.eq(assert(bounds.object(reply.error)).code, "INVALID", method)
             end
         end)
+        test.it("refuses a malformed request before it opens a session or reads the store", function()
+            local workspace = string.rep("c", 32)
+            local scope = security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))})
+            local actor = assert(security.new_actor("bs:node:" .. workspace .. ":entry", {workspace_id = workspace}))
+            local function fault(method: string, request: {[string]: unknown}, context: {[string]: unknown}?): {[string]: unknown}
+                local caller = funcs.new():with_actor(actor):with_scope(scope)
+                if context then caller = caller:with_context(context) end
+                local raw, err = caller:call("bee.threads.sessions.binding:" .. method, request)
+                test.is_nil(err, tostring(err))
+                return assert(bounds.object(assert(bounds.object(raw)).error), method .. " was accepted")
+            end
+            local spec = {definition = "bee.tests:absent"}
+            for _, output in ipairs({"bee:Json@1", 1}) do
+                local refused = fault("run", {spec = spec, input = "work", output = output, operation_key = "entry/output"})
+                test.eq(refused.code, "INVALID")
+                test.contains(tostring(refused.message), "bee:Text@1")
+            end
+            for method, request in pairs({open = {spec = spec, detached = true, operation_key = "entry/open"},
+                run = {spec = spec, input = "work", detached = true, operation_key = "entry/run"}}) do
+                local refused = fault(method, request)
+                test.eq(refused.code, "INVALID", method)
+                test.contains(tostring(refused.message), "detached", method)
+            end
+            local session = "bs:node:" .. workspace .. ":absent"
+            test.eq(fault("list", {cursor = string.rep("c", 2049)}).code, "INVALID")
+            test.eq(fault("send", {session = session, input = "hello", operation_key = "entry/origin"},
+                {["bee.hive.caller"] = {node = "source-bee", origin = "agent"}}).code, "DENIED")
+            local hook = fault("hook_boundary", {session = "bs:node:" .. workspace .. ":entry", event = "Stop", operation_key = "entry/hook",
+                attempt_id = "attempt", hook_payload = "text"})
+            test.eq(hook.code, "INVALID")
+            test.contains(tostring(hook.message), "payload")
+        end)
+        test.it("pages a list from any cursor its published schema admits", function()
+            local workspace = string.rep("c", 32)
+            local caller = funcs.new():with_actor(assert(security.new_actor("lister", {workspace_id = workspace})))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))}))
+            local raw = assert(caller:call("bee.threads.sessions.binding:list", {cursor = string.rep("c", 2048)}))
+            test.eq(assert(bounds.object(raw)).ok, true)
+        end)
+        test.it("acts only for a caller whose identity names its workspace", function()
+            local scope = security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))})
+            local caller = funcs.new():with_actor(assert(security.new_actor("nowhere", {}))):with_scope(scope)
+            local home = "node:" .. string.rep("c", 32) .. ":absent"
+            local session, work = "bs:" .. home, "bw:" .. home
+            local requests: {[string]: {[string]: unknown}} = {
+                open = {spec = {definition = "bee.tests:absent"}}, run = {spec = {definition = "bee.tests:absent"}, input = "work"},
+                send = {session = session, input = "work"}, await = {subject = work, timeout_ms = 0}, join = {works = {work}, timeout_ms = 0},
+                get = {session = session}, list = {}, history = {session = session}, cancel = {work = work}, close = {session = session},
+                remove = {session = session}, rename = {session = session, name = "n"}, catalog = {},
+                restore = {session = session}, launch_prompt = {session = session}, idle_check = {session = session},
+                detach = {session = session, attempt_id = "attempt"}, attention_count = {workspace_id = string.rep("c", 32)}}
+            for _, method in ipairs({"open", "run", "send", "join", "cancel", "close", "remove", "rename", "detach"}) do
+                requests[method].operation_key = "nowhere/" .. method
+            end
+            for method, request in pairs(requests) do
+                local raw, err = caller:call("bee.threads.sessions.binding:" .. method, request)
+                test.is_nil(err, method)
+                local reply = assert(bounds.object(raw))
+                test.eq(reply.ok, false, method)
+                test.eq(assert(bounds.object(reply.error)).code, "DENIED", method)
+            end
+        end)
         test.it("forwards every contract operation to its node and preserves uncertain mutation keys", function()
             local original = assert(registry.get("bee.hive.binding:call"))
             local replacement = assert(registry.get("bee.tests.threads.sessions:peer_call_probe"))
@@ -30,10 +92,7 @@ local function define_tests()
                     local raw, err = funcs.call("bee.threads.sessions.binding:" .. method, {node = "peer-test", operation_key = "key/" .. method})
                     test.is_nil(err)
                     local reply = assert(bounds.object(raw))
-                    test.eq(reply.ok, true)
-                    local value = assert(bounds.object(reply.value))
-                    test.eq(value.node, "peer-test")
-                    test.eq(value.operation, method)
+                    test.eq(assert(bounds.object(reply.error)).message, "peer-test " .. method)
                 end
                 local raw, err = funcs.call("bee.threads.sessions.binding:send", {node = "lost-peer", operation_key = "durable/send"})
                 test.is_nil(err)

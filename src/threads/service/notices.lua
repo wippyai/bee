@@ -23,10 +23,7 @@ M.MAX_NOTICES_PER_PASS = 64
 local function failure(code: string, message_text: string): Result
     return transaction.failure(code, message_text)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 -- Whether a committed record ends a turn or an attempt of its action: a
 -- turn.end or a stream turn signal that ended closes a turn; a receipt or an
 -- observed execution exit closes the attempt. Pure.

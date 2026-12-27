@@ -1,23 +1,21 @@
+-- MIT. The listing of the sessions a caller sees, and what needs attention.
+local sql = require("sql")
 local bounds = require("bounds")
-local journal = require("journal")
+local access = require("access")
+local transaction = require("transaction")
 local json = require("json")
-local remote = require("remote")
 local catalog_service = require("catalog_service")
-local system = require("system")
+local session_store = require("session_store")
+local protocol = require("protocol")
 local replies = require("replies")
 local M = {}
-type Object = {[string]: unknown}
-type Reply = {ok: boolean, value?: unknown, error?: Object}
-
-local object = replies.object
-local fail = replies.fail
-local unavailable = replies.unavailable
-local succeed = replies.succeed
-local request_input = replies.request_input
-local identity = replies.identity
-local key = replies.key
-local ref = replies.ref
-local describe = replies.describe
+type Reply = replies.Reply
+type Result = replies.Result
+type Principal = replies.Principal
+local object = bounds.object
+local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
+local request_input, ref = replies.request_input, replies.ref
+local MAX_CURSOR_BYTES = 2048
 -- LIST_PAGE_BYTES is the published bound of one reply value; a page carries
 -- as many sessions as fit under it with its cursor.
 M.LIST_PAGE_BYTES = 65536
@@ -40,28 +38,36 @@ function M.list(raw_request: unknown): Reply
     local workspace = filter and filter.workspace or nil
     local definition = filter and filter.definition or nil
     if (workspace ~= nil and not bounds.id(workspace)) or (definition ~= nil and not ref(definition)) then return fail("INVALID", "workspace or definition filter is invalid") end
-    local cursor = request.cursor == nil and nil or ref(request.cursor)
+    local cursor = request.cursor == nil and nil or bounds.line(request.cursor, MAX_CURSOR_BYTES)
     if request.cursor ~= nil and not cursor then return fail("INVALID", "cursor is invalid") end
-    local page, scan_error = journal.invoke("session_scan", {cursor = cursor, limit = 64, workspace = workspace})
-    if scan_error or not page then return unavailable(scan_error or "Threads returned no session page", nil) end
-    local scan = object(page)
-    local refs = scan and scan.items
-    if type(refs) ~= "table" then return unavailable("Threads returned a malformed session page", nil) end
-    local items: {Object} = {}
+    -- Every session of the page is read in one snapshot; the registry says
+    -- after it whether each one's driver receives work.
+    local found: {session_store.Description} = {}
+    local following: string? = nil
+    local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
+        local page, refused = session_store.scan(tx, who, bounds.id(workspace), cursor, session_store.MAX_SCAN)
+        if not page then return assert(refused) end
+        following = page.next
+        for index, session in ipairs(page.items) do
+            local current, unreadable = session_store.describe(tx, access.visible(who, session), session)
+            if not current then return assert(unreadable) end
+            found[index] = current
+        end
+        return transaction.success(nil, false)
+    end)
+    if not read.ok then return replies.answer(read) end
+    local items: {protocol.SessionSnapshot} = {}
     -- The page stays within one published reply value: once the next session
     -- would not fit, the page ends after the last session scanned.
     local size = LIST_PAGE_OVERHEAD_BYTES
     local scanned: string? = nil
     local delivers: {[string]: boolean} = {}
-    for _, raw_ref in ipairs(refs) do
-        local session = ref(raw_ref)
-        if not session then return unavailable("Threads returned a malformed session ref", nil) end
-        local current, read_error = describe(session)
-        if not current then return unavailable(read_error or "cannot read a listed session", nil) end
+    for _, session in ipairs(found) do
+        local current = replies.snapshot(session)
         if (lifecycle == nil or current.lifecycle == lifecycle) and (activity == nil or current.activity == activity)
             and (definition == nil or current.definition == definition) then
             local route = current.definition
-            if type(route) == "string" then
+            if route then
                 if delivers[route] == nil then delivers[route] = catalog_service.delivery_refusal(route) == nil end
                 current.can_receive_work = delivers[route]
             end
@@ -74,48 +80,31 @@ function M.list(raw_request: unknown): Reply
             size = size + #encoded + 1
             items[#items + 1] = current
         end
-        scanned = session
+        scanned = current.session
     end
-    return succeed({items = items, next = scan and ref(scan.next) or nil})
+    return succeed({items = items, next = following})
 end
 
 -- Read-only display summary for the caller's workspace. No control actions.
 function M.attention_count(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
-    local actor, workspace = identity()
-    if not actor or not workspace or request.workspace_id ~= workspace
+    local who = access.sessions_principal()
+    if not who or request.workspace_id ~= who.workspace
         or bounds.fields(request, {"workspace_id"}) then return fail("DENIED", "attention summary requires the caller's workspace") end
     local count = 0
     local cursor: string? = nil
     for _ = 1, 16 do
-        local page = M.list({filter = {workspace = workspace}, cursor = cursor})
+        local page = M.list({filter = {workspace = who.workspace}, cursor = cursor})
         if not page.ok then return page end
-        local value = object(page.value)
-        local items = value and value.items
-        if type(items) ~= "table" then return unavailable("session summary unavailable", nil) end
-        for _, raw in ipairs(items) do
-            local row = object(raw)
-            if row and row.lifecycle ~= "closed" and (row.activity == "blocked" or row.activity == "stalled") then count = count + 1 end
+        local value = page.value :: protocol.ListPage
+        for _, row in ipairs(value.items) do
+            if row.lifecycle ~= "closed" and (row.activity == "blocked" or row.activity == "stalled") then count = count + 1 end
         end
-        cursor = value and ref(value.next) or nil
+        cursor = value.next
         if not cursor then return succeed({count = count}) end
     end
     return unavailable("session summary exceeds the display page limit", nil)
 end
 
-for _, name in ipairs({"list"}) do
-    local local_method = M[name]
-    M[name] = function(raw: unknown): Reply
-        local input = object(raw)
-        if not input or input.node == nil then return local_method(raw) end
-        local node = bounds.id(input.node)
-        if not node or node:find("[^A-Za-z0-9_.-]") then return fail("INVALID", "node is malformed", key(input.operation_key)) end
-        local request: Object = {}
-        for field, value in pairs(input) do if field ~= "node" then request[field] = value end end
-        if node == system.node.id() then return local_method(request) end
-        local reply = remote.call(node, name, request)
-        return {ok = reply.ok == true, value = reply.value, error = object(reply.error)}
-    end
-end
 return M

@@ -44,7 +44,7 @@ function M.project(tx: sql.Transaction, actor: string, event: Event): Result
     local decoded, invalid = decode(actor, event)
     if not decoded then return transaction.failure("INVALID_ARGUMENT", event.kind .. ": " .. tostring(invalid)) end
     local head, head_err = reader.head(tx, event.thread_id)
-    if head_err then return transaction.failure("INTERNAL", head_err) end
+    if head_err then return transaction.statement_failure(head_err) end
     if not head then return transaction.failure("NOT_FOUND", "thread does not exist") end
     if head.state ~= "open" then return transaction.failure("INVALID_STATE", "thread is closed") end
     local context, context_error = authority.context(tx, event.thread_id, event.context)

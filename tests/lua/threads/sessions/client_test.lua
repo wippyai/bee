@@ -2,11 +2,41 @@ local test = require("test")
 local bounds = require("bounds")
 local funcs = require("funcs")
 local security = require("security")
+local registry = require("registry")
 local sessions = require("sessions")
 local protocol = require("protocol")
 
 local function client(): sessions.Client
     return sessions.client()
+end
+
+-- at_owner is what the node's own Sessions owner answers a request.
+type Object = {[string]: unknown}
+local function at_owner(method: string, request: Object): (unknown, Object?)
+    local scope = security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))})
+    local raw, failure = funcs.new():with_actor(assert(security.new_actor("client-test", {workspace_id = "w"}))):with_scope(scope)
+        :call("bee.threads.sessions.binding:" .. method, request)
+    assert(not failure, tostring(failure))
+    local reply = assert((bounds.object(raw)))
+    return reply.value, bounds.object(reply.error)
+end
+
+-- answered_by_peer is the fault of a peer bee's reply that enters malformed or
+-- answers another subject.
+local function answered_by_peer(operation: string, arguments: Object): Object
+    local original = assert(registry.get("bee.hive.binding:call"))
+    local probe = assert(registry.get("bee.tests.threads.sessions:peer_call_probe"))
+    local changes = assert(registry.snapshot()):changes()
+    changes:update({id = original.id, kind = probe.kind, meta = probe.meta, data = probe.data})
+    assert(changes:apply())
+    arguments.node = "malformed-peer"
+    local fault: Object? = nil
+    local ok, failure = pcall(function() local _, answered = at_owner(operation, arguments); fault = answered end)
+    local restore = assert(registry.snapshot()):changes()
+    restore:update(original)
+    assert(restore:apply())
+    if not ok then error(tostring(failure)) end
+    return assert(fault)
 end
 
 
@@ -49,8 +79,8 @@ local function define_tests()
         end)
 
         test.it("refuses duplicate first input before opening a session", function()
-            local work, fault = client():run({definition = "research:ready", input = "first",
-                overrides = {input = "second"}, operation_key = "duplicate/run"})
+            local work, fault = at_owner("run", {spec = {definition = "research:ready", overrides = {input = "second"}},
+                input = "first", operation_key = "duplicate/run"})
             test.is_nil(work)
             test.eq(fault and fault.code, "INVALID")
         end)
@@ -213,44 +243,42 @@ local function define_tests()
         end)
 
         test.it("treats a lost or malformed mutation reply as an unknown outcome to replay by key", function()
-            for _, name in ipairs({"lost", "malformed"}) do
-                local opened, fault = client():open({definition = "research:" .. name, operation_key = "open/" .. name})
-                test.is_nil(opened)
-                test.eq(fault and fault.code, "UNKNOWN_OUTCOME")
-                test.eq(fault and fault.retry, "same_key")
-                test.not_nil(fault and fault.operation_key)
+            local opened, lost = client():open({definition = "research:lost", operation_key = "open/lost"})
+            test.is_nil(opened)
+            local malformed = answered_by_peer("send", {session = "bs:n:w:s1", input = "go", operation_key = "send/malformed"})
+            for _, fault in ipairs({assert((bounds.object(lost))), malformed}) do
+                test.eq(fault.code, "UNKNOWN_OUTCOME")
+                test.eq(fault.retry, "same_key")
+                test.not_nil(fault.operation_key)
             end
         end)
 
         test.it("rejects a malformed await reply and a foreign subject as unavailable reads", function()
-            local client = client()
             for _, name in ipairs({"malformed", "other"}) do
-                local observed, fault = client:await({subject = "bw:n:w:" .. name})
-                test.is_nil(observed)
-                test.eq(fault and fault.code, "UNAVAILABLE")
-                test.eq(fault and fault.retry, "refresh")
+                local fault = answered_by_peer("await", {subject = "bw:n:w:" .. name})
+                test.eq(fault.code, "UNAVAILABLE")
+                test.eq(fault.retry, "refresh")
             end
         end)
 
         test.it("refuses malformed requests before dispatch", function()
-            local client = client()
-            local function refused(name: string, value: unknown)
-                local fault = type(value) == "table" and assert((bounds.object(value))) or nil
-                if not fault or fault.code ~= "INVALID" then error(name .. " returned " .. tostring(value)) end
+            local function refused(name: string, method: string, request: Object)
+                local value, fault = at_owner(method, request)
+                if value ~= nil or not fault or fault.code ~= "INVALID" then error(name .. " returned " .. tostring(fault and fault.code)) end
             end
-            refused("open definition", select(2, client:open({definition = 7, operation_key = "bad"})))
-            refused("folder name", select(2, client:open({definition = "d:ready", workdir = "folder-1", operation_key = "bad-folder"})))
-            refused("escaping folder", select(2, client:open({definition = "d:ready", workdir = {root_ref = "bee.node:machine", path = "../etc"}, operation_key = "bad-folder"})))
-            refused("folder field", select(2, client:open({definition = "d:ready", workdir = {root_ref = "bee.node:machine", path = "x", access = "write"}, operation_key = "bad-folder"})))
-            refused("large input", select(2, client:call({definition = "d:ready", input = string.rep("x", protocol.MAX_INPUT_BYTES + 1), operation_key = "large"})))
-            refused("nil structured value", select(2, client:call({definition = "d:ready", input = {schema = "s", value = nil}, operation_key = "nil"})))
-            refused("work ref in session position", select(2, client:send({session = "bw:n:w:w1", input = "go", operation_key = "bad-session"})))
-            refused("newline operation key", select(2, client:send({session = "bs:n:w:s1", input = "go", operation_key = "bad\nkey"})))
-            refused("session ref in await position", select(2, client:await({subject = "bs:n:w:s1"})))
-            refused("oversized timeout", select(2, client:await({subject = "bw:n:w:w1", timeout_ms = 60001})))
-            refused("operation ref in cancel position", select(2, client:cancel({work = "bo:n:w:o1", operation_key = "bad-work"})))
-            refused("close mode", select(2, client:close({session = "bs:n:w:s1", mode = "drain", operation_key = "bad-mode"})))
-            refused("newline key for send", select(2, client:send({session = "bs:n:w:s1", input = "go", operation_key = "bad\nkey"})))
+            local machine = "bee.node:machine"
+            refused("open definition", "open", {spec = {definition = 7}, operation_key = "bad"})
+            refused("folder name", "open", {spec = {definition = "d:ready", workdir = "folder-1"}, operation_key = "bad-folder"})
+            refused("escaping folder", "open", {spec = {definition = "d:ready", workdir = {root_ref = machine, path = "../etc"}}, operation_key = "bad-folder"})
+            refused("folder field", "open", {spec = {definition = "d:ready", workdir = {root_ref = machine, path = "x", access = "write"}}, operation_key = "bad-folder"})
+            refused("large input", "run", {spec = {definition = "d:ready"}, input = string.rep("x", protocol.MAX_INPUT_BYTES + 1), operation_key = "large"})
+            refused("nil structured value", "run", {spec = {definition = "d:ready"}, input = {schema = "s"}, operation_key = "nil"})
+            refused("work ref in session position", "send", {session = "bw:n:w:w1", input = "go", operation_key = "bad-session"})
+            refused("newline operation key", "send", {session = "bs:n:w:s1", input = "go", operation_key = "bad\nkey"})
+            refused("session ref in await position", "await", {subject = "bs:n:w:s1"})
+            refused("oversized timeout", "await", {subject = "bw:n:w:w1", timeout_ms = 60001})
+            refused("operation ref in cancel position", "cancel", {work = "bo:n:w:o1", operation_key = "bad-work"})
+            refused("close mode", "close", {session = "bs:n:w:s1", mode = "drain", operation_key = "bad-mode"})
         end)
     end)
 
@@ -268,24 +296,38 @@ local function define_tests()
             test.is_true(done.result.succeeded)
         end)
 
+        test.it("answers a join of anything but a list of works as a fault", function()
+            local api = assert(bounds.object(sessions))
+            local join = api.join
+            assert(type(join) == "function")
+            for _, works in ipairs({"bw:n:w:a", 1, false}) do
+                local joined, fault = join({works = works, operation_key = "join/malformed"})
+                test.is_nil(joined)
+                test.eq(assert(bounds.object(fault)).code, "INVALID")
+            end
+            local joined, fault = join({operation_key = "join/none"})
+            test.is_nil(joined)
+            test.eq(assert(bounds.object(fault)).code, "INVALID")
+        end)
+
         test.it("validates the join request", function()
-            local client = client()
-            local function refused(joined: protocol.JoinAwait?, fault: protocol.Fault?): boolean
+            local function refused(request: Object): boolean
+                local joined, fault = at_owner("join", request)
                 return joined == nil and fault ~= nil and fault.code == "INVALID"
             end
-            test.is_true(refused(client:join({works = {}, operation_key = "empty"})))
-            test.is_true(refused(client:join({works = {"bw:n:w:a", "bw:n:w:a"}, operation_key = "duplicate"})))
-            test.is_true(refused(client:join({works = {"bw:n:w:a"}, policy = "quorum", operation_key = "quorum-missing"})))
-            test.is_true(refused(client:join({works = {"bw:n:w:a"}, policy = "quorum", quorum = 2, operation_key = "quorum-range"})))
-            test.is_true(refused(client:join({works = {"bw:n:w:a"}, quorum = 1, operation_key = "quorum-policy"})))
-            test.is_true(refused(client:join({works = {"bw:n:w:a"}, losers = "drop", operation_key = "loser-mode"})))
+            test.is_true(refused({works = {}, operation_key = "empty"}))
+            test.is_true(refused({works = {"bw:n:w:a", "bw:n:w:a"}, operation_key = "duplicate"}))
+            test.is_true(refused({works = {"bw:n:w:a"}, policy = "quorum", operation_key = "quorum-missing"}))
+            test.is_true(refused({works = {"bw:n:w:a"}, policy = "quorum", quorum = 2, operation_key = "quorum-range"}))
+            test.is_true(refused({works = {"bw:n:w:a"}, quorum = 1, operation_key = "quorum-policy"}))
+            test.is_true(refused({works = {"bw:n:w:a"}, losers = "drop", operation_key = "loser-mode"}))
         end)
 
         test.it("lists sessions and catalog candidates", function()
             local client = client()
             local page = assert((client:list({filter = {lifecycle = "active", activity = "idle"}})))
             test.eq(#page.items, 1)
-            local _, fault = client:list({filter = {activity = "waiting"}})
+            local _, fault = at_owner("list", {filter = {activity = "waiting"}})
             test.eq(fault and fault.code, "INVALID")
             local catalog = assert((client:catalog({kind = "definition"})))
             test.eq(catalog.items[1].ref, "research:quick")

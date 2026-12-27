@@ -25,17 +25,16 @@ type Entry = {source: record_types.Source, decoded: record_types.Observation, tu
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 local function integer(value: unknown): integer?
     if type(value) ~= "number" then return nil end
     return math.floor(value)
 end
 local function stored(tx: sql.Transaction, thread_id: string, attempt_id: string): (Stored?, string?)
-    local rows, err = tx:query("SELECT a.carrier_epoch, a.conversation, a.conversation_conflict, COALESCE(t.revision, 0) AS checkpoint_revision, t.body AS checkpoint_json FROM bee_attempts a " ..
-        "LEFT JOIN bee_attempt_texts t ON t.attempt_id = a.attempt_id AND t.part = 'checkpoint' WHERE a.thread_id = ? AND a.attempt_id = ?", {thread_id, attempt_id})
-    if err or not rows or #rows ~= 1 then return nil, "read carrier" end
+    local rows, err = transaction.query(tx, "SELECT a.carrier_epoch, a.conversation, a.conversation_conflict, COALESCE(t.revision, 0) AS checkpoint_revision, t.body AS checkpoint_json FROM bee_attempts a " ..
+        "LEFT JOIN bee_attempt_texts t ON t.attempt_id = a.attempt_id AND t.part = 'checkpoint' WHERE a.thread_id = ? AND a.attempt_id = ?", {thread_id, attempt_id}, "read carrier")
+    if not rows then return nil, err end
+    if #rows ~= 1 then return nil, "read carrier" end
     local row = rows[1]
     local epoch, revision = integer(row.carrier_epoch), integer(row.checkpoint_revision)
     if not epoch or not revision then return nil, "carrier row is corrupt" end
@@ -234,9 +233,9 @@ function M.commit(db: sql.DB, actor: string, request: unknown): Result
             if not result.ok then return result end
             local value = result.value
             if provenance and not result.replayed then
-                local _, map_err = tx:execute("INSERT INTO bee_thread_carrier_events (thread_id, attempt_id, stream_id, envelope_index, event_index, source_first_sequence, source_last_sequence, record_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    {head.thread_id, attempt_id, provenance.stream_id, provenance.envelope_index, provenance.event_index, provenance.source_first_sequence, provenance.source_last_sequence, value.record_id})
-                if map_err then return storage("record provenance") end
+                local map_err = transaction.execute(tx, "INSERT INTO bee_thread_carrier_events (thread_id, attempt_id, stream_id, envelope_index, event_index, source_first_sequence, source_last_sequence, record_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    {head.thread_id, attempt_id, provenance.stream_id, provenance.envelope_index, provenance.event_index, provenance.source_first_sequence, provenance.source_last_sequence, value.record_id}, "record provenance")
+                if map_err then return storage(map_err) end
             end
             local reported, moves = named_conversation(decoded)
             if reported and not result.replayed then

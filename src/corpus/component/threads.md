@@ -2,10 +2,10 @@
 
 Durable threads in the node database `bee:db`. The `authority`,
 `lifecycle`, `delivery`, `projection`, `carrier` and `approvals` contracts commit
-typed records, membership and work lifecycle for rich threads. The private
-`journal` contract stores Sessions state, immutable work, fenced turns, receipts
-and feed events in the same record stream and transaction boundary. Session and
-work callers must hold `bee.threads.sessions_owner`. The public session
+typed records, membership and work lifecycle for rich threads. The
+Sessions store keeps session state, immutable work, fenced turns and receipts
+in the same record stream and transaction boundary; its callers must hold
+`bee.threads.sessions_owner`. The public session
 contracts live in `component/sessions`.
 
 Apps declare session listening on an ordinary trait; see `docs/session_traits`.
@@ -31,9 +31,9 @@ require a fresh query. Listening alone does not authorize either operation.
 
 | Namespace | Responsibility |
 |---|---|
-| `bee.threads` | Contracts (`authority`, `lifecycle`, `delivery`, `projection`, `carrier`, `approvals`, `journal`), the `types` and `record_types` libraries |
+| `bee.threads` | Contracts (`authority`, `lifecycle`, `delivery`, `projection`, `carrier`, `approvals`), the `types` and `record_types` libraries |
 | `bee.drivers.records` | Pure typed decoders for the record families, capacity and sequence checks and canonical record envelopes; no I/O |
-| `bee.threads.binding` | The local contract bindings (`authority_local`, `lifecycle_local`, `delivery_local`, `projection_local`, `approvals_local`, `carrier_local`, `journal_local`) and their method functions |
+| `bee.threads.binding` | The local contract bindings (`authority_local`, `lifecycle_local`, `delivery_local`, `projection_local`, `approvals_local`, `carrier_local`) and their method functions |
 | `bee.threads.service` | The `threads` owner process (service `service`) and the libraries behind the methods: access, authority, lifecycle, notices, sends, inbox, app alias and the Sessions `work_store` |
 | `bee.threads.delivery` | Recipient obligations: claim batches, dispatch intent, acknowledgment, release, expiry, reconciliation; subscriptions with one outstanding page; `wait` |
 | `bee.threads.projection` | The recap and status checkpoints folded from records and committed with their cursor |
@@ -43,14 +43,12 @@ require a fresh query. Listening alone does not authorize either operation.
 | `bee.threads.migrations` | Immutable schema migrations |
 | `bee.threads.sessions` | The public Sessions contracts, catalog and client |
 
-The journal bindings call `bee.threads.persist:work_store` for request validation,
-owner and summary-reader permission checks, workspace selection and domain
-transitions.
-That service calls `bee.threads.persist:journal` through typed functions for all
-Sessions journal queries and writes, including scan SQL and stored-row decoding.
-The repository uses the caller's existing Threads transaction; it opens no
-connection and selects no authority. Journal records, work indexes, turn fences
-and operation receipts commit or roll back together.
+The Sessions owner calls `bee.threads.persist:session_store` and
+`bee.threads.persist:work_store` with its verified principal, inside the one
+transaction of its operation. They hold the domain transitions and the
+workspace grants each needs, and reach SQL through `bee.threads.persist:journal`,
+whose typed rows are the columns the schema constrains. Journal records, work
+indexes, turn fences and operation receipts commit or roll back together.
 
 ## Storage
 

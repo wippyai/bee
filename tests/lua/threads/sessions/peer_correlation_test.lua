@@ -24,14 +24,16 @@ local function define_tests()
                 local described = harness.value(owner:call("session_describe", {session = opened.session}))
                 local source = "bs:source-bee:" .. WORKSPACE .. ":agent"
                 local peer = funcs.new():with_actor(assert(security.new_actor("bee.hive.member.source-bee:agent", {node = "source-bee", workspace_id = WORKSPACE})))
-                    :with_scope(assert(security.new_scope({assert(security.policy("bee.tests.threads:client_policy")), assert(security.policy("bee.threads.security:sessions_owner"))})))
+                    :with_scope(assert(security.new_scope({assert(security.policy("bee.tests.threads.sessions:peer_send_caller"))})))
                     :with_context({["bee.hive.caller"] = {node = "source-bee", allowance_revision = 1,
                         origin = {session = source, thread_id = "source-thread", workspace_id = WORKSPACE}}})
                 local key = harness.key()
                 local function send(): {[string]: unknown}
-                    local raw, err = peer:call("bee.threads.binding:work_send", {session = opened.session, input = "hello", operation_key = key})
+                    local raw, err = peer:call("bee.threads.sessions.binding:send", {session = opened.session, input = "hello", operation_key = key})
                     assert(not err, tostring(err))
-                    return harness.value(harness.decode_reply(raw))
+                    local reply = assert(bounds.object(raw))
+                    test.is_true(reply.ok == true)
+                    return assert(bounds.object(reply.value))
                 end
                 local receipt = send()
                 test.eq(send().work, receipt.work)

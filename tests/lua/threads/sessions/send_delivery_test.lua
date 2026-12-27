@@ -8,7 +8,7 @@ local process = require("process")
 local fixture = require("fixture")
 local delivery = require("delivery")
 local database = require("database")
-local work_store = require("work_store")
+local sql = require("sql")
 
 local WORKSPACE = fixture.WORKSPACE
 local with_window_probes = fixture.with_window_probes
@@ -44,18 +44,15 @@ end
 
 function M.probe(raw_request: unknown): Object
     local request = assert(bounds.object(raw_request))
-    local actor = assert(security.actor())
-    local actor_id = assert(bounds.id(actor:id()))
-    local workspace = assert(bounds.id(assert(bounds.object(actor:meta())).workspace_id))
     local mode = tostring(request.mode)
     if mode == "route_retry" then
         local session = assert(bounds.id(request.session))
         local operation_key = tostring(request.operation_key)
         local steps = assert(bounds.array(request.steps, 16))
-        local journal = harness.session_owner(workspace)
+        local journal = harness.session_owner(WORKSPACE)
         local seen: {string} = {}
         local calls = 0
-        local reply, problem = delivery.send(session, operation_key, request.input, function(def: string): string?
+        local reply, problem = delivery.send(session, operation_key, request.input, nil, function(def: string): string?
             calls = calls + 1
             seen[calls] = def
             local step = bounds.object(steps[calls])
@@ -71,7 +68,7 @@ function M.probe(raw_request: unknown): Object
     if mode == "send_result" then
         local session = assert(bounds.id(request.session))
         local operation_key = tostring(request.operation_key)
-        local reply, problem = delivery.send(session, operation_key, request.input, nil)
+        local reply, problem = delivery.send(session, operation_key, request.input, nil, function(_: string): string? return nil end)
         return {reply = reply, problem = problem}
     end
     if mode == "bump_epoch" then
@@ -81,14 +78,6 @@ function M.probe(raw_request: unknown): Object
         db:release()
         if exec_err then error(tostring(exec_err)) end
         return {ok = true}
-    end
-    if mode == "fail_undelivered" then
-        local db, open_err = database.open()
-        if not db then error(tostring(open_err)) end
-        local res = work_store.fail_undelivered(db, actor_id, tostring(request.turn), tostring(request.claim),
-            tostring(request.input_digest), tostring(request.attempt_id), tostring(request.key_seed), tostring(request.reason))
-        db:release()
-        return {ok = res.ok, replayed = res.replayed, code = res.code, message = res.message, value = res.value}
     end
     error("unknown send_delivery_probe mode: " .. mode)
 end
@@ -190,6 +179,38 @@ local function define_tests()
             end)
         end)
 
+        test.it("ends a turn and reserves the next message in one commit, so a failed end leaves both as they were", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened, hook = primed_window(journal, "atomic-stop")
+            with_type_probe("type_probe", function(typed: process.Listener)
+                local first = owner_call("send", {session = opened.session, input = "first", operation_key = harness.key()})
+                hook("UserPromptSubmit", tostring(assert(received(typed)).text))
+                local second = owner_call("send", {session = opened.session, input = "second", operation_key = harness.key()})
+                local boundary = funcs.new():with_actor(assert(security.new_actor(tostring(opened.session), {workspace_id = WORKSPACE})))
+                    :with_scope(security.new_scope({assert(security.policy("bee.gateway.security:session_boundary_policy"))}))
+                local request = {session = opened.session, event = "Stop", operation_key = harness.key(), attempt_id = "atomic-stop", answer = "done"}
+                local function stop(): Object
+                    local raw, err = boundary:call("bee.threads.sessions.binding:hook_boundary", request)
+                    test.is_nil(err)
+                    return assert(bounds.object(raw))
+                end
+                local db = harness.open()
+                harness.execute(db, "CREATE TRIGGER reject_reservation BEFORE INSERT ON bee_session_turns BEGIN SELECT RAISE(ABORT, 'fixture reservation failure'); END", {})
+                db:release()
+                local refused = stop()
+                local cleanup = harness.open()
+                harness.execute(cleanup, "DROP TRIGGER reject_reservation", {})
+                cleanup:release()
+                test.eq(refused.ok, false)
+                test.eq(harness.value(journal:call("work_describe", {work = first.work})).phase, "accepted")
+                test.eq(harness.value(journal:call("work_describe", {work = second.work})).phase, "queued")
+                test.eq(stop().ok, true)
+                test.contains(tostring(assert(received(typed)).text), "second")
+                test.eq(harness.value(journal:call("work_describe", {work = first.work})).phase, "settled")
+                test.eq(harness.value(journal:call("work_describe", {work = second.work})).phase, "reserved")
+            end)
+        end)
+
         test.it("retries deterministically when a session route changes between route check and send commit", function()
             local journal = harness.session_owner(WORKSPACE)
 
@@ -231,28 +252,79 @@ local function define_tests()
             test.eq(refused_seen[2], "def-refused")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = switched.session})).items, 16)), 0)
 
-            -- 3. Persistent route churn across all three attempts returns STALE without queuing work.
+            -- 3. Persistent route churn across all three attempts queues nothing and names the retry that works.
             local churning = harness.value(journal:call("session_create", {operation_key = harness.key(),
                 route = {delivery = "hook", provider = "claude", definition = "def-0"}}))
             harness.value(journal:call("session_attach", {session = churning.session, attempt_id = "churn-0", operation_key = harness.key()}))
-            local stale_outcome = call_probe({mode = "route_retry", session = churning.session, operation_key = harness.key(),
+            local churn_key = harness.key()
+            local churned = call_probe({mode = "route_retry", session = churning.session, operation_key = churn_key,
                 input = "exhausted retries", steps = {
                     {attach_attempt = "churn-1", next_definition = "def-1"},
                     {attach_attempt = "churn-2", next_definition = "def-2"},
                     {attach_attempt = "churn-3", next_definition = "def-3"},
                 }})
-            local stale_reply = assert(bounds.object(stale_outcome.reply))
-            test.eq(stale_reply.ok, false)
-            test.eq(assert(bounds.object(stale_reply.error)).code, "STALE")
-            test.eq(stale_outcome.calls, 3)
-            local stale_seen = assert(bounds.array(stale_outcome.seen, 8))
-            test.eq(stale_seen[1], "def-0")
-            test.eq(stale_seen[2], "def-1")
-            test.eq(stale_seen[3], "def-2")
+            local churn_reply = assert(bounds.object(churned.reply))
+            test.eq(churn_reply.ok, false)
+            local churn_fault = assert(bounds.object(churn_reply.error))
+            test.eq(churn_fault.code, "UNAVAILABLE")
+            test.eq(churn_fault.retry, "same_key")
+            test.eq(churn_fault.operation_key, churn_key)
+            test.eq(churned.calls, 3)
+            local churn_seen = assert(bounds.array(churned.seen, 8))
+            test.eq(churn_seen[1], "def-0")
+            test.eq(churn_seen[2], "def-1")
+            test.eq(churn_seen[3], "def-2")
             test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = churning.session})).items, 16)), 0)
+            with_window_probes(function(_: process.Listener, _: process.Listener, _: process.Listener)
+                local settled = call_probe({mode = "send_result", session = churning.session, operation_key = churn_key, input = "exhausted retries"})
+                test.eq(assert(bounds.object(settled.reply)).ok, true)
+            end)
+            test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = churning.session})).items, 16)), 1)
         end)
 
-        test.it("replays committed sends on sessions that become undeliverable and makes fail_undelivered replay idempotent", function()
+        test.it("answers a busy store as unavailable under the caller's key, whose repeat takes effect once", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
+            harness.value(journal:call("session_attach", {session = opened.session, attempt_id = "busy-store", operation_key = harness.key()}))
+            local requests: {[string]: Object} = {send = {session = opened.session, input = "once", operation_key = harness.key()},
+                rename = {session = opened.session, name = "Once", operation_key = harness.key()},
+                remove = {session = opened.session, operation_key = harness.key()}}
+            local function busy_wait(milliseconds: integer)
+                local db = harness.open()
+                harness.query(db, "PRAGMA busy_timeout = " .. tostring(milliseconds))
+                db:release()
+            end
+            busy_wait(20)
+            local rival = assert(sql.get("bee.tests.threads:rival_db"))
+            local held = assert(rival:begin({isolation = sql.isolation.SERIALIZABLE}))
+            local _, hold_error = held:execute("UPDATE bee_thread_owner SET singleton = singleton WHERE singleton = 1")
+            local refusals: {[string]: Object} = {}
+            for method, request in pairs(requests) do
+                refusals[method] = assert(bounds.object((owner_caller():call("bee.threads.sessions.binding:" .. method, request))))
+            end
+            held:rollback()
+            rival:release()
+            busy_wait(5000)
+            test.is_nil(hold_error)
+            for method, request in pairs(requests) do
+                local refused = refusals[method]
+                test.eq(refused.ok, false, method)
+                local fault = assert(bounds.object(refused.error))
+                test.eq(fault.code, "UNAVAILABLE", method)
+                test.eq(fault.retry, "same_key", method)
+                test.eq(fault.operation_key, request.operation_key, method)
+                test.eq(fault.message, "thread database is busy", method)
+            end
+            with_window_probes(function(_: process.Listener, _: process.Listener, _: process.Listener)
+                local sent = owner_call("send", requests.send)
+                test.eq(owner_call("send", requests.send).work, sent.work)
+            end)
+            test.eq(#assert(bounds.array(harness.value(journal:call("work_history", {session = opened.session})).items, 16)), 1)
+            local renamed = owner_call("rename", requests.rename)
+            test.eq(owner_call("rename", requests.rename).operation, renamed.operation)
+        end)
+
+        test.it("replays committed sends on sessions that become undeliverable", function()
             local journal = harness.session_owner(WORKSPACE)
             local opened, hook = primed_window(journal, "undeliverable-1", {
                 definition = "bee.driver.claude.profiles:default_window",
@@ -307,38 +379,6 @@ local function define_tests()
             local headless_work = harness.value(journal:call("work_send", {session = headless.session, input = "headless work", operation_key = headless_key}))
             local headless_replay = owner_call("send", {session = headless.session, input = "headless work", operation_key = headless_key})
             test.eq(headless_replay.work, headless_work.work)
-
-            -- Direct fail_undelivered replay returns the same settled receipt, conflicts on mutated reason,
-            -- and refuses a fresh seed against the already-settled turn.
-            local fail_session = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude"}}))
-            harness.value(journal:call("session_attach", {session = fail_session.session, attempt_id = "fail-replay-1", operation_key = harness.key()}))
-            local work = harness.value(journal:call("work_send", {session = fail_session.session, input = "fail replay target", operation_key = harness.key()}))
-            local reserved = harness.value(journal:call("turn_reserve", {session = fail_session.session, operation_key = harness.key()}))
-            local pulled = harness.value(journal:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
-            local seed = "send:" .. harness.key()
-            local first_fail = call_probe({mode = "fail_undelivered", turn = reserved.turn, claim = reserved.claim,
-                input_digest = pulled.input_digest, attempt_id = "fail-replay-1", key_seed = seed, reason = "terminal gone"})
-            test.eq(first_fail.ok, true)
-            test.eq(first_fail.replayed, false)
-            local first_receipt = assert(bounds.object(first_fail.value))
-            test.eq(first_receipt.work, work.work)
-            test.is_nil(harness.value(journal:call("session_describe", {session = fail_session.session})).active_turn)
-
-            local replay_fail = call_probe({mode = "fail_undelivered", turn = reserved.turn, claim = reserved.claim,
-                input_digest = pulled.input_digest, attempt_id = "fail-replay-1", key_seed = seed, reason = "terminal gone"})
-            test.eq(replay_fail.ok, true)
-            test.eq(replay_fail.replayed, true)
-            test.eq(assert(bounds.object(replay_fail.value)).operation, first_receipt.operation)
-
-            local mutated_fail = call_probe({mode = "fail_undelivered", turn = reserved.turn, claim = reserved.claim,
-                input_digest = pulled.input_digest, attempt_id = "fail-replay-1", key_seed = seed, reason = "different reason"})
-            test.eq(mutated_fail.ok, false)
-            test.eq(mutated_fail.code, "CONFLICT")
-
-            local second_seed_fail = call_probe({mode = "fail_undelivered", turn = reserved.turn, claim = reserved.claim,
-                input_digest = pulled.input_digest, attempt_id = "fail-replay-1", key_seed = "send:" .. harness.key(), reason = "terminal gone"})
-            test.eq(second_seed_fail.ok, false)
-            test.eq(second_seed_fail.code, "CONFLICT")
         end)
 
         test.it("reports already-running unprimed windows, recovers long-attempt launch prompts across owner restarts, and does not treat agy SessionStart as idle readiness", function()

@@ -34,10 +34,7 @@ M.MAX_THREAD_SUBSCRIPTIONS = 128
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 -- A normalized filter: sorted distinct kinds and an optional action.
 local function decode_filter(value: unknown): (Filter?, string?, string?)
     local filter: Filter = {}

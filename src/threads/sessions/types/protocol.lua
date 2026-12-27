@@ -93,6 +93,7 @@ type LastResult = {work: string, outcome: LastOutcome, summary: string, at: stri
 type HistoryItem = {work: string, sequence: integer, input: unknown, created_at: string}
 type HistoryPage = {items: {HistoryItem}, next: integer?}
 type ProfileRef = {id: string, revision: integer}
+type EffectiveProfile = profile_values.Profile
 type SessionSnapshot = {node: string?, peer_scope: string?, saved_profile: ProfileRef?, effective_profile: profile_values.Profile?, profile_digest: string?,
     budget_consumption: {provider_steps: integer, tool_calls: integer, tokens: integer, wall_time_ms: integer}?, terminal: boolean?, thread_ref: string?, thread_shared: boolean?, name: string?, workspace: string?, driver: string?, provider: string?, definition: string?, admission_refusal: string?, can_receive_work: boolean?, last_result: LastResult?, session: string, revision: integer, incarnation: integer, title: string, lifecycle: Lifecycle,
     activity: Activity, activity_evidence: ActivityEvidence?, execution: Execution, queue_count: integer, effective_limits: Limits, continuity: Continuity, actions: {Action}}
@@ -113,6 +114,11 @@ local fault_metatable = {__tostring = function(value: unknown): string
     local fault = value
     return tostring(fault.code or "FAULT") .. ": " .. tostring(fault.message or "session operation failed")
 end}
+
+-- raised gives a fault an owner answered its readable text.
+function M.raised(value: Fault): Fault
+    return setmetatable(value, fault_metatable)
+end
 
 function M.fault(code: string, message: string, retry: Retry, operation_key: string?, extra: FaultExtra?): Fault
     local value: {[string]: unknown} = {code = code, message = message, retry = retry, operation_key = operation_key}

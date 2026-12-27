@@ -43,12 +43,22 @@ entries:
     protocol: bee.threads.sessions.types:protocol
     fixture: bee.tests.threads.sessions:interactive_fixture
     approval_effect: bee.tests.support:approval_effect
+- name: stored_session_test
+  kind: function.lua
+  source: file://stored_session_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    harness: bee.tests.threads:harness
+    bounds: bee.drivers.values:bounds
+    fixture: bee.tests.threads.sessions:interactive_fixture
 - name: send_delivery_probe
   kind: function.lua
   source: file://send_delivery_test.lua
   method: probe
   meta: {type: test_support}
-  modules: [funcs, security, process]
+  modules: [funcs, security, process, sql]
   security:
     policies: [bee.tests.threads.sessions:probe_policy]
   imports: &send_delivery_imports
@@ -58,13 +68,12 @@ entries:
     fixture: bee.tests.threads.sessions:interactive_fixture
     delivery: bee.threads.sessions.binding:delivery
     database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
 - name: send_delivery_test
   kind: function.lua
   source: file://send_delivery_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, security, process]
+  modules: [funcs, security, process, sql]
   imports: *send_delivery_imports
 - name: locate_test
   kind: function.lua
@@ -344,12 +353,14 @@ entries:
   source: file://client_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, security]
+  modules: [funcs, registry, security]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     sessions: bee.threads.sessions.client:sessions
     protocol: bee.threads.sessions.types:protocol
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
 - name: wiring_test
   kind: function.lua
   source: file://wiring_test.lua
@@ -358,7 +369,6 @@ entries:
   modules: [registry, security, funcs]
   imports:
     test: wippy.test:test
-    journal: bee.threads.sessions.binding:threads_journal
   security:
     policies: [bee.tests.threads.sessions:probe_policy]
 - name: fake_history
@@ -373,25 +383,25 @@ entries:
 - name: interactive_exited
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: exited
   meta: {type: test_support}
 - name: interactive_running
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: running
   meta: {type: test_support}
 - name: interactive_quiet
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: quiet
   meta: {type: test_support}
 - name: interactive_background
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: background
   meta: {type: test_support}
 - name: resume_probe_policy
@@ -476,13 +486,13 @@ entries:
   kind: function.lua
   source: file://interactive_placement.lua
   method: owner_running
-  modules: [security]
+  modules: [funcs, security, sql]
   meta: {type: test_support}
 - name: cancellation_owner_stop
   kind: function.lua
   source: file://interactive_placement.lua
   method: owner_stop
-  modules: [security]
+  modules: [funcs, security, sql]
   meta: {type: test_support}
 - name: hook_boundary_probe
   kind: function.lua
@@ -524,6 +534,15 @@ entries:
   meta: {type: test_support}
   imports: {bounds: bee.drivers.values:bounds, principals: bee.tests.support.principals:bound, sessions: bee.threads.sessions.client:sessions, protocol: bee.threads.sessions.types:protocol}
 
+- name: peer_send_caller
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: An agent of another bee sending work to a session here
+  policy:
+    actions: [funcs.call]
+    resources: [bee.threads.sessions.binding:send]
+    effect: allow
 - name: await_test_caller
   kind: security.policy
   meta:
@@ -612,12 +631,39 @@ entries:
   method: handle
   imports:
     receiver: bee.hive:receiver
+- name: racing_reconcile
+  kind: function.lua
+  source: file://interactive_placement.lua
+  method: racing
+  meta: {type: test_support}
+  modules: [funcs, security, sql]
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
+- name: racing_stop
+  kind: function.lua
+  source: file://interactive_placement.lua
+  method: racing_stop
+  meta: {type: test_support}
+  modules: [funcs, security, sql]
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
 - name: peer_call_probe
   kind: function.lua
-  source: "local bounds = require(\"bounds\")\nlocal function call(raw: unknown): {[string]: unknown}\n    local asked = assert(bounds.object(raw))\n\
-    \    if asked.node == \"lost-peer\" then return {ok = false, error = {code = \"UNKNOWN_OUTCOME\", message = \"destination\
-    \ committed before the deadline\"}} end\n    return {ok = true, value = {ok = true, value = {node = asked.node, operation\
-    \ = asked.operation}}}\nend\nreturn {call = call}"
+  source: |
+    local bounds = require("bounds")
+    local function call(raw: unknown): {[string]: unknown}
+        local asked = assert(bounds.object(raw))
+        local arguments = assert(bounds.object(asked.arguments))
+        if asked.node == "lost-peer" then return {ok = false, error = {code = "UNKNOWN_OUTCOME", message = "destination committed before the deadline"}} end
+        if asked.node == "malformed-peer" then
+            if arguments.subject ~= "bw:n:w:other" then return {ok = true, value = {ok = true, value = {node = asked.node}}} end
+            return {ok = true, value = {ok = true, value = {subject_kind = "work", subject = "bw:n:w:elsewhere", cursor = "1", tag = "pending", reason = "timeout"}}}
+        end
+        -- Every operation may answer a refusal, so one says what reached the peer.
+        return {ok = true, value = {ok = false, error = {code = "PROBED", message = tostring(asked.node) .. " " .. tostring(asked.operation),
+            retry = "never", operation_key = asked.idempotency_key}}}
+    end
+    return {call = call}
   method: call
   imports:
     bounds: bee.drivers.values:bounds
@@ -681,6 +727,6 @@ entries:
 - name: removal_placement
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: running
   meta: {type: test_support}

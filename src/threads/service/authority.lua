@@ -23,10 +23,7 @@ type Context = {causation: record_types.Ref?, correlation_id: string?, action_id
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    if err == "BUSY" then return transaction.storage_failure("thread database is busy") end
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 function M.summary(head: reader.Head): types.Summary
     return {thread_id = head.thread_id, title = head.title, state = head.state, revision = head.revision,
         head_sequence = head.head_sequence, owner_id = head.owner_actor, created_at = head.created_at, workspace_id = head.workspace_id}

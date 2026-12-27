@@ -19,6 +19,7 @@ entries:
     - bee.security.approvals:approval_consume_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:waits
+    - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_policy
     - bee.harness.security:carrier_environment_policy
     - bee.harness.security:profile_workspace_policy

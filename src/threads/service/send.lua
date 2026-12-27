@@ -19,9 +19,7 @@ type Result = transaction.Result
 local function failure(code: string, message: string): Result
     return transaction.failure(code, message)
 end
-local function storage(err: string): Result
-    return transaction.failure("INTERNAL", err)
-end
+local storage = transaction.statement_failure
 -- The request identity is the thread, the authenticated principal (the
 -- command's actor), the sending node and the sender's idempotency key:
 -- two subjects on one node never collide or read each other's results.

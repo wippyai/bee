@@ -34,13 +34,24 @@ end
 function M.read(db: sql.DB, body: Body): Result
     return shared.read(db, "thread", body)
 end
+local BUSY = "BUSY"
+-- execute and query run one statement. What they report when it fails is
+-- BUSY, or what the statement was for; statement_failure is its result: a busy
+-- store takes the same request later, any other failure is a defect.
 local function execute(tx: sql.Transaction, statement: string, params: {unknown}, what: string): string?
     local _, err = tx:execute(statement, params)
-    if err then
-        if shared.busy(err) then return "BUSY" end
-        return what
-    end
+    if err then return shared.busy(err) and BUSY or what end
     return nil
+end
+M.execute = execute
+function M.query(tx: sql.Transaction, statement: string, params: {unknown}, what: string): ({{[string]: unknown}}?, string?)
+    local rows, err = tx:query(statement, params)
+    if err or not rows then return nil, shared.busy(err) and BUSY or what end
+    return rows, nil
+end
+function M.statement_failure(problem: string): Result
+    if problem == BUSY then return M.storage_failure("thread database is busy") end
+    return M.failure("INTERNAL", problem)
 end
 function M.insert_head(tx: sql.Transaction, head: HeadInsert): string?
     return execute(tx, "INSERT INTO bee_thread_heads (thread_id, owner_actor, title, state, revision, head_sequence, created_at, workspace_id) VALUES (?, ?, ?, 'open', 1, 0, ?, ?)",

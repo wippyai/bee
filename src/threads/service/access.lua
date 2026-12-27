@@ -25,9 +25,6 @@ function M.workspace(): string?
     if not actor then return nil end
     return bounds.id(actor:meta().workspace_id)
 end
-function M.may_use_sessions_workspace(workspace_id: string, operation: string): boolean
-    return security.can("bee.sessions.workspace." .. operation, workspace_id)
-end
 function M.may_list_workspace(workspace_id: string): boolean
     return security.can(M.WORKSPACE, workspace_id)
 end
@@ -52,8 +49,34 @@ end
 function M.may_carry(thread_id: string): boolean
     return security.can(M.CARRIER, thread_id)
 end
-function M.may_manage_sessions(): boolean
-    return security.can(M.SESSIONS_OWNER, "*")
+-- A Principal is who a Sessions operation acts for: the authenticated actor
+-- and the workspace its host-issued identity is bound to. The entry of the
+-- operation verifies it once and passes it on as this value. Every caller acts
+-- from a workspace, the node's own services from the one they act for; the
+-- second result is why there is no principal.
+type Principal = {id: string, workspace: string}
+function M.sessions_principal(): (Principal?, string?)
+    if not security.can(M.SESSIONS_OWNER, "*") then return nil, "only the Sessions owner may use the session store" end
+    local id, workspace = M.actor(), M.workspace()
+    if not id or not workspace then return nil, "the authenticated caller has no workspace" end
+    return {id = id, workspace = workspace}, nil
+end
+local function home_of(address: string): string?
+    return address:match("^[a-z]+:[^:]+:([^:]+):[^:]+$")
+end
+-- visible is the workspace a principal reads the address in: its own, or the
+-- address's when a host grant lets it list that one.
+function M.visible(who: Principal, address: string): string
+    local target = home_of(address)
+    if target and target ~= who.workspace and M.may_list_workspace(target) then return target end
+    return who.workspace
+end
+-- reach is the workspace a principal may change the address in, or nil when
+-- changing another workspace's session needs a host grant it lacks.
+function M.reach(who: Principal, address: string, operation: string): string?
+    local target = home_of(address)
+    if not target or target == who.workspace then return who.workspace end
+    return security.can("bee.sessions.workspace." .. operation, target) and target or nil
 end
 -- The application broker backfills retained instances, attests current opens
 -- and fences a family's threads after admission loss.

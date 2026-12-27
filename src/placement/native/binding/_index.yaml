@@ -36,6 +36,14 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_supervision_policy
+- name: outcome
+  kind: function.lua
+  meta:
+    comment: How an attempt stands and the conversation its agent reported, for its owner
+  source: file://methods.lua
+  method: outcome
+  imports: *operations
+  security: *placement
 - name: start
   kind: function.lua
   source: file://methods.lua

@@ -45,13 +45,22 @@ entries:
   kind: library.lua
   source: file://continuation.lua
   imports:
-    store: bee.placement.native.persist:store
     placement_types: bee.placement:types
-    transitions: bee.placement:transitions
     checkpoint: bee.harness.carrier:checkpoint
     part_output: bee.harness.carrier:output
+    part_placement: bee.harness.carrier:placement
+    part_planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     part_gateway: bee.harness.carrier:gateway
+- name: placement
+  kind: library.lua
+  source: file://placement.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+    carrier_types: bee.harness:types
+    placement_types: bee.placement:types
+    placement_decode: bee.placement:decode
+    part_planning: bee.harness.carrier:planning
 - name: records
   kind: library.lua
   source: file://records.lua
@@ -65,7 +74,6 @@ entries:
   kind: library.lua
   source: file://machine.lua
   imports:
-    bounds: bee.drivers.values:bounds
     checkpoint: bee.harness.carrier:checkpoint
     records: bee.harness.carrier:records
     settle: bee.harness.carrier:settle
@@ -74,6 +82,7 @@ entries:
     placement_decode: bee.placement:decode
     permission_exchange: bee.harness.permission:exchange
     part_output: bee.harness.carrier:output
+    part_placement: bee.harness.carrier:placement
     part_planning: bee.harness.carrier:planning
     part_launch: bee.harness.carrier:launch
     part_gateway: bee.harness.carrier:gateway
@@ -101,6 +110,7 @@ entries:
     checkpoint: bee.harness.carrier:checkpoint
     records: bee.harness.carrier:records
     part_output: bee.harness.carrier:output
+    part_placement: bee.harness.carrier:placement
     part_gateway: bee.harness.carrier:gateway
 - name: planning
   kind: library.lua
@@ -130,7 +140,7 @@ entries:
     records: bee.harness.carrier:records
     stream_json: bee.drivers.transport:stream_json
     driver_types: bee.drivers:types
-    placement_decode: bee.placement:decode
+    part_placement: bee.harness.carrier:placement
     record_types: bee.drivers.records:record_types
     observation_decode: bee.drivers.records:observation
     placement_protocol: bee.placement.native:protocol

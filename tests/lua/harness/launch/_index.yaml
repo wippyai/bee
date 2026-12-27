@@ -80,6 +80,7 @@ entries:
     resolution: bee.harness.launch:resolve
   security:
     policies:
+    - bee.harness.security:attempt_run_policy
     - bee.placement.native.security:placement_store_policy
     - bee.node.security:folder_read_policy
 - name: open

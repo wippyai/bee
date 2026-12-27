@@ -2,6 +2,7 @@
 -- follows the terminal envelope and never process exit alone.
 local test = require("test")
 local hash = require("hash")
+local json = require("json")
 local bounds = require("bounds")
 local checkpoint = require("checkpoint")
 local settle = require("settle")
@@ -65,6 +66,16 @@ local function reference_hook_record(binding_id: string, turn_id: string?, item:
     return record
 end
 
+-- claim_of is the threads' answer to a claim of an attempt with one checkpoint.
+local function claim_of(point: unknown): Object
+    return {attempt_id = "a", action_id = "action", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running", open_turn_id = "turn"}
+end
+local function permission_of(fields: Object): checkpoint.Permission
+    local found: Object = {permission_request_id = "request", correlation_id = "correlation", tool_name = "bash", input_digest = "digest", prompt = "Session asks bash", proposal_digest = "proposal",
+        idempotency_key = "key", effect_key = "effect", write_id = "write", phase = "intended"}
+    for name, value in pairs(fields) do found[name] = value end
+    return found :: checkpoint.Permission
+end
 local function define_tests()
     test.describe("Carrier rules", function()
         test.it("preserves extended driver terminals across checkpoint recovery", function()
@@ -79,14 +90,68 @@ local function define_tests()
             local claimed = assert(checkpoint.claimed({attempt_id = "a", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running"}, "a"))
             local restored = assert(claimed.checkpoint)
             test.eq(canonical.encode(restored.terminal), canonical.encode(assert(driver_types.decode_terminal(raw))))
-            test.is_nil(checkpoint.claimed({attempt_id = "b", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point}, "a"))
-            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 0, checkpoint_revision = 1, checkpoint = point}, "a"))
+            test.is_nil(checkpoint.claimed({attempt_id = "b", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running"}, "a"))
+            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 0, checkpoint_revision = 1, checkpoint = point, attempt_state = "running"}, "a"))
             point.schema_revision = "bee.carrier.checkpoint@0"
-            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point}, "a"))
+            test.is_nil(checkpoint.claimed({attempt_id = "a", carrier_epoch = 2, checkpoint_revision = 1, checkpoint = point, attempt_state = "running"}, "a"))
             local malformed = {outcome = "succeeded", rate_limits = {windows = {{window = "five_hour", status = "warning", utilization = 2}}}}
             test.is_nil(checkpoint.decode_terminal(malformed))
             test.is_nil(checkpoint.decode_terminal({outcome = "failed"}))
             test.is_nil(checkpoint.decode_terminal({outcome = "succeeded", extra = true}))
+        end)
+        test.it("restores every field a carrier stored, through the store's JSON", function()
+            local point = checkpoint.new("bind-1")
+            point.pending_writes = {{write_id = "w", input_digest = "d", data = "line\n", dispatched = true}}
+            point.permissions = {permission_of({approval_id = "approval", decision = "approved", response = "{}", deadline_ms = 9, lease_ref = "lease", acknowledgment_id = "ack"}), permission_of({})}
+            point.consumed, point.carry, point.envelope_index = {stdout = 4, stderr = 2}, "{\"half", 7
+            point.event_cursor, point.normalizer_state = {envelope_index = 8, events_committed = 1}, {step = "x"}
+            point.terminal, point.stream_ended, point.dropping_stdout, point.input_closed = {outcome = "succeeded", answer = "42"}, false, true, true
+            point.hint_subscription, point.output = "subscription", "complete"
+            local claim = assert(checkpoint.claimed(claim_of(json.decode(assert(json.encode(point)))), "a"))
+            test.eq(canonical.encode(claim.checkpoint), canonical.encode(point))
+            test.eq(claim.open_turn_id, "turn")
+            local fresh = assert(checkpoint.claimed(claim_of(json.decode(assert(json.encode(checkpoint.new(nil))))), "a"))
+            test.eq(canonical.encode(fresh.checkpoint), canonical.encode(checkpoint.new(nil)))
+        end)
+        test.it("refuses a damaged or foreign checkpoint whole, with a plain reason", function()
+            local damages: {[string]: unknown} = {carry = 7, consumed = {stdout = 1}, envelope_index = -1, pending_writes = {{write_id = "w"}}, permissions = "none", terminal = {outcome = "maybe"},
+                normalizer_state = "x", event_cursor = {envelope_index = 1}, output = "half", stream_ended = "yes", dropping_stdout = 1, input_closed = "no", hint_subscription = "", gateway_binding = 3,
+                schema_revision = "bee.carrier.checkpoint@0", binding_ref = "of an older shape"}
+            local function refused(point: unknown, label: string)
+                local claim, reason = checkpoint.claimed(claim_of(point), "a")
+                test.is_nil(claim, label)
+                test.contains(tostring(reason), "the saved progress of this agent is damaged or from another version of Bee", label)
+            end
+            for name, damage in pairs(damages) do
+                local point: Object = {}
+                for field, value in pairs(assert(bounds.object(checkpoint.new("bind-1")))) do point[field] = value end
+                point[name] = damage
+                refused(point, name)
+            end
+            for _, missing in ipairs({"consumed", "carry", "envelope_index", "pending_writes", "permissions"}) do
+                local point: Object = {}
+                for field, value in pairs(assert(bounds.object(checkpoint.new("bind-1")))) do if field ~= missing then point[field] = value end end
+                refused(point, "without " .. missing)
+            end
+            for _, change in ipairs({{phase = "approved"}, {write_id = ""}, {decision = "maybe"}, {response = 1}, {deadline_ms = "soon"}, {extra = true}}) do
+                local point = checkpoint.new("bind-1")
+                point.permissions = {permission_of(change)}
+                refused(point, "a permission")
+            end
+            refused(nil, "nothing under a stored revision")
+        end)
+        test.it("refuses the damaged permission requests of a turn instead of forgetting them", function()
+            local none = assert(checkpoint.turn_permissions(nil, "plan"))
+            test.eq(#none.permissions, 0)
+            local kept = assert(checkpoint.turn_permissions({plan_digest = "plan", permissions = {permission_of({phase = "written", response = "{}"})}}, "plan"))
+            test.eq(kept.permissions[1].phase, "written")
+            for _, damaged in ipairs({{plan_digest = "plan"}, {plan_digest = "plan", permissions = "none"}, {plan_digest = "plan", permissions = {{phase = "written"}}}, {plan_digest = "plan", permissions = {}, extra = 1}}) do
+                local found, reason = checkpoint.turn_permissions(damaged, "plan")
+                test.is_nil(found)
+                test.contains(tostring(reason), "the saved permission requests of this turn are damaged")
+            end
+            local _, changed = checkpoint.turn_permissions({plan_digest = "other", permissions = {}}, "plan")
+            test.eq(changed, "permission checkpoint admission changed")
         end)
         test.it("decodes checkpoint terminals through shared fault and usage types", function()
             local raw: {[string]: unknown} = {outcome = "failed", answer = "failed", resume_ref = "session",

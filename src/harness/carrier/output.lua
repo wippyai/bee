@@ -7,7 +7,7 @@ local records = require("records")
 local stream_json = require("stream_json")
 local driver_types = require("driver_types")
 local placement_protocol = require("placement_protocol")
-local placement_decode = require("placement_decode")
+local part_placement = require("part_placement")
 local record_types = require("record_types")
 local observation_decode = require("observation_decode")
 local carrier_types = require("carrier_types")
@@ -56,21 +56,6 @@ function M.commit(io: IO, session: Session, list: {Object}): (boolean, string?, 
     end
     return save(io, session, {thread_id = session.spec.thread_id, idempotency_key = io.key(), attempt_id = session.spec.attempt_id,
         carrier_epoch = session.epoch, expected_revision = session.revision, checkpoint = session.checkpoint, records = list})
-end
--- placed asks the placement the attempt was recorded with about it, and
--- answers with the attempt.
-function M.placed(io: IO, spec: Spec, method: string, fields: Object?): (placement_types.Attempt?, string?)
-    local target = spec.placement_binding.methods[method]
-    if not target then return nil, "selected placement binds no " .. method end
-    local request: Object = {attempt_id = spec.attempt_id}
-    for name, value in pairs(fields or {}) do request[name] = value end
-    local value, err = must(io, target, request)
-    if err then return nil, err end
-    if method == "status" then
-        local status, status_error = placement_decode.status(value)
-        return status and status.attempt, status_error
-    end
-    return placement_decode.attempt(value)
 end
 -- The durable states travel in the checkpoint so a replacement keeps what
 -- was observed; unobserved and incomplete are conclusions, never stored
@@ -206,7 +191,7 @@ local function revalidate_permission(io: IO, session: Session): string?
     if exchange_refusal or measure_error then return exchange_refusal or measure_error end
     local changed = permission_exchange.changed(M.permission_context(io, session))
     if changed then return changed end
-    local attempt, reconcile_error = M.placed(io, session.spec, "reconcile")
+    local attempt, reconcile_error = part_placement.reconcile(io, session.spec)
     if not attempt then return "placement reconcile: " .. tostring(reconcile_error) end
     if attempt.execution_state ~= "running" then return "placement is " .. tostring(attempt.execution_state) .. " under its grants and projections" end
     return nil

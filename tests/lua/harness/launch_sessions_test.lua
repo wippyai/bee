@@ -150,8 +150,9 @@ local function define_tests()
             local planned, plan_error = planning.plan(transport, carrier_fixtures.request(first.request))
             if not planned then error(tostring(plan_error)) end
             value(call("bee.tests.harness:record_attempt", first.request))
-            local prepared, prepare_error = part_launch.prepare(transport, planned, {})
-            if not prepared or prepare_error then error(tostring(prepare_error)) end
+            local prepared = assert(part_launch.claim(transport, planned))
+            local prepare_error = part_launch.bind(transport, prepared, {})
+            if prepare_error then error(tostring(prepare_error)) end
             assert(type(first.attempt_id) == "string" and type(first.thread_id) == "string")
             local records, records_error = hook_records.batch("recorded-binding", nil, {{event_id = "session-start", event = "SessionStart",
                 occurrence = "session:provider-session", ambiguous = false, provenance = "fixture", sequence = 1,

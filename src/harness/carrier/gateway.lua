@@ -120,11 +120,13 @@ function M.drain_hooks(io: IO, session: Session, deadline: integer?): (boolean, 
     return false, "the hook drain budget ran out", false
 end
 -- last_hooks ends the intake: no hook is taken any more, and what was taken
--- is committed within the host's drain budget, asking again where that may
--- help. false: some may be missing.
-function M.last_hooks(io: IO, session: Session): (boolean, string?)
+-- is committed within the host's drain budget, or within limit_ms where its
+-- caller has less time, asking again where that may help. It answers when it
+-- is done with the session, never before. false: some may be missing.
+function M.last_hooks(io: IO, session: Session, limit_ms: integer?): (boolean, string?)
     if not M.takes_hooks(session) then return true, nil end
-    local deadline = io.now_ms() + session.spec.timeouts.hook_drain_ms
+    local budget_ms = session.spec.timeouts.hook_drain_ms
+    local deadline = io.now_ms() + math.min(limit_ms or budget_ms, budget_ms)
     local sealed = false
     while true do
         local complete, problem, again = false, nil, false

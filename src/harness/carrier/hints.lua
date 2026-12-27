@@ -10,8 +10,8 @@ type Object = part_output.Object
 type IO = part_output.IO
 type Session = part_output.Session
 local M = {}
--- ask is one operation of the attempt's subscription: its value, or the
--- owner's code and message.
+-- ask is one operation of the attempt's subscription: its value, which names
+-- that subscription, or the owner's code and message.
 local function ask(io: IO, session: Session, operation: string, fields: Object): (Object?, string?, string?)
     fields.thread_id = session.spec.thread_id
     local raw, call_error = io.call(part_output.THREADS .. ":" .. operation, fields)
@@ -20,7 +20,9 @@ local function ask(io: IO, session: Session, operation: string, fields: Object):
     if not reply then return nil, "INTERNAL", tostring(reply_error) end
     if not reply.ok then return nil, reply.error.code, reply.error.message end
     local value = bounds.object(reply.value)
-    if not value or (fields.subscription_id ~= nil and value.subscription_id ~= fields.subscription_id) then return nil, "INTERNAL", operation .. " answered for another subscription" end
+    local subscription_id = value and bounds.id(value.subscription_id)
+    if not value or not subscription_id then return nil, "INTERNAL", operation .. " answered without a subscription" end
+    if fields.subscription_id ~= nil and subscription_id ~= fields.subscription_id then return nil, "INTERNAL", operation .. " answered for another subscription" end
     return value, nil, nil
 end
 -- open_hints: resume the checkpointed subscription under this carrier's
@@ -61,8 +63,13 @@ function M.take_hints(io: IO, session: Session): (boolean, string?)
         if code == "NOT_FOUND" or code == "INVALID_STATE" or code == "DENIED" then session.checkpoint.hint_subscription = nil end
         return false, code == "INTERNAL" and "delivery page: " .. tostring(message) or nil
     end
-    local page_id, scanned, found = bounds.id(page.page_id), bounds.count(page.scanned_through), bounds.array(page.records, 64)
-    if not scanned or not found or (not page_id and #found > 0) then return false, "delivery page is malformed" end
+    local page_id, identified = bounds.optional_id(page, "page_id")
+    local from, scanned, found = bounds.count(page.from_sequence), bounds.count(page.scanned_through), bounds.array(page.records, 64)
+    if not identified then return false, "delivery page is malformed: page_id is not an identifier" end
+    if not from or not scanned or scanned < from then return false, "delivery page is malformed: its cursors are invalid" end
+    if not found then return false, "delivery page is malformed: its records are no list" end
+    -- Without an id nothing can be acknowledged, so such a page moves nothing.
+    if not page_id and (#found > 0 or scanned ~= from) then return false, "delivery page is malformed: it moves the cursor without an id" end
     if page_id then session.pending_hint = {page_id = page_id, scanned_through = scanned} end
     return #found > 0, nil
 end
@@ -75,7 +82,9 @@ function M.acknowledge_hints(io: IO, session: Session): (boolean, string?)
     if not pending or not subscription then return true, nil end
     local acknowledged, code = ask(io, session, "ack_page", {idempotency_key = io.key(), subscription_id = subscription, page_id = pending.page_id, scanned_through = pending.scanned_through})
     if acknowledged then
-        if acknowledged.after_sequence ~= pending.scanned_through then return false, "delivery acknowledgment advanced to another cursor" end
+        local after = bounds.count(acknowledged.after_sequence)
+        if not after then return false, "delivery acknowledgment is malformed: after_sequence is not a count" end
+        if after ~= pending.scanned_through then return false, "delivery acknowledgment advanced to another cursor" end
         return true, nil
     end
     if code == "CONFLICT" then

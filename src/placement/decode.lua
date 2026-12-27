@@ -156,6 +156,26 @@ function M.status(value: unknown): (types.Status?, string?)
     return {attempt = attempt, liveness = {observed = observed, alive = alive, at = at, detail = detail}}, nil
 end
 
+-- Outcome is how an attempt stands and the conversation its agent reported.
+-- conversation_conflict: its hooks named two, so neither is certain.
+type Outcome = {attempt: types.Attempt, conversation: string?, conversation_conflict: boolean}
+function M.outcome(value: unknown, attempt_id: string): (Outcome?, string?)
+    local object = bounds.object(value)
+    if not object then return nil, "attempt outcome must be an object" end
+    local unknown_field = bounds.fields(object, {"attempt", "conversation", "conversation_conflict"})
+    if unknown_field then return nil, "attempt outcome: " .. unknown_field end
+    local attempt, attempt_error = M.attempt(object.attempt)
+    if not attempt then return nil, attempt_error end
+    if attempt.attempt_id ~= attempt_id then return nil, "attempt outcome names another attempt" end
+    if type(object.conversation_conflict) ~= "boolean" then return nil, "attempt conversation_conflict is invalid" end
+    local conversation: string? = nil
+    if object.conversation ~= nil then
+        conversation = bounds.id(object.conversation)
+        if not conversation then return nil, "attempt conversation is invalid" end
+    end
+    return {attempt = attempt, conversation = conversation, conversation_conflict = object.conversation_conflict}, nil
+end
+
 type StdinClosure = {attempt: types.Attempt, closed: boolean, reason: string?}
 function M.stdin_closure(value: unknown, attempt_id: string): (StdinClosure?, string?)
     local object = bounds.object(value)

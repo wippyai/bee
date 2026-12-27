@@ -21,7 +21,6 @@ local environment = require("environment")
 local runtime_probe = require("runtime_probe")
 local supervision = require("supervision")
 local seam = require("seam")
-local transitions = require("transitions")
 local M = {}
 type Fault = {code: string, message: string}
 type Reply = {ok: boolean, value: unknown, error: Fault?}
@@ -293,7 +292,7 @@ function M.cleanup_preparers(value: unknown): Reply
     return with_loaded(value, M.cleanup_preparers_loaded)
 end
 function M.cleanup_preparers_loaded(loaded: Loaded): Reply
-    if not transitions.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven exit") end
+    if not types.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven exit") end
     local found, find_error, absent = M.find(loaded)
     if find_error then return fail("UNAVAILABLE", find_error) end
     if not absent and (not found or (found.state ~= "stopped" and found.state ~= "exited")) then return fail("CONFLICT", "container remains live") end
@@ -303,7 +302,7 @@ function M.cleanup(value: unknown): Reply
     local loaded, load_error = M.load(value)
     if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
     if loaded.attempt.cleanup_state == "complete" then return succeed(loaded.attempt) end
-    if not transitions.ended(loaded.attempt.execution_state) then
+    if not types.ended(loaded.attempt.execution_state) then
         return fail("CONFLICT", "cleanup requires proven container exit")
     end
     local feed = attempt_feed.open()
@@ -337,7 +336,7 @@ function M.cleanup_loaded(loaded: Loaded): Reply
     local refusal = seam.call("bee.placement.docker.binding.methods.cleanup_loaded", {attempt_id = loaded.attempt.attempt_id})
     if type(refusal) == "string" then return fail("UNAVAILABLE", refusal) end
     if loaded.attempt.cleanup_state == "complete" then return succeed(loaded.attempt) end
-    if not transitions.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven container exit") end
+    if not types.ended(loaded.attempt.execution_state) then return fail("CONFLICT", "cleanup requires proven container exit") end
     local found, find_error, absent = M.find(loaded)
     if find_error then return fail("UNAVAILABLE", find_error) end
     if found then
@@ -414,13 +413,13 @@ function M.sweep(): Reply
         end
         if loaded and loaded.attempt.execution_state == "intended" then
             result = local_attempts.await_starter(loaded.attempt, loaded.row)
-        elseif loaded and not transitions.ended(loaded.attempt.execution_state) then
+        elseif loaded and not types.ended(loaded.attempt.execution_state) then
             result = M.reconcile_loaded(loaded)
             -- An exit this pass proves is settled in this pass: no later
             -- container event announces an exit that already happened.
             if result.ok then loaded = M.load({attempt_id = row.attempt_id}, true) end
         end
-        if loaded and transitions.ended(loaded.attempt.execution_state) then
+        if loaded and types.ended(loaded.attempt.execution_state) then
             local present = local_attempts.runner_present(loaded.row)
             if present == false or loaded.row.cleanup_requested == 1 then result = M.cleanup_loaded(loaded)
             else

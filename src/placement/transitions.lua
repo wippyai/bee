@@ -93,11 +93,8 @@ end
 function M.may_clean(execution: types.ExecutionState): boolean
     return execution == "exited"
 end
-function M.ended(execution: unknown): boolean
-    return execution == "exited" or execution == "start_failed"
-end
 function M.connects(execution: unknown): boolean
-    return execution ~= nil and execution ~= "stopping" and not M.ended(execution)
+    return execution ~= nil and execution ~= "stopping" and not types.ended(execution)
 end
 function M.live(execution: types.ExecutionState): boolean
     return member(LIVE, execution)

@@ -231,6 +231,10 @@ end
 function M.satisfies(available: Capability, required: Capability): boolean
     return M.rank(available) >= M.rank(required)
 end
+-- ended is whether an attempt is over: nothing it started is known to run.
+function M.ended(execution: unknown): boolean
+    return execution == "exited" or execution == "start_failed"
+end
 -- agent_ended is whether the process an attempt started ended, though others
 -- it left in its group may still run.
 function M.agent_ended(execution: ExecutionState, exit_source: string?): boolean

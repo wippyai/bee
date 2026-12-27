@@ -13,6 +13,8 @@ local resolution = require("resolution")
 local readiness = require("readiness")
 local effective_schema = require("effective_schema")
 local M = {}
+-- The home of the person who runs this node, for an agent without its own.
+M.PERSON_HOME = "bee.env:machine_home"
 type Object = {[string]: unknown}
 type Reply = service_reply.Reply
 type IO = carrier_types.IO
@@ -292,7 +294,7 @@ function M.plan(io: IO, request: Request, prompt: string?): (Spec?, string?)
         end
     end
     local environment_refs: {[string]: string} = {}
-    if not private_home then environment_refs.HOME = "bee.env:machine_home" end
+    if not private_home then environment_refs.HOME = M.PERSON_HOME end
     refusal = driver_reply.unsupplied(launch, request.resources, environment, environment_refs)
     if refusal then return nil, refusal end
     local preferences = choice.selection.preferences

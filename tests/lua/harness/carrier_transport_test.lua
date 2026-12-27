@@ -330,8 +330,8 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare(io, plan("window", "pty"), {})
-            if not prepared or err then error(tostring(err)) end
+            local prepared = assert(part_launch.claim(io, plan("window", "pty")))
+            test.is_nil(part_launch.bind(io, prepared, {}))
             test.eq(prepared.epoch, 7)
             test.is_false(prepared.turn_open)
             test.is_nil(prepared.checkpoint.gateway_binding)
@@ -352,7 +352,7 @@ local function define_tests()
                 now_ms = function(): integer return 0 end,
                 key = function(): string return "key" end,
             }
-            local prepared, err = part_launch.prepare(io, selected, {})
+            local prepared, err = part_launch.claim(io, selected)
             test.is_nil(prepared)
             test.eq(err, "bee.threads.binding:claim: INVALID_STATE: attempt has ended")
             test.eq(stopped, "attempt")

@@ -178,6 +178,22 @@ local function entry(spec: types.Spec): lifecycle.Entry
             placement_binding = spec.placement_binding.binding_id, placement_binding_digest = spec.placement_binding.binding_digest,
             placement_attempt_id = spec.attempt_id, plan_digest = spec.plan_digest}}
 end
+-- recorded is what the caller already started under one key; nothing when the
+-- key is new. A key names one request.
+function M.recorded(key: string, digest: string): (types.Spec?, Reply?)
+    local owner = actor()
+    if not owner then return nil, fail("UNAUTHENTICATED", "no actor") end
+    local db, open_error = store.open()
+    if not db then return nil, fail("STORAGE", open_error or "open placement store") end
+    local row, row_error = store.by_key(db, owner, key)
+    db:release()
+    if row_error then return nil, fail("STORAGE", row_error) end
+    if not row then return nil, nil end
+    if row.request_digest ~= digest then return nil, fail("CONFLICT", "request " .. key .. " was already used to start something else") end
+    local spec, spec_error = store.spec(row)
+    if not spec then return nil, fail("STORAGE", spec_error or "attempt spec unreadable") end
+    return spec, nil
+end
 -- record writes the attempt of one spec, after refusing what its grants or
 -- this runtime cannot support. The same key and digest answer with the
 -- recorded attempt. The thread records the attempt in the same transaction.

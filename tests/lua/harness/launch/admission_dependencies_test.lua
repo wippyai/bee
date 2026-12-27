@@ -14,5 +14,16 @@ return test.run_cases(function()
             end
             visit("bee.harness.launch:admission")
         end)
+        test.it("reads attempts through placement, never from its store", function()
+            for _, kind in ipairs({"library.lua", "function.lua", "process.lua"}) do
+                for _, entry in ipairs(assert(registry.find({[".kind"] = kind}))) do
+                    if tostring(entry.id):match("^bee%.harness[.:]") then
+                        for _, dependency in pairs((entry.data or {}).imports or {}) do
+                            test.is_false(dependency == "bee.placement.native.persist:store", tostring(entry.id) .. " imports placement's store")
+                        end
+                    end
+                end
+            end
+        end)
     end)
 end)

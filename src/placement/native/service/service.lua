@@ -495,7 +495,7 @@ function M.sweep(): Reply
         end
         if attempt.execution_state == "intended" then
             result = M.await_starter(attempt, {starter_pid = owner})
-        elseif transitions.ended(attempt.execution_state) then
+        elseif types.ended(attempt.execution_state) then
             if owner and present then watched[#watched + 1] = owner end
             result = session and attempt.exit_source and present == false and report_window_exit(attempt, session) or succeed(attempt)
             local cleanup = M.cleanup_attempt(attempt, true)

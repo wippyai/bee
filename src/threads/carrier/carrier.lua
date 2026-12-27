@@ -43,13 +43,14 @@ local function stored(tx: sql.Transaction, thread_id: string, attempt_id: string
     if type(row.checkpoint_json) == "string" then checkpoint = row.checkpoint_json end
     return {carrier_epoch = epoch, checkpoint_revision = revision, checkpoint_json = checkpoint, conversation = bounds.id(row.conversation), conflict = row.conversation_conflict == 1}, nil
 end
-local function view(current: Stored): {[string]: unknown}
+local function view(current: Stored): ({[string]: unknown}?, string?)
     local checkpoint: unknown = nil
     if current.checkpoint_json then
         local decoded, err = json.decode(current.checkpoint_json)
-        if not err then checkpoint = decoded end
+        if err then return nil, "the saved progress of this agent is damaged: " .. tostring(err) end
+        checkpoint = decoded
     end
-    return {carrier_epoch = current.carrier_epoch, checkpoint_revision = current.checkpoint_revision, checkpoint = checkpoint}
+    return {carrier_epoch = current.carrier_epoch, checkpoint_revision = current.checkpoint_revision, checkpoint = checkpoint}, nil
 end
 -- The attempt the carrier acts on: live, in this thread, under the caller's
 -- carrier authority.
@@ -89,7 +90,8 @@ function M.claim(db: sql.DB, actor: string, request: unknown): Result
         if err then return storage(err) end
         local latest, latest_err = stored(tx, head.thread_id, attempt_id)
         if not latest then return storage(latest_err or "read carrier") end
-        local value = view(latest)
+        local value, damaged = view(latest)
+        if not value then return storage(damaged or "read checkpoint") end
         value.attempt_id = attempt_id
         value.action_id = attempt.action_id
         value.attempt_state = attempt.state
@@ -266,7 +268,8 @@ function M.checkpoint(db: sql.DB, actor: string, request: unknown): Result
         if not attempt then return failure("NOT_FOUND", "attempt does not exist") end
         local current, current_err = stored(tx, head.thread_id, attempt_id)
         if not current then return storage(current_err or "read carrier") end
-        local value = view(current)
+        local value, damaged = view(current)
+        if not value then return storage(damaged or "read checkpoint") end
         value.attempt_id = attempt_id
         value.action_id = attempt.action_id
         value.attempt_state = attempt.state

@@ -111,12 +111,8 @@ local function handle(raw: unknown): Reply
     local saved = bounds.object(pulled.checkpoint)
     if not saved or saved.attempt_id ~= attempt_id then return fail("hook turn belongs to a different native attempt") end
     -- What the exchange keeps between answers of one turn.
-    local point: {plan_digest: string, permissions: {checkpoint.Permission}} = {plan_digest = plan_digest, permissions = {}}
-    if saved.permission_checkpoint ~= nil then
-        local kept = bounds.object(saved.permission_checkpoint)
-        if not kept or kept.plan_digest ~= plan_digest then return fail("permission checkpoint admission changed") end
-        point.permissions = (bounds.array(kept.permissions) or {}) :: {checkpoint.Permission}
-    end
+    local point, point_error = checkpoint.turn_permissions(saved.permission_checkpoint, plan_digest)
+    if not point then return fail(tostring(point_error)) end
     local state: exchange.State = {binding_id = binding_id, request = {owner_id = session, session_ref = session, workspace_id = workspace, thread_id = thread_id,
             preferences = profiles.preferences(effective_profile), action_id = action_id, attempt_id = attempt_id}, plan_digest = plan_digest, epoch = 1, permissions = point.permissions, proposal_kind = "operation",
         exchange = {adapter = accepted.adapter, approver_policy = accepted.approver_policy,
@@ -149,7 +145,9 @@ local function handle(raw: unknown): Reply
             response = line
             return commit({records.hook_write(write_id)})
         end}
-    local asked: {Object} = {hook_exchange.intent(accepted.adapter, event_id, payload)}
+    local intent, intent_error = hook_exchange.intent(accepted.adapter, event_id, payload)
+    if not intent then return fail(tostring(intent_error)) end
+    local asked: {Object} = {intent}
     local detected, detect_error = exchange.detect(ctx, asked)
     if detect_error then return fail(detect_error) end
     if detected == 0 then

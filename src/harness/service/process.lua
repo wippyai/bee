@@ -20,7 +20,6 @@ local REOPEN_LAST_MS = 30000
 local TOPIC_INPUT = "bee.carrier.input"
 -- run drives one attempt; the test harness passes hooks, production none.
 -- controller is the only process whose input requests are honoured.
-type Subscription = {channel: channel.Channel<process.Message>, handle: ((string, unknown) -> ())?}
 local function drive(attempt_id: string, mode: Mode, controller: string?, after: ((string) -> ())?): {[string]: unknown}
     local io = transport.io(function(step: string)
         seam.call("bee.harness.service.carrier.step", {step = step, controller = controller})
@@ -28,8 +27,8 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     end)
     -- Subscriptions come first: the runner announces itself and may emit
     -- output the moment placement starts it.
-    local function listen(topic: string): Subscription
-        return {channel = assert(process.listen(topic, {message = true})), handle = nil}
+    local function listen(topic: string): channel.Channel<process.Message>
+        return assert(process.listen(topic, {message = true}))
     end
     local states, outputs, exits, acks = listen(placement_protocol.TOPIC_STARTED), listen(placement_protocol.TOPIC_OUTPUT), listen(placement_protocol.TOPIC_EXIT), listen(placement_protocol.TOPIC_ACK)
     local attached, statuses = listen(placement_protocol.TOPIC_ATTACHED), listen(placement_protocol.TOPIC_WRITE_STATUS)
@@ -136,14 +135,14 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
             close_grace = time.after(tostring(spec.timeouts.stop_grace_ms) .. "ms")
         end
     end
-    states.handle = function(_: string, value: unknown)
+    local function take_state(value: unknown)
         local hint = placement_protocol.decode_state_hint(value)
         if hint and hint.attempt_id == spec.attempt_id and hint.generation == session.epoch then
             check("startup state", machine.on_startup(io, session))
             flush_queued()
         end
     end
-    outputs.handle = function(sender: string, value: unknown)
+    local function take_output(sender: string, value: unknown)
         if session.placement_state == "starting" then check("startup state before output", machine.on_startup(io, session)) end
         local data = placement_protocol.decode_output(value)
         if data then check("output", machine.on_output(io, session, sender, data)) end
@@ -152,19 +151,18 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         local data = placement_protocol.decode_exit(value)
         if data then machine.on_exit(io, session, sender, data) end
     end
-    exits.handle = take_exit
-    acks.handle = function(sender: string, value: unknown)
+    local function take_ack(sender: string, value: unknown)
         local data = placement_protocol.decode_input_ack(value)
         if data then check("write ack", machine.on_write_ack(io, session, sender, data)) end
     end
-    attached.handle = function(sender: string, value: unknown)
+    local function take_attached(sender: string, value: unknown)
         local data = placement_protocol.decode_state_hint(value)
         if not data or not machine.on_attached(session, sender, data) then return end
         check("reconcile writes", machine.reconcile_writes(io, session))
         flush_queued()
         advance(false)
     end
-    statuses.handle = function(sender: string, value: unknown)
+    local function take_status(sender: string, value: unknown)
         local data = placement_protocol.decode_write_status(value)
         if data then check("write status", machine.on_write_status(io, session, sender, data)) end
     end
@@ -174,7 +172,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         local topic = data and bounds.text(data.reply_topic, 128)
         return topic and topic:match("^bee%.carrier%." .. kind .. "%.reply/[a-zA-Z0-9%-]+$")
     end
-    permission_hooks.handle = function(sender: string, value: unknown)
+    local function take_permission_hook(sender: string, value: unknown)
         local data, topic = bounds.object(value), reply_topic(value, "permission")
         if not data or not topic then return end
         local answer, err = part_gateway.permission_hook(io, session, data)
@@ -182,13 +180,13 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         if answer and answer.pending == true and event_id then held[#held + 1] = {to = sender, topic = topic, event_id = event_id}
         else process.send(sender, topic, {ok = answer ~= nil, value = answer and {permission_response = answer.permission_response} or nil, error = err}) end
     end
-    extension_hooks.handle = function(sender: string, value: unknown)
+    local function take_extension_hook(sender: string, value: unknown)
         local topic = reply_topic(value, "extension")
         if not topic then return end
         local answer, err = part_gateway.extension_hook(io, session, value)
         process.send(sender, topic, {ok = answer ~= nil, value = answer, error = err})
     end
-    inputs.handle = function(sender: string, value: unknown)
+    local function take_input(sender: string, value: unknown)
         local data = bounds.object(value)
         if controller and sender == controller and data and type(data.write_id) == "string" and type(data.data) == "string" then
             queued[#queued + 1] = {write_id = data.write_id, data = data.data}
@@ -197,7 +195,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
     end
     while true do
         local cases = {events:case_receive()}
-        for _, topic in ipairs(topics) do cases[#cases + 1] = topic.channel:case_receive() end
+        for _, topic in ipairs(topics) do cases[#cases + 1] = topic:case_receive() end
         if close_grace then cases[#cases + 1] = close_grace:case_receive() end
         local wake: time.Timer? = nil
         local wake_channel: channel.Channel<time.Time>? = nil
@@ -215,7 +213,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         local selected
         if session.runner_ended or session.settled or (session.exit and not session.runner) then
             local remaining = {default = true}
-            for _, topic in ipairs(runner_topics) do remaining[#remaining + 1] = topic.channel:case_receive() end
+            for _, topic in ipairs(runner_topics) do remaining[#remaining + 1] = topic:case_receive() end
             selected = channel.select(remaining)
             if selected.default then
                 if session.placement_state == "starting" then
@@ -236,7 +234,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         seam.call("bee.harness.service.carrier.wake", {controller = controller, reason = woken})
         if close_grace and selected.channel == close_grace then
             close_grace = nil
-            local queued_exit = channel.select({exits.channel:case_receive(), default = true})
+            local queued_exit = channel.select({exits:case_receive(), default = true})
             if not queued_exit.default and queued_exit.ok then take_exit(tostring(queued_exit.value:from()), queued_exit.value:payload():data()) end
             if not session.exit then
                 local _, stop_error = machine.stop_session(io, session)
@@ -253,11 +251,17 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         elseif selected.channel == events then
             if selected.value.kind == process.event.CANCEL then break end
             if selected.value.kind == process.event.EXIT then machine.on_runner_exit(session, tostring(selected.value.from)) end
-        else
-            for _, topic in ipairs(topics) do
-                local handle = topic.handle
-                if handle and selected.channel == topic.channel then handle(tostring(selected.value:from()), selected.value:payload():data()) end
-            end
+        elseif woken == "event" and not selected.default then
+            local sender, value = tostring(selected.value:from()), selected.value:payload():data()
+            if selected.channel == states then take_state(value)
+            elseif selected.channel == outputs then take_output(sender, value)
+            elseif selected.channel == exits then take_exit(sender, value)
+            elseif selected.channel == acks then take_ack(sender, value)
+            elseif selected.channel == attached then take_attached(sender, value)
+            elseif selected.channel == statuses then take_status(sender, value)
+            elseif selected.channel == inputs then take_input(sender, value)
+            elseif selected.channel == permission_hooks then take_permission_hook(sender, value)
+            elseif selected.channel == extension_hooks then take_extension_hook(sender, value) end
         end
         if woken ~= "deadline" and woken ~= "hint" then advance(false) end
         drain_hooks()
@@ -287,7 +291,7 @@ local function drive(attempt_id: string, mode: Mode, controller: string?, after:
         process.send(hook.to, hook.topic, {ok = false, error = "the attempt ended before the permission was answered"})
     end
     if session.runner then process.unmonitor(session.runner) end
-    for _, topic in ipairs(topics) do process.unlisten(topic.channel) end
+    for _, topic in ipairs(topics) do process.unlisten(topic) end
     if hook_signals then hook_signals:close() end
     if hints then
         part_hints.close_hints(io, session)

@@ -13,6 +13,7 @@ local process = require("process")
 local security = require("security")
 local time = require("time")
 local protocol = require("protocol")
+local placement_decode = require("placement_decode")
 local store = require("store")
 local arrange = require("arrange")
 local grants = require("grants")
@@ -482,6 +483,15 @@ local function define_tests()
             end
             test.eq(code("bee.placement.native.binding:attach", {attempt_id = attempt_id, recipient = tostring(process.pid()), generation = 1}), "FORBIDDEN")
             test.eq(state_of(attempt_id), "intended")
+            -- Its owner reads how it stands; nobody else does.
+            local outcome = assert(placement_decode.outcome(native_fixture.value(native_fixture.call(OWNER, "outcome", {attempt_id = attempt_id})), attempt_id))
+            test.eq(outcome.attempt.execution_state, "intended")
+            test.is_nil(outcome.conversation)
+            test.is_false(outcome.conversation_conflict)
+            local stranger = native_fixture.call("somebody-else", "outcome", {attempt_id = attempt_id})
+            test.eq(stranger.error and stranger.error.code, "FORBIDDEN")
+            local unknown = native_fixture.call(OWNER, "outcome", {attempt_id = "never-recorded"})
+            test.eq(unknown.error and unknown.error.code, "NOT_FOUND")
             -- No stage takes anything but the attempt it names.
             local spec = native_fixture.resolved(request)
             for _, method in ipairs({"start", "attach", "stop", "cleanup", "clear", "reconcile"}) do

@@ -45,8 +45,9 @@ local function define_tests()
                 if not planned then return tostring(plan_error) end
                 test.neq(planned.launch.working_directory_ref, "elsewhere")
                 value(call("bee.tests.harness:record_attempt", admitted.request))
-                local prepared, prepare_error = part_launch.prepare(io, planned, {})
-                return (not prepared or prepare_error) and tostring(prepare_error) or nil
+                local prepared = assert(part_launch.claim(io, planned))
+                local prepare_error = part_launch.bind(io, prepared, {})
+                return prepare_error
             end
             for _, executable in ipairs({"/bin/sh", "/opt/elsewhere/claude", "sh"}) do
                 test.contains(tostring(widened({executable = executable})), "binds no executable " .. executable)
@@ -77,8 +78,9 @@ local function define_tests()
                 local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
                 value(call("bee.tests.harness:record_attempt", admitted.request))
-                local prepared, prepare_error = part_launch.prepare(io, planned, {})
-                if not prepared or prepare_error then error(tostring(prepare_error)) end
+                local prepared = assert(part_launch.claim(io, planned))
+                local prepare_error = part_launch.bind(io, prepared, {})
+                if prepare_error then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
                 local row = assert(placement_store.row(db, assert(bounds.id(admitted.attempt_id))))
                 local stored, stored_error = placement_store.spec(row)
@@ -219,8 +221,9 @@ local function define_tests()
                 local planned, plan_error = planning.plan(io, carrier_fixtures.request(admitted.request))
                 if not planned then error(tostring(plan_error)) end
                 value(call("bee.tests.harness:record_attempt", admitted.request))
-                local prepared, prepare_error = part_launch.prepare(io, planned, {})
-                if not prepared or prepare_error then error(tostring(prepare_error)) end
+                local prepared = assert(part_launch.claim(io, planned))
+                local prepare_error = part_launch.bind(io, prepared, {})
+                if prepare_error then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
                 local row, row_error = placement_store.row(db, assert(bounds.id(admitted.attempt_id)))
                 db:release()
@@ -327,8 +330,9 @@ local function define_tests()
                 test.eq(planned.launch.argv[1], "--profile")
                 test.eq(planned.launch.argv[2], "fixture-profile")
                 value(call("bee.tests.harness:record_attempt", admitted.request))
-                local prepared, prepare_error = part_launch.prepare(io, planned, {})
-                if not prepared or prepare_error then error(tostring(prepare_error)) end
+                local prepared = assert(part_launch.claim(io, planned))
+                local prepare_error = part_launch.bind(io, prepared, {})
+                if prepare_error then error(tostring(prepare_error)) end
                 local db = assert(placement_store.open())
                 local row = assert(placement_store.row(db, assert(bounds.id(admitted.attempt_id))))
                 local stored, stored_error = placement_store.spec(row)

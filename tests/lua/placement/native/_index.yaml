@@ -599,6 +599,7 @@ entries:
     launch_environment: bee.placement.native.service.launch:environment
     arrange: bee.tests.placement:arrange
     test: wippy.test:test
+    placement_decode: bee.placement:decode
     bounds: bee.drivers.values:bounds
     principals: bee.tests.support.principals:bound
     service: bee.placement.native.service:service

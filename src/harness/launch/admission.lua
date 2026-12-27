@@ -9,7 +9,7 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local definition = require("definition")
 local folders = require("folders")
-local store = require("store")
+local database = require("database")
 local setup = require("setup")
 local harness_types = require("harness_types")
 local placement_types = require("placement_types")
@@ -64,7 +64,7 @@ local function place(workspace: string, name: string, access: placement_types.Ac
     local caller = security.actor()
     local meta = caller and bounds.object(caller:meta())
     if not meta or meta.workspace_id ~= workspace then return nil, resolution.fail("DENIED", "caller may not use folders of workspace " .. workspace) end
-    local db, open_error = store.open()
+    local db, open_error = database.open()
     if not db then return nil, resolution.fail("STORAGE", open_error or "open node store") end
     local folder, code, refused = folders.find(db, workspace, name, access, subpath)
     db:release()

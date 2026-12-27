@@ -9,7 +9,7 @@ local security = require("security")
 local bounds = require("bounds")
 local definition = require("definition")
 local folders = require("folders")
-local store = require("store")
+local database = require("database")
 local resolution = require("resolution")
 local folder_consent = require("folder_consent")
 local part_request = require("part_request")
@@ -76,7 +76,7 @@ function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_re
         return place, nil
     end
     if folder then
-        local db, open_error = store.open()
+        local db, open_error = database.open()
         if not db then return nil, fail("STORAGE", open_error or "open node store") end
         local named, code, refused = folders.find(db, workspace, folder, "write", nil)
         db:release()
@@ -119,7 +119,7 @@ function M.run(plan: resolution.Plan, workspace: string, workdir: part_request.W
         expected_definition_digest = launch.digest, placement_kind = plan.choice.placement_binding.placement_kind, private_home = placement ~= nil and placement.kind == "native" and placement.home == "private"})
     local reply = bounds.object(raw)
     if call_error or not reply or reply.ok ~= true then return nil, fail("UNAVAILABLE", tostring(call_error or (reply and reply.error) or "setup reply")) end
-    local db, open_error = store.open()
+    local db, open_error = database.open()
     if not db then return nil, fail("STORAGE", open_error or "open node store") end
     for _, place in ipairs(places) do
         local code, refused = folders.define(db, {workspace_id = workspace, name = place.name, root_ref = place.root_ref, subpath = place.subpath, access = "write"})

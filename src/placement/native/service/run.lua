@@ -66,7 +66,7 @@ function M.refuse(run: Run, reason: string): string
         attempt = failed.attempt
         if not failed.ok then reason = reason .. "; record failed start: " .. tostring(failed.message) end
     end
-    if attempt and transitions.ended(attempt.execution_state) then
+    if attempt and types.ended(attempt.execution_state) then
         local cleaned, cleanup_error = run.executor.cleanup(attempt, true)
         if not cleaned then reason = reason .. "; cleanup: " .. tostring(cleanup_error) end
     end

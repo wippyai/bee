@@ -121,6 +121,7 @@ entries:
   method: run
   modules:
   - hash
+  - json
   meta:
     type: test
     suite: bee
@@ -160,6 +161,21 @@ entries:
     bounds: bee.drivers.values:bounds
     definitions: bee.harness.launch:definitions
     policy: bee.harness.carrier:policy
+- name: hints_test
+  kind: function.lua
+  source: file://hints_test.lua
+  method: run
+  meta:
+    type: test
+    suite: bee
+  imports:
+    test: wippy.test:test
+    spec_fixture: bee.tests.placement:spec_fixture
+    bounds: bee.drivers.values:bounds
+    checkpoint: bee.harness.carrier:checkpoint
+    stream_json: bee.drivers.transport:stream_json
+    machine: bee.harness.carrier:machine
+    part_hints: bee.harness.carrier:hints
 - name: window_hooks_test
   kind: function.lua
   source: file://window_hooks_test.lua

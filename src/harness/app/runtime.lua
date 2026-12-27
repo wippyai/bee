@@ -22,6 +22,7 @@ local resolution = require("resolution")
 local transport = require("transport")
 local machine = require("machine")
 local part_output = require("part_output")
+local part_placement = require("part_placement")
 local part_launch = require("part_launch")
 local part_gateway = require("part_gateway")
 local carrier_records = require("carrier_records")
@@ -106,11 +107,21 @@ local function failed(screen: Screen, status: string, settle: (() -> string)?)
     end, waits)
 end
 
--- withdraw ends an attempt whose window was closed while it was being started.
-local function withdraw(io: machine.IO, started: Started)
+-- Answer is what a start came to. stuck: what an earlier agent left could not
+-- be ended.
+type Answer = {started: Started?, refused: resolution.Reply?, stuck: boolean}
+-- withdraw is the one rule for a window closed while a start is under way: it
+-- waits for that start's answer and ends the attempt it made, so nothing keeps
+-- running or holds the session behind a window that is gone.
+local function withdraw(io: machine.IO, completed: channel.Channel<Answer>)
+    local late = completed:receive()
+    local started = late and late.started
+    if not started then return end
     if started.carrier then process.cancel(started.carrier, "window closed"); return end
-    local spec = machine.load(io, started.attempt_id)
-    if spec then part_output.placed(io, spec, "stop") end
+    local spec, unread = machine.load(io, started.attempt_id)
+    local stopped, unstopped = nil, unread
+    if spec then stopped, unstopped = part_placement.stop(io, spec) end
+    if not stopped then logger:warn("Agent of a closed window not withdrawn", {attempt_id = started.attempt_id, cause = unstopped}) end
 end
 
 -- progress_wait shows on the current screen how a container image is prepared.
@@ -122,29 +133,23 @@ local function progress_wait(show: (string) -> ()): launch_screen.Wait
     end}
 end
 
-type Answer = {started: Started?, refused: resolution.Reply?}
-type Restored = {started: Started?, refused: resolution.Reply?, stuck: boolean}
 -- start starts a new agent and answers with its attempt, or shows why there is
 -- none. A window closed meanwhile ends what the start made.
 local function start(screen: Screen, io: machine.IO, request: part_request.Request): Started?
     local status = "Preparing the Agent launch…"
     local progress = progress_wait(function(detail: string) status = detail end)
     request.progress_recipient = tostring(process.pid())
-    local completed = channel.new(1)
+    local completed: channel.Channel<Answer> = channel.new(1)
     coroutine.spawn(function()
         local started, refused = direct_launch.start(request)
-        completed:send({started = started, refused = refused})
+        completed:send({started = started, refused = refused, stuck = false})
     end)
     local answer: Answer? = nil
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
         return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc or Ctrl+Q closes")
     end, {progress, {channel = completed, take = function(value: Answer): string? answer = value; return "answered" end}})
     process.unlisten(progress.channel)
-    if not answer then
-        local late = completed:receive()
-        if late and late.started then withdraw(io, late.started) end
-        return nil
-    end
+    if not answer then withdraw(io, completed); return nil end
     if answer.started then return answer.started end
     local fault = answer.refused and answer.refused.error
     failed(screen, "Managed window admission: " .. (fault and fault.code .. ": " .. fault.message or "launch admission did not return a result"))
@@ -153,15 +158,18 @@ end
 
 -- restore starts the agent that continues a saved window. Its earlier agent may
 -- hold the session, and the person can answer for it: that it is gone, or that
--- what it left may end or stay. A cancelled restore hands nothing on.
+-- what it left may end or stay. A window closed meanwhile ends what the
+-- restore made.
 local function restore(screen: Screen, io: machine.IO, request: part_request.Request, saved: recovery.Saved): Started?
     local status = "Restoring Agent…"
     local progress = progress_wait(function(detail: string) status = detail end)
     request.progress_recipient = tostring(process.pid())
-    local completed = channel.new(1)
+    local completed: channel.Channel<Answer> = channel.new(1)
+    local pending = false
     local function attempt(answered: restore_view.Held?)
+        pending = true
         coroutine.spawn(function()
-            local answer: Restored = {started = nil, refused = nil, stuck = false}
+            local answer: Answer = {started = nil, refused = nil, stuck = false}
             local ok, unexpected = pcall(function()
                 if answered then
                     local gone, clear_error = part_output.ask(io, CLEAR, {attempt_id = saved.previous_attempt_id, leave = answered == "stuck"})
@@ -185,8 +193,8 @@ local function restore(screen: Screen, io: machine.IO, request: part_request.Req
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
         if refused then return restore_view.refused(width, height, preferences, refused, held) end
         return restore_view.draw(width, height, preferences, status)
-    end, {progress, {channel = completed, take = function(answer: Restored): string?
-        started = answer.started
+    end, {progress, {channel = completed, take = function(answer: Answer): string?
+        pending, started = false, answer.started
         if started then return "answered" end
         -- A person reads why the restore was refused; its code stays in the log.
         local fault = answer.refused and answer.refused.error
@@ -204,6 +212,7 @@ local function restore(screen: Screen, io: machine.IO, request: part_request.Req
         return nil
     end)
     process.unlisten(progress.channel)
+    if pending then withdraw(io, completed) end
     return started
 end
 
@@ -319,7 +328,7 @@ local function run(screen: Screen, checkpoint_results: channel.Channel<process.M
     local unfit = (spec.mode ~= "window" or spec.protocol ~= "pty") and "Managed window requires a PTY window profile"
         or not open and "window component does not support the selected placement binding" or nil
     if unfit then
-        part_output.placed(io, spec, "stop")
+        part_placement.stop(io, spec)
         failed(screen, unfit)
         return nil
     end
@@ -341,14 +350,15 @@ local function run(screen: Screen, checkpoint_results: channel.Channel<process.M
     local unwatched = placement_window.await(spec.attempt_id)
     if unwatched then logger:warn("Attempt not watched for this window", {attempt_id = spec.attempt_id, cause = unwatched}) end
     step("Preparing process")
-    local prepared, preparation_error = part_launch.prepare(io, spec, steps)
-    if not prepared then failed(screen, "Managed window preparation: " .. tostring(preparation_error)); return nil end
-    local session: machine.Session = prepared
+    local claimed, unclaimed = part_launch.claim(io, spec)
+    if not claimed then failed(screen, "Managed window preparation: " .. tostring(unclaimed)); return nil end
+    local session: machine.Session = claimed
     local function abandon(reason: string): nil
         failed(screen, reason, function(): string return part_launch.abandon(io, session, reason) end)
         return nil
     end
-    if preparation_error then return abandon("Managed window preparation: " .. preparation_error) end
+    local unbound = part_launch.bind(io, session, steps)
+    if unbound then return abandon("Managed window preparation: " .. unbound) end
     if spec.notice then
         step("Waiting for login-screen confirmation")
         if not login(screen, spec.notice) then
@@ -377,16 +387,13 @@ local function run(screen: Screen, checkpoint_results: channel.Channel<process.M
             drained:send({complete = complete, problem = problem, retry = passes})
         end)
     end
-    -- last_hooks collects what the ended agent still reported, within the
-    -- host's drain budget.
-    local function last_hooks(limit_ms: integer): boolean
-        local collected = channel.new(1)
-        coroutine.spawn(function()
-            if draining then drained:receive() end
-            collected:send((part_gateway.last_hooks(io, session)))
-        end)
-        local selected = channel.select({collected:case_receive(), time.after(tostring(math.max(1, limit_ms)) .. "ms"):case_receive()})
-        return selected.channel == collected and selected.value == true
+    -- last_hooks collects what the ended agent still reported. The session has
+    -- one writer at a time: a drain under way ends first, then this process
+    -- collects, and only what it returns to writes the session again.
+    local function last_hooks(limit_ms: integer?): boolean
+        if draining then drained:receive(); draining = false end
+        local complete = part_gateway.last_hooks(io, session, limit_ms)
+        return complete
     end
     local started_error = part_launch.ran(io, session)
     if not started_error then
@@ -397,7 +404,7 @@ local function run(screen: Screen, checkpoint_results: channel.Channel<process.M
     if started_error then
         terminal:close()
         local result = terminal:done():receive()
-        last_hooks(spec.timeouts.hook_drain_ms)
+        last_hooks()
         terminal:finish(result)
         return abandon("native window started but its start was not recorded: " .. started_error)
     end
@@ -506,8 +513,8 @@ local function run(screen: Screen, checkpoint_results: channel.Channel<process.M
     if signals then signals:close() end
     terminal:close()
     if not terminal_result then terminal_result = done:receive() end
-    local limit_ms = spec.timeouts.hook_drain_ms
-    local complete = last_hooks(cancelled and math.min(limit_ms, 1000) or limit_ms)
+    -- A cancelled process is ended soon, whether it is done or not.
+    local complete = last_hooks(cancelled and 1000 or nil)
     local finished, finish_error = terminal:finish(terminal_result)
     if not finished then error("Managed window finish: " .. tostring(finish_error)) end
     -- A PTY only says the native UI completed. It never proves an agent turn

@@ -76,6 +76,7 @@ entries:
     sessions: bee.threads.sessions.client:sessions
     transport: bee.harness.carrier:transport
     part_output: bee.harness.carrier:output
+    part_placement: bee.harness.carrier:placement
     part_gateway: bee.harness.carrier:gateway
     carrier_records: bee.harness.carrier:records
     gateway_hooks: bee.gateway.hooks:hooks

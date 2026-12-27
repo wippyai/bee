@@ -10,6 +10,7 @@ local security = require("security")
 local time = require("time")
 local bounds = require("bounds")
 local canonical = require("canonical")
+local checkpoint = require("checkpoint")
 local identity = require("identity")
 local admission = require("admission")
 local setup = require("setup")
@@ -18,7 +19,6 @@ local resolution = require("resolution")
 local planning = require("planning")
 local transport = require("transport")
 local harness_types = require("harness_types")
-local store = require("store")
 local native = require("native")
 local docker = require("docker")
 local M = {}
@@ -69,18 +69,11 @@ local function create(request: Request, digest: string): (Started?, Reply?)
     if refused then return nil, refused end
     return {thread_id = admitted.thread_id, action_id = admitted.action_id, attempt_id = admitted.attempt_id, session_ref = admitted.session_ref, mode = plan.mode}, nil
 end
--- recorded reads what a key already started for this requester.
-local function recorded(requester: string, request: Request, digest: string): (Started?, Reply?)
-    local db, open_error = store.open()
-    if not db then return nil, fail("STORAGE", open_error or "open placement store") end
-    local row, row_error = store.by_key(db, requester, request.request_id)
-    db:release()
-    if row_error then return nil, fail("STORAGE", row_error) end
-    if not row then return nil, nil end
-    if row.request_digest ~= digest then return nil, fail("CONFLICT", "request " .. request.request_id .. " was already used to start something else") end
-    local stored, stored_error = store.spec(row)
-    if not stored then return nil, fail("STORAGE", stored_error or "attempt spec unreadable") end
-    return {thread_id = stored.thread_id, action_id = stored.action_id, attempt_id = stored.attempt_id, session_ref = stored.session_ref, mode = stored.mode}, nil
+-- recorded is what this requester already started under a key.
+local function recorded(request: Request, digest: string): (Started?, Reply?)
+    local spec, refused = native.recorded(request.request_id, digest)
+    if not spec then return nil, refused end
+    return {thread_id = spec.thread_id, action_id = spec.action_id, attempt_id = spec.attempt_id, session_ref = spec.session_ref, mode = spec.mode}, nil
 end
 local function carrier_host(): (string?, Reply?)
     local linked = registry.get(M.CARRIER_HOST_REF)
@@ -94,10 +87,13 @@ end
 -- carry starts the carrier of an agent that has no window. It outlives this
 -- call; whoever routes the launch monitors it.
 local function carry(started: Started): Reply
-    local stored = call(admission.THREADS .. ":checkpoint", {thread_id = started.thread_id, attempt_id = started.attempt_id})
+    local value, refused = call(admission.THREADS .. ":checkpoint", {thread_id = started.thread_id, attempt_id = started.attempt_id})
+    if not value then return refused or fail("UNAVAILABLE", "the thread did not answer for the attempt") end
+    local stored, damaged = checkpoint.stored(value, started.attempt_id)
+    if not stored then return fail("CONFLICT", damaged or "the thread's record of the attempt is malformed") end
     started.mode = "open"
-    if stored and stored.attempt_state == "ended" then started.mode = "settled"
-    elseif stored and stored.checkpoint ~= nil then started.mode = "resume" end
+    if stored.attempt_state == "ended" then started.mode = "settled"
+    elseif stored.checkpoint then started.mode = "resume" end
     if started.mode ~= "settled" then
         local host, host_refused = carrier_host()
         if not host then return host_refused or fail("UNAVAILABLE", "carrier process host is unavailable") end
@@ -117,11 +113,10 @@ end
 function M.start(value: unknown): Reply
     local request, decode_error = part_request.decode_request(value)
     if not request then return fail("INVALID", decode_error or "invalid request") end
-    local requester = identity.actor()
-    if not requester then return fail("UNAUTHENTICATED", "no actor") end
+    if not identity.actor() then return fail("UNAUTHENTICATED", "no actor") end
     local digest, digest_error = M.digest(request)
     if not digest then return fail("INVALID", digest_error or "request is not measurable") end
-    local started, refused = recorded(requester, request, digest)
+    local started, refused = recorded(request, digest)
     if refused then return refused end
     if not started then
         if not security.can("bee.harness.launch", request.definition_ref) then return fail("FORBIDDEN", "starting " .. request.definition_ref .. " requires a host grant") end

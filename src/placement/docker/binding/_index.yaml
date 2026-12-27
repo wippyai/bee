@@ -25,7 +25,6 @@ entries:
   source: file://methods.lua
   method: prepare_environment
   imports: &id001
-    transitions: bee.placement:transitions
     attempt_feed: bee.placement.native.persist:attempt_feed
     bounds: bee.drivers.values:bounds
     profiles: bee.placement.profiles:profiles

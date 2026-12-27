@@ -20,7 +20,7 @@ entries:
   - security
   imports:
     credential_protocol: bee.credentials:protocol
-    store: bee.placement.native.persist:store
+    database: bee.persist:database
     setup: bee.harness.launch:setup
     harness_types: bee.harness:types
     bounds: bee.drivers.values:bounds
@@ -51,7 +51,7 @@ entries:
     planning: bee.harness.carrier:planning
     transport: bee.harness.carrier:transport
     resolution: bee.harness.launch:resolve
-    store: bee.placement.native.persist:store
+    checkpoint: bee.harness.carrier:checkpoint
 - name: start
   kind: function.lua
   meta:
@@ -63,6 +63,7 @@ entries:
   security:
     policies:
     - bee.harness.security:carrier_policy
+    - bee.harness.security:attempt_run_policy
     - bee.harness.security:carrier_environment_policy
     - bee.harness.security:launch_spawn_policy
     - bee.harness.security:interactive_session_policy
@@ -368,7 +369,7 @@ entries:
   imports:
     definition: bee.harness.launch:definitions
     folders: bee.node:folders
-    store: bee.placement.native.persist:store
+    database: bee.persist:database
     part_request: bee.harness.launch:request
     bounds: bee.drivers.values:bounds
     resolution: bee.harness.launch:resolve

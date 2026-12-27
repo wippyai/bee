@@ -3,7 +3,6 @@
 -- production process and under a test harness that stops it between steps.
 -- Every durable fact lives in thread records, placement receipts and the
 -- checkpoint; the machine keeps only what the checkpoint holds.
-local bounds = require("bounds")
 local checkpoint = require("checkpoint")
 local records = require("records")
 local settle = require("settle")
@@ -12,6 +11,7 @@ local placement_protocol = require("placement_protocol")
 local placement_decode = require("placement_decode")
 local permission_exchange = require("permission_exchange")
 local part_output = require("part_output")
+local part_placement = require("part_placement")
 local part_planning = require("part_planning")
 local part_launch = require("part_launch")
 local part_gateway = require("part_gateway")
@@ -20,23 +20,14 @@ type Object = part_output.Object
 type IO = part_output.IO
 type Spec = part_output.Spec
 type Session = part_output.Session
-local must = part_output.must
 local step = part_output.step
-local placed = part_output.placed
 local from_runner = part_output.from_runner
 local control_record = part_output.control_record
 M.THREADS = part_output.THREADS
 M.MAX_RECORDS_PER_COMMIT = part_output.MAX_RECORDS_PER_COMMIT
 M.MAX_FRAME_BYTES = part_output.MAX_FRAME_BYTES
 M.write = part_output.write
--- load reads what the attempt runs. The attempt id is all a carrier is given.
-function M.load(io: IO, attempt_id: string): (Spec?, string?)
-    local value, err = must(io, "bee.placement.native.binding:spec", {attempt_id = attempt_id})
-    if err then return nil, err end
-    local stored = bounds.object(value)
-    if not stored or stored.attempt_id ~= attempt_id then return nil, "the stored spec names another attempt" end
-    return stored :: Spec, nil
-end
+M.load = part_placement.spec
 function M.on_output(io: IO, session: Session, sender: string, message: placement_protocol.Output): (boolean, string?)
     return part_output.on_output(io, session, sender, message, M.MAX_RECORDS_PER_COMMIT)
 end
@@ -51,7 +42,7 @@ local function start(io: IO, session: Session): string?
     local binding = session.checkpoint.gateway_binding
     local unready = binding and part_gateway.ready(io, binding) or nil
     if unready then return unready end
-    local attempt, start_error = placed(io, session.spec, "start", {gateway_binding = binding})
+    local attempt, start_error = part_placement.start(io, session.spec, binding)
     if not attempt then return "placement start failed: " .. tostring(start_error) end
     step(io, "placement_started")
     session.runner = attempt.runner
@@ -63,17 +54,17 @@ end
 function M.open(io: IO, spec: Spec): (Session?, string?)
     local unfit = structured(spec)
     if unfit then return nil, unfit end
-    local session, err = part_launch.prepare(io, spec, {})
-    if not session then return nil, err end
-    err = err or start(io, session)
-    if err then
-        part_launch.abandon(io, session, err)
-        return nil, err
+    local session, unclaimed = part_launch.claim(io, spec)
+    if not session then return nil, unclaimed end
+    local problem = part_launch.bind(io, session, {}) or start(io, session)
+    if problem then
+        part_launch.abandon(io, session, problem)
+        return nil, problem
     end
     return session, nil
 end
 function M.on_startup(io: IO, session: Session): (boolean, string?)
-    local attempt, read_error = placed(io, session.spec, "status")
+    local attempt, read_error = part_placement.status(io, session.spec)
     if not attempt then return false, "startup state: " .. tostring(read_error) end
     if attempt.attempt_id ~= session.spec.attempt_id or attempt.attachment_generation ~= session.epoch then return false, "startup state belongs to another attempt or generation" end
     local started_error = part_launch.started(io, session, attempt)
@@ -88,10 +79,10 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
     local unfit = structured(spec)
     if unfit then return nil, unfit end
     step(io, "resuming")
-    local session, claim, claim_error = part_launch.take(io, spec, "claim:" .. io.key())
-    if not session or not claim then return nil, claim_error end
-    if not claim.checkpoint then return nil, "no checkpoint to resume from" end
-    local attempt, status_error = placed(io, spec, "status")
+    local session, claim_error = part_launch.take(io, spec, "claim:" .. io.key())
+    if not session then return nil, claim_error end
+    if not session.recovered then return nil, "no checkpoint to resume from" end
+    local attempt, status_error = part_placement.status(io, spec)
     if not attempt then return nil, status_error end
     if attempt.start_failure then return nil, "failed start: " .. attempt.start_failure end
     if attempt.execution_state == "intended" then
@@ -118,7 +109,7 @@ function M.resume(io: IO, spec: Spec): (Session?, string?)
     -- asked about, and settlement comes from the recorded exit after the
     -- drain. A live reattachment requires placement's acknowledged, durable
     -- runner fence.
-    local attached, attach_error = placed(io, spec, "attach", {recipient = io.self_pid(), generation = session.epoch})
+    local attached, attach_error = part_placement.attach(io, spec, session.epoch)
     if attached then
         session.runner = attached.runner
         started_error = part_launch.started(io, session, attached)
@@ -161,7 +152,7 @@ end
 -- through placement, which keeps signal and cleanup authority.
 function M.stop_session(io: IO, session: Session): (string, string?)
     if session.exit or not session.runner then return "none", nil end
-    local stopped, stop_error = placed(io, session.spec, "stop", {mode = "cooperative"})
+    local stopped, stop_error = part_placement.stop(io, session.spec)
     return stopped and "stopping" or "none", stop_error
 end
 -- decide is how the turn ends by what was observed so far; nil while more may
@@ -240,9 +231,9 @@ function M.close(io: IO, session: Session): (placement_types.Attempt?, string?)
         io.call(part_gateway.GATEWAY .. ":hook_reject", {binding_id = binding_id, carrier_epoch = session.epoch, reason = "attempt settled"})
     end
     part_gateway.revoke(io, binding_id)
-    local attempt, status_error = placed(io, session.spec, "status")
+    local attempt, status_error = part_placement.status(io, session.spec)
     if not attempt or attempt.execution_state ~= "exited" or attempt.cleanup_state ~= "pending" then return attempt, status_error end
-    return placed(io, session.spec, "cleanup")
+    return part_placement.cleanup(io, session.spec)
 end
 local function pending_write(session: Session, write_id: string): checkpoint.PendingWrite?
     for _, pending in ipairs(session.checkpoint.pending_writes) do

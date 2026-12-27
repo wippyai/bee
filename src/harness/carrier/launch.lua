@@ -6,6 +6,7 @@ local placement_types = require("placement_types")
 local checkpoint = require("checkpoint")
 local records = require("records")
 local part_output = require("part_output")
+local part_placement = require("part_placement")
 local part_gateway = require("part_gateway")
 type Object = part_output.Object
 type IO = part_output.IO
@@ -15,7 +16,6 @@ type Outcome = "succeeded" | "failed" | "cancelled" | "uncertain"
 type Fault = {code: string, message: string, retryable: boolean}
 local must = part_output.must
 local step = part_output.step
-local placed = part_output.placed
 local M = {}
 -- Thread operations of the open sequence key on the attempt and the step,
 -- so a start retried after an ambiguous failure replays the same records
@@ -40,17 +40,26 @@ local function continued(spec: Spec, claim: checkpoint.Claim): Session
 end
 -- take makes this process the attempt's carrier under a new epoch, which
 -- fences the one before it.
-function M.take(io: IO, spec: Spec, step_key: string): (Session?, checkpoint.Claim?, string?)
+function M.take(io: IO, spec: Spec, step_key: string): (Session?, string?)
     local value, claim_error = thread_call(io, spec, "claim", step_key, {})
-    if claim_error then return nil, nil, claim_error end
+    if claim_error then return nil, claim_error end
     local claim, invalid = checkpoint.claimed(value, spec.attempt_id)
-    if not claim then return nil, nil, invalid end
+    if not claim then return nil, invalid end
     step(io, "claimed")
-    return continued(spec, claim), claim, nil
+    return continued(spec, claim), nil
+end
+-- claim is the first take of a recorded attempt. One the thread refuses to
+-- this process is ended, since nothing else will carry it.
+function M.claim(io: IO, spec: Spec): (Session?, string?)
+    local session, unclaimed = M.take(io, spec, "claim")
+    if not session then part_placement.stop(io, spec) end
+    return session, unclaimed
 end
 -- bind gives an attempt whose child does not exist what it starts with: a
 -- gateway binding under this epoch, the turn of a structured agent, a
--- checkpoint naming both, and this process as the recipient of its output.
+-- checkpoint naming both, and this process as the recipient of its output. It
+-- answers with why it could not; the attempt is then claimed and unbound, and
+-- the caller abandons it.
 function M.bind(io: IO, session: Session, first: {Object}): string?
     local spec = session.spec
     local binding, gateway_error = part_gateway.admit(io, spec, session.epoch)
@@ -65,19 +74,10 @@ function M.bind(io: IO, session: Session, first: {Object}): string?
     end
     local committed, commit_error = part_output.commit(io, session, first)
     if not committed then return "initial checkpoint failed: " .. tostring(commit_error) end
-    local attached, attach_error = placed(io, spec, "attach", {recipient = io.self_pid(), generation = session.epoch})
+    local attached, attach_error = part_placement.attach(io, spec, session.epoch)
     if not attached then return "placement attach failed: " .. tostring(attach_error) end
     step(io, "attached")
     return nil
-end
--- prepare claims the recorded attempt and binds it. An attempt nothing
--- claimed is ended here; the caller abandons one that was claimed, for which
--- both a session and an error come back.
-function M.prepare(io: IO, spec: Spec, first: {Object}): (Session?, string?)
-    local session: Session?, _, claim_error = M.take(io, spec, "claim")
-    if session then return session, M.bind(io, session, first) end
-    placed(io, spec, "stop")
-    return nil, claim_error
 end
 -- ran says on the thread, once, that the child runs.
 function M.ran(io: IO, session: Session): string?
@@ -131,13 +131,13 @@ end
 -- of any other nothing is known.
 function M.abandon(io: IO, session: Session, reason: string): string
     local spec = session.spec
-    local attempt, stop_error = placed(io, spec, "stop")
+    local attempt, stop_error = part_placement.stop(io, spec)
     local failed = attempt ~= nil and M.never_ran(attempt)
     local why = "placement stop failed: " .. tostring(stop_error)
     if attempt then
         why = attempt.start_failure and "failed start: " .. attempt.start_failure or failed and "no child was started" or "placement had reached " .. attempt.execution_state
     end
-    if attempt and attempt.cleanup_state ~= "complete" and (failed or attempt.execution_state == "exited") then placed(io, spec, "cleanup") end
+    if attempt and attempt.cleanup_state ~= "complete" and (failed or attempt.execution_state == "exited") then part_placement.cleanup(io, spec) end
     part_gateway.revoke(io, session.checkpoint.gateway_binding)
     local message = reason .. "; " .. why
     local settle_error = M.settle(io, session, failed and "failed" or "uncertain", {code = failed and "launch_failed" or "launch_uncertain", message = message, retryable = false})

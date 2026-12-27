@@ -110,6 +110,18 @@ local function define_tests()
             owner.io.pause = function(_: integer) error("a lasting refusal is not asked again") end
             test.is_false((part_gateway.last_hooks(owner.io, session)))
         end)
+        test.it("ends within the time its caller has, and leaves the session alone after it answered", function()
+            local owner, session = gateway({hook("e1", "Stop")}), carried()
+            session.spec.timeouts.hook_drain_ms = 60000
+            owner.refuse[COMMIT] = "INTERNAL"
+            owner.io.pause = function(ms: integer) owner.now = owner.now + ms end
+            test.is_false((part_gateway.last_hooks(owner.io, session, 2500)))
+            test.is_true(owner.now <= 2500, "it asked again until " .. tostring(owner.now) .. " ms")
+            local calls = #owner.calls
+            owner.refuse[COMMIT] = nil
+            test.eq(#owner.calls, calls)
+            test.eq(session.revision, 0)
+        end)
         test.it("stops without an error when the gateway no longer gives this carrier its hooks", function()
             for _, code in ipairs({"DENIED", "CONFLICT"}) do
                 local owner, session = gateway({hook("e1", "Stop")}), carried()

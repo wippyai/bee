@@ -36,6 +36,15 @@ function M.spec(value: unknown): Reply
     if not spec then return fail("STORAGE", spec_error or "attempt spec unreadable") end
     return succeed(spec)
 end
+-- outcome is how an attempt stands, with the conversation its agent reported,
+-- for its owner to follow it with another.
+function M.outcome(value: unknown): Reply
+    local id, invalid = named(value)
+    if not id then return invalid end
+    local attempt, denied, row = load(id)
+    if not attempt or not row then return assert(denied) end
+    return succeed({attempt = attempt, conversation = row.conversation, conversation_conflict = row.conversation_conflict == 1})
+end
 function M.activity(value: unknown): Reply
     local id, invalid = named(value)
     if not id then return invalid end

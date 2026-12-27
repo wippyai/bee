@@ -14,7 +14,7 @@ local hash = require("hash")
 local WS = string.rep("b", 32)
 local SLOT = "apprdemo"
 
-local function sample_review(migrations: {admission.Migration}?): (artifact.Artifact, admission.Review)
+local function sample_review(migrations: {admission.Migration}?, permissions: {string}?): (artifact.Artifact, admission.Review)
     local art = assert((artifact.create({
         {id = "app.apprdemo:app", kind = "process.lua", meta = {type = "bee.application", application = {
             api_version = 1, lifetime = "view", title = "Approval Demo", revision = "1",
@@ -24,6 +24,7 @@ local function sample_review(migrations: {admission.Migration}?): (artifact.Arti
     local profile = assert((admission.profile_for(WS, SLOT, "local", {local_node = "local"})))
     local review = assert((admission.admission(art, profile)))
     if migrations then review.migrations = migrations end
+    if permissions then review.capability_lines = permissions end
     return art, review
 end
 
@@ -71,10 +72,8 @@ local function define_tests()
         end)
 
         test.it("names as changes only the permissions the installed version did not have", function()
-            local art, review = sample_review()
-            local _, installed = sample_review()
-            installed.capability_lines = {"Use an isolated application database named notes"}
-            review.capability_lines = {"Use an isolated application database named notes", "Read owned threads"}
+            local art, review = sample_review(nil, {"Use an isolated application database named notes", "Read owned threads"})
+            local _, installed = sample_review(nil, {"Use an isolated application database named notes"})
             local filed: {[string]: unknown} = {}
             local fake: any = {
                 call = function(_self: any, method: string, request: unknown): (unknown?, unknown?)

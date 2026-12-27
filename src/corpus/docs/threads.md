@@ -50,7 +50,7 @@ contract; it does not read another node's tables.
 | `bee.threads.approvals` | Approval records projected from the approval owner; it does not decide approvals. |
 | `bee.threads.persist` | The database, transactions, owner incarnation, readers and journal SQL. |
 | `bee.threads.sessions` | The Sessions contract and its owner, client and types. |
-| `bee.threads.migrations` | Migrations of the thread tables. |
+| `bee.threads.migrations` | The baseline schema of the thread tables. |
 
 ## Authority and records
 
@@ -271,8 +271,8 @@ bounded record prefix and commits the checkpoint and cursor together.
 | Extension JSON depth | 16 |
 | Thread title | 512 bytes |
 
-Migrations live in `bee.threads.migrations` as entries with `target_db: bee:db`
-(see `docs/storage`); applied migrations are immutable. The owner keeps table
+The baseline migration lives in `bee.threads.migrations` as one entry with
+`target_db: bee:db` (see `docs/storage`). The owner keeps table
 access behind the typed contract methods.
 
 ## Limits

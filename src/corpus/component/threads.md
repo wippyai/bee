@@ -40,7 +40,7 @@ require a fresh query. Listening alone does not authorize either operation.
 | `bee.threads.carrier` | `claim`: a fenced carrier epoch per live attempt; `commit`: derived records and the next checkpoint in one transaction under epoch and revision; `checkpoint`: read |
 | `bee.threads.approvals` | `ingress`: approval records |
 | `bee.threads.persist` | The store: database access, typed readers, write transactions, owner incarnation and Sessions journal SQL |
-| `bee.threads.migrations` | Immutable schema migrations |
+| `bee.threads.migrations` | The baseline schema and the migration that creates it |
 | `bee.threads.sessions` | The public Sessions contracts, catalog and client |
 
 The Sessions owner calls `bee.threads.persist:session_store` and
@@ -52,14 +52,10 @@ indexes, turn fences and operation receipts commit or roll back together.
 
 ## Storage
 
-Migrations are `function.lua` entries of `bee.threads.migrations` targeting
-`bee:db` (see `component/persist`): `threads` (heads, members, records, commands,
-actions, turns, settlements), `delivery` (obligations, claim batches,
-deliveries, dispatch intents, subscriptions, pages), `carrier` (projection
-checkpoints and the events carriers derived), `notices`, `sessions` (the session
-journal), `action_inbox` (acceptance epochs, rules and ordered items), `app_alias`, `sessions_complete`
-(the complete session journal schema) and `retired` (drops tables no operation
-uses).
+`bee.threads.migrations:schema` holds the thread tables and the Sessions journal
+tables. The `threads` migration, targeting `bee:db` (see `component/persist`),
+creates them on a fresh database and refuses a database that already holds any of
+them.
 Records are stored as their canonical envelope; extracted columns mirror it.
 Every mutation commits its membership checks, retry lookup, head increment,
 record and indexes in one transaction; identical retries replay the stored reply

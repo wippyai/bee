@@ -48,4 +48,4 @@ descriptors, so transfer completion alone must never be treated as catch-up.
 | `bee.sync.persist` | `store` (feeds and projections), `replicas` (immutable replicas and source cursors), `distribution_store` (destination cursors) |
 | `bee.sync.binding` | `replica_receive`, the authenticated immutable replica receiver |
 | `bee.sync.service` | `sender` (`send(destination, descriptor, content, options)`), `distributor`, and the `sync` process run as `service` |
-| `bee.sync.migrations` | Immutable SQLite migrations for feeds and replicas |
+| `bee.sync.migrations` | The baseline SQLite schema for feeds and replicas |

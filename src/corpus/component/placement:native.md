@@ -16,7 +16,7 @@ selects a different resource.
 | `bee.placement.native.binding` | The contract binding, one function per contract method. `start`, `attach`, `evidence` and `close_stdin` serve the Docker binding too |
 | `bee.placement.native.service` | `operations` (the contract), `service` (proof, stop, supervision, cleanup), `run` (what a runner and a window share), `runner` (pipes), `window` (a terminal), `executor` (host processes), `runner_service` (watches every runner), `materialization`, `homes`, `identity`, `capability`, `executable`, `workdir_preparers`, `provider_projection`, `sweeper_service` |
 | `bee.placement.native.persist` | `store`: `bee_attempts` with `bee_attempt_texts`, its transitions and its log |
-| `bee.placement.native.migrations` | `schema`: the placement tables |
+| `bee.placement.native.migrations` | `schema`: the placement tables; `placement`: the baseline migration |
 | `bee.placement.native.env` | Root, executor, host files and preparer entries; `resources` and `configuration` libraries |
 | `bee.placement.native.security` | Permission policies (`placement_store_policy`, `placement_exec_policy`, `placement_service_policy`, `placement_sweeper_policy`, `placement_runner_policy`) |
 

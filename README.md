@@ -202,9 +202,9 @@ the authored and generated content they serve, and is not a registry namespace.
 | `persist`, `values` | SQL helpers and startup state compatibility; shared bounds, canonicalization, replies and clocks |
 
 Within a feature, `app` owns its UI, `binding` its entry adapters, `service`
-its orchestration, `persist` its storage, and `migrations` its historical schema
-steps. Applied migration IDs and persisted registry IDs remain stable when
-organizing files.
+its orchestration, `persist` its storage, and `migrations` its baseline schema and
+the migration that creates it on a fresh database. Persisted registry IDs remain
+stable when organizing files.
 The approval binding composes request, decision, effect, query, retention and
 lease owners through `bee.approvals.binding:service`. The gateway binding
 composes listener, admission, credential, surface, capability and hook intake

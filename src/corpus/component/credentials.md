@@ -151,7 +151,7 @@ with another source is refused.
 | `bee.credentials.binding` | Broker authorization, source admission, delivery and write-back; the local contract binding is `bee.credentials.binding:local` |
 | `bee.credentials.persist` | SQL repository opened through `bee.persist`: `bee_secret_sources`, `bee_secret_values` and admitted configuration files |
 | `bee.credentials.env` | Linked host-selected source allowlist |
-| `bee.credentials.migrations` | `schema`: the credential tables |
+| `bee.credentials.migrations` | `schema`: the credential tables; `credentials`: the baseline migration |
 | `bee.credentials.security` | Credential policy entries selected by the host |
 
 Actions: `bee.credentials.manage` (define, set_value, list;

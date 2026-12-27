@@ -357,14 +357,6 @@ entries:
     owner_observer: bee.tests.support:owner_observer
     bounds: bee.drivers.values:bounds
     gateway: bee.gateway.binding:gateway
-- name: grants_migration_db
-  kind: db.sql.sqlite
-  file: .wippy/gateway-grants-migration.db
-  lifecycle: {auto_start: true}
-  meta: {type: test_support}
-- name: grants_migration_policy
-  kind: security.policy
-  policy: {actions: [db.get], resources: ['bee.tests.gateway:grants_migration_db'], effect: allow}
 - name: extension_test
   kind: function.lua
   source: file://extension_test.lua

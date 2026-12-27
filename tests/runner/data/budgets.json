@@ -654,21 +654,6 @@
     1.139,
     0.29
   ],
-  "bee.tests.gateway:grants_migration_test": [
-    1.007,
-    0.162,
-    0.15,
-    0.143,
-    0.29,
-    0.492
-  ],
-  "bee.tests.gateway:hook_occurrence_migration_test": [
-    0.102,
-    0.094,
-    0.099,
-    0.572,
-    1.929
-  ],
   "bee.tests.gateway:hooks_test": [
     0.942,
     0.109,
@@ -2245,14 +2230,6 @@
     0.085,
     0.096,
     0.072
-  ],
-  "bee.tests.node:app_namespace_migration_test": [
-    0.925,
-    0.113,
-    0.096,
-    0.103,
-    0.116,
-    0.091
   ],
   "bee.tests.node:app_scope_test": [
     0.931,

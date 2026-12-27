@@ -104,9 +104,9 @@ reported `interrupted`). A run keeps at most 64 tests, 512 cases and 2048 bytes
 per error text and reports what it dropped; 16 runs are retained, at most 4 run at
 once, and a run is readable only by the actor that started it.
 
-Migrations in `bee.node.migrations` create `bee_node_workspaces`,
-`bee_node_settings`, `bee_node_desktops`, identities and instance workspace
-columns.
+`bee.node.migrations:schema` holds the node tables (`bee_node_workspaces`,
+`bee_node_folders`, `bee_node_desktops`, `bee_node_instances`, `bee_node_settings`
+and `bee_node_test_runs`); the `node` migration creates them on a fresh database.
 
 ## Application tools for agents
 

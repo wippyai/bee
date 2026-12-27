@@ -17,7 +17,7 @@ agent tools. Metadata describes; only host-selected permissions authorize.
 | `install.lua` | The install operations and the public facades |
 | `reconcile.lua` | One slot brought to what its row asks for, boot recovery, following and the worker |
 | `materialize.lua`, `migrate.lua` | The registry overlay of a slot, and an application's own migrations |
-| `store.lua`, `schema.lua`, `applied_migrations.lua` | The tables and the slot leases in the node database |
+| `store.lua`, `migrations/` | The slot leases, and the baseline schema of the tables in the node database |
 | `share.lua` | Versions shared across the hive over Sync |
 | `super_edit.lua` | Edit mode for the parts of Bee the host opens |
 

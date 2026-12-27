@@ -4,29 +4,69 @@ entries:
 - name: owner_admission_policy
   kind: security.policy
   meta:
-    comment: Session methods resolve host-admitted definitions and saved profiles before creating durable sessions
+    comment: Opening a session presents its terminal, or opens it again as the same caller in another workspace
   policy:
     actions:
-    - registry.get
-    - registry.snapshot
+    - funcs.call
+    resources:
+    - bee.threads.sessions.binding:open
+    - bee.harness.binding:present
+    effect: allow
+- name: owner_peer_policy
+  kind: security.policy
+  meta:
+    comment: An operation that names another bee is asked of that bee
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.hive.binding:call
+    effect: allow
+- name: owner_choices_policy
+  kind: security.policy
+  meta:
+    comment: Whether a session's driver and saved profile still admit it is read from the host's activated drivers and the workspace's profiles
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.gov:driver_bindings
+    - bee.harness.binding:call
+    effect: allow
+- name: owner_stop_policy
+  kind: security.policy
+  meta:
+    comment: Ending a session's work stops its agent and reads the proof of its exit
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.placement.native.binding:stop
+    - bee.placement.native.binding:reconcile
+    effect: allow
+- name: owner_activity_policy
+  kind: security.policy
+  meta:
+    comment: An idle check asks placement whether the agent still runs work of its own
+  policy:
+    actions:
+    - funcs.call
+    resources:
+    - bee.placement.native.binding:activity
+    - bee.placement.docker.binding:activity
+    effect: allow
+- name: owner_hook_policy
+  kind: security.policy
+  meta:
+    comment: An agent's hook runs the session's extensions and answers its permission requests as the session itself
+  policy:
+    actions:
     - funcs.call
     - bee.harness.permission.answer
     resources:
-    - bee.gov:driver_bindings
+    - bee.threads.hooks:dispatch
     - bee.harness.permission.external.binding:answer_hook
     - bs:*
-    - bee.threads.sessions.binding:open
-    - bee.placement.native.binding:stop
-    - bee.placement.native.binding:reconcile
-    - bee.placement.native.binding:activity
-    - bee.placement.docker.binding:activity
-    - bee.harness:profiles
-    - bee.harness.binding:call
-    - bee.harness.binding:present
-    - bee.harness.launch:admission
-    - bee.credentials.binding:configuration_setup
-    - bee.harness.binding:locate_probe
-    - bee.hive.binding:call
     effect: allow
 - name: owner_setup_policy
   kind: security.policy.expr
@@ -47,7 +87,6 @@ entries:
     - bee.harness.binding:present_type
     - bee.harness.binding:present_restore
     - bee.harness.binding:present_activity
-    - bee.threads.hooks:dispatch
     effect: allow
 - name: owner_principal_policy
   kind: security.policy.expr

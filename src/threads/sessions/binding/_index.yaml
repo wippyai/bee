@@ -83,17 +83,15 @@ entries:
     work_queries: bee.threads.service:work_queries
     work_store: bee.threads.persist:work_store
   security:
-    policies: &send_policies
-    - bee.threads.sessions.security:owner_removal_policy
+    policies: &open_policies
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
+    - bee.threads.sessions.security:owner_peer_policy
     - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.harness.security:profile_workspace_policy
+    - bee.threads.sessions.security:owner_choices_policy
     - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.sessions.security:owner_admission_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
     - bee.threads.sessions.security:resume_approval_policy
   meta:
     application_ref: bee.harness.app:app
@@ -245,7 +243,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *send_policies
+    policies: *open_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -337,7 +335,13 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *send_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_peer_policy
+    - bee.threads.sessions.security:owner_registry_read_policy
+    - bee.threads.sessions.security:owner_choices_policy
+    - bee.threads.sessions.security:owner_delivery_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -396,16 +400,16 @@ entries:
   imports: *owner_imports
   security:
     policies:
-    - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
     - bee.threads.security:waits
+    - bee.threads.sessions.security:owner_peer_policy
     - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_choices_policy
     - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_stop_policy
+    - bee.threads.sessions.security:owner_removal_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -447,17 +451,11 @@ entries:
   imports: *owner_imports
   security:
     policies:
-    - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
     - bee.threads.security:waits
-    - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.harness.security:profile_workspace_policy
-    - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_peer_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -527,16 +525,16 @@ entries:
   imports: *owner_imports
   security:
     policies:
-    - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
+    - bee.threads.sessions.security:owner_peer_policy
     - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_choices_policy
     - bee.harness.security:profile_workspace_policy
+    - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_stop_policy
+    - bee.threads.sessions.security:owner_removal_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -583,17 +581,12 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: &window_policies
-    - bee.threads.sessions.security:owner_removal_policy
+    policies:
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
+    - bee.threads.sessions.security:owner_peer_policy
     - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.harness.security:profile_workspace_policy
-    - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.sessions.security:owner_choices_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -644,7 +637,11 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *window_policies
+    policies: &record_policies
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_peer_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -677,16 +674,15 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: &owner_policies
-    - bee.threads.sessions.security:owner_removal_policy
+    policies: &ending_policies
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
-    - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_peer_policy
     - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_stop_policy
+    - bee.threads.sessions.security:owner_removal_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -728,7 +724,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *owner_policies
+    policies: *ending_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -767,7 +763,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *owner_policies
+    policies: *ending_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -846,7 +842,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *owner_policies
+    policies: *record_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -934,11 +930,8 @@ entries:
     - bee.threads.security:sessions_owner
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
     - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
     - bee.harness.security:profile_workspace_policy
-    - bee.threads.sessions.security:owner_delivery_policy
     - bee.threads.sessions.security:configuration_catalog_policy
   meta:
     application_ref: bee.harness.app:app
@@ -985,16 +978,13 @@ entries:
   imports: *owner_imports
   security:
     policies:
-    - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
-    - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_principal_policy
     - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.harness.security:profile_workspace_policy
-    - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.sessions.security:owner_stop_policy
+    - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.sessions.security:resume_approval_policy
 - name: restore
   kind: function.lua
@@ -1003,7 +993,9 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *window_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
 - name: launch_prompt
   kind: function.lua
   source: file://delivery.lua
@@ -1011,7 +1003,10 @@ entries:
   modules: *delivery_modules
   imports: *delivery_imports
   security:
-    policies: *window_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:node_identity
 - name: idle_check
   kind: function.lua
   source: file://delivery.lua
@@ -1019,7 +1014,12 @@ entries:
   modules: *delivery_modules
   imports: *delivery_imports
   security:
-    policies: *owner_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_activity_policy
 - name: hook_boundary
   kind: function.lua
   source: file://hook_boundary.lua
@@ -1035,7 +1035,12 @@ entries:
     transaction: bee.threads.persist:transaction
     work_store: bee.threads.persist:work_store
   security:
-    policies: *window_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_delivery_policy
+    - bee.threads.sessions.security:owner_hook_policy
 - name: detach
   kind: function.lua
   source: file://owner.lua
@@ -1043,7 +1048,14 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *window_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:node_identity
+    - bee.threads.sessions.security:owner_principal_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_stop_policy
+    - bee.threads.sessions.security:owner_removal_policy
 - name: attention_count
   kind: function.lua
   source: file://listing.lua
@@ -1058,7 +1070,11 @@ entries:
     session_store: bee.threads.persist:session_store
     transaction: bee.threads.persist:transaction
   security:
-    policies: *window_policies
+    policies:
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_registry_read_policy
+    - bee.threads.sessions.security:owner_choices_policy
 - name: locate
   kind: library.lua
   source: file://locate.lua
@@ -1328,12 +1344,6 @@ entries:
     policies:
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
-    - bee.threads.sessions.security:owner_registry_read_policy
-    - bee.harness.security:carrier_environment_policy
-    - bee.threads.sessions.security:owner_admission_policy
-    - bee.threads.sessions.security:owner_setup_policy
-    - bee.threads.sessions.security:owner_workspace_identity_policy
-    - bee.threads.sessions.security:owner_principal_policy
 - name: listing
   kind: library.lua
   source: file://listing.lua

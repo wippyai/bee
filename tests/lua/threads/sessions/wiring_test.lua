@@ -78,6 +78,63 @@ local function define_tests()
             local gateway_scope = assert(security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_session_policy"))}))
             test.is_false(gateway_scope:evaluate(actor, "db.get", "bee:db") == "allow")
         end)
+        test.it("gives each owner operation the authority it uses and no other", function()
+            local home = string.rep("a", 32)
+            local actor = assert(security.new_actor("fixture:caller", {workspace_id = home}))
+            local STORE = {"bee.threads.sessions_owner *", "db.get bee:db"}
+            local NODE = {"system.read node"}
+            local PEER = {"funcs.call bee.hive.binding:call"}
+            local CHOICES = {"registry.snapshot *", "registry.get bee.any:entry", "funcs.call bee.gov:driver_bindings"}
+            local STOP = {"funcs.call bee.placement.native.binding:stop", "funcs.call bee.placement.native.binding:reconcile"}
+            local ACTIVITY = {"funcs.call bee.placement.native.binding:activity", "funcs.call bee.placement.docker.binding:activity"}
+            local OWNER = {"security.actor.create bee.application:" .. home .. ":window"}
+            local FORGET = {"registry.find *", "funcs.call bee.approvals.binding:forget_session"}
+            local TYPE = {"funcs.call bee.harness.binding:present_type", "funcs.call bee.harness.binding:present_restore"}
+            local PRESENT = {"funcs.call bee.harness.binding:present"}
+            local ASK = {"bee.approvals.request " .. home}
+            local WAIT = {"events.subscribe bee.threads/thread"}
+            local HOOK = {"funcs.call bee.threads.hooks:dispatch", "funcs.call bee.harness.permission.external.binding:answer_hook"}
+            local groups = {store = STORE, node = NODE, peer = PEER, choices = CHOICES, stop = STOP, activity = ACTIVITY, owner = OWNER, forget = FORGET, type = TYPE,
+                present = PRESENT, ask = ASK, wait = WAIT, hook = HOOK}
+            local uses: {[string]: {string}} = {
+                open = {"store", "node", "peer", "choices", "type", "present", "ask"},
+                run = {"store", "node", "peer", "choices", "type", "present", "ask"},
+                send = {"store", "node", "peer", "choices", "type"},
+                await = {"store", "node", "peer", "choices", "owner", "stop", "forget", "wait"},
+                join = {"store", "node", "peer", "wait"},
+                get = {"store", "node", "peer", "choices", "owner", "stop", "forget"},
+                list = {"store", "node", "peer", "choices"},
+                history = {"store", "node", "peer"},
+                rename = {"store", "node", "peer"},
+                cancel = {"store", "node", "peer", "owner", "stop", "forget"},
+                close = {"store", "node", "peer", "owner", "stop", "forget"},
+                remove = {"store", "node", "peer", "owner", "stop", "forget"},
+                attach = {"store", "node", "owner", "stop", "forget", "ask"},
+                detach = {"store", "node", "owner", "stop", "forget"},
+                restore = {"store"},
+                launch_prompt = {"store", "node"},
+                idle_check = {"store", "owner", "activity"},
+                hook_boundary = {"store", "node", "type", "hook"},
+                attention_count = {"store", "node", "choices"},
+                source_identity = {"store"},
+            }
+            for name, used in pairs(uses) do
+                local entry = assert(registry.get("bee.threads.sessions.binding:" .. name), name)
+                local declared = (entry.data.security or entry.meta.security) :: {policies: {string}}
+                local policies: {security.Policy} = {}
+                for index, ref in ipairs(declared.policies) do policies[index] = assert(security.policy(ref)) end
+                local scope = security.new_scope(policies)
+                local held: {[string]: boolean} = {}
+                for _, group in ipairs(used) do held[group] = true end
+                for group, needs in pairs(groups) do
+                    for _, need in ipairs(needs) do
+                        local action, resource = need:match("^(%S+) (.+)$")
+                        local allowed = scope:evaluate(actor, tostring(action), tostring(resource)) == "allow"
+                        test.eq(allowed, held[group] == true, name .. ": " .. need)
+                    end
+                end
+            end
+        end)
         test.it("registers the real owner and catalog bindings", function()
             for _, ref in ipairs({"bee.threads.sessions.binding:owner_binding", "bee.threads.sessions.binding:catalog_binding"}) do
                 local entry = assert(registry.get(ref))

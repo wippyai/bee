@@ -81,6 +81,17 @@ local function define_tests()
             test.is_nil(snapshot.effective_profile)
             test.eq(snapshot.admission_refusal, "This session's profile has schema_revision bee.agent-profile@2; Bee reads bee.agent-profile@3. Start a new session.")
         end)
+        test.it("keeps why the recorded profile is absent beside why the session's choices no longer stand", function()
+            local journal = harness.session_owner(WORKSPACE)
+            local opened = harness.value(journal:call("session_create", {operation_key = harness.key(), route = {delivery = "hook", provider = "claude",
+                definition = "bee.tests.threads.sessions:removed_definition", driver_binding_ref = "bee.drivers.claude.binding:binding", profile_id = "window",
+                effective_profile = {schema_revision = "bee.agent-profile@2"}}}))
+            local observed = owner_call("get", {session = opened.session})
+            local value = assert(bounds.object(observed.value))
+            test.is_nil(value.effective_profile)
+            test.eq(value.admission_refusal, "This session's launch definition bee.tests.threads.sessions:removed_definition is no longer installed; start a new session. "
+                .. "This session's profile has schema_revision bee.agent-profile@2; Bee reads bee.agent-profile@3. Start a new session.")
+        end)
     end)
 end
 

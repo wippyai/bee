@@ -204,7 +204,10 @@ function M.get(raw_request: unknown): Reply
         local current, result = replies.describe(session)
         if not current then return replies.answer(result) end
         local value = replies.snapshot(current)
-        value.admission_refusal = admission_refusal(current) or value.admission_refusal
+        -- The standing refusal and why the recorded profile is absent are both
+        -- the person's next step.
+        local standing, recorded = admission_refusal(current), value.admission_refusal
+        value.admission_refusal = standing and recorded and standing .. " " .. recorded or standing or recorded
         return succeed({kind = "session", value = value})
     elseif work then
         local value, result = described(work)

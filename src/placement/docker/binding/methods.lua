@@ -29,6 +29,7 @@ local function fail(code: string, message: string): Reply return {ok = false, va
 local function succeed(value: unknown): Reply return {ok = true, value = value} end
 local actor = local_attempts.actor
 M.change = local_attempts.transition
+local UNRECORDED = "attempt is not recorded"
 function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     local object = bounds.object(value)
     local id = object and bounds.id(object.attempt_id) or nil
@@ -37,7 +38,7 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
     if not db then return nil, open_error end
     local attempt, row, load_error = store.load(db, id)
     db:release()
-    if not row or not attempt then return nil, load_error or "attempt is not recorded" end
+    if not row or not attempt then return nil, load_error or UNRECORDED end
     if row.placement_kind ~= "docker" then return nil, "attempt belongs to another placement" end
     if not supervision and row.owner_id ~= actor() then return nil, "attempt belongs to another actor" end
     local request, request_error = store.spec(row)
@@ -48,7 +49,7 @@ function M.load(value: unknown, supervision: boolean?): (Loaded?, string?)
 end
 local function with_loaded(value: unknown, fn: (Loaded) -> Reply): Reply
     local loaded, load_error = M.load(value)
-    if not loaded then return fail("DENIED", load_error or "attempt unavailable") end
+    if not loaded then return fail(load_error == UNRECORDED and "NOT_FOUND" or "DENIED", load_error or "attempt unavailable") end
     return fn(loaded)
 end
 function M.ensure_image(spec: spec_codec.Spec): (boolean, string?)

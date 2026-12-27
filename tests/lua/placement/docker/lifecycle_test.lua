@@ -112,6 +112,13 @@ local function boundary()
             test.is_nil(stopped.exit)
             test.is_nil(stopped.exit_source)
         end)
+        test.it("answers that it holds no attempt for one that never started", function()
+            for _, operation in ipairs({"stop", "reconcile"}) do
+                local answer = call(operation, {attempt_id = "docker-never-started"})
+                test.is_false(answer.ok)
+                test.eq(answer.error and answer.error.code, "NOT_FOUND")
+            end
+        end)
         test.it("leaves a container attempt that waits for its window to its own owner, which ends it once that window is gone", function()
             local function waiting(id: string, starter: string): string
                 value(call("prepare", {spec = request(id)}))

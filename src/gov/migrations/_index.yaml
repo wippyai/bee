@@ -1,0 +1,17 @@
+version: '1.0'
+namespace: bee.gov.migrations
+entries:
+- name: gov
+  kind: function.lua
+  meta:
+    type: migration
+    target_db: bee:db
+    timestamp: '2026-12-16T00:00:00Z'
+  source: file://gov.lua
+  method: run
+  imports:
+    migration: wippy.migration:migration
+    schema: bee.gov.migrations:schema
+- name: schema
+  kind: library.lua
+  source: file://schema.lua

@@ -243,26 +243,6 @@ entries:
     actions: [db.get, registry.get, registry.snapshot, registry.apply, system.read, funcs.call, funcs.security, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
-- name: schema
-  kind: function.lua
-  source: file://schema.lua
-  method: run
-  meta:
-    type: migration
-    target_db: bee:db
-    timestamp: '2026-12-16T00:00:00Z'
-  imports:
-    migration: wippy.migration:migration
-- name: applied_migrations
-  kind: function.lua
-  source: file://applied_migrations.lua
-  method: run
-  meta:
-    type: migration
-    target_db: bee:db
-    timestamp: '2026-12-25T00:00:00Z'
-  imports:
-    migration: wippy.migration:migration
 - name: store
   kind: library.lua
   source: file://store.lua

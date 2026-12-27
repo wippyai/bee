@@ -373,25 +373,25 @@ entries:
 - name: interactive_exited
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: exited
   meta: {type: test_support}
 - name: interactive_running
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: running
   meta: {type: test_support}
 - name: interactive_quiet
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: quiet
   meta: {type: test_support}
 - name: interactive_background
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: background
   meta: {type: test_support}
 - name: resume_probe_policy
@@ -476,13 +476,13 @@ entries:
   kind: function.lua
   source: file://interactive_placement.lua
   method: owner_running
-  modules: [security]
+  modules: [funcs, security, sql]
   meta: {type: test_support}
 - name: cancellation_owner_stop
   kind: function.lua
   source: file://interactive_placement.lua
   method: owner_stop
-  modules: [security]
+  modules: [funcs, security, sql]
   meta: {type: test_support}
 - name: hook_boundary_probe
   kind: function.lua
@@ -621,6 +621,22 @@ entries:
   method: handle
   imports:
     receiver: bee.hive:receiver
+- name: racing_reconcile
+  kind: function.lua
+  source: file://interactive_placement.lua
+  method: racing
+  meta: {type: test_support}
+  modules: [funcs, security, sql]
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
+- name: racing_stop
+  kind: function.lua
+  source: file://interactive_placement.lua
+  method: racing_stop
+  meta: {type: test_support}
+  modules: [funcs, security, sql]
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
 - name: peer_call_probe
   kind: function.lua
   source: |
@@ -701,6 +717,6 @@ entries:
 - name: removal_placement
   kind: function.lua
   source: file://interactive_placement.lua
-  modules: [security]
+  modules: [funcs, security, sql]
   method: running
   meta: {type: test_support}

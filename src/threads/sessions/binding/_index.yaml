@@ -395,7 +395,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: &owner_policies
+    policies:
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
@@ -446,7 +446,7 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: &window_policies
+    policies:
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
     - bee.threads.security:store
@@ -583,7 +583,17 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *window_policies
+    policies: &window_policies
+    - bee.threads.sessions.security:owner_removal_policy
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_registry_read_policy
+    - bee.harness.security:carrier_environment_policy
+    - bee.threads.sessions.security:owner_admission_policy
+    - bee.threads.sessions.security:owner_setup_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.harness.security:profile_workspace_policy
+    - bee.threads.sessions.security:owner_delivery_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -667,7 +677,16 @@ entries:
   modules: *owner_modules
   imports: *owner_imports
   security:
-    policies: *owner_policies
+    policies: &owner_policies
+    - bee.threads.sessions.security:owner_removal_policy
+    - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.sessions.security:owner_registry_read_policy
+    - bee.harness.security:carrier_environment_policy
+    - bee.threads.sessions.security:owner_admission_policy
+    - bee.threads.sessions.security:owner_setup_policy
+    - bee.threads.sessions.security:owner_workspace_identity_policy
+    - bee.threads.sessions.security:owner_principal_policy
   meta:
     application_ref: bee.harness.app:app
     hive: policy

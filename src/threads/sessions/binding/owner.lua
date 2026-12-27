@@ -450,7 +450,9 @@ function M.remove(raw_request: unknown): Reply
     end)
     if not recorded.ok then return replies.answer(recorded, operation_key) end
     local current = describe(session)
-    local finish_error = current and (current.state == "closed" and observation.finish_removal or observation.finish_closing)(session) or nil
+    local finish_error: string? = nil
+    if current and current.state == "closed" then finish_error = observation.finish_removal(session)
+    elseif current then finish_error = observation.finish_closing(session) end
     if finish_error then return unavailable(finish_error, operation_key) end
     local left, absent = describe(session)
     if not left and absent.code ~= "NOT_FOUND" then return replies.answer(absent, operation_key) end

@@ -22,7 +22,7 @@ placement suspends the session and marks unfinished Work uncertain.
 | `bee.threads.sessions.binding:owner_binding` | Default binding of `contract` (`meta.type: bee.sessions.owner_binding`) |
 | `bee.threads.sessions.binding:catalog_binding` | Default binding of `catalog` (`meta.type: bee.sessions.catalog_binding`) |
 | `bee.threads.sessions.client:sessions` | The application client library |
-| `bee.threads.sessions.types:protocol` | Request, reply and fault decoding |
+| `bee.threads.sessions.types:protocol` | The typed values of the contract, and the decoding of what a peer bee answers |
 
 The owner binding also holds the window-session functions the Agent app uses:
 `attach`, `restore`, `launch_prompt`, `idle_check`, `hook_boundary`, and

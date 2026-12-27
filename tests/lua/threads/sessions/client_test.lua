@@ -13,7 +13,9 @@ end
 -- at_owner is what the node's own Sessions owner answers a request.
 type Object = {[string]: unknown}
 local function at_owner(method: string, request: Object): (unknown, Object?)
-    local raw, failure = funcs.call("bee.threads.sessions.binding:" .. method, request)
+    local scope = security.new_scope({assert(security.policy("bee.tests.threads.sessions:probe_policy"))})
+    local raw, failure = funcs.new():with_actor(assert(security.new_actor("client-test", {workspace_id = "w"}))):with_scope(scope)
+        :call("bee.threads.sessions.binding:" .. method, request)
     assert(not failure, tostring(failure))
     local reply = assert((bounds.object(raw)))
     return reply.value, bounds.object(reply.error)

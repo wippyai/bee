@@ -383,6 +383,7 @@ return {
     "bee.gov.service:recovery_service",
     "bee.gov:activation_profiles",
     "bee.gov:delivery_contract",
+    "bee.gov:driver_access",
     "bee.gov:exports",
     "bee.gov:overlay_contract",
     "bee.gov:protected_kernel",

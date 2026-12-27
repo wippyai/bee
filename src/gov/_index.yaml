@@ -318,9 +318,17 @@ entries:
     capability_model: bee.capability:model
     policy_groups: bee.hub.package:policy_groups
     incoming: bee.hub.package:incoming
-    driver_resolver: bee.drivers.binding:resolver
+    driver_access: bee.gov:driver_access
     cred_format: bee.drivers.credentials:format
     agent_tool: bee.drivers.values:agent_tool
+- name: driver_access
+  kind: library.lua
+  source: file://driver_access.lua
+  imports:
+    bounds: bee.drivers.values:bounds
+    entry_facts: bee.gov:entry_facts
+    driver_resolver: bee.drivers.binding:resolver
+    cred_format: bee.drivers.credentials:format
 - name: materialize
   kind: library.lua
   source: file://materialize.lua
@@ -330,6 +338,7 @@ entries:
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
     admission: bee.gov:admission
+    driver_access: bee.gov:driver_access
     capabilities: bee.gov:capabilities
     capability_model: bee.capability:model
     store: bee.gov:store

@@ -8,6 +8,7 @@ local bounds = require("bounds")
 local canonical = require("canonical")
 local artifact = require("artifact")
 local admission = require("admission")
+local driver_access = require("driver_access")
 local capabilities = require("capabilities")
 local capability_model = require("capability_model")
 local store = require("store")
@@ -339,7 +340,7 @@ end
 function M.driver_bindings(): {string}
     local bindings: {string}, seen: {[string]: boolean} = {}, {}
     each_driver_overlay(function(rows: {Object})
-        for _, id in ipairs(admission.driver_bindings(rows) or {}) do
+        for _, id in ipairs(driver_access.bindings(rows) or {}) do
             if not seen[id] then seen[id] = true; bindings[#bindings + 1] = id end
         end
     end)
@@ -350,7 +351,7 @@ end
 function M.driver_logins(): {{provider: string, format: string, path: string}}
     local logins: {{provider: string, format: string, path: string}}, seen: {[string]: boolean} = {}, {}
     each_driver_overlay(function(rows: {Object})
-        for _, item in ipairs(admission.driver_logins(rows) or {}) do
+        for _, item in ipairs(driver_access.logins(rows) or {}) do
             if not seen[item.provider] then seen[item.provider] = true; logins[#logins + 1] = item end
         end
     end)

@@ -11,6 +11,7 @@ agent tools. Metadata describes; only host-selected permissions authorize.
 | `artifact.lua` | The immutable artifact: canonical entry bytes, their SHA-256 and the origin (node, component, version, maker) |
 | `author.lua` | Overlay staging, frozen snapshots and bounded workspace source reads |
 | `entry_facts.lua`, `admission.lua` | What each entry declares, and the one judgement over it: a `Review` or a `Refusal` |
+| `driver_access.lua` | The bindings, login formats and home folder reads of a driver's entries |
 | `kernel_manifest.lua` | The protected kernel built from the live registry |
 | `capabilities.lua` | Application capabilities: requests, grant records, generated resources and the runtime gateway |
 | `approval.lua` | The question a person answers and what the answer writes |

@@ -22,28 +22,23 @@ entries:
 - name: journal
   kind: library.lua
   source: file://journal.lua
-  modules:
-  - sql
+  modules: [json, sql]
   imports:
     bounds: bee.drivers.values:bounds
 - name: work_store
   kind: library.lua
   source: file://work_store.lua
-  modules:
-  - ctx
-  - sql
+  modules: [sql]
   imports:
-    usage: bee.threads.service:usage
-    journal: bee.threads.persist:journal
-    budget_values: bee.drivers.records:budgets
     access: bee.threads.service:access
-    transaction: bee.threads.persist:transaction
-    observation: bee.drivers.records:observation
     bounds: bee.drivers.values:bounds
     inbox: bee.threads.service:inbox
-    part_work_records: bee.threads.service:work_records
-    part_session_store: bee.threads.persist:session_store
-    part_work_queries: bee.threads.service:work_queries
+    journal: bee.threads.persist:journal
+    record_types: bee.drivers.records:record_types
+    records: bee.threads.service:work_records
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+    usage: bee.threads.service:usage
 - name: session_store
   kind: library.lua
   source: file://session_store.lua
@@ -55,4 +50,4 @@ entries:
     transaction: bee.threads.persist:transaction
     reader: bee.threads.persist:reader
     titles: bee.app:titles
-    part_work_records: bee.threads.service:work_records
+    records: bee.threads.service:work_records

@@ -1,74 +1,115 @@
--- MIT. The reply and identity helpers every session operation shares.
+-- MIT. The entry of every session operation: the caller verified once, its
+-- one transaction, the reply it answers and the session as callers see it.
+local sql = require("sql")
+local hash = require("hash")
 local bounds = require("bounds")
-local journal = require("journal")
-local security = require("security")
-local funcs = require("funcs")
-local snapshot = require("snapshot").decode
+local access = require("access")
+local database = require("database")
+local transaction = require("transaction")
+local session_store = require("session_store")
+local protocol = require("protocol")
+local profile_values = require("profile_values")
 
 local M = {}
 type Object = {[string]: unknown}
 type Reply = {ok: boolean, value?: unknown, error?: Object}
+type Result = transaction.Result
+type Principal = access.Principal
+type Description = session_store.Description
 
-local function object(value: unknown): Object?
-    return bounds.object(value)
+function M.fail(code: string, message: string, operation_key: string?): Reply
+    return {ok = false, error = {code = code, message = message, retry = "never", operation_key = operation_key}}
 end
 
-local function fail(code: string, message: string, operation_key: string?): Reply
-    local error: Object = {code = code, message = message, retry = "never"}
-    if operation_key then error.operation_key = operation_key end
-    return {ok = false, error = error}
+function M.unavailable(message: string, operation_key: string?): Reply
+    return {ok = false, error = {code = "UNAVAILABLE", message = message, retry = "refresh", operation_key = operation_key}}
 end
 
-local function unavailable(message: string, operation_key: string?): Reply
-    local reply = fail("UNAVAILABLE", message, operation_key)
-    local failure = reply.error
-    if failure then failure.retry = "refresh" end
-    return reply
-end
-
-local function succeed(value: unknown): Reply
+function M.succeed(value: unknown): Reply
     return {ok = true, value = value}
 end
 
-local function request_input(request: unknown): (Object?, Reply?)
-    local input = object(request)
-    if not input then return nil, fail("INVALID", "request must be an object", nil) end
+function M.request_input(request: unknown): (Object?, Reply?)
+    local input = bounds.object(request)
+    if not input then return nil, M.fail("INVALID", "request must be an object", nil) end
     return input, nil
 end
 
-local function identity(): (string?, string?)
-    local caller = security.actor()
-    if not caller then return nil, nil end
-    local id = bounds.id(caller:id())
-    local meta = object(caller:meta())
-    local workspace = meta and bounds.id(meta.workspace_id)
-    if not id or not workspace then return nil, nil end
-    return id, workspace
+-- principal is the authenticated caller of a workspace.
+function M.principal(): (Principal?, string)
+    local who = access.sessions_principal()
+    if not who or not who.workspace then return nil, "" end
+    return who, who.workspace
 end
 
-local function key(value: unknown): string?
+function M.key(value: unknown): string?
     if type(value) ~= "string" or #value < 1 or #value > 128 or value:find("%c") then return nil end
     return value
 end
 
-local function ref(value: unknown): string?
+function M.ref(value: unknown): string?
     if type(value) ~= "string" or #value < 1 or #value > 256 or value:find("%c") then return nil end
     return value
 end
 
-local function describe(session: string, executor: funcs.Executor?): (Object?, string?)
-    local value, err = journal.invoke("session_describe", {session = session}, executor)
-    if err or not value then return nil, err or "Threads returned no session" end
-    return snapshot(value)
+-- derived is the key of a step an operation takes under its own key.
+function M.derived(prefix: string, seed: string): string
+    return prefix .. ":" .. assert(hash.sha256("bee.sessions." .. prefix .. "\n" .. seed))
 end
 
-M.object = object
-M.fail = fail
-M.unavailable = unavailable
-M.succeed = succeed
-M.request_input = request_input
-M.identity = identity
-M.key = key
-M.ref = ref
-M.describe = describe
+local CODES: {[string]: string} = {NOT_FOUND = "NOT_FOUND", DENIED = "DENIED", CONFLICT = "CONFLICT", STALE = "STALE",
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED", INVALID_ARGUMENT = "INVALID"}
+-- answer is the reply of a stored result. A refusal of the store keeps its
+-- meaning; anything else is the store being unavailable.
+function M.answer(result: Result, operation_key: string?): Reply
+    if result.ok then return M.succeed(result.value) end
+    local code, message = CODES[result.code or ""], result.message or "session store unavailable"
+    return code and M.fail(code, message, operation_key) or M.unavailable(message, operation_key)
+end
+
+local DENIED = "only the Sessions owner may use the session store"
+local function run(open: (sql.DB, (sql.Transaction) -> Result) -> Result, body: (sql.Transaction, Principal) -> Result): Result
+    local who = access.sessions_principal()
+    if not who then return transaction.failure("DENIED", DENIED) end
+    local db, open_error = database.open()
+    if not db then return transaction.failure("UNAVAILABLE", open_error or "thread database unavailable") end
+    local result = open(db, function(tx: sql.Transaction): Result return body(tx, who) end)
+    db:release()
+    return result
+end
+
+-- write and read run body in one transaction for the verified caller. No
+-- terminal, placement or registry work belongs inside it.
+function M.write(body: (sql.Transaction, Principal) -> Result): Result return run(transaction.write, body) end
+function M.read(body: (sql.Transaction, Principal) -> Result): Result return run(transaction.read, body) end
+
+function M.describe(session: string): (Description?, Result)
+    local described: Description? = nil
+    local result = M.read(function(tx: sql.Transaction, who: Principal): Result
+        local refused: Result? = nil
+        described, refused = session_store.describe(tx, access.visible(who, session), session)
+        return refused or transaction.success(nil, false)
+    end)
+    return result.ok and described or nil, result
+end
+
+-- snapshot is a session as every caller sees it.
+function M.snapshot(session: Description): protocol.SessionSnapshot
+    local route = session.route
+    local limits: Object = table.create(0, 1)
+    for name, limit in pairs(route.budgets or {}) do limits[name] = limit end
+    local saved: protocol.ProfileRef? = nil
+    if route.saved_profile_id and route.saved_profile_revision then saved = {id = route.saved_profile_id, revision = route.saved_profile_revision} end
+    local actions: {protocol.Action} = {}
+    return {terminal = route.delivery == "hook", session = session.session, thread_ref = session.thread_ref, thread_shared = session.thread_shared,
+        name = session.name, workspace = session.workspace, driver = route.driver_binding_ref, provider = route.provider, definition = route.definition,
+        last_result = session.last_result :: protocol.LastResult?, revision = session.revision, incarnation = 1, title = session.title,
+        lifecycle = session.state :: protocol.Lifecycle, activity = session.activity, activity_evidence = session.activity_evidence,
+        execution = {state = session.execution_running and "running" or "quiescent", evidence_at = session.updated_at, stale = false},
+        queue_count = session.queued, effective_limits = limits :: protocol.Limits,
+        saved_profile = saved, actions = actions,
+        effective_profile = profile_values.upgrade(route.effective_profile) :: protocol.EffectiveProfile?, profile_digest = route.profile_digest,
+        budget_consumption = session.budget_consumption, continuity = {mode = "provider_resume"}}
+end
+
 return M

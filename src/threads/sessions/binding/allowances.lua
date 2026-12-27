@@ -13,7 +13,6 @@ local database = require("database")
 local transaction = require("transaction")
 local grants = require("grants")
 local access_grants = require("access_grants")
-local snapshot = require("snapshot")
 local machines = require("machines")
 local session_store = require("session_store")
 local approvals = require("approvals")
@@ -55,13 +54,18 @@ local function withdraw(view: Object, reason: string?): string?
 end
 -- session_of reads one session of a workspace; the second result is why it
 -- could not be read, and neither when it does not exist.
-local function session_of(ref: string, workspace: string): (Object?, string?)
+local function session_of(ref: string, workspace: string): (session_store.Description?, string?)
     local db, open_error = database.open()
     if not db then return nil, open_error end
-    local result = session_store.describe(db, workspace, ref)
+    local found: session_store.Description? = nil
+    local result = transaction.read(db, "session", function(tx: sql.Transaction): transaction.Result
+        local refused: transaction.Result? = nil
+        found, refused = session_store.describe(tx, workspace, ref)
+        return refused or transaction.success(nil, false)
+    end)
     db:release()
     if not result.ok then return nil, result.code ~= "NOT_FOUND" and (result.message or "read session") or nil end
-    return bounds.object(result.value), nil
+    return found, nil
 end
 local function minimum(operation: string): string?
     for _, scope in ipairs({"list", "message", "open"}) do
@@ -173,9 +177,8 @@ function M.agent_label(session: Object?, machine: string?): string
     return machine and (name .. " on " .. machine) or name
 end
 local function agent_of(subject: string, workspace: string): string
-    local row = subject:match("^bs:") and session_of(subject, workspace) or nil
-    local session = row and snapshot.decode(row)
-    return M.agent_label(session, machines.read()[system.node.id()])
+    local session = subject:match("^bs:") and session_of(subject, workspace) or nil
+    return M.agent_label(session and {title = session.title, provider = session.route.provider, effective_profile = session.route.effective_profile}, machines.read()[system.node.id()])
 end
 -- agent_name: the label of the agent session that asks the person something,
 -- worded where its session and machine are known.

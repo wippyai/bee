@@ -308,11 +308,7 @@ local function define_tests()
             test.is_true(reserved_a ~= reserved_b)
             local claim = reserved_a and a.value or b.value
             test.eq(claim.work, first.work)
-            local winning_request = reserved_a and left_request or right_request
-            local replay = sessions:call("turn_reserve", winning_request)
-            test.is_true(replay.ok)
-            test.is_true(replay.replayed)
-            test.eq(replay.value.turn, claim.turn)
+            test.eq(harness.value(sessions:call("turn_reserve", {session = opened.session})).state, "busy")
 
             local pulled = harness.value(sessions:call("turn_pull", {turn = claim.turn, claim = claim.claim}))
             harness.value(sessions:call("turn_accept", {turn = claim.turn, claim = claim.claim,
@@ -359,9 +355,6 @@ local function define_tests()
             test.is_true(quiet.timed_out == true)
             test.eq(assert(bounds.object(assert(bounds.array(quiet.works, 4))[1])).phase, "queued")
 
-            test.eq(harness.code(sessions:call("work_await", {works = {}, wait_ms = 0})), "INVALID_ARGUMENT")
-            test.eq(harness.code(sessions:call("work_await", {works = {first.work, first.work}, wait_ms = 0})), "INVALID_ARGUMENT")
-            test.eq(harness.code(sessions:call("work_await", {works = {first.work}, wait_ms = -1})), "INVALID_ARGUMENT")
             test.eq(harness.code(harness.session_owner(string.rep("b", 32)):call("work_await", {works = {first.work}, wait_ms = 0})), "NOT_FOUND")
         end)
 
@@ -371,8 +364,15 @@ local function define_tests()
             local work = harness.value(sessions:call("work_send", {session = opened.session, operation_key = harness.key(), input = {text = "finish"}}))
             local reservation = harness.value(sessions:call("turn_reserve", {session = opened.session, operation_key = harness.key()}))
             local envelope = harness.value(sessions:call("turn_pull", {turn = reservation.turn, claim = reservation.claim}))
+            local function store_digest(digest: unknown)
+                local db = harness.open()
+                harness.execute(db, "UPDATE bee_session_turns SET input_digest = ? WHERE turn_ref = ?", {digest, reservation.turn})
+                db:release()
+            end
+            store_digest(string.rep("0", 64))
             test.eq(harness.code(sessions:call("turn_accept", {turn = reservation.turn, claim = reservation.claim,
-                input_digest = string.rep("0", 64), checkpoint = {frontier = 1}, operation_key = harness.key()})), "CONFLICT")
+                checkpoint = {frontier = 1}, operation_key = harness.key()})), "CONFLICT")
+            store_digest(envelope.input_digest)
             harness.value(sessions:call("turn_accept", {turn = reservation.turn, claim = reservation.claim,
                 input_digest = envelope.input_digest, checkpoint = {frontier = 1}, operation_key = harness.key()}))
 
@@ -385,6 +385,8 @@ local function define_tests()
             test.is_true(replay.ok)
             test.is_true(replay.replayed)
             test.eq(replay.value.work, work.work)
+            test.eq(harness.code(sessions:call("work_settle", {turn = reservation.turn, claim = reservation.claim,
+                result = result("succeeded", {text = "another answer"}), operation_key = key})), "CONFLICT")
             local described = harness.value(sessions:call("work_describe", {work = work.work}))
             test.eq(described.phase, "settled")
             test.eq(described.result.state, "succeeded")

@@ -33,19 +33,18 @@ entries:
 - name: delivery
   kind: library.lua
   source: file://delivery.lua
-  modules:
-  - funcs
-  - hash
-  - json
-  - security
-  imports:
+  modules: &delivery_modules [funcs, hash, json, security, sql]
+  imports: &delivery_imports
+    access: bee.threads.service:access
     bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    journal: bee.threads.sessions.binding:threads_journal
-    database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
     cancellation: bee.threads.sessions.binding:cancellation
+    canonical: bee.drivers.values:canonical
+    journal: bee.threads.persist:journal
+    records: bee.threads.service:work_records
     replies: bee.threads.sessions.binding:replies
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+    work_store: bee.threads.persist:work_store
 - name: resume_proposal
   kind: library.lua
   source: file://resume_proposal.lua
@@ -62,25 +61,26 @@ entries:
   kind: function.lua
   source: file://owner.lua
   method: open
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
+  modules: &owner_modules [ctx, funcs, hash, logger, security, sql, system]
+  imports: &owner_imports
+    access: bee.threads.service:access
+    authority: bee.harness.launch:authority
     bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
     catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
     delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
+    journal: bee.threads.persist:journal
+    listing: bee.threads.sessions.binding:listing
+    observation: bee.threads.sessions.binding:observation
+    profile_values: bee.harness.profiles:protocol
+    records: bee.threads.service:work_records
     remote: bee.threads.sessions.binding:remote
+    replies: bee.threads.sessions.binding:replies
+    resume_proposal: bee.threads.sessions.binding:resume_proposal
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+    work_queries: bee.threads.service:work_queries
+    work_store: bee.threads.persist:work_store
   security:
     policies: &send_policies
     - bee.threads.sessions.security:owner_removal_policy
@@ -162,7 +162,7 @@ entries:
             type: string
             minLength: 1
             maxLength: 128
-      output:
+      output: &reply
         oneOf:
         - type: object
           additionalProperties: false
@@ -182,7 +182,7 @@ entries:
           properties:
             ok:
               const: false
-            error:
+            error: &fault
               type: object
               additionalProperties: false
               required:
@@ -241,25 +241,8 @@ entries:
   kind: function.lua
   source: file://owner.lua
   method: run
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies: *send_policies
   meta:
@@ -344,104 +327,14 @@ entries:
             type: string
             minLength: 1
             maxLength: 128
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_run
 - name: send
   kind: function.lua
   source: file://owner.lua
   method: send
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies: *send_policies
   meta:
@@ -492,108 +385,20 @@ entries:
           expected_incarnation:
             type: integer
             minimum: 1
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_send
 - name: await
   kind: function.lua
   source: file://owner.lua
   method: await
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: &id002
+    policies: &owner_policies
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:waits
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
@@ -631,108 +436,20 @@ entries:
             minimum: 0
             maximum: 60000
             default: 30000
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_await
 - name: join
   kind: function.lua
   source: file://owner.lua
   method: join
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: &id001
+    policies: &window_policies
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
+    - bee.threads.security:waits
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
@@ -799,108 +516,19 @@ entries:
           not:
             required:
             - quorum
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_join
 - name: get
   kind: function.lua
   source: file://owner.lua
   method: get
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies:
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
@@ -945,94 +573,16 @@ entries:
           - work
         - required:
           - operation
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_get
 - name: list
   kind: function.lua
-  source: file://listing.lua
+  source: file://owner.lua
   method: list
-  modules: [json, system]
-  imports:
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    remote: bee.threads.sessions.binding:remote
-    replies: bee.threads.sessions.binding:replies
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id001
+    policies: *window_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1074,106 +624,16 @@ entries:
             type: string
             minLength: 1
             maxLength: 2048
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_list
 - name: history
   kind: function.lua
   source: file://owner.lua
   method: history
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id001
+    policies: *window_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1197,106 +657,16 @@ entries:
             type: integer
             minimum: 1
             maximum: 64
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_history
 - name: cancel
   kind: function.lua
   source: file://owner.lua
   method: cancel
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id002
+    policies: *owner_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1329,106 +699,16 @@ entries:
             type: string
             minLength: 1
             maxLength: 128
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_cancel
 - name: close
   kind: function.lua
   source: file://owner.lua
   method: close
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id002
+    policies: *owner_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1458,106 +738,16 @@ entries:
             type: string
             minLength: 1
             maxLength: 128
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_close
 - name: remove
   kind: function.lua
   source: file://owner.lua
   method: remove
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id002
+    policies: *owner_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1627,86 +817,16 @@ entries:
           properties:
             ok:
               const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+            error: *fault
     hive_alias: session_remove
 - name: rename
   kind: function.lua
   source: file://owner.lua
   method: rename
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id002
+    policies: *owner_policies
   meta:
     application_ref: bee.harness.app:app
     hive: policy
@@ -1781,84 +901,14 @@ entries:
           properties:
             ok:
               const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+            error: *fault
     hive_alias: session_rename
 - name: catalog
   kind: function.lua
   source: file://owner.lua
   method: catalog
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies:
     - bee.threads.security:sessions_owner
@@ -1905,102 +955,19 @@ entries:
             type: string
             minLength: 1
             maxLength: 2048
-      output:
-        oneOf:
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - value
-          properties:
-            ok:
-              const: true
-            value:
-              type: object
-        - type: object
-          additionalProperties: false
-          required:
-          - ok
-          - error
-          properties:
-            ok:
-              const: false
-            error:
-              type: object
-              additionalProperties: false
-              required:
-              - code
-              - message
-              - retry
-              properties:
-                code:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                message:
-                  type: string
-                  maxLength: 16384
-                retry:
-                  enum:
-                  - never
-                  - same_key
-                  - refresh
-                  - reconcile
-                operation_key:
-                  type: string
-                  minLength: 1
-                  maxLength: 128
-                operation:
-                  allOf:
-                  - type: string
-                    minLength: 1
-                    maxLength: 256
-                  - pattern: ^bo:[^:]+:[^:]+:[^:]+$
-                current_revision:
-                  type: integer
-                  minimum: 1
-                evidence:
-                  type: object
-                  additionalProperties: false
-                  required:
-                  - summary
-                  - artifacts
-                  properties:
-                    summary:
-                      type: string
-                      maxLength: 16384
-                    artifacts:
-                      type: array
-                      maxItems: 64
-                      items:
-                        type: string
-                        minLength: 1
-                        maxLength: 256
-                retry_after_ms:
-                  type: integer
-                  minimum: 0
+      output: *reply
     hive_alias: session_catalog
 - name: attach
   kind: function.lua
   source: file://owner.lua
   method: attach
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies:
     - bee.threads.sessions.security:owner_removal_policy
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
@@ -2009,143 +976,61 @@ entries:
     - bee.harness.security:profile_workspace_policy
     - bee.threads.sessions.security:owner_delivery_policy
     - bee.threads.sessions.security:resume_approval_policy
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
 - name: restore
   kind: function.lua
   source: file://owner.lua
   method: restore
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id001
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
+    policies: *window_policies
 - name: launch_prompt
   kind: function.lua
   source: file://delivery.lua
   method: launch_prompt
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    journal: bee.threads.sessions.binding:threads_journal
-    database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
-    cancellation: bee.threads.sessions.binding:cancellation
-    replies: bee.threads.sessions.binding:replies
+  modules: *delivery_modules
+  imports: *delivery_imports
   security:
-    policies: *id001
-  modules:
-  - funcs
-  - hash
-  - json
-  - security
+    policies: *window_policies
 - name: idle_check
   kind: function.lua
   source: file://delivery.lua
   method: idle_check
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    journal: bee.threads.sessions.binding:threads_journal
-    database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
-    cancellation: bee.threads.sessions.binding:cancellation
-    replies: bee.threads.sessions.binding:replies
+  modules: *delivery_modules
+  imports: *delivery_imports
   security:
-    policies: *id002
-  modules:
-  - funcs
-  - hash
-  - json
-  - security
+    policies: *owner_policies
 - name: hook_boundary
   kind: function.lua
   source: file://delivery.lua
   method: hook_boundary
-  imports:
-    bounds: bee.drivers.values:bounds
-    canonical: bee.drivers.values:canonical
-    journal: bee.threads.sessions.binding:threads_journal
-    database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
-    cancellation: bee.threads.sessions.binding:cancellation
-    replies: bee.threads.sessions.binding:replies
+  modules: *delivery_modules
+  imports: *delivery_imports
   security:
-    policies: *id001
-  modules:
-  - funcs
-  - hash
-  - json
-  - security
+    policies: *window_policies
 - name: detach
   kind: function.lua
   source: file://owner.lua
   method: detach
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
-    policies: *id001
+    policies: *window_policies
 - name: attention_count
   kind: function.lua
   source: file://listing.lua
   method: attention_count
-  modules: [json, system]
-  imports:
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    remote: bee.threads.sessions.binding:remote
-    replies: bee.threads.sessions.binding:replies
-  security:
-    policies: *id001
-- name: threads_journal
-  kind: library.lua
-  source: file://threads_journal.lua
-  modules:
-  - funcs
-  - security
-  - sql
-  imports:
+  modules: &listing_modules [json, sql]
+  imports: &listing_imports
     access: bee.threads.service:access
-    database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
+    bounds: bee.drivers.values:bounds
+    catalog_service: bee.threads.sessions.binding:catalog_service
+    protocol: bee.threads.sessions.types:protocol
+    replies: bee.threads.sessions.binding:replies
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+  security:
+    policies: *window_policies
 - name: locate
   kind: library.lua
   source: file://locate.lua
@@ -2187,6 +1072,7 @@ entries:
   - funcs
   - security
   imports:
+    journal: bee.threads.persist:journal
     bounds: bee.drivers.values:bounds
 - name: host_exposure
   kind: registry.entry
@@ -2240,7 +1126,6 @@ entries:
     clock: bee.drivers.values:clock
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
-    snapshot: bee.threads.sessions.binding:snapshot
     machines: bee.node:machines
     session_store: bee.threads.persist:session_store
     titles: bee.app:titles
@@ -2408,82 +1293,61 @@ entries:
   kind: function.lua
   source: file://owner.lua
   method: source_identity
-  modules:
-  - funcs
-  - hash
-  - logger
-  - security
-  - system
-  imports:
-    listing: bee.threads.sessions.binding:listing
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    cancellation: bee.threads.sessions.binding:cancellation
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    profile_values: bee.harness.profiles:protocol
-    part_observation: bee.threads.sessions.binding:observation
-    replies: bee.threads.sessions.binding:replies
-    delivery: bee.threads.sessions.binding:delivery
-    resume_proposal: bee.threads.sessions.binding:resume_proposal
-    authority: bee.harness.launch:authority
-    remote: bee.threads.sessions.binding:remote
+  modules: *owner_modules
+  imports: *owner_imports
   security:
     policies:
     - bee.threads.security:sessions_owner
+    - bee.threads.security:store
     - bee.threads.sessions.security:owner_registry_read_policy
     - bee.harness.security:carrier_environment_policy
     - bee.threads.sessions.security:owner_admission_policy
     - bee.threads.sessions.security:owner_setup_policy
     - bee.threads.sessions.security:owner_workspace_identity_policy
     - bee.threads.sessions.security:owner_principal_policy
-- name: snapshot
-  kind: library.lua
-  source: file://snapshot.lua
-  imports:
-    bounds: bee.drivers.values:bounds
-    profile_values: bee.harness.profiles:protocol
 - name: listing
   kind: library.lua
   source: file://listing.lua
-  modules: [json, system]
-  imports:
-    bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    catalog_service: bee.threads.sessions.binding:catalog_service
-    remote: bee.threads.sessions.binding:remote
-    replies: bee.threads.sessions.binding:replies
+  modules: *listing_modules
+  imports: *listing_imports
 - name: replies
   kind: library.lua
   source: file://replies.lua
-  modules: [security, funcs]
+  modules: [hash, sql]
   imports:
+    access: bee.threads.service:access
     bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
-    snapshot: bee.threads.sessions.binding:snapshot
+    database: bee.threads.persist:database
+    profile_values: bee.harness.profiles:protocol
+    protocol: bee.threads.sessions.types:protocol
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
 - name: observation
   kind: library.lua
   source: file://observation.lua
-  modules:
-  - hash
-  - time
+  modules: [hash, sql, time]
   imports:
-    replies: bee.threads.sessions.binding:replies
-    snapshot: bee.threads.sessions.binding:snapshot
+    access: bee.threads.service:access
     bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
     cancellation: bee.threads.sessions.binding:cancellation
-    session_protocol: bee.threads.sessions.types:protocol
+    catalog_service: bee.threads.sessions.binding:catalog_service
+    database: bee.threads.persist:database
+    journal: bee.threads.persist:journal
+    protocol: bee.threads.sessions.types:protocol
     record_values: bee.drivers.records:values
     removal: bee.threads.sessions.binding:removal
+    replies: bee.threads.sessions.binding:replies
     resolution: bee.harness.launch:resolve
-    catalog_service: bee.threads.sessions.binding:catalog_service
+    session_store: bee.threads.persist:session_store
+    transaction: bee.threads.persist:transaction
+    work_queries: bee.threads.service:work_queries
+    work_store: bee.threads.persist:work_store
 - name: removal
   kind: library.lua
   source: file://removal.lua
-  modules:
-  - funcs
-  - registry
-  - security
+  modules: [funcs, registry, security]
   imports:
     bounds: bee.drivers.values:bounds
-    journal: bee.threads.sessions.binding:threads_journal
+    journal: bee.threads.persist:journal
+    replies: bee.threads.sessions.binding:replies
+    session_store: bee.threads.persist:session_store

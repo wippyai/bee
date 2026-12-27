@@ -7,8 +7,8 @@ transcript. Views can detach while the thread, subscriptions and delivery
 state remain with the owner.
 
 The `authority`, `lifecycle`, `delivery`, `projection`, `carrier` and
-`approvals` contracts commit typed records in their own tables. The `journal`
-contract keeps Sessions state, immutable work, fenced turns and receipts in the
+`approvals` contracts commit typed records in their own tables. The Sessions
+store keeps session state, immutable work, fenced turns and receipts in the
 same record stream and transactions; see `component/sessions` and
 `component/threads`.
 

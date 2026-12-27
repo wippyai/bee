@@ -1,7 +1,15 @@
 -- MIT. Sessions owns admission and the public session operations; Threads
 -- remains the only durable store.
+local sql = require("sql")
 local bounds = require("bounds")
+local ctx = require("ctx")
+local access = require("access")
+local transaction = require("transaction")
 local journal = require("journal")
+local records = require("records")
+local session_store = require("session_store")
+local work_store = require("work_store")
+local work_queries = require("work_queries")
 local catalog_service = require("catalog_service")
 local hash = require("hash")
 local profile_values = require("profile_values")
@@ -12,40 +20,45 @@ local logger = require("logger")
 local listing = require("listing")
 local remote = require("remote")
 local system = require("system")
-local M = {}
-local part_observation = require("part_observation")
+local observation = require("observation")
 local replies = require("replies")
 local delivery = require("delivery")
 local resume_proposal = require("resume_proposal")
 local authority = require("authority")
+local M = {}
 type Object = replies.Object
 type Reply = replies.Reply
-local object = replies.object
-local fail = replies.fail
-local unavailable = replies.unavailable
-local succeed = replies.succeed
-local request_input = replies.request_input
-local identity = replies.identity
-local key = replies.key
-local ref = replies.ref
-local finish_closing = part_observation.finish_closing
+type Result = replies.Result
+type Principal = replies.Principal
+type Description = session_store.Description
+local object = bounds.object
+local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
+local request_input, key, ref = replies.request_input, replies.key, replies.ref
 local describe = replies.describe
-M.get = part_observation.get
-M.await = part_observation.await
-local internal_key = part_observation.internal_key
-local cancel_settle_key = part_observation.cancel_settle_key
-M.join = part_observation.join
-M.history = part_observation.history
+M.get = observation.get
+M.await = observation.await
+M.join = observation.join
+M.history = observation.history
 
 function M.source_identity(raw: unknown): Reply
     local asked = bounds.object(raw)
     if not asked or bounds.fields(asked, {}) then return fail("INVALID", "source identity takes no fields", nil) end
-    local actor, workspace = identity()
-    if not actor or not actor:match("^bs:") then return succeed({}) end
-    local stored, err = journal.invoke("session_describe", {session = actor})
-    local value = bounds.object(stored)
-    if not value or err then return fail("DENIED", "source session is unavailable", nil) end
-    return succeed({session = actor, thread_id = value.thread_ref, workspace_id = workspace})
+    local who, workspace = replies.principal()
+    if not who or not who.id:match("^bs:") then return succeed({}) end
+    local stored = describe(who.id)
+    if not stored then return fail("DENIED", "source session is unavailable", nil) end
+    return succeed({session = who.id, thread_id = stored.thread_ref, workspace_id = workspace})
+end
+
+-- operation_of is the caller's earlier operation under a key.
+local function operation_of(operation_key: string): (work_queries.Operation?, Result)
+    local found: work_queries.Operation? = nil
+    local read = replies.read(function(tx: sql.Transaction, who: Principal): Result
+        local refused: Result? = nil
+        found, refused = work_queries.operation(tx, who, "operation_key", operation_key)
+        return refused or transaction.success(nil, false)
+    end)
+    return found, read
 end
 
 local function normalize_spec(raw: unknown, input: unknown): (Object?, unknown, string?)
@@ -100,8 +113,9 @@ function M.open(raw_request: unknown): Reply
         workdir = profile_values.workdir(spec.workdir)
         if not workdir then return fail("INVALID", "workdir must be {root_ref, path} with a path inside the root", operation_key) end
     end
-    local owner_id, workspace = identity()
-    if not owner_id or not workspace then return fail("DENIED", "the authenticated caller has no workspace identity", operation_key) end
+    local who, workspace = replies.principal()
+    if not who then return fail("DENIED", "the authenticated caller has no workspace identity", operation_key) end
+    local owner_id = who.id
     if not security.can("bee.harness.launch", definition) then
         return fail("DENIED", "opening " .. definition .. " requires a launch grant for that definition", operation_key)
     end
@@ -135,11 +149,10 @@ function M.open(raw_request: unknown): Reply
             return {ok = reply.ok, value = reply.value, error = object(reply.error)}
         end
     end
-    local prior_raw, prior_error = journal.invoke("operation_lookup", {operation_key = operation_key})
-    local prior = object(prior_raw)
-    if prior_error or not prior then return unavailable(prior_error or "open operation lookup unavailable", operation_key) end
-    if prior.found == true and prior.operation ~= "session_create" then return fail("CONFLICT", "open key belongs to another operation", operation_key) end
-    if resume_ref and not person_app and prior.found ~= true then
+    local prior, prior_read = operation_of(operation_key)
+    if not prior then return replies.answer(prior_read, operation_key) end
+    if prior.found and prior.operation ~= "session_create" then return fail("CONFLICT", "open key belongs to another operation", operation_key) end
+    if resume_ref and not person_app and not prior.found then
         local target = {
             workspace_id = workspace,
             requester = owner_id,
@@ -166,18 +179,17 @@ function M.open(raw_request: unknown): Reply
     local receipt = object(reply.value)
     local session = receipt and ref(receipt.session)
     if not session or not receipt then return unavailable("the session's terminal omitted its session", operation_key) end
-    local current, err = describe(session)
-    if not current then return unavailable(err or "session snapshot unavailable", operation_key) end
+    local current, read = describe(session)
+    if not current then return replies.answer(read, operation_key) end
     if first_input ~= nil then
         local sent = M.send({session = session, input = first_input, operation_key = "open-input:" .. assert(hash.sha256(operation_key))})
         if not sent.ok then return sent end
     end
-    return succeed({session = session, operation = receipt.operation, snapshot = current})
+    return succeed({session = session, operation = receipt.operation, snapshot = replies.snapshot(current)})
 end
 
-local function verify_window_exit(route: Object, attempt: string, operation_key: string): Reply?
-    local methods = object(route.placement_methods)
-    local target = methods and ref(methods.reconcile)
+local function verify_window_exit(route: journal.Route, attempt: string, operation_key: string): Reply?
+    local target = route.placement_methods and route.placement_methods.reconcile
     if not target then return unavailable("interactive route omits placement reconciliation", operation_key) end
     local placement_raw, call_error = funcs.call(target, {attempt_id = attempt})
     local placement = object(placement_raw)
@@ -194,15 +206,12 @@ local function verify_window_exit(route: Object, attempt: string, operation_key:
 end
 
 local function end_window_attempt(session: string, attempt: string, operation_key: string): Reply
-    local exit_key = assert(internal_key("window-exit", session .. "\n" .. attempt))
-    local value, transition_error = journal.invoke("session_transition", {session = session, state = "suspended",
-        exited_attempt = attempt, operation_key = exit_key})
-    local transitioned = object(value)
-    if transition_error or not transitioned then return unavailable(transition_error or "interactive suspension unavailable", operation_key) end
-    if transitioned.state == "closing" then
-        local close_error = finish_closing(session, exit_key)
-        if close_error then return unavailable(close_error, operation_key) end
-    end
+    local ended = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        return session_store.transition(tx, who, session, "suspended", replies.derived("window-exit", session .. "\n" .. attempt), {exited_attempt = attempt})
+    end)
+    if not ended.ok then return replies.answer(ended, operation_key) end
+    local close_error = observation.finish_closing(session)
+    if close_error then return unavailable(close_error, operation_key) end
     return succeed({session = session, attempt_id = attempt})
 end
 
@@ -222,70 +231,54 @@ function M.attach(raw_request: unknown): Reply
         return fail("INVALID", "interactive attach identities are incomplete", operation_key)
     end
     if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "interactive attach requires a host grant", operation_key) end
-    local requester, workspace = identity()
-    if not workspace or not requester then return fail("DENIED", "interactive attach has no workspace", operation_key) end
-    local prior_raw, lookup_error = journal.invoke("operation_lookup", {operation_key = operation_key})
-    local prior = object(prior_raw)
-    if lookup_error or not prior then return unavailable(lookup_error or "interactive operation lookup unavailable", operation_key) end
-    local created: unknown = nil
-    local err: string? = nil
-    if prior.found == true then
+    local who, workspace = replies.principal()
+    if not who then return fail("DENIED", "interactive attach has no workspace", operation_key) end
+    local prior, prior_read = operation_of(operation_key)
+    if not prior then return replies.answer(prior_read, operation_key) end
+    local created: unknown = prior.receipt
+    if prior.found then
         if prior.operation ~= "session_create" then return fail("CONFLICT", "interactive key belongs to another operation", operation_key) end
-        created = prior.receipt
-        local receipt = object(created)
-        local existing, read_error = journal.invoke("session_describe", {session = receipt and receipt.session})
-        local stored = object(existing)
-        local route = stored and object(stored.route)
-        if read_error or not stored or stored.thread_ref ~= thread or not route or route.definition ~= definition then
-            return fail("CONFLICT", "interactive key belongs to another admitted window", operation_key)
-        end
     else
         local route: Object = {delivery = "hook", origin_request_id = origin, operation_key = operation_key}
         for name, field in pairs(admitted) do route[name] = field end
-        created, err = journal.invoke("session_create", {thread_id = thread, operation_key = operation_key,
-            title = title, route = route})
-        if err or not created then return unavailable(err or "interactive session is unavailable", operation_key) end
+        local stored = replies.write(function(tx: sql.Transaction, owner: Principal): Result
+            return session_store.create(tx, owner, {thread_id = thread, title = title, route = route, operation_key = operation_key})
+        end)
+        if not stored.ok then return replies.answer(stored, operation_key) end
+        created = stored.value
+    end
+    local session = tostring((created :: Object).session)
+    local current, read = describe(session)
+    if not current then return replies.answer(read, operation_key) end
+    if current.thread_ref ~= thread or current.route.definition ~= definition then
+        return fail("CONFLICT", "interactive key belongs to another admitted window", operation_key)
     end
     -- Without an attempt the caller only learns which session its key names.
-    if request.attempt_id == nil then return succeed(created) end
-    local receipt = object(created)
-    local existing, existing_error = journal.invoke("session_describe", {session = receipt and receipt.session})
-    local current = object(existing)
-    local previous = current and object(current.route)
-    local active = current and object(current.active_turn)
-    if existing_error then return unavailable(existing_error, operation_key) end
+    local attempt = bounds.id(request.attempt_id)
+    if not attempt then return succeed(created) end
     -- An opened session's agent starts later, under what holds then: the same
     -- attempt attaches again when its choices differ.
-    local attach_key = "attach:" .. tostring(request.attempt_id) .. ":" .. tostring(admitted.plan_digest):sub(1, 16)
-    -- Earlier versions could leave accepted work even after reattachment.
-    -- Its checkpoint identifies the attempt that must be proved exited.
-    if active and active.phase == "accepted" and previous and receipt then
-        local lookup, attach_lookup_error = journal.invoke("operation_lookup", {operation_key = attach_key})
-        local prior_attach = object(lookup)
-        if attach_lookup_error or not prior_attach then return unavailable(attach_lookup_error or "attachment lookup unavailable", operation_key) end
-        if prior_attach.found ~= true then
-            local raw_work, work_error = journal.invoke("work_describe", {work = active.work})
-            local work = object(raw_work)
-            if work_error or not work then return unavailable(work_error or "interactive work unavailable", operation_key) end
-            local checkpoint = object(work.checkpoint)
-            local exited = checkpoint and bounds.id(checkpoint.attempt_id)
-            if work.phase == "accepted" and exited and exited ~= request.attempt_id then
-                local refusal = verify_window_exit(previous, exited, operation_key)
-                if refusal then return refusal end
-                local ended = end_window_attempt(tostring(receipt.session), exited, operation_key)
-                if not ended.ok then return ended end
-            end
+    local attach_key = "attach:" .. attempt .. ":" .. tostring(admitted.plan_digest):sub(1, 16)
+    -- A turn an earlier attempt accepted, such as before the node stopped, ends
+    -- with the proved exit of that attempt.
+    local left = current.active_turn
+    if left and left.phase == "accepted" and left.attempt_id and left.attempt_id ~= attempt then
+        local before, before_read = operation_of(attach_key)
+        if not before then return replies.answer(before_read, operation_key) end
+        if not before.found then
+            local refusal = verify_window_exit(current.route, left.attempt_id, operation_key)
+            if refusal then return refusal end
+            local ended = end_window_attempt(session, left.attempt_id, operation_key)
+            if not ended.ok then return ended end
         end
     end
     -- A later start is resolved under today's policy, profile and driver. One
     -- that may do more than the start the session last ran under needs the
     -- person; the answer holds for this attempt alone.
-    local attempt, last_attempt = bounds.id(request.attempt_id), previous and bounds.id(previous.native_attempt_id)
-    local session = receipt and ref(receipt.session)
-    if attempt and last_attempt and session then
-        local more = authority.wider(previous and previous.authority, admitted.authority :: authority.Authority)
+    if current.route.native_attempt_id then
+        local more = authority.wider(current.route.authority, admitted.authority :: authority.Authority)
         if #more > 0 then
-            local target = {workspace_id = workspace, requester = requester, session = session, attempt_id = attempt, title = title, more = more}
+            local target = {workspace_id = workspace, requester = who.id, session = session, attempt_id = attempt, title = title, more = more}
             local approval = bounds.id(request.approval_id)
             if not approval then
                 local asked, code, ask_error = resume_proposal.propose_wider(target)
@@ -296,10 +289,10 @@ function M.attach(raw_request: unknown): Reply
             if not approved then return fail(code or "DENIED", refusal or "the person did not approve this restart", operation_key) end
         end
     end
-    local attached, attach_error = journal.invoke("session_attach", {session = receipt and receipt.session, attempt_id = request.attempt_id,
-        admission = admitted, operation_key = attach_key})
-    if attach_error or not attached then return unavailable(attach_error or "native attachment failed", operation_key) end
-    return succeed(created)
+    local attached = replies.write(function(tx: sql.Transaction, owner: Principal): Result
+        return session_store.attach(tx, owner, session, attempt, admitted, attach_key)
+    end)
+    return attached.ok and succeed(created) or replies.answer(attached, operation_key)
 end
 
 -- restore reports what reopens a window session whose terminal is gone: the
@@ -312,24 +305,17 @@ function M.restore(raw_request: unknown): Reply
     if not request then return assert(refused) end
     local session = ref(request.session)
     if not session or bounds.fields(request, {"session"}) then return fail("INVALID", "restore needs one session ref") end
-    local raw, read_error = journal.invoke("session_describe", {session = session})
-    local stored = object(raw)
-    local route = stored and object(stored.route)
-    if read_error or not stored or not route then return unavailable(read_error or "session is unavailable", nil) end
+    local stored, read = describe(session)
+    if not stored then return replies.answer(read) end
+    local route = stored.route
     if route.delivery ~= "hook" then return fail("INVALID", "only a window session has a terminal to restore") end
-    local definition = ref(route.definition)
-    if not definition then return unavailable("window session omits its definition", nil) end
-    if not security.can("bee.sessions.attach", definition) then return fail("DENIED", "window restore requires a host grant") end
-    local origin, attempt = bounds.id(route.origin_request_id), bounds.id(route.native_attempt_id)
-    local thread, operation_key = bounds.id(stored.thread_ref), key(route.operation_key)
-    local owner = bounds.id(route.owner_id)
-    if not origin or not attempt or not thread or not operation_key or not owner then
+    if not route.definition or not security.can("bee.sessions.attach", route.definition) then return fail("DENIED", "window restore requires a host grant") end
+    if not route.origin_request_id or not route.native_attempt_id or not route.operation_key then
         return unavailable("window session records no admitted continuation to restore", nil)
     end
-    local value: Object = {trait_ceiling = route.trait_ceiling, overrides = route.overrides, session = session, definition_ref = definition,
-        origin_request_id = origin, previous_attempt_id = attempt, thread_id = thread, operation_key = operation_key, owner_id = owner}
-    if route.saved_profile_id ~= nil then value.saved_profile_id = ref(route.saved_profile_id) end
-    return succeed(value)
+    return succeed({trait_ceiling = route.trait_ceiling, overrides = route.overrides, session = session, definition_ref = route.definition,
+        origin_request_id = route.origin_request_id, previous_attempt_id = route.native_attempt_id, thread_id = stored.thread_ref,
+        operation_key = route.operation_key, owner_id = route.owner_id, saved_profile_id = route.saved_profile_id})
 end
 
 function M.detach(raw_request: unknown): Reply
@@ -339,13 +325,9 @@ function M.detach(raw_request: unknown): Reply
     if not session or not attempt or not operation_key or bounds.fields(request, {"session", "attempt_id", "operation_key"}) then
         return fail("INVALID", "interactive detach identities are incomplete", operation_key)
     end
-    local raw, read_fault = journal.call("session_describe", {session = session})
-    local stored = object(raw)
-    local route = stored and object(stored.route)
-    if read_fault or not stored or not route then
-        if read_fault and read_fault.code == "NOT_FOUND" then return fail("NOT_FOUND", read_fault.message, operation_key) end
-        return unavailable(read_fault and read_fault.message or "interactive session unavailable", operation_key)
-    end
+    local stored, read = describe(session)
+    if not stored then return replies.answer(read, operation_key) end
+    local route = stored.route
     if not security.can("bee.sessions.attach", tostring(route.definition)) and not security.can("bee.sessions.window_exit", session) then
         return fail("DENIED", "interactive detach requires a host grant", operation_key)
     end
@@ -353,6 +335,16 @@ function M.detach(raw_request: unknown): Reply
     local refusal = verify_window_exit(route, attempt, operation_key)
     if refusal then return refusal end
     return end_window_attempt(session, attempt, operation_key)
+end
+
+-- origin_of is the session of the authenticated peer bee a request came from.
+local function origin_of(): (work_store.Origin?, boolean)
+    local peer = object(ctx.get("bee.hive.caller"))
+    local raw = peer and object(peer.origin)
+    if not peer or not raw then return nil, true end
+    local session, thread = bounds.id(raw.session), bounds.id(raw.thread_id)
+    if not access.forwarded(access.actor()) or not session or not thread or session:match("^bs:([^:]+):") ~= peer.node then return nil, false end
+    return {session = session, thread_id = thread}, true
 end
 
 -- send queues a message for the session and types it into the agent when it
@@ -372,7 +364,9 @@ function M.send(raw_request: unknown): Reply
     if request.output ~= nil and request.output ~= "bee:Text@1" then
         return fail("INVALID", "an agent replies in text; output must be bee:Text@1", operation_key)
     end
-    local reply, problem = delivery.send(session, operation_key, request.input, catalog_service.delivery_refusal)
+    local origin, attested = origin_of()
+    if not attested then return fail("DENIED", "session origin requires an authenticated Hive peer", operation_key) end
+    local reply, problem = delivery.send(session, operation_key, request.input, origin, catalog_service.delivery_refusal)
     -- The message is queued either way; delivery that cannot happen immediately
     -- happens when the agent next starts or ends a turn.
     if problem then logger:warn("Session message not delivered yet", {session = session, cause = problem}) end
@@ -382,15 +376,11 @@ end
 function M.catalog(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
-    local _, workspace = identity()
-    if not workspace then return fail("DENIED", "the authenticated caller has no workspace", nil) end
+    local who, workspace = replies.principal()
+    if not who then return fail("DENIED", "the authenticated caller has no workspace", nil) end
     local page, catalog_error = catalog_service.list(request, workspace)
     if not page then return fail(catalog_error and catalog_error.code or "INVALID", catalog_error and catalog_error.message or "catalog request is invalid", nil) end
     return succeed(page)
-end
-
-local function control_receipt(operation: string, subject: string, effect: "cancel" | "close"): Object
-    return {operation = operation, subject = subject, state = "requested", effect = effect}
 end
 
 function M.close(raw_request: unknown): Reply
@@ -405,30 +395,13 @@ function M.close(raw_request: unknown): Reply
     if request.expected_incarnation ~= nil and request.expected_incarnation ~= 1 then
         return fail("STALE", "session incarnation changed", operation_key)
     end
-    local current, current_error = describe(session)
-    if not current then return fail("NOT_FOUND", current_error or "session is unavailable", operation_key) end
-    if current.lifecycle == "closed" then return fail("CONFLICT", "session is already closed", operation_key) end
-    local transitioned, transition_error = journal.invoke("session_transition", {session = session, state = "closing",
-        operation_key = operation_key})
-    if transition_error or not transitioned then return unavailable(transition_error or "Threads returned no close receipt", operation_key) end
-    local transition = object(transitioned)
-    local operation = transition and ref(transition.operation)
-    if not operation then return unavailable("Threads returned a malformed close receipt", operation_key) end
-    current, current_error = describe(session)
-    if not current then return unavailable(current_error or "cannot read the closing session", operation_key) end
-    local finish_error = finish_closing(session, operation_key)
+    local closing = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        return session_store.transition(tx, who, session, "closing", operation_key)
+    end)
+    if not closing.ok then return replies.answer(closing, operation_key) end
+    local finish_error = observation.finish_closing(session)
     if finish_error then return unavailable(finish_error, operation_key) end
-    return succeed(control_receipt(operation, session, "close"))
-end
-
--- A refusal the journal answers keeps its meaning; anything else is the
--- journal being unavailable.
-local JOURNAL_CODES: {[string]: string} = {NOT_FOUND = "NOT_FOUND", DENIED = "DENIED", CONFLICT = "CONFLICT", INVALID_ARGUMENT = "INVALID"}
-
-local function journal_fault(fault: {code: string, message: string}, operation_key: string): Reply
-    local code = JOURNAL_CODES[fault.code]
-    if code then return fail(code, fault.message, operation_key) end
-    return unavailable(fault.message, operation_key)
+    return succeed({operation = (closing.value :: Object).operation, subject = session, state = "requested", effect = "close"})
 end
 
 -- remove deletes a session and what Bee keeps only for it. Its thread and
@@ -446,27 +419,25 @@ function M.remove(raw_request: unknown): Reply
         or (request.history ~= nil and type(request.history) ~= "boolean") then
         return fail("INVALID", "remove requires a session and operation_key; history is a boolean", operation_key)
     end
-    local current = describe(session)
-    local recorded, record_fault = journal.call("session_remove", {session = session, operation_key = operation_key,
-        history = request.history == true or nil})
-    if record_fault then return journal_fault(record_fault, operation_key) end
-    local receipt = object(recorded)
-    local operation = receipt and ref(receipt.operation)
-    if not operation then return unavailable("Threads returned a malformed removal receipt", operation_key) end
-    if current then
-        if current.lifecycle ~= "closing" and current.lifecycle ~= "closed" then
-            local close_key = assert(internal_key("remove-close", operation_key))
-            local _, transition_fault = journal.call("session_transition", {session = session, state = "closing", operation_key = close_key})
-            if transition_fault then return journal_fault(transition_fault, operation_key) end
+    -- The request and the close it needs commit together.
+    local recorded = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local requested = session_store.request_removal(tx, who, session, request.history == true, operation_key)
+        if not requested.ok then return requested end
+        local current, read_error = journal.session(tx, session, access.visible(who, session))
+        if read_error then return transaction.storage_failure(read_error) end
+        if current and current.state ~= "closing" and current.state ~= "closed" then
+            local closing = session_store.transition(tx, who, session, "closing", replies.derived("remove-close", operation_key))
+            if not closing.ok then return closing end
         end
-        local finish_error: string?
-        if current.lifecycle == "closed" then finish_error = part_observation.finish_removal(session)
-        else finish_error = finish_closing(session, operation_key) end
-        if finish_error then return unavailable(finish_error, operation_key) end
-    end
-    local _, absent = journal.call("session_describe", {session = session})
-    if absent and absent.code ~= "NOT_FOUND" then return unavailable(absent.message, operation_key) end
-    return succeed({operation = operation, session = session, state = absent and "removed" or "removing"})
+        return requested
+    end)
+    if not recorded.ok then return replies.answer(recorded, operation_key) end
+    local current = describe(session)
+    local finish_error = current and (current.state == "closed" and observation.finish_removal or observation.finish_closing)(session) or nil
+    if finish_error then return unavailable(finish_error, operation_key) end
+    local left, absent = describe(session)
+    if not left and absent.code ~= "NOT_FOUND" then return replies.answer(absent, operation_key) end
+    return succeed({operation = (recorded.value :: Object).operation, session = session, state = left and "removing" or "removed"})
 end
 
 -- rename gives the session an explicit name that its title shows from then
@@ -480,13 +451,12 @@ function M.rename(raw_request: unknown): Reply
     if not operation_key or not session or session:sub(1, 3) ~= "bs:" or not name or bounds.fields(request, {"session", "name", "operation_key"}) then
         return fail("INVALID", "rename requires a session, a name and operation_key", operation_key)
     end
-    local renamed, rename_fault = journal.call("session_rename", {session = session, operation_key = operation_key,
-        name = name ~= "" and name or nil})
-    if rename_fault then return journal_fault(rename_fault, operation_key) end
-    local receipt = object(renamed)
-    local operation, title = receipt and ref(receipt.operation), receipt and bounds.text(receipt.title, 512)
-    if not receipt or not operation or not title then return unavailable("Threads returned a malformed rename receipt", operation_key) end
-    return succeed({operation = operation, session = session, title = title, name = receipt.name})
+    local renamed = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        return session_store.rename(tx, who, session, name ~= "" and name or nil, operation_key)
+    end)
+    if not renamed.ok then return replies.answer(renamed, operation_key) end
+    local receipt = renamed.value :: Object
+    return succeed({operation = receipt.operation, session = session, title = receipt.title, name = receipt.name})
 end
 
 function M.cancel(raw_request: unknown): Reply
@@ -500,61 +470,44 @@ function M.cancel(raw_request: unknown): Reply
         or bounds.fields(request, {"work", "reason", "expected_incarnation", "operation_key"}) then
         return fail("INVALID", "cancel requires a work ref, optional reason, and operation_key", operation_key)
     end
-    local cancel_operation_key = operation_key
     if request.expected_incarnation ~= nil and request.expected_incarnation ~= 1 then
         return fail("STALE", "session incarnation changed", operation_key)
     end
-    local raw, cancel_error = journal.invoke("work_cancel", {work = work, reason = reason, operation_key = operation_key})
-    if cancel_error or not raw then return unavailable(cancel_error or "Threads returned no cancellation receipt", operation_key) end
-    local receipt = object(raw)
-    local operation = receipt and ref(receipt.operation)
-    if not operation or receipt.subject ~= work or receipt.effect ~= "cancel" then
-        return unavailable("Threads returned a malformed cancellation receipt", operation_key)
+    -- The turn an agent has is read with the request that cancels it.
+    local target: {turn: string, claim: string, attempt: string, route: journal.Route}? = nil
+    local cancelled = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local receipt = work_store.cancel(tx, who, work, reason, operation_key)
+        if not receipt.ok then return receipt end
+        local state, refused = work_queries.describe(tx, who, work)
+        if not state then return assert(refused) end
+        if state.phase ~= "accepted" or not state.turn or not state.claim then return receipt end
+        local session, session_error = journal.session(tx, state.session, nil)
+        local route = session and journal.route(session)
+        if not route then return transaction.storage_failure(session_error or "work session is unavailable") end
+        target = {turn = state.turn, claim = state.claim, attempt = state.checkpoint and bounds.id(state.checkpoint.attempt_id) or state.turn, route = route}
+        return receipt
+    end)
+    if not cancelled.ok then return replies.answer(cancelled, operation_key) end
+    if not target then return succeed(cancelled.value) end
+    local held = target
+    local stopped = cancellation.stop(held.route, held.attempt)
+    if stopped.state == "pending" then return succeed(cancelled.value) end
+    if stopped.already_exited then
+        local ended = end_window_attempt(held.route.session_ref, held.attempt, operation_key)
+        return ended.ok and succeed(cancelled.value) or ended
     end
-    local value, read_error = journal.invoke("work_describe", {work = work})
-    if read_error or not value then return unavailable(read_error or "cannot read cancelled work", operation_key) end
-    local state = object(value)
-    if not state or state.phase ~= "accepted" or type(state.turn) ~= "string" or type(state.claim) ~= "string" then
-        return succeed(raw)
-    end
-    local session_data, session_error = journal.invoke("session_describe", {session = state.session})
-    local stored_session = object(session_data)
-    local route = stored_session and object(stored_session.route)
-    local placement_methods = route and object(route.placement_methods)
-    local checkpoint = object(state.checkpoint)
-    local attempt_id = checkpoint and ref(checkpoint.attempt_id) or ref(state.turn)
-    if session_error or not placement_methods or not attempt_id then
-        local uncertain_key, uncertain_key_error = internal_key("cancel-uncertain", cancel_operation_key)
-        if not uncertain_key then return unavailable(uncertain_key_error or "cannot derive cancellation evidence key", operation_key) end
-        local marker, marker_error = journal.invoke("work_uncertain", {turn = state.turn, claim = state.claim,
-            evidence = {summary = session_error or "cancel could not resolve its admitted placement", artifacts = {}},
-            operation_key = uncertain_key})
-        if marker_error and marker == nil then return unavailable(marker_error, operation_key) end
-        return succeed(raw)
-    end
-    local result = cancellation.stop(placement_methods, attempt_id, route, route and route.delivery == "hook")
-    if result.state == "uncertain" then
-        local uncertain_key, uncertain_key_error = internal_key("cancel-uncertain", cancel_operation_key)
-        if not uncertain_key then return unavailable(uncertain_key_error or "cannot derive cancellation evidence key", operation_key) end
-        local marker, marker_error = journal.invoke("work_uncertain", {turn = state.turn, claim = state.claim,
-            evidence = result.evidence, operation_key = uncertain_key})
-        if marker_error and marker == nil then return unavailable(marker_error, operation_key) end
-    elseif result.already_exited then
-        local ended = end_window_attempt(tostring(state.session), attempt_id, operation_key)
-        if not ended.ok then return ended end
-    elseif result.state == "stopped" then
-        local settled, settle_error = journal.invoke("work_settle", {turn = state.turn, claim = state.claim,
-            result = {state = "cancelled", error = {code = "CANCELLED", message = reason or "work cancelled"},
-                artifacts = result.evidence.artifacts}, operation_key = cancel_settle_key(state.turn)})
-        if settle_error or not settled then
-            local current, current_error = journal.invoke("work_describe", {work = work})
-            local current_state = object(current)
-            if current_error or not current_state or current_state.phase ~= "settled" then
-                return unavailable(settle_error or current_error or "Threads did not settle cancelled work", operation_key)
-            end
-        end
-    end
-    return succeed(raw)
+    -- The agent can end its turn while its process stops: that result stands.
+    local ended = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local state, refused = work_queries.describe(tx, who, work)
+        if not state then return assert(refused) end
+        if state.phase == "settled" then return transaction.success(nil, false) end
+        local active, stale = work_store.claimed(tx, who, held.turn, held.claim)
+        if not active then return assert(stale) end
+        if stopped.state == "uncertain" then return work_store.doubt(tx, who, active, stopped.evidence, replies.derived("cancel-uncertain", operation_key)) end
+        return work_store.settle(tx, who, active, {state = "cancelled", error = {code = "CANCELLED", message = reason or "work cancelled"},
+            artifacts = stopped.evidence.artifacts}, replies.derived("cancel-settle", held.turn))
+    end)
+    return ended.ok and succeed(cancelled.value) or replies.answer(ended, operation_key)
 end
 
 M.LIST_PAGE_BYTES = listing.LIST_PAGE_BYTES
@@ -583,7 +536,7 @@ function M.run(raw_request: unknown): Reply
         expected_incarnation = 1, operation_key = operation_key})
 end
 
-for _, name in ipairs({"open", "run", "send", "await", "join", "get", "history", "cancel", "close", "remove", "rename", "catalog"}) do
+for _, name in ipairs({"open", "run", "send", "await", "join", "get", "list", "history", "cancel", "close", "remove", "rename", "catalog"}) do
     local local_method = M[name]
     M[name] = function(raw: unknown): Reply
         local input = object(raw)

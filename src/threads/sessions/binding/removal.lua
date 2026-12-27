@@ -7,6 +7,8 @@ local funcs = require("funcs")
 local registry = require("registry")
 local security = require("security")
 local journal = require("journal")
+local replies = require("replies")
+local session_store = require("session_store")
 local M = {}
 
 type Object = {[string]: unknown}
@@ -41,35 +43,23 @@ local function forgetters(): ({string}?, string?)
     return targets, nil
 end
 
--- session_owner restores the actor that owns the session; each forgetter
--- answers that owner, as placement answers only the owner of its attempts.
-local function session_owner(route: Object): (security.Actor?, string?, string?)
-    local owner, workspace = bounds.id(route.owner_id), bounds.id(route.workspace_id)
-    if not owner or not workspace then return nil, nil, "session route has no workspace-bound owner" end
-    local actor, actor_error = security.new_actor(owner, {workspace_id = workspace})
-    if not actor then return nil, nil, "session owner cannot be restored: " .. tostring(actor_error) end
-    return actor, owner, nil
-end
-
--- complete removes the closed session stored describes. operation_key keys
--- the journal removal; a repeated completion forgets nothing twice.
-function M.complete(stored: Object, operation_key: string): (Object?, string?)
-    local session, thread = bounds.id(stored.session), bounds.id(stored.thread_ref)
-    local route = bounds.object(stored.route) or {}
-    if not session or not thread then return nil, "session snapshot omits its identity" end
-    local actor, owner, owner_error = session_owner(route)
-    if not actor or not owner then return nil, owner_error end
-    local history = stored.removal_history == true and stored.thread_shared ~= true
+-- complete removes the closed session stored describes: each forgetter
+-- answers its owner, as placement answers only the owner of its attempts. A
+-- repeated completion forgets nothing twice.
+function M.complete(stored: session_store.Description): string?
+    local route: journal.Route = stored.route
+    local actor, actor_error = security.new_actor(route.owner_id, {workspace_id = route.workspace_id})
+    if not actor then return "session owner cannot be restored: " .. tostring(actor_error) end
     local targets, targets_error = forgetters()
-    if not targets then return nil, targets_error end
+    if not targets then return targets_error end
     for _, target in ipairs(targets) do
-        local raw, call_error = funcs.new():with_actor(actor):call(target, {session = session, thread_id = thread, owner_id = owner, history = history})
+        local raw, call_error = funcs.new():with_actor(actor):call(target, {session = stored.session, thread_id = stored.thread_ref,
+            owner_id = route.owner_id, history = stored.removal_history and not stored.thread_shared})
         local refused = failure(target, raw, call_error)
-        if refused then return nil, refused end
+        if refused then return refused end
     end
-    local removed, remove_error = journal.invoke("session_remove", {session = session, operation_key = operation_key, delete = true})
-    if remove_error or not removed then return nil, remove_error or "Threads returned no removal receipt" end
-    return bounds.object(removed), nil
+    local removed = replies.write(function(tx, who) return session_store.delete(tx, who, stored.session, replies.derived("remove-final", stored.session)) end)
+    return not removed.ok and (removed.message or "the session was not removed") or nil
 end
 
 return M

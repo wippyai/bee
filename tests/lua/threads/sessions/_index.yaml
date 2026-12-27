@@ -58,7 +58,6 @@ entries:
     fixture: bee.tests.threads.sessions:interactive_fixture
     delivery: bee.threads.sessions.binding:delivery
     database: bee.threads.persist:database
-    work_store: bee.threads.persist:work_store
 - name: send_delivery_test
   kind: function.lua
   source: file://send_delivery_test.lua
@@ -358,7 +357,6 @@ entries:
   modules: [registry, security, funcs]
   imports:
     test: wippy.test:test
-    journal: bee.threads.sessions.binding:threads_journal
   security:
     policies: [bee.tests.threads.sessions:probe_policy]
 - name: fake_history
@@ -524,6 +522,15 @@ entries:
   meta: {type: test_support}
   imports: {bounds: bee.drivers.values:bounds, principals: bee.tests.support.principals:bound, sessions: bee.threads.sessions.client:sessions, protocol: bee.threads.sessions.types:protocol}
 
+- name: peer_send_caller
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: An agent of another bee sending work to a session here
+  policy:
+    actions: [funcs.call]
+    resources: [bee.threads.sessions.binding:send]
+    effect: allow
 - name: await_test_caller
   kind: security.policy
   meta:

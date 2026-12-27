@@ -2,10 +2,10 @@
 
 Managed agent sessions. The contracts, owner bindings, catalog and client
 library live in `bee.threads.sessions`; Threads owns every durable record (the
-session journal, work, turns, results) and Sessions never writes its tables.
-The Threads journal is the host-selected binding named by
-`bee.threads.sessions.env:threads_journal_ref`
-(`meta.type: bee.sessions.threads_journal_ref`).
+session journal, work, turns, results). Each operation verifies its caller once
+and runs the Threads store functions (`bee.threads.persist:session_store` and
+`work_store`) in one transaction; terminal, placement and registry work runs
+outside it.
 
 Every session runs the agent's own program in a terminal: admission pins the
 definition's window plan and `open` presents it through `bee.harness.binding:present`.

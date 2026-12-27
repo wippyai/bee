@@ -1,6 +1,5 @@
--- MIT. The composed journal must resolve every scheduler operation.
+-- MIT. What the composed Sessions owner reaches and who may call it.
 local test = require("test")
-local journal = require("journal")
 local registry = require("registry")
 local security = require("security")
 local funcs = require("funcs")
@@ -57,52 +56,7 @@ local function define_tests()
             test.is_true(executable.present == true and type(executable.version) == "string",
                 "the probe ran the executable: " .. tostring(result.reason))
         end)
-        test.it("registers every callable journal method", function()
-            for _, name in ipairs(journal.METHODS) do
-                local target, err = journal.target(name)
-                test.is_nil(err)
-                test.eq(target, "bee.threads.binding:" .. name)
-            end
-            local bad_target, bad_err = journal.target("unknown_op")
-            test.is_nil(bad_target)
-            test.contains(tostring(bad_err), "UNSUPPORTED")
-            local bad_val, bad_fault = journal.call("unknown_op", {})
-            test.is_nil(bad_val)
-            test.eq(assert(bad_fault).code, "UNSUPPORTED")
-        end)
-        test.it("preserves explicit executor calls and runs permitted calls directly", function()
-            local seen_target: string? = nil
-            local seen_req: unknown = nil
-            local spy = {call = function(_self: unknown, target: string, req: unknown): (unknown?, string?)
-                seen_target = target
-                seen_req = req
-                return {ok = true, value = {from = "executor"}}, nil
-            end}
-            local req = {session = "bs:test:test:0"}
-            local val, fault = journal.call("session_describe", req, spy :: any)
-            test.is_nil(fault)
-            test.eq(seen_target, "bee.threads.binding:session_describe")
-            test.eq(seen_req, req)
-            test.eq((val :: {[string]: unknown}).from, "executor")
-            -- Direct path with probe_policy (holds db.get + system.read) executes work_store directly.
-            local original = assert(registry.get("bee.threads.binding:session_describe"))
-            local swap = assert(registry.snapshot()):changes()
-            swap:delete("bee.threads.binding:session_describe")
-            assert(swap:apply())
-            local direct_val: unknown = nil
-            local direct_fault: {code: string, message: string}? = nil
-            local ok, call_err = pcall(function()
-                direct_val, direct_fault = journal.call("session_describe", {session = "bs:node:" .. string.rep("a", 32) .. ":missing"})
-            end)
-            local restore = assert(registry.snapshot()):changes()
-            restore:create(original)
-            assert(restore:apply())
-            if not ok then error(tostring(call_err)) end
-            test.is_nil(direct_val)
-            test.not_nil(direct_fault)
-            test.eq(assert(direct_fault).code, "NOT_FOUND")
-        end)
-        test.it("grants store access only to session send entrypoints, not unrelated session methods or callers", function()
+        test.it("grants store access to the owner operations that use it and to no caller", function()
             local store_policy = "bee.threads.security:store"
             local function has_policy(ref: string, policy_ref: string): boolean
                 local entry = assert(registry.get(ref), ref)
@@ -115,13 +69,11 @@ local function define_tests()
                 end
                 return false
             end
-            for _, name in ipairs({"send", "open", "run"}) do
+            for _, name in ipairs({"send", "open", "run", "await", "join", "get", "list", "history", "cancel", "close", "remove", "rename",
+                "attach", "restore", "detach", "launch_prompt", "idle_check", "hook_boundary", "attention_count", "source_identity"}) do
                 test.is_true(has_policy("bee.threads.sessions.binding:" .. name, store_policy), name .. " needs store")
             end
-            for _, name in ipairs({"await", "join", "get", "list", "history", "cancel", "close", "remove", "rename",
-                "attach", "restore", "detach", "launch_prompt", "idle_check", "hook_boundary", "attention_count"}) do
-                test.is_false(has_policy("bee.threads.sessions.binding:" .. name, store_policy), name .. " must not gain store")
-            end
+            test.is_false(has_policy("bee.threads.sessions.binding:catalog", store_policy), "the catalog reads no store")
             local actor = assert(security.new_actor("fixture:caller", {}))
             local gateway_scope = assert(security.new_scope({assert(security.policy("bee.security.gateway:gateway_tool_session_policy"))}))
             test.is_false(gateway_scope:evaluate(actor, "db.get", "bee:db") == "allow")

@@ -43,9 +43,18 @@ M.objects = fixtures.objects
 
 M.RESOURCE = database.RESOURCE
 local SERVICE = "bee.threads.binding:"
-local DELIVERY = {claim = true, dispatch = true, ack = true, release = true, expire = true, reconcile = true, subscribe = true, page = true, ack_page = true, unsubscribe = true, resume = true, close_subscription = true, forget_subscription = true, wait = true, watch = true}
 -- A start records an attempt with its own transaction; no thread method does.
 M.PREPARE = "bee.tests.threads:prepare_attempt"
+-- The steps of the Sessions store run through one test entry.
+M.JOURNAL = "bee.tests.threads:journal_call"
+local function target_of(operation: string, request: {[string]: unknown}): (string, {[string]: unknown})
+    if operation == "prepare_attempt" then return M.PREPARE, request end
+    if operation:sub(1, 8) == "carrier_" then return SERVICE .. operation:sub(9), request end
+    if operation:match("^session_") or operation:match("^work_") or operation:match("^turn_") or operation:match("^operation_") then
+        return M.JOURNAL, {operation = operation, request = request}
+    end
+    return SERVICE .. (operation == "claim" and "delivery_claim" or operation), request
+end
 local CLIENT_POLICY = "bee.tests.threads:client_policy"
 local function scope_for(grants: {string}): security.Scope
     local policies: {security.Policy} = {}
@@ -64,21 +73,15 @@ function M.principal(id: string, grants: {string}, workspace_id: string?): Clien
     local actor = security.new_actor(id, workspace_id and {workspace_id = workspace_id} or {})
     local scope = scope_for(grants)
     local function call(self: Client, operation: string, request: {[string]: unknown}): Reply
-        local target = SERVICE .. operation
-        if DELIVERY[operation] then target = "bee.threads.binding:" .. (operation == "claim" and "delivery_claim" or operation) end
-        if operation:sub(1, 6) == "recap_" or operation:sub(1, 7) == "status_" then target = "bee.threads.binding:" .. operation end
-        if operation:sub(1, 8) == "carrier_" then target = "bee.threads.binding:" .. operation:sub(9) end
-        if operation == "prepare_attempt" then target = M.PREPARE end
-        local result, err = funcs.new():with_actor(actor):with_scope(scope):call(target, request)
+        local target, arguments = target_of(operation, request)
+        local result, err = funcs.new():with_actor(actor):with_scope(scope):call(target, arguments)
         if err then error("call " .. operation .. ": " .. tostring(err)) end
         if type(result) ~= "table" then error("call " .. operation .. " returned " .. type(result)) end
         return M.decode_reply(result)
     end
     local function start(self: Client, operation: string, request: {[string]: unknown}): funcs.Future
-        local target = SERVICE .. operation
-        if DELIVERY[operation] then target = "bee.threads.binding:" .. (operation == "claim" and "delivery_claim" or operation) end
-        if operation == "prepare_attempt" then target = M.PREPARE end
-        local future, err = funcs.new():with_actor(actor):with_scope(scope):async(target, request)
+        local target, arguments = target_of(operation, request)
+        local future, err = funcs.new():with_actor(actor):with_scope(scope):async(target, arguments)
         if err or not future then error("async " .. operation .. ": " .. tostring(err)) end
         return future
     end

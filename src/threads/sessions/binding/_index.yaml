@@ -73,6 +73,7 @@ entries:
     listing: bee.threads.sessions.binding:listing
     observation: bee.threads.sessions.binding:observation
     profile_values: bee.harness.profiles:protocol
+    protocol: bee.threads.sessions.types:protocol
     records: bee.threads.service:work_records
     remote: bee.threads.sessions.binding:remote
     replies: bee.threads.sessions.binding:replies
@@ -1226,6 +1227,7 @@ entries:
   imports:
     hive: bee.hive:hive
     bounds: bee.drivers.values:bounds
+    protocol: bee.threads.sessions.types:protocol
 - name: peer_listing
   kind: library.lua
   source: file://peer_listing.lua

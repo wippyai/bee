@@ -115,6 +115,11 @@ local fault_metatable = {__tostring = function(value: unknown): string
     return tostring(fault.code or "FAULT") .. ": " .. tostring(fault.message or "session operation failed")
 end}
 
+-- raised gives a fault an owner answered its readable text.
+function M.raised(value: Fault): Fault
+    return setmetatable(value, fault_metatable)
+end
+
 function M.fault(code: string, message: string, retry: Retry, operation_key: string?, extra: FaultExtra?): Fault
     local value: {[string]: unknown} = {code = code, message = message, retry = retry, operation_key = operation_key}
     if extra then

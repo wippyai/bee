@@ -21,6 +21,7 @@ local listing = require("listing")
 local remote = require("remote")
 local system = require("system")
 local observation = require("observation")
+local protocol = require("protocol")
 local replies = require("replies")
 local delivery = require("delivery")
 local resume_proposal = require("resume_proposal")
@@ -61,6 +62,18 @@ local function operation_of(operation_key: string): (work_queries.Operation?, Re
     return found, read
 end
 
+-- input_problem says why a message cannot be a work's input: it is text that
+-- fits a prompt, or a typed JSON value.
+local function input_problem(value: unknown): string?
+    if type(value) == "string" then
+        return #value > protocol.MAX_INPUT_BYTES and "input text exceeds " .. tostring(protocol.MAX_INPUT_BYTES) .. " bytes" or nil
+    end
+    local typed = object(value)
+    if not typed or bounds.fields(typed, {"schema", "value"}) then return "input must be text or {schema, value}" end
+    if not ref(typed.schema) or not protocol.json(typed.value) then return "input needs a schema ref and a JSON value within 64 KiB and depth 16" end
+    return nil
+end
+
 local function normalize_spec(raw: unknown, input: unknown): (Object?, unknown, string?)
     local spec = object(raw)
     if not spec or bounds.fields(spec, {"definition", "profile", "workdir", "workspace", "overrides"}) then
@@ -98,6 +111,8 @@ function M.open(raw_request: unknown): Reply
     if not operation_key then return fail("INVALID", "open requires operation_key", nil) end
     local spec, first_input, spec_error = normalize_spec(request.spec, nil)
     if not spec then return fail("INVALID", spec_error or "invalid spawn specification", operation_key) end
+    local malformed = first_input ~= nil and input_problem(first_input) or nil
+    if malformed then return fail("INVALID", malformed, operation_key) end
     local definition = ref(spec.definition)
     if not definition then return fail("INVALID", "definition is not a ref", operation_key) end
     local profile = object(spec.profile)
@@ -353,7 +368,7 @@ function M.send(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local operation_key = key(request.operation_key)
-    local session = ref(request.session)
+    local session = protocol.ref("session", request.session)
     if not operation_key or not session or request.input == nil
         or bounds.fields(request, {"session", "input", "output", "expected_incarnation", "operation_key"}) then
         return fail("INVALID", "send requires session, input, and operation_key", operation_key)
@@ -361,6 +376,8 @@ function M.send(raw_request: unknown): Reply
     if request.expected_incarnation ~= nil and request.expected_incarnation ~= 1 then
         return fail("STALE", "session incarnation changed", operation_key)
     end
+    local malformed = input_problem(request.input)
+    if malformed then return fail("INVALID", malformed, operation_key) end
     if request.output ~= nil and request.output ~= "bee:Text@1" then
         return fail("INVALID", "an agent replies in text; output must be bee:Text@1", operation_key)
     end
@@ -527,7 +544,8 @@ function M.run(raw_request: unknown): Reply
     if run_overrides and run_overrides.resume_ref ~= nil then
         return fail("INVALID", "resuming an existing conversation must use session_open (with Needs you approval) before sending work with session_send", operation_key)
     end
-    if first_input == nil then return fail("INVALID", "run requires input", operation_key) end
+    local malformed = first_input == nil and "run requires input" or input_problem(first_input)
+    if malformed then return fail("INVALID", malformed, operation_key) end
     local opened = M.open({spec = spec, operation_key = "run-session:" .. digest})
     if not opened.ok then return opened end
     local receipt = object(opened.value)

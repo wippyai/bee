@@ -343,12 +343,14 @@ entries:
   source: file://client_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, security]
+  modules: [funcs, registry, security]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
     sessions: bee.threads.sessions.client:sessions
     protocol: bee.threads.sessions.types:protocol
+  security:
+    policies: [bee.tests.threads.sessions:probe_policy]
 - name: wiring_test
   kind: function.lua
   source: file://wiring_test.lua
@@ -621,10 +623,21 @@ entries:
     receiver: bee.hive:receiver
 - name: peer_call_probe
   kind: function.lua
-  source: "local bounds = require(\"bounds\")\nlocal function call(raw: unknown): {[string]: unknown}\n    local asked = assert(bounds.object(raw))\n\
-    \    if asked.node == \"lost-peer\" then return {ok = false, error = {code = \"UNKNOWN_OUTCOME\", message = \"destination\
-    \ committed before the deadline\"}} end\n    return {ok = true, value = {ok = true, value = {node = asked.node, operation\
-    \ = asked.operation}}}\nend\nreturn {call = call}"
+  source: |
+    local bounds = require("bounds")
+    local function call(raw: unknown): {[string]: unknown}
+        local asked = assert(bounds.object(raw))
+        local arguments = assert(bounds.object(asked.arguments))
+        if asked.node == "lost-peer" then return {ok = false, error = {code = "UNKNOWN_OUTCOME", message = "destination committed before the deadline"}} end
+        if asked.node == "malformed-peer" then
+            if arguments.subject ~= "bw:n:w:other" then return {ok = true, value = {ok = true, value = {node = asked.node}}} end
+            return {ok = true, value = {ok = true, value = {subject_kind = "work", subject = "bw:n:w:elsewhere", cursor = "1", tag = "pending", reason = "timeout"}}}
+        end
+        -- Every operation may answer a refusal, so one says what reached the peer.
+        return {ok = true, value = {ok = false, error = {code = "PROBED", message = tostring(asked.node) .. " " .. tostring(asked.operation),
+            retry = "never", operation_key = asked.idempotency_key}}}
+    end
+    return {call = call}
   method: call
   imports:
     bounds: bee.drivers.values:bounds

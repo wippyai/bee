@@ -61,7 +61,7 @@ operations.
 A `registry.entry` of `meta.type: bee.node.application_admission` lists
 `data.bindings` for the node's own apps (`definition_id`, `policies`,
 `scope_management`, `close_grace_ms`). Other apps are admitted through
-governance (`bee.gov.binding:application_admissions`). Security groups
+governance (`bee.gov:materialize`). Security groups
 `application` and `scope_managing_application` carry the boundary every app
 runs under: it may message processes, but may not select security for other
 processes, change the registry, or start the node's own services.

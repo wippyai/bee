@@ -122,6 +122,17 @@ local function run()
             after[2] = entry(SERVICE, "process.service", {process = WORKER, lifecycle = {auto_start = true, depends_on = {"missing"}}})
             test.eq(refused({}, "install", after), "service host:worker requires host:missing, which is not installed with it")
         end)
+        test.it("does not take a service's earlier finish for the start it was asked for", function()
+            local finished = {status = "exited", desired = "running", last_update = 7}
+            test.is_false(lifecycle.started(finished, 7))
+            test.is_true(lifecycle.started(finished, 6))
+            test.is_true(lifecycle.started(finished, nil))
+            test.is_true(lifecycle.started({status = "running", desired = "running", last_update = 7}, 7))
+            test.is_false(lifecycle.started({status = "exited", desired = "running", details = "no host", last_update = 8}, 7))
+            test.is_false(lifecycle.started({status = "exited", desired = "stopped", last_update = 8}, 7))
+            test.is_true(lifecycle.stopped(finished))
+            test.is_false(lifecycle.stopped({status = "failed", desired = "stopped", last_update = 8}))
+        end)
         test.it("withdraws application admission while removal intent is pending", function()
             local raw = {entries = {
                 {id = WORKER, kind = "process.lua", data = {source = "old"}, registry = {owner = "demo/component"}},

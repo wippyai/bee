@@ -49,27 +49,22 @@ function M.allowed(work: lifecycle.Work): string?
         and security.can("system.read", "supervisor") then return nil end
     return "host supervisor lifecycle grants required"
 end
-type Transition = {action: string, desired: string, settled: (string, string, string?) -> boolean}
-local STOP: Transition = {action = "stop", desired = "stopped", settled = function(status: string): boolean
-    return status == "stopped" or status == "exited" or status == "unknown"
-end}
--- A service that finished its work without an error is as started as one that
--- keeps running.
-local START: Transition = {action = "start", desired = "running", settled = function(status: string, desired: string, details: string?): boolean
-    return desired == "running" and (status == "running" or (status == "exited" and details == nil))
-end}
+type Transition = {action: string, desired: string, settled: (lifecycle.State, integer?) -> boolean}
+local STOP: Transition = {action = "stop", desired = "stopped", settled = lifecycle.stopped}
+local START: Transition = {action = "start", desired = "running", settled = lifecycle.started}
 -- transition asks the supervisor for one state of every service and follows
 -- the updates it publishes until all are there or one fails. A service the
 -- supervisor does not hold is stopped; one it has yet to take from the
 -- registry publishes its first update when it does.
 local function transition(ids: {string}, wanted: Transition): string?
     local waiting: {[string]: boolean} = {}
+    local asked_at: {[string]: integer} = {}
     local function settle()
         for id in pairs(waiting) do
             local state = system.supervisor.state(id)
             if not state then
                 if wanted.action == "stop" then waiting[id] = nil end
-            elseif wanted.settled(state.status, state.desired, state.details) then waiting[id] = nil end
+            elseif wanted.settled(state, asked_at[id]) then waiting[id] = nil end
         end
     end
     for _, id in ipairs(ids) do waiting[id] = true end
@@ -81,6 +76,8 @@ local function transition(ids: {string}, wanted: Transition): string?
     local function follow(): string?
         for _, id in ipairs(ids) do
             if waiting[id] then
+                local before = system.supervisor.state(id)
+                if before then asked_at[id] = before.last_update end
                 local sent, send_error = events.send("supervisor", "service." .. wanted.action, id)
                 if not sent then return tostring(send_error or "supervisor refused service transition") end
             end
@@ -93,7 +90,7 @@ local function transition(ids: {string}, wanted: Transition): string?
             if not open then return "supervisor updates ended before " .. pending .. " could " .. wanted.action end
             local id = tostring(update.path)
             local state = waiting[id] and system.supervisor.state(id) or nil
-            if state and state.desired == wanted.desired and not wanted.settled(state.status, state.desired, state.details)
+            if state and state.desired == wanted.desired and state.last_update ~= asked_at[id] and not wanted.settled(state, asked_at[id])
                 and (state.status == "failed" or state.status == "exited") then
                 return "service " .. id .. " did not " .. wanted.action .. ": " .. tostring(state.details or state.status)
             end
@@ -140,7 +137,7 @@ function M.published(work: lifecycle.Work): string?
     if problem then return problem end
     for _, service in ipairs(work.services) do
         local state = service.change == "remove" and system.supervisor.state(service.id) or nil
-        if state and not STOP.settled(state.status, state.desired, state.details) then return "removed service remains running: " .. service.id end
+        if state and not lifecycle.stopped(state) then return "removed service remains running: " .. service.id end
     end
     return nil
 end

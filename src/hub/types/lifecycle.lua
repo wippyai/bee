@@ -15,6 +15,21 @@ type Service = {id: string, change: string, before: string, candidate: string, s
 -- resume names the services that ran before Hub stopped them.
 type Work = {version: integer, phase: string, services: {Service}, resume: {string}}
 type CodeVisit = {entries: {[string]: boolean}, count: integer}
+-- State is what the supervisor answers for one service; last_update is when
+-- its status last changed.
+type State = {status: string, desired: string, details: string?, last_update: integer}
+-- stopped says a service runs no more.
+function M.stopped(state: State): boolean
+    return state.status == "stopped" or state.status == "exited" or state.status == "unknown"
+end
+-- started says a service came up since asked_at, its last change when it was
+-- asked to start: it runs, or finished its work without an error. The
+-- supervisor takes the request before the service changes, so an earlier
+-- finish still shows until it does.
+function M.started(state: State, asked_at: integer?): boolean
+    if state.desired ~= "running" then return false end
+    return state.status == "running" or (state.status == "exited" and state.details == nil and state.last_update ~= asked_at)
+end
 local function measured(raw: unknown): string?
     if type(raw) == "string" and #raw == 64 and raw:match("^[0-9a-f]+$") then return raw end
     return nil

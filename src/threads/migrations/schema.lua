@@ -231,11 +231,9 @@ local STATEMENTS: {string} = {
   sender_node_id TEXT NOT NULL,
   sender_thread_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
-  state TEXT NOT NULL CHECK(state IN ('committed','offered','transport_accepted','acknowledged','replied')),
-  in_reply_to_thread_id TEXT,
+  state TEXT NOT NULL CHECK(state IN ('committed','replied')),
   reply_thread_id TEXT,
   reply_record_id TEXT,
-  delivery_block TEXT CHECK(delivery_block IN ('waiting_for_restart','undeliverable')),
   PRIMARY KEY(thread_id, action_id, inbox_sequence),
   FOREIGN KEY(thread_id, action_id) REFERENCES bee_thread_inbox_epochs(thread_id, action_id),
   CHECK((reply_thread_id IS NULL) = (reply_record_id IS NULL))

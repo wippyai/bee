@@ -81,7 +81,7 @@ function M.session_reply(tx: sql.Transaction, session: Session, work: string, re
     if not body then return failure("INTERNAL", tostring(body_error)) end
     local committed, refused = authority.commit_record(tx, head, session.session_ref, "bee", {kind = "message", body = body}, {}, nil, nil, 0)
     if not committed then return refused or storage("commit session inbox reply") end
-    return execute(tx, "UPDATE bee_thread_inbox_items SET state = 'replied', delivery_block = NULL, reply_thread_id = ?, reply_record_id = ? WHERE thread_id = ? AND record_id = ?",
+    return execute(tx, "UPDATE bee_thread_inbox_items SET state = 'replied', reply_thread_id = ?, reply_record_id = ? WHERE thread_id = ? AND record_id = ?",
         {session.thread_id, committed.record_id, session.thread_id, original.record_id})
 end
 

@@ -110,7 +110,9 @@ local function define_tests()
             test.eq(columns("bee_sessions"), "session_ref thread_id workspace_id owner_actor title state revision created_at updated_at "
                 .. "route_json budget_started_at_ms provider_steps tool_calls tokens name")
             test.eq(columns("bee_thread_inbox_items"), "thread_id action_id inbox_sequence record_id payload_digest sender_actor "
-                .. "sender_action_id sender_node_id sender_thread_id message_id state in_reply_to_thread_id reply_thread_id reply_record_id delivery_block")
+                .. "sender_action_id sender_node_id sender_thread_id message_id state reply_thread_id reply_record_id")
+            local created = assert(db:query("SELECT sql FROM sqlite_master WHERE name = 'bee_thread_inbox_items'"))
+            test.contains(tostring(created[1].sql), "CHECK(state IN ('committed','replied'))")
             db:release()
         end)
         test.it("refuses a database that holds threads tables and leaves it untouched", function()

@@ -93,6 +93,26 @@ local function define_tests()
             test.eq(assert(db:query("PRAGMA foreign_key_check"))[1], nil)
             db:release()
         end)
+        test.it("gives sessions and inbox items exactly their columns", function()
+            local db = reset()
+            db:release()
+            local reply, err = run_baseline()
+            assert(not err, tostring(err))
+            assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            db = assert(sql.get(DATABASE))
+            local function columns(name: string): string
+                local found: {string} = {}
+                for _, row in ipairs(assert(db:query("SELECT name FROM pragma_table_info(?) ORDER BY cid", {name}))) do
+                    found[#found + 1] = tostring(row.name)
+                end
+                return table.concat(found, " ")
+            end
+            test.eq(columns("bee_sessions"), "session_ref thread_id workspace_id owner_actor title state revision created_at updated_at "
+                .. "route_json budget_started_at_ms provider_steps tool_calls tokens name")
+            test.eq(columns("bee_thread_inbox_items"), "thread_id action_id inbox_sequence record_id payload_digest sender_actor "
+                .. "sender_action_id sender_node_id sender_thread_id message_id state in_reply_to_thread_id reply_thread_id reply_record_id delivery_block")
+            db:release()
+        end)
         test.it("refuses a database that holds threads tables and leaves it untouched", function()
             for _, legacy in ipairs({"bee_thread_heads", "bee_sessions"}) do
                 local db = reset()

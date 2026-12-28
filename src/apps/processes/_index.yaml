@@ -17,9 +17,9 @@ entries:
     comment: Processes reads the runtime's hosts, processes and memory, and lists services through the function that
       drops their error text
   policy:
-    expression: (action == "system.read" && resource in ["hosts", "memory", "goroutines", "node"]) || (action == "funcs.call"
-      && resource == "bee.apps.processes:services")
-    actions: [system.read, funcs.call]
+    expression: (action == "system.read" && resource in ["hosts", "memory", "goroutines", "node"]) || (action in ["funcs.call",
+      "bee.processes.services"] && resource == "bee.apps.processes:services")
+    actions: [system.read, funcs.call, bee.processes.services]
     resources: '*'
     effect: allow
 - name: service_states
@@ -36,7 +36,7 @@ entries:
     comment: Answers the supervisor's services without their error text
   source: file://services.lua
   method: list
-  modules: [system]
+  modules: [system, security]
   security:
     policies: [bee.apps.processes:service_states]
 - name: kernel

@@ -92,13 +92,13 @@ local function define_tests()
             local state = assert(env.get("bee.env:state_dir"))
             local project = assert(state:match("^(.*)/[^/]+$"))
             local function container(mounted: string): types.Spec
-                local made = request(mounted)
+                local made: any = request(mounted)
                 made.placement_binding = {binding_id = "bee.placement.docker.binding:binding", placement_kind = "docker",
                     method = made.placement_binding.method, entry_digest = made.placement_binding.entry_digest}
                 made.placement_profile = {ref = "bee.tests:profile", digest = string.rep("a", 64), profile = {
                     placement_binding = "bee.placement.docker.binding:binding", mounts = {{resource = "project", target = "/workspace", access = "write"}},
-                }} :: any
-                return made
+                }}
+                return made :: types.Spec
             end
             test.is_nil((environment.record_folders(container(project))), "the state folder lies directly below the mount")
             local code, reason = environment.record_folders(container(assert(project:match("^(.*)/[^/]+$"))))

@@ -7,13 +7,43 @@ path. Registry history is kept apart by the runtime.
 
 ## Private folders
 
-The node's private folders are the folders of its database and environment
-file, its application databases, placement root, provider account homes and the
-machine's Bee configuration (`bee.node:private_paths`). No file grant, working
-folder, profile file or container mount source is one of them or lies in one,
-through a link or by another spelling. A file grant whose folder holds one is
-refused. A container mount whose folder holds one is given an empty read-only
-folder over it.
+The node's private folders are its state directory (the one the Bee executable
+runs the node in; `.wippy` below the working folder in a source run), the
+database with its journal files and the environment file wherever they lie,
+the application databases, the placement root, the provider account homes, and
+the machine's Bee configuration: `$XDG_CONFIG_HOME/bee` when set,
+`$HOME/.config/bee` and `$HOME/Library/Application Support/bee`
+(`bee.node:private_paths`). A node that cannot locate one of them does not
+start: HOME must name an absolute folder, and XDG_CONFIG_HOME, when set, too.
+
+A folder is judged by the directory it resolves to, through links and other
+spellings. These are refused:
+
+| Where | Refused |
+|---|---|
+| Workspace added, folder named, folder browsed | a folder that is or lies in a private folder |
+| Generated file volume; a Git root or common directory; a preparer's further writable root | also a folder that holds one |
+| A package's own `fs.directory`, database file or environment file | a path that reaches one, and a path taken from a variable |
+| Generated command folder, source read, working folder of a native agent | a folder that is or lies in one |
+| Any other folder of a native attempt (a profile file, a further resource) | also a folder that holds one |
+| Container mount | a folder that is or lies in one |
+
+A retained session's home lies in the placement root; an attempt is given the
+home of its own session there and nothing else of it.
+
+A container mount that holds a private folder gets an empty read-only folder
+over the folder directly below the mount that leads to it, when that folder is
+private itself or is named `.bee` or `.wippy`; the container cannot move it,
+and inspection requires it. Where a private folder lies under any other folder
+of the mount (a project inside the person's own folder structure, HOME), or the
+folder to mask does not exist, the launch is refused.
+
+Folders are checked when an application is reviewed, when it is installed,
+updated or restored at node start, and when an attempt is admitted. An
+installed application whose folder has come to reach a private folder is left
+out at node start and the Library shows why. A link changed between a check and
+the use of the path is not seen until the next check. A hard link to a private
+file, made by someone who could already read it, is not detected.
 
 A native agent runs as the person's OS user and can read and change these
 folders directly: a working folder above them, and the driver's own sandbox,

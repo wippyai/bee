@@ -36,6 +36,7 @@ entries:
     profile_restrictions:
       provider.options.dangerously_skip_permissions: {kind: declared}
       provider.options.sandbox: {kind: declared}
+      provider.options.folder_trust: {kind: declared}
 - name: launch_policy_agy_window
   kind: registry.entry
   meta:
@@ -75,6 +76,7 @@ entries:
       provider.options.dangerously_skip_permissions: {kind: declared}
       provider.options.sandbox: {kind: declared}
       provider.options.model_provider: {kind: declared}
+      provider.options.folder_trust: {kind: declared}
       provider.model:
         kind: declared
       provider.options.mode:

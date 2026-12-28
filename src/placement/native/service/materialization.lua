@@ -393,7 +393,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true))
         if not physical then return refused(trust_error or "Folder trust scope refused") end
         trust_mapping, trusted_path, work_dir = mapping, physical, physical
-        local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping)
+        local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping, physical)
         if lifetime_error then return refused(lifetime_error) end
         local flag = bounds.line(mapping.flag, 128)
         if flag then arguments[#arguments + 1] = flag; trust_written = true end
@@ -469,7 +469,17 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local privacy_error = homes.check_private_root()
             if privacy_error then return refused(privacy_error) end
         end
+        -- Settings delivered into the trust file of a retained home are set on
+        -- the ones the home already holds.
+        local overlaid = false
         if trust_mapping and trust_mapping.file == file.path then
+            if retained_home and not file.composition then
+                local retained, read_error = homes.read_isolated_configuration(selected_home_path, file.path)
+                if read_error then return refused(read_error) end
+                local merged, merge_error = trust.overlay(trust_mapping, content, retained)
+                if not merged then return refused(merge_error or "Trust configuration refused") end
+                content, overlaid = merged, true
+            end
             local trusted, trust_error = trust.render(trust_mapping, trusted_path, content)
             if not trusted then return refused(trust_error or "Trust configuration refused") end
             content = trusted
@@ -484,7 +494,7 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if trusted_path and trust_mapping and trust_mapping.file == file.path then
             written, write_error, published_uncertain = trust_lifetime.publish(db, attempt_id, content, created_parents)
         elseif retained_home then
-            written, write_error, published_uncertain = homes.publish_configuration(selected_home_path, file.path, content, created_parents, file.composition ~= nil)
+            written, write_error, published_uncertain = homes.publish_configuration(selected_home_path, file.path, content, created_parents, file.composition ~= nil or overlaid)
         else
             written, write_error = homes.write_protected(selected_home_path, file.path, content, created_parents)
         end
@@ -496,14 +506,22 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     end
     if trust_mapping and trust_mapping.file and not trust_written then
         local path = bounds.subpath(trust_mapping.file)
-        local content, trust_error = trust.render(trust_mapping, trusted_path, nil)
-        if not path or not content then return refused(trust_error or "Trust configuration path unavailable") end
-        if not owns_attempt() then return refused("attempt no longer owns configuration materialization") end
-        local written: string? = nil
-        local write_error: string? = nil
-        if trusted_path then written, write_error = trust_lifetime.publish(db, attempt_id, content, created_parents)
-        else written, write_error = homes.publish_configuration(selected_home_path, path, content, created_parents, true) end
-        if not written then return refused(write_error or "Trust configuration publication refused") end
+        if not path then return refused("Trust configuration path unavailable") end
+        local source, read_error = homes.read_isolated_configuration(selected_home_path, path)
+        if read_error then return refused(read_error) end
+        -- Without consent an absent file stays absent and an unchanged one
+        -- stays as it is.
+        if trusted_path or source then
+            local content, trust_error = trust.render(trust_mapping, trusted_path, source)
+            if not content then return refused(trust_error or "Trust configuration refused") end
+            if not owns_attempt() then return refused("attempt no longer owns configuration materialization") end
+            local written: string? = nil
+            local write_error: string? = nil
+            if trusted_path then written, write_error = trust_lifetime.publish(db, attempt_id, content, created_parents)
+            elseif content == source then written = path
+            else written, write_error = homes.publish_configuration(selected_home_path, path, content, created_parents, true) end
+            if not written then return refused(write_error or "Trust configuration publication refused") end
+        end
     end
     if trusted_path and consent then
         local current = grants.read(db, consent.grant_id)

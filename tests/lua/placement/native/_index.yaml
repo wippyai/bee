@@ -748,6 +748,23 @@ entries:
       provider.options.folder_trust: {kind: declared}
     executables: {}
     environment: {}
+- name: agy_trust_launch_policy
+  kind: registry.entry
+  meta: {type: bee.launch_policy, test_support: true}
+  data:
+    schema_revision: bee.launch-policy@3
+    required_cleanup: direct_process
+    required_exit_observation: eof_gated
+    stop_grace_ms: 100
+    drain_ms: 1000
+    runner_drain_ms: 1000
+    fixture: true
+    prepare_options: {}
+    profile_restrictions:
+      provider.options.folder_trust: {kind: declared}
+      provider.options.model_provider: {kind: declared}
+    executables: {}
+    environment: {}
 - name: test_non_native_launch_policy
   kind: registry.entry
   meta:

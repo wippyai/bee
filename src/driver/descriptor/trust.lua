@@ -47,15 +47,59 @@ function M.admit(workdir: string, roots: {string}, executor_ref: string, reposit
     end
     return physical, nil
 end
-function M.render(mapping: Object, workdir: string?, source: string?): (string?, string?)
+-- A json-path-list mapping keeps trusted folders as a list of canonical paths
+-- under its key; the keyed formats set a key on one project per folder.
+local PATH_LIST = "json-path-list"
+local MAX_PATHS = 4096
+local function decode(mapping: Object, source: string?): (Object?, string?)
     local parsed: unknown = json.decode("{}")
     if source and source ~= "" then
-        if mapping.format == "json" then parsed = json.decode(source)
+        if mapping.format == "json" or mapping.format == PATH_LIST then parsed = json.decode(source)
         elseif mapping.format == "toml" then parsed = toml.decode(source)
         else return nil, "Unsupported trust configuration format" end
     end
     local document = bounds.object(parsed)
     if not document then return nil, "Isolated trust configuration is invalid" end
+    return document, nil
+end
+local function encode(mapping: Object, document: Object): (string?, string?)
+    if mapping.format == "toml" then return toml.encode(document) end
+    return canonical.encode(document)
+end
+local function render_list(mapping: Object, source: string?, workdir: string, keep: boolean): (string?, string?)
+    local document, invalid = decode(mapping, source)
+    if not document then return nil, invalid end
+    local key = bounds.id(mapping.key)
+    if not key then return nil, "Invalid trust key" end
+    local rows: {unknown} = {}
+    if document[key] ~= nil then
+        local listed = bounds.array(document[key], MAX_PATHS)
+        if not listed then return nil, "Isolated trusted folders must be a list" end
+        rows = listed
+    end
+    local paths: {string} = {}
+    local present = false
+    for _, raw in ipairs(rows) do
+        if type(raw) ~= "string" then return nil, "Isolated trusted folder must be a path" end
+        if raw ~= workdir then paths[#paths + 1] = raw
+        else
+            present = true
+            if keep then paths[#paths + 1] = raw end
+        end
+    end
+    if keep and not present then paths[#paths + 1] = workdir end
+    document[key] = #paths > 0 and paths or nil
+    return encode(mapping, document)
+end
+-- render trusts workdir in source. Without a workdir the keyed formats drop
+-- every trust key and a path list stays as it is.
+function M.render(mapping: Object, workdir: string?, source: string?): (string?, string?)
+    if mapping.format == PATH_LIST then
+        if workdir then return render_list(mapping, source, workdir, true) end
+        return source or "{}", nil
+    end
+    local document, invalid = decode(mapping, source)
+    if not document then return nil, invalid end
     local projects = document.projects == nil and bounds.object(json.decode("{}")) or bounds.object(document.projects)
     if not projects then return nil, "Isolated trust projects must be an object" end
     local key = bounds.id(mapping.key)
@@ -72,7 +116,25 @@ function M.render(mapping: Object, workdir: string?, source: string?): (string?,
         projects[workdir] = project
     end
     document.projects = projects
-    if mapping.format == "json" then return canonical.encode(document) end
-    return toml.encode(document)
+    return encode(mapping, document)
+end
+-- remove ends the trust of workdir: a path list loses exactly that entry, the
+-- keyed formats every trust key.
+function M.remove(mapping: Object, workdir: string?, source: string): (string?, string?)
+    if mapping.format ~= PATH_LIST then return M.render(mapping, nil, source) end
+    if not workdir then return nil, "Recorded folder trust names no folder" end
+    return render_list(mapping, source, workdir, false)
+end
+-- overlay sets the delivered settings on the retained ones. A delivered
+-- configuration carries no trusted folder list.
+function M.overlay(mapping: Object, delivered: string, retained: string?): (string?, string?)
+    local document, invalid = decode(mapping, retained)
+    if not document then return nil, invalid end
+    local settings, settings_invalid = decode(mapping, delivered)
+    if not settings then return nil, settings_invalid end
+    for key, value in pairs(settings) do
+        if mapping.format ~= PATH_LIST or key ~= mapping.key then document[key] = value end
+    end
+    return encode(mapping, document)
 end
 return M

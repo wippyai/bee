@@ -162,6 +162,33 @@ local function define_tests()
             field.dependencies = {"missing"}
             test.is_nil(descriptors.decode(raw))
         end)
+        test.it("takes agy folder trust from a person and keeps asking as the default", function()
+            local cli = assert(descriptors.load("bee.drivers.agy.descriptor:cli"))
+            local policy = {profile_restrictions = {["provider.options.folder_trust"] = {kind = "declared"}}}
+            test.eq(assert(effective.compile(cli, policy)).values.folder_trust, "ask")
+            local person = assert(effective.compile(cli, policy, nil, {folder_trust = "approved-workdir"}, "person"))
+            test.eq(person.values.folder_trust, "approved-workdir")
+            local delegated, err = effective.compile(cli, policy, nil, {folder_trust = "approved-workdir"}, "delegated")
+            test.is_nil(delegated)
+            test.not_nil(err)
+        end)
+        test.it("rejects a malformed list-of-paths trust mapping", function()
+            local function declared(change: (({[string]: unknown}) -> ())?): unknown
+                local entry = assert(registry.get("bee.drivers.agy.descriptor:cli"))
+                local raw = assert(bounds.object(entry.data))
+                local field = assert(bounds.object(assert(bounds.object(assert(bounds.object(raw.options)).fields)).folder_trust))
+                local mapping = assert(bounds.object(field.trust))
+                if change then change(mapping) end
+                return descriptors.decode(raw)
+            end
+            test.not_nil(declared())
+            test.is_nil(declared(function(mapping) mapping.value = true end))
+            test.is_nil(declared(function(mapping) mapping.key = nil end))
+            test.is_nil(declared(function(mapping) mapping.file = nil end))
+            test.is_nil(declared(function(mapping) mapping.file = "../settings.json" end))
+            test.is_nil(declared(function(mapping) mapping.format = "yaml-path-list" end))
+            test.is_nil(declared(function(mapping) mapping.format = "json" end))
+        end)
         test.it("locks options without installed CLI capability evidence", function()
             local cli = assert(descriptors.load("bee.drivers.claude.descriptor:cli"))
             local policy = {profile_restrictions = {["provider.model"] = {kind = "declared"}}}

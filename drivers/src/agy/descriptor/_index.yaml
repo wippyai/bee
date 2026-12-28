@@ -439,9 +439,10 @@ entries:
             type: string
             enum:
             - ask
+            - approved-workdir
           default: ask
           label: Folder trust
-          description: Folder trust is unsupported by this driver
+          description: Trust only the canonical launch workdir in the isolated agent home
           group: access/trust
           security_class: person-only
           section: advanced
@@ -454,7 +455,10 @@ entries:
             config_schema_ref: bee.drivers.agy.descriptor:cli
           render: []
           trust:
-            unsupported: true
+            file: .gemini/antigravity-cli/settings.json
+            format: json-path-list
+            key: trustedWorkspaces
+            repository_root: true
       rules: []
     flags: {}
     argv_templates:

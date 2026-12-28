@@ -344,8 +344,12 @@ function M.decode(value: unknown): (Descriptor?, string?)
                         if not bounds.line(trust.flag, 128) or trust.file ~= nil then return nil, "Trust flag mapping is invalid" end
                     else
                         local file = bounds.text(trust.file, 256)
-                        if not file or not safe_relative(file) or not bounds.member(trust.format, {"json", "toml"}) or not bounds.id(trust.key)
-                            or (type(trust.value) ~= "string" and type(trust.value) ~= "boolean") then return nil, "Trust configuration mapping is invalid" end
+                        -- json-path-list names a list of trusted folder paths under
+                        -- key; the keyed formats set key to value per folder.
+                        local listed = trust.format == "json-path-list"
+                        if not file or not safe_relative(file) or not bounds.member(trust.format, {"json", "toml", "json-path-list"}) or not bounds.id(trust.key)
+                            or (listed and trust.value ~= nil)
+                            or (not listed and type(trust.value) ~= "string" and type(trust.value) ~= "boolean") then return nil, "Trust configuration mapping is invalid" end
                     end
                 end
             end

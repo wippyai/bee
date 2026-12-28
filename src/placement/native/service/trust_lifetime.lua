@@ -12,19 +12,19 @@ local store = require("store")
 local transaction = require("transaction")
 local M = {}
 type Object = {[string]: unknown}
-type Trust = {home: string, mapping: Object, grant_id: string}
+type Trust = {home: string, mapping: Object, grant_id: string, path: string?}
 local function recorded(row: store.Row): (Trust?, string?)
     if row.trust_json == nil then return nil, nil end
     local value = bounds.object((json.decode(tostring(row.trust_json))))
     local mapping, home, grant_id = value and bounds.object(value.mapping), value and bounds.text(value.home, 512), value and bounds.id(value.grant_id)
     if not mapping or not home or not grant_id then return nil, "Invalid recorded folder trust destination" end
-    return {mapping = mapping, home = home, grant_id = grant_id}, nil
+    return {mapping = mapping, home = home, grant_id = grant_id, path = bounds.text(value.path, 4096)}, nil
 end
 -- bind records what the attempt trusts while the consent stands: a revoke
 -- before it refuses the trust, one after it finds it on the attempt.
-function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object): string?
+function M.bind(db: sql.DB, attempt: string, consent: grants.Grant, home: string, mapping: Object, path: string): string?
     local parameters = bounds.object(consent.scope.parameters)
-    local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping})
+    local encoded = json.encode({grant_id = consent.grant_id, parent_grant_id = parameters and bounds.id(parameters.parent_grant_id), home = home, mapping = mapping, path = path})
     local bound = transaction.write(db, "folder trust", function(tx: sql.Transaction): transaction.Result
         local current = grants.read(tx, consent.grant_id)
         if not current or profile_grants.live(tx, current) then return transaction.failure("DENIED", "Folder trust requires active person consent") end
@@ -66,7 +66,7 @@ function M.clear(db: sql.DB, attempt: string): string?
         local source, read_error = homes.read_isolated_configuration(trusted.home, file)
         if read_error then return read_error end
         if source then
-            local content, render_error = trust.render(trusted.mapping, nil, source)
+            local content, render_error = trust.remove(trusted.mapping, trusted.path, source)
             if not content then return render_error end
             local written, write_error = homes.publish_configuration(trusted.home, file, content, {}, true)
             if not written then return write_error end

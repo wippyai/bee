@@ -29,7 +29,7 @@ local function service(updates: events.Subscription, id: string, target: string)
         assert(selected.channel ~= deadline and selected.ok, "service did not become " .. target)
     end
 end
--- running is every service the supervisor runs now.
+-- running lists the services the supervisor reports as running.
 local function running(): {string}
     local ids: {string} = {}
     for _, state in ipairs(assert(system.supervisor.states())) do

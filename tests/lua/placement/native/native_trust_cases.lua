@@ -348,6 +348,27 @@ trust_level = "trusted"
         test.eq(launched(unconsented, {folder_trust = "ask", model_provider = "gemini"}), '{"modelProvider":"gemini"}')
         test.eq(launched(unconsented, {folder_trust = "approved-workdir"}), "{}")
     end)
+    local RESHAPED: {[string]: {string}} = {
+        agy = {[[printf 'not json' > "$F"]], [[printf '{"trustedWorkspaces":{"/a":true}}' > "$F"]],
+            [[{ printf '{"trustedWorkspaces":['; i=0; while [ $i -lt 5000 ]; do printf '"/a/rather/long/trusted/folder/%s",' $i; i=$((i+1)); done; printf '"/z"]}'; } > "$F"]]},
+        claude = {[[printf 'not json' > "$F"]], [[printf '{"projects":[1]}' > "$F"]],
+            [[{ printf '{"history":"'; head -c 200000 /dev/zero | tr '\0' a; printf '"}'; } > "$F"]]},
+        codex = {[[printf 'not = [toml' > "$F"]], [[printf 'projects = 1' > "$F"]],
+            [[{ printf 'history = "'; head -c 200000 /dev/zero | tr '\0' a; printf '"'; } > "$F"]]},
+    }
+    for _, driver in ipairs({"agy", "claude", "codex"}) do
+        test.it("cleans up and starts again after a " .. driver .. " session reshapes its trust file", function()
+            local case = folder_case(driver, driver .. "-reshaped", true)
+            local path = assert(bounds.text(case.path, 4096))
+            for _, damage in ipairs(RESHAPED[driver]) do
+                local attempt_id = start(case, [[F="$HOME/]] .. DRIVERS[driver].file .. [["; ]] .. damage, {folder_trust = "ask"})
+                test.eq(exit_code(attempt_id), 0)
+                cleanup(attempt_id)
+                test.is_nil((settings(case):find(assert(bounds.id(mapping_of(driver).key)), 1, true)))
+                test.not_nil((launched(case, {folder_trust = "ask"}):find(path, 1, true)))
+            end
+        end)
+    end
     local function listed(case: {[string]: unknown}): string
         return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]
     end

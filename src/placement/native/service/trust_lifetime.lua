@@ -64,10 +64,16 @@ function M.clear(db: sql.DB, attempt: string): string?
         local file = bounds.subpath(trusted.mapping.file)
         if not file then return "Invalid recorded folder trust file" end
         local source, read_error = homes.read_isolated_configuration(trusted.home, file)
-        if read_error then return read_error end
-        if source then
-            local content, render_error = trust.render(trusted.mapping, nil, source)
-            if not content then return render_error end
+        if source or read_error then
+            -- The file is the CLI's to write: one Bee cannot read or decode
+            -- is replaced by the document Bee authors without trust.
+            local content: string? = nil
+            if source then content = trust.render(trusted.mapping, nil, source) end
+            if not content then
+                local authored, render_error = trust.render(trusted.mapping, nil, nil)
+                if not authored then return render_error end
+                content = authored
+            end
             local written, write_error = homes.publish_configuration(trusted.home, file, content, {}, true)
             if not written then return write_error end
         end

@@ -287,7 +287,7 @@ local SIMPLE_GRANTS: {[string]: {res: string?, op: string?, scope: string?, acti
     ["http.api"] = {op = "http.request", actions = {"funcs.call"}, resources = {M.HTTP_REQUEST}},
     ["hive.call"] = {actions = {"funcs.call"}, resources = {"bee.hive.binding:call"}},
     ["hive.view"] = {res = "cluster", actions = {"system.read"}, resources = {"cluster"}},
-    ["desktop.application_stop"] = {res = "applications", actions = {"system.read"}, resources = {"hosts", "memory", "goroutines", "supervisor"}},
+    ["desktop.application_stop"] = {res = "applications", actions = {"system.read"}, resources = {"hosts", "memory", "goroutines"}},
     ["hub.manage"] = {res = "components", actions = {"bee.hub.read", "bee.hub.manage"}, resources = "*"},
     ["hub.self_update"] = {res = "bee/bee", actions = {"bee.hub.self_update"}, resources = {"bee/bee"}, app = "bee.apps.library.app:app"},
     ["gov.delivery.manage"] = {res = "overlays", actions = {"bee.gov.delivery.manage"}, resources = "*"},

@@ -63,6 +63,7 @@ entries:
   modules:
   - system
   - registry
+  - funcs
   imports:
     bounds: bee.drivers.values:bounds
 - name: hive

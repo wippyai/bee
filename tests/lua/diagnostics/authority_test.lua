@@ -5,6 +5,7 @@ local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
 local application = require("application")
+local capabilities = require("capabilities")
 
 -- declared is the policy list a shell command runs under.
 local function declared(command: string): {string}
@@ -153,13 +154,23 @@ local function define_tests()
         end)
         test.it("reads the supervisor's service errors only where services are managed or observed", function()
             test.eq(table.concat(allowing("system.read", "supervisor"), ","), table.concat({
-                "bee.apps.processes:observe",
+                "bee.apps.processes:service_states",
                 "bee.diagnostics.security:listener",
                 "bee.gateway.security:supervisor_policy",
                 "bee.hive.security:demand",
                 "bee.hub.security:lifecycle_policy",
                 "bee.placement.docker.security:environment_listener_policy",
             }, ","))
+        end)
+        test.it("gives no application, nor the grant to stop applications, the supervisor's service errors", function()
+            for _, id in ipairs(applications()) do
+                local held, identity = running(id)
+                test.is_false(held:evaluate(identity, "system.read", "supervisor") == "allow", id .. " reads the supervisor")
+            end
+            local generated = assert(capabilities.realize("bee.test:owner", {capability = "desktop.application_stop",
+                operation = "desktop.application_stop", resource = "applications", scope = {}}, "bee.test:stop", nil, "bee.test:app"))
+            local data = assert(bounds.object(assert(bounds.object(generated.policy.data)).policy))
+            test.is_nil((table.concat(assert(bounds.ids(data.resources)), ","):find("supervisor", 1, true)))
         end)
         test.it("opens the ring from no application's scope", function()
             local listed = applications()

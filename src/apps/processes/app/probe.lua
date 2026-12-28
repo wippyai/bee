@@ -2,6 +2,7 @@
 local system = require("system")
 local bounds = require("bounds")
 local registry = require("registry")
+local funcs = require("funcs")
 local M = {}
 M.MAX_HOSTS = 128
 M.MAX_PROCESSES = 2048
@@ -64,8 +65,7 @@ local function service_record(raw: unknown): (Service?, string?)
     if not id or not state or not desired then return nil, "malformed service identity" end
     local problem: string? = nil
     if value.retry_count == nil or not restarts then problem = "service restart counter unavailable for " .. id end
-    -- Any reported detail means the service stopped with an error. Its text
-    -- stays out of the sample: the app's viewport reaches every display.
+    -- Any reported detail means the service stopped with an error.
     return {id = id, state = state, desired = desired, restarts = restarts, errored = value.details ~= nil}, problem
 end
 
@@ -185,7 +185,12 @@ function M.sample(): Snapshot
     return M.sample_with({
         hosts = function(): (unknown, unknown?) return system.hosts.list() end,
         processes = function(host_id: string): (unknown, unknown?) return system.hosts.processes(host_id) end,
-        services = function(): (unknown, unknown?) return system.supervisor.states() end,
+        services = function(): (unknown, unknown?)
+            local raw, call_error = funcs.call("bee.apps.processes:services", {})
+            local reply = bounds.object(raw)
+            if call_error or not reply then return nil, call_error or "the service list did not answer" end
+            return reply.states, reply.problem
+        end,
         declarations = function(): ({[string]: {title: string?, owner: string?}}?, string?)
             local snapshot, snapshot_error = registry.snapshot()
             if not snapshot then return nil,tostring(snapshot_error) end

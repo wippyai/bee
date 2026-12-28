@@ -12,19 +12,33 @@ entries:
     resources: '*'
     effect: allow
 - name: observe
+  kind: security.policy.expr
+  meta:
+    comment: Processes reads the runtime's hosts, processes and memory, and lists services through the function that
+      drops their error text
+  policy:
+    expression: (action == "system.read" && resource in ["hosts", "memory", "goroutines", "node"]) || (action == "funcs.call"
+      && resource == "bee.apps.processes:services")
+    actions: [system.read, funcs.call]
+    resources: '*'
+    effect: allow
+- name: service_states
   kind: security.policy
   meta:
-    comment: Processes reads the runtime's hosts, processes, services and memory
+    comment: The service list reads the supervisor, whose states carry raw error text
   policy:
-    actions:
-    - system.read
-    resources:
-    - hosts
-    - supervisor
-    - memory
-    - goroutines
-    - node
+    actions: [system.read]
+    resources: [supervisor]
     effect: allow
+- name: services
+  kind: function.lua
+  meta:
+    comment: Answers the supervisor's services without their error text
+  source: file://services.lua
+  method: list
+  modules: [system]
+  security:
+    policies: [bee.apps.processes:service_states]
 - name: kernel
   kind: registry.entry
   meta:

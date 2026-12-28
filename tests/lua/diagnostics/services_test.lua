@@ -2,6 +2,7 @@
 local test = require("test")
 local events = require("events")
 local system = require("system")
+local funcs = require("funcs")
 local bounds = require("bounds")
 local transitions = require("transitions")
 local person = require("person")
@@ -113,6 +114,15 @@ local function define_tests()
             test.is_nil((held.label:find(SENTINEL, 1, true)))
             test.eq(person.entry("service", FINISHING), nil)
             test.eq(node_scan.holding(SENTINEL), nil)
+            local listed, list_error = funcs.call("bee.apps.processes:services", {})
+            assert(not list_error, tostring(list_error))
+            local found = false
+            for _, value in ipairs(assert(bounds.array(assert(bounds.object(listed)).states, 1024))) do
+                local row = assert(bounds.object(value))
+                if row.id == FAILING then found = true; test.eq(row.details, true) end
+                for _, field in pairs(row) do test.is_nil((tostring(field):find(SENTINEL, 1, true))) end
+            end
+            test.is_true(found)
         end)
         test.it("names a failed service by its title without invisible formatting characters", function()
             local subscription = assert(events.subscribe("bee.attention", "service.failed"))

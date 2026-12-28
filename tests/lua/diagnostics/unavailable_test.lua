@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 -- A node whose diagnostics file cannot be used still runs: keeping and reading
--- a cause answer the fixed storage problem.
+-- a cause answer a storage problem code.
 local test = require("test")
 local funcs = require("funcs")
 local bounds = require("bounds")

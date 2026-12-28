@@ -155,9 +155,10 @@ entries:
     suite: bee
   source: file://services_test.lua
   method: run
-  modules: [events, system]
+  modules: [events, system, funcs]
   security:
     policies:
+    - bee.tests.diagnostics:services_list_policy
     - bee.tests.diagnostics:node_scan_policy
     - bee.tests.diagnostics:services_test_policy
     - bee.tests.diagnostics:person_policy
@@ -196,6 +197,7 @@ entries:
     test: wippy.test:test
     bounds: bee.drivers.values:bounds
     application: bee.node:application
+    capabilities: bee.gov:capabilities
 - name: unavailable_test_policy
   kind: security.policy
   meta:
@@ -227,4 +229,12 @@ entries:
   policy:
     actions: [fs.get]
     resources: [bee:diagnostics_files]
+    effect: allow
+- name: services_list_policy
+  kind: security.policy
+  meta:
+    type: test_support
+  policy:
+    actions: [funcs.call]
+    resources: [bee.apps.processes:services]
     effect: allow

@@ -3,8 +3,8 @@
   "name": "bee",
   "runtime": {
     "module": "github.com/wippyai/runtime",
-    "version": "21253b76b7c9b8d6c162da85702cd899fb02bb76",
-    "go": "1.27.4",
+    "version": "7019f5a9a0518382de812eb832ba509de2b0edd9",
+    "go": "1.27.5",
     "tags": [
       "fts5",
       "sqlite_vec",

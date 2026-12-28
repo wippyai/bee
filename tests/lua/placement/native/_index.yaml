@@ -324,6 +324,24 @@ entries:
   imports:
     runner: bee.placement.native.service:process_runner
     unsafe: bee.tests.placement.native:unsafe_executor
+- name: unclaiming_runner
+  kind: process.lua
+  source: file://unsafe_runner.lua
+  method: unclaiming
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_runner_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.security.gateway:gateway_materialize_policy
+    - bee.process:client_policy
+  imports:
+    runner: bee.placement.native.service:process_runner
+    unsafe: bee.tests.placement.native:unsafe_executor
 - name: fixture_start_unsafe
   kind: function.lua
   source: file://start_unsafe.lua

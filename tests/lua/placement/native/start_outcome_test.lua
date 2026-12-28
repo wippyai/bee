@@ -36,6 +36,7 @@ local FAILED_END = "it ended with an error"
 local CANCELLED_END = "it was cancelled"
 local COMMAND_UNSTARTED = "the executor could not start the command"
 local TERMINAL_UNSTARTED = "the executor could not start the terminal"
+local RAISED_ERROR = "it raised an unexpected error"
 local UNRECORDED_LOG = "Unexpected error text is kept out of the record"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
@@ -245,11 +246,12 @@ local function define_tests()
             test.eq(failed_once(id), failure)
         end)
         for name, reconcile_first in pairs(ORDERS) do
-            test.it("keeps the cause of a runner that raised: " .. name, function()
+            test.it("classifies the end of a runner that raised: " .. name, function()
                 local id, runner = claimed()
                 local cause = "fixture runner raised " .. name
                 local ended = raise(runner, cause)
-                test.contains(tostring(ended.error), cause)
+                test.eq(tostring(ended.error), RAISED_ERROR)
+                test.is_nil(sentinels.leaked(tostring(ended.error)))
                 if reconcile_first then reconcile(id) end
                 service.runner_ended(id, runner, ended)
                 if not reconcile_first then reconcile(id) end
@@ -336,7 +338,7 @@ local function define_tests()
                 local db = assert(store.open())
                 assert(db:execute("UPDATE bee_attempts SET placement_kind = ?, spawn = 'intended' WHERE attempt_id = ?", {kind, id}))
                 db:release()
-                test.contains(tostring(raise(runner, "raised after the child was asked for").error), "raised after the child was asked for")
+                test.eq(tostring(raise(runner, "raised after the child was asked for").error), RAISED_ERROR)
                 local attempt, row, kinds = read(id)
                 test.eq(attempt.execution_state, "starting")
                 test.is_nil(attempt.start_failure)
@@ -481,7 +483,7 @@ local function define_tests()
             db:release()
             assert(ran, tostring(ended))
             local raised = tostring(ended.error)
-            test.contains(raised, "the runner's own error")
+            test.eq(raised, RAISED_ERROR)
             test.is_nil((raised:find("record failed start", 1, true)))
             test.is_nil((raised:find("refused by the case", 1, true)))
             local attempt, row = read(id)
@@ -642,6 +644,48 @@ local function define_tests()
             test.contains(entry, id)
             test.eq(failed_once(id), RAISED)
         end)
+        test.it("ends a raising runner with the recorded reason and logs its text once", function()
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local sweeper = sweeper_hold.hold()
+            local id, runner = claimed()
+            local ended = raise(runner, sentinels.cause())
+            service.runner_ended(id, runner, ended)
+            local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
+            logger:info(marker)
+            local carrying = 0
+            while true do
+                local event = assert(bounds.object((logs:channel():receive())))
+                local data = assert(bounds.object(event.data))
+                if assert(bounds.object(data.entry)).message == marker then break end
+                if assert(json.encode(event.data)):find(sentinels.CREDENTIAL, 1, true) then carrying = carrying + 1 end
+            end
+            logs:close()
+            test.eq(tostring(ended.error), RAISED_ERROR)
+            test.eq(carrying, 1)
+            sweeper_hold.release(sweeper)
+        end)
+        test.it("ends a runner that raises before its claim with the recorded reason", function()
+            local id = intend()
+            local events = assert(process.events())
+            local runner = tostring(assert(process.spawn_monitored("bee.tests.placement.native:unclaiming_runner", "bee:workers",
+                id, process.pid(), "bee.test.unclaimed.reply")))
+            local ended = await_exit(events, runner)
+            test.eq(tostring(ended.error), RAISED_ERROR)
+            unrecorded(id)
+        end)
+        test.it("raises a window's method with the recorded reason", function()
+            local sweeper = sweeper_hold.hold()
+            local id = intend(false, {BEE_TEST_FAULT = "terminal_raises"})
+            local client = funcs.new():with_actor(principals.actor(OWNER)):with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy")), assert(security.policy("bee.harness.security:attempt_run_policy"))}))
+            local raw, call_error = client:call("bee.tests.placement.native:fixture_unsafe_window", {attempt_id = id})
+            assert(not call_error, tostring(call_error))
+            test.eq(assert(bounds.object(raw)).raised, RAISED_ERROR)
+            unrecorded(id)
+            local db = assert(store.open())
+            assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+            db:release()
+            sweeper_hold.release(sweeper)
+        end)
         local starts = {
             {name = "a raise in the executor", fault = "raise", state = "start_failed", reason = RAISED},
             {name = "an executor start error", fault = "start_error", state = "start_failed", reason = COMMAND_UNSTARTED},
@@ -717,7 +761,7 @@ local function define_tests()
             local raw, call_error = client:call("bee.tests.placement.native:fixture_open_window", {attempt_id = id})
             assert(not call_error, tostring(call_error))
             local seen = assert(bounds.object(raw))
-            test.contains(tostring(seen.raised), CRASH)
+            test.eq(seen.raised, RAISED_ERROR)
             test.eq(seen.state, "starting")
             test.is_nil(seen.failure)
             local _, row, kinds = read(id)

@@ -92,9 +92,10 @@ local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
 end
 -- settling runs the work of a claimed start. An error that ends the work while
 -- the attempt is still starting and asked for no child is recorded here as the
--- start's failure, without its text, and raised again. Once a child was asked
--- for, the rules of its placement decide. A failure to record is logged, and
--- the error that ended the work is the one raised.
+-- start's failure. Once a child was asked for, the rules of its placement
+-- decide. The error raised from here carries what is recorded of the one that
+-- ended the work, so no monitor of the runner receives its text. A failure to
+-- record is logged.
 function M.settling(run: Run, work: () -> ())
     local completed, failure = pcall(work)
     if completed then return end
@@ -106,7 +107,7 @@ function M.settling(run: Run, work: () -> ())
         db:release()
     end
     if problem then logger:error("A failed start was not recorded", {attempt_id = run.attempt_id, cause = problem}) end
-    error(failure, 0)
+    error(raised, 0)
 end
 -- launch takes a claimed attempt to its child, which open starts, and answers
 -- why there is none.

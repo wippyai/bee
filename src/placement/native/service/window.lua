@@ -73,11 +73,7 @@ local function options(value: unknown): (Options?, string?)
     return {generation = generation, width = width, height = height, term = term, expected_binding = expected_binding}, nil
 end
 
--- open_local claims the attempt for the calling process and starts its child
--- in that process's terminal.
-function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
-    local id = bounds.id(attempt_id)
-    if not id then return nil, "attempt_id is invalid" end
+local function open_attempt(id: string, value: unknown, executor: executors.Executor): (Window?, string?)
     local chosen, option_error = options(value)
     if not chosen then return nil, option_error end
     local claimed, _, unclaimed = runs.claim(id, executor, "open_window", "managed window " .. process.pid())
@@ -193,6 +189,53 @@ function M.open_local(attempt_id: string, value: unknown, executor: executors.Ex
             return acknowledged.ok, acknowledged.error and acknowledged.error.message or nil
         end,
     }, nil
+end
+
+-- guarded is the window whose methods raise only what is recorded.
+local function guarded(id: string, window: Window): Window
+    return {
+        send = function(_, event: tty.TTYEvent): (boolean, string?)
+            local ok, problem = false, nil
+            reasons.contained(id, function() ok, problem = window:send(event) end)
+            return ok, problem
+        end,
+        done = function(_): exec.TerminalResultChannel
+            return window:done()
+        end,
+        status = function(_): ("running" | "done", string?)
+            local state: "running" | "done", problem = "done", nil
+            reasons.contained(id, function() state, problem = window:status() end)
+            return state, problem
+        end,
+        close = function(_): (boolean, string?)
+            local ok, problem = false, nil
+            reasons.contained(id, function() ok, problem = window:close() end)
+            return ok, problem
+        end,
+        finish = function(_, result: exec.TerminalResult?): (boolean, string?)
+            local ok, problem = false, nil
+            reasons.contained(id, function() ok, problem = window:finish(result) end)
+            return ok, problem
+        end,
+        acknowledge_exit = function(_): (boolean, string?)
+            local acknowledge = window.acknowledge_exit
+            if not acknowledge then return true, nil end
+            local ok, problem = false, nil
+            reasons.contained(id, function() ok, problem = acknowledge(window) end)
+            return ok, problem
+        end,
+    }
+end
+
+-- open_local claims the attempt for the calling process and starts its child
+-- in that process's terminal.
+function M.open_local(attempt_id: string, value: unknown, executor: executors.Executor): (Window?, string?)
+    local id = bounds.id(attempt_id)
+    if not id then return nil, "attempt_id is invalid" end
+    local window: Window? = nil
+    local refused: string? = nil
+    reasons.contained(id, function() window, refused = open_attempt(id, value, executor) end)
+    return window and guarded(id, window), refused
 end
 
 function M.open(attempt_id: string, value: unknown): (Window?, string?)

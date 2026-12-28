@@ -32,4 +32,10 @@ function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelle
     logger:error("Unexpected error text is kept out of the record", {attempt_id = attempt_id, recorded = text, cause = tostring(raw)})
     return text
 end
+-- contained runs work of a process that holds an attempt. An error it raises
+-- leaves as the recorded reason, so no monitor of the process receives its text.
+function M.contained(attempt_id: string, work: () -> ())
+    local completed, failure = pcall(work)
+    if not completed then error(M.recorded(attempt_id, "raise", failure), 0) end
+end
 return M

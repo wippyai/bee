@@ -550,10 +550,15 @@ local function main(attempt_id: string, starter: string, reply_topic: string, ex
     local function refuse_claim(code: string, message: string)
         process.send(starter, reply_topic, {ok = false, error = {code = code, message = message}})
     end
-    local unowned = adopt(events, attempt_id)
-    if unowned then return refuse_claim("UNAVAILABLE", unowned) end
-    local claimed, code, unclaimed = runs.claim(attempt_id, executor, "claim", "runner " .. process.pid())
-    if not claimed then return refuse_claim(code or "STORAGE", unclaimed or "claim attempt") end
+    local claimed: runs.Run? = nil
+    reasons.contained(attempt_id, function()
+        local unowned = adopt(events, attempt_id)
+        if unowned then return refuse_claim("UNAVAILABLE", unowned) end
+        local held, code, unclaimed = runs.claim(attempt_id, executor, "claim", "runner " .. process.pid())
+        if not held then return refuse_claim(code or "STORAGE", unclaimed or "claim attempt") end
+        claimed = held
+    end)
+    if not claimed then return end
     local run: runs.Run = claimed
     runs.settling(run, function()
         supervise(run, events, controls, executor, starter, reply_topic, expected_binding, materialization_key)

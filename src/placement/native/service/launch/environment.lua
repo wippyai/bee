@@ -60,6 +60,16 @@ local function own_session_home(request: types.Spec, own: string?): (types.Resou
     end
     return nil, nil
 end
+type Refusal = {code: string, reason: string}
+-- judged is why one of the folders may not be used as mode says.
+local function judged(paths: {string}, names: {string}, mode: "inside" | "tree"): Refusal?
+    local answers, answer_error = private_check.answers(paths, mode)
+    if not answers then return {code = "UNAVAILABLE", reason = answer_error or "private state check failed"} end
+    for index, answer in ipairs(answers) do
+        if not answer.allowed then return {code = "DENIED", reason = "folder " .. names[index] .. ": " .. tostring(answer.reason)} end
+    end
+    return nil
+end
 -- record_folders fixes which directories a spec names, for the grants that
 -- give them. It answers with the refusal's code and reason.
 --
@@ -75,8 +85,8 @@ function M.record_folders(request: types.Spec): (string?, string?)
     local session_home, session_error = own_session_home(request, own)
     if session_error then return "UNAVAILABLE", session_error end
     local held = spec_codec.held(request)
-    local judged: {[string]: {string}} = {inside = {}, tree = {}}
-    local names: {[string]: {string}} = {inside = {}, tree = {}}
+    local working_paths: {string}, working_names: {string} = {}, {}
+    local exposed_paths: {string}, exposed_names: {string} = {}, {}
     for _, item in ipairs(held) do
         local place = item.place
         -- Bee's own root exists once its volume is opened.
@@ -87,19 +97,15 @@ function M.record_folders(request: types.Spec): (string?, string?)
         if place ~= session_home then
             local masked = request.placement_binding.placement_kind == "docker"
             local working = not item.file and place.name == request.launch.working_directory_ref
-            local mode = (masked or working) and "inside" or "tree"
-            judged[mode][#judged[mode] + 1] = folder.path
-            names[mode][#names[mode] + 1] = place.name
+            if masked or working then
+                working_paths[#working_paths + 1], working_names[#working_names + 1] = folder.path, place.name
+            else
+                exposed_paths[#exposed_paths + 1], exposed_names[#exposed_names + 1] = folder.path, place.name
+            end
         end
     end
-    local modes: {"inside" | "tree"} = {"inside", "tree"}
-    for _, mode in ipairs(modes) do
-        local answers, answer_error = private_check.answers(judged[mode], mode)
-        if not answers then return "UNAVAILABLE", answer_error end
-        for index, answer in ipairs(answers) do
-            if not answer.allowed then return "DENIED", "folder " .. names[mode][index] .. ": " .. tostring(answer.reason) end
-        end
-    end
+    local refusal = judged(working_paths, working_names, "inside") or judged(exposed_paths, exposed_names, "tree")
+    if refusal then return refusal.code, refusal.reason end
     return nil, nil
 end
 -- folders_changed is why a child may not start in the folders its spec

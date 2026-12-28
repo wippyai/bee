@@ -26,26 +26,25 @@ local function shell(command: string): string
     return (tostring(output or ""):gsub("\n$", ""))
 end
 
-local function request(worked: string, file: string?): types.Spec
+local function spec(resources: {types.ResourceGrant}, grants: {types.ProfileGrant}, working: string?, session: string?): types.Spec
     local id = "private-" .. assert(uuid.v7())
-    local grants = {}
+    return spec_fixture.spec({idempotency_key = id, owner_id = "bee.test", owner_incarnation = 1, action_id = id, attempt_id = id,
+        binding_ref = "bee.tests.placement.native:fixture_agent_binding", policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider",
+        launch = {executable = "sh", argv = {}, environment = {}, working_directory_ref = working, readiness = "none"},
+        resources = resources, profile_grants = grants, session_ref = session})
+end
+
+local function request(worked: string, file: string?): types.Spec
+    local grants: {types.ProfileGrant} = {}
     if file then
         grants[1] = {workspace_id = "workspace-1", name = "notes", root_ref = MACHINE, subpath = (file:gsub("^/", "")), access = "read"}
     end
-    return spec_fixture.spec({idempotency_key = id, owner_id = "bee.test", owner_incarnation = 1, action_id = id, attempt_id = id,
-        binding_ref = "bee.tests.placement.native:fixture_agent_binding", policy_ref = "bee.tests.placement.native:test_launch_policy_without_provider",
-        launch = {executable = "sh", argv = {}, environment = {}, working_directory_ref = "project", readiness = "none"},
-        resources = {{name = "project", root_ref = MACHINE, subpath = (worked:gsub("^/", "")), access = "write", purpose = "project"}},
-        profile_grants = grants})
+    return spec({{name = "project", root_ref = MACHINE, subpath = (worked:gsub("^/", "")), access = "write", purpose = "project"}}, grants, "project", nil)
 end
 
 -- A window's launch names the placement root as its session resource.
 local function window(session: string?, subpath: string, purpose: types.Purpose): types.Spec
-    local made = request(assert(env.get("bee:db_path")):match("^(.*)/[^/]*$") .. "-free")
-    made.session_ref = session
-    made.launch.working_directory_ref = nil
-    made.resources = {{name = "session", root_ref = ROOT, subpath = subpath, access = "write", purpose = purpose}}
-    return made
+    return spec({{name = "session", root_ref = ROOT, subpath = subpath, access = "write", purpose = purpose}}, {}, nil, session)
 end
 
 local function define_tests()

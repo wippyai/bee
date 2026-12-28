@@ -76,7 +76,7 @@ function M.masked(mounts: {Mount}, answers: {Answer}, empty: string): ({Mount}?,
 end
 
 -- masks is the mask mounts for the folders a container is given. They are
--- added after every other mount, so none exposes a folder again.
+-- the last mounts of the container, so none exposes a folder they cover.
 function M.masks(mounts: {Mount}, empty: string): ({Mount}?, string?)
     local sources: {string} = {}
     for _, mount in ipairs(mounts) do sources[#sources + 1] = mount.source end

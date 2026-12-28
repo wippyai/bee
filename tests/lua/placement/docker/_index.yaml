@@ -164,6 +164,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -211,6 +212,7 @@ entries:
     latency: external
     timeout: 120s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -257,6 +259,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -305,6 +308,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -459,6 +463,7 @@ entries:
     suite: bee
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -565,6 +570,7 @@ entries:
     latency: external
     timeout: 180s
   modules:
+  - fs
   - json
   - events
   - logger

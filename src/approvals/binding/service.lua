@@ -228,12 +228,7 @@ operations.waiting = function(tx: sql.Transaction, actor: string, object: Object
     if not rows or err then return storage(err or "read waiting request") end
     local item = rows[1] and bounds.object(rows[1])
     if not item then return success({request = false}, false) end
-    local proposal = type(item.proposal_json) == "string" and bounds.object(json.decode(item.proposal_json))
-    local payload = proposal and bounds.object(proposal.payload)
-    local review = payload and bounds.object(payload.review)
-    local prompt = type(item.prompt_json) == "string" and bounds.object(json.decode(item.prompt_json))
-    local title = review and bounds.text(review.title, 8192) or prompt and bounds.text(prompt.text, 16384)
-    return success({request = {approval_id = item.approval_id, title = (title or "Review request"):gsub("%c", " "):sub(1, 160)}}, false)
+    return success({request = {approval_id = item.approval_id, title = store.review_title(item)}}, false)
 end
 function M.waiting(value: unknown): Reply return run(value, "waiting") end
 function M.grant(value: unknown): Reply return run(value, "grant") end

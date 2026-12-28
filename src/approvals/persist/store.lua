@@ -1,5 +1,6 @@
 -- MIT. SQL access for approval requests and their ordered changes.
 local sql = require("sql")
+local json = require("json")
 local bounds = require("bounds")
 local windows = require("windows")
 local grants = require("grants")
@@ -233,10 +234,21 @@ end
 function M.waiting(tx: sql.Transaction, thread_id: string, now: integer): ({unknown}?, string?)
     return query(tx, "SELECT approval_id, proposal_json, prompt_json FROM bee_approval_requests WHERE thread_id = ? AND state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' ORDER BY created_at, approval_id LIMIT 1", {thread_id, now})
 end
+-- review_title is the line that names a request to the person, from its stored
+-- proposal and prompt.
+function M.review_title(item: {[string]: unknown}): string
+    local proposal = type(item.proposal_json) == "string" and bounds.object(json.decode(item.proposal_json))
+    local payload = proposal and bounds.object(proposal.payload)
+    local review = payload and bounds.object(payload.review)
+    local prompt = type(item.prompt_json) == "string" and bounds.object(json.decode(item.prompt_json))
+    local title = review and bounds.text(review.title, 8192) or prompt and bounds.text(prompt.text, 16384)
+    return (title or "Review request"):gsub("%c", " "):sub(1, 160)
+end
+
 -- session_asked are the requests of a session the person has yet to answer:
 -- those that speak for it, and those its owner filed naming it as origin.
 function M.session_asked(tx: sql.Transaction, session_ref: string, owner_actor: string, now: integer): ({unknown}?, string?)
-    return query(tx, "SELECT approval_id, json_extract(contract_json, '$.origin.attempt_id') AS attempt_id FROM bee_approval_requests " ..
+    return query(tx, "SELECT approval_id, proposal_json, prompt_json, json_extract(contract_json, '$.origin.attempt_id') AS attempt_id FROM bee_approval_requests " ..
         "WHERE state = 'pending' AND expires_ms > ? AND COALESCE(json_extract(contract_json, '$.presentation'), 'inbox') = 'inbox' " ..
         "AND (requesting_session = ? OR (requester_id = ? AND json_extract(contract_json, '$.origin.session_id') = ?)) " ..
         "ORDER BY created_at, approval_id LIMIT 64", {now, session_ref, owner_actor, session_ref})

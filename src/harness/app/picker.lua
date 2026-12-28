@@ -145,7 +145,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             if not row.node and row.lifecycle ~= "closed" then refs[#refs + 1] = row.session end
         end
         local found, err = agents.waits(refs)
-        return found or {}, err
+        return found and found.waits or {}, err
     end
     -- sessions_read reads the sessions and the workspaces they live in. With
     -- local_only the other bees' rows stay as they are shown.
@@ -498,8 +498,8 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             or confirmation.active(review) and asked and asked.prompt or status
         if conversation then
             client.review(launch, conversation.review)
-            return session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark)
-        elseif not catalog_open and details then return directory_view.details(width, height, preferences, details.entry, details.access, details.profile)
+            return session_view.draw(width, height, preferences, conversation, draft, line, directory, sidebar_mark, waits)
+        elseif not catalog_open and details then return directory_view.details(width, height, preferences, details.entry, details.access, details.profile, waits[details.entry.session])
         elseif not catalog_open then return directory_view.draw(width, height, preferences, directory, selected, line, filtered, workspace_names, show_closed, waits)
         elseif launching then return restore_view.draw(width, height, preferences, status, "Starting Agent", "Esc back") end
         return view.draw(width, height, preferences, listed, selected, status, opening, show_unavailable, query, sort, searching)
@@ -641,7 +641,7 @@ function M.run(launch: client.Launch, input: tty.EventChannel, lifecycle: Channe
             local raised = bounds.object(event.value)
             if raised and bounds.member(raised.kind, {"approval.requested", "approval.changed"}) and not (catalog_open or editing or allowances or starting) then
                 load(true)
-                if conversation then
+                if conversation and agents.concerns(conversation, raised) then
                     if session_busy then refresh_pending = true else start_task(refresh) end
                 end
             end

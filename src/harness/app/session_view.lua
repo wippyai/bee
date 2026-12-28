@@ -87,7 +87,7 @@ end
 -- with_rail draws the sessions beside the open one, marked where the person
 -- selected another.
 local RAIL = 26
-local function with_rail(height: integer, preferences: appearance.Preferences, sidebar: {protocol.SessionSnapshot}, mark: string, body: frame.View): frame.View
+local function with_rail(height: integer, preferences: appearance.Preferences, sidebar: {protocol.SessionSnapshot}, waits: agents.Waits?, mark: string, body: frame.View): frame.View
     local rail = frame.new(RAIL, height, preferences)
     frame.header(rail, "SESSIONS")
     local selected = 0
@@ -95,7 +95,7 @@ local function with_rail(height: integer, preferences: appearance.Preferences, s
     local window = frame.window(#sidebar, height - 4, selected, 0)
     for index = window.offset + 1, math.min(#sidebar, window.offset + window.capacity) do
         local item = sidebar[index]
-        frame.row(rail, index - window.offset + 2, item.activity .. " · " .. text.bound(agents.label(item.provider, item.title), 128), index == selected, "sidebar_session", index, item.session)
+        frame.row(rail, index - window.offset + 2, (agents.wait_short(waits and item.lifecycle ~= "closed" and waits[item.session] or nil) or item.activity) .. " · " .. text.bound(agents.label(item.provider, item.title), 128), index == selected, "sidebar_session", index, item.session)
         frame.row_actions(rail, {kind = "sidebar_session", index = index, key = item.session, actions = directory_view.actions(item), select = "sidebar_select"})
     end
     frame.fill(rail, height)
@@ -112,18 +112,19 @@ local function with_rail(height: integer, preferences: appearance.Preferences, s
 end
 
 function M.draw(width: integer, height: integer, preferences: appearance.Preferences, conv: agents.Conversation,
-    draft: message_draft.Draft, status: string, sidebar: {protocol.SessionSnapshot}?, marked: string?): frame.View
+    draft: message_draft.Draft, status: string, sidebar: {protocol.SessionSnapshot}?, marked: string?, waits: agents.Waits?): frame.View
     if sidebar and #sidebar > 0 and width >= 120 then
-        return with_rail(height, preferences, sidebar, marked or conv.session:ref(), M.draw(width - RAIL, height, preferences, conv, draft, status))
+        return with_rail(height, preferences, sidebar, waits, marked or conv.session:ref(), M.draw(width - RAIL, height, preferences, conv, draft, status))
     end
     local painter = frame.new(width, height, preferences)
     local theme, snapshot, shown = painter.theme, conv.session.snapshot, draft.shown
     local closed, controlled = snapshot.lifecycle == "closed", agents.controls(conv.node, conv.peer_scope)
     frame.header(painter, "SESSION", (conv.node and (machines.read()[conv.node] or "another machine") .. " · " or "") .. text.bound(agents.label(snapshot.provider, snapshot.title), 128))
     if height >= 3 then
-        local wait = agents.wait_label(conv.wait_reason)
+        local reason = not closed and conv.wait_reason or nil
+        local wait = agents.wait_label(reason, snapshot.activity)
         local badge = (wait or snapshot.activity) .. (snapshot.queue_count > 0 and (" · " .. tostring(snapshot.queue_count) .. " queued") or "")
-        frame.badge(painter, 2, 2, badge, conv.wait_reason == "person" and "warn" or wait and "accent" or ACTIVITY_ROLE[snapshot.activity])
+        frame.badge(painter, 2, 2, badge, reason == "person" and "warn" or wait and "accent" or ACTIVITY_ROLE[snapshot.activity])
         if snapshot.lifecycle ~= "active" then frame.put(painter, #badge + 5, 2, snapshot.lifecycle, width - #badge - 6, theme.muted) end
     end
     if height >= 7 then frame.line(painter, 3, shown and message_draft.describe(shown) .. " · read-only" or "Conversation · " .. (snapshot.provider or "Agent"), theme.muted) end

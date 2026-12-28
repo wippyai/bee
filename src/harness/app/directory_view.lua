@@ -34,10 +34,10 @@ local function state(item: protocol.SessionSnapshot, wait: agents.Wait?): string
     local base: string
     if item.lifecycle == "closed" then base = "closed"
     elseif item.lifecycle == "closing" then base = "closing"
-    elseif wait == "person" then base = assert(agents.wait_label(wait))
+    elseif wait == "person" then base = assert(agents.wait_label(wait, item.activity))
     elseif item.lifecycle == "suspended" then base = "stopped · resumes on its next message"
     elseif item.activity == "blocked" and item.last_result and item.last_result.outcome == "failed" then base = "stopped · waits for your prompt"
-    elseif wait then base = assert(agents.wait_label(wait))
+    elseif wait then base = assert(agents.wait_label(wait, item.activity))
     elseif item.activity == "working" or item.activity == "stalled" or item.activity == "blocked" then base = item.activity
     else base = "idle" end
     if item.lifecycle ~= "closed" and item.queue_count and item.queue_count > 0 then
@@ -117,11 +117,11 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
 end
 -- details draws one listed session: what it is, where it runs and the
 -- access its agent holds on other bees.
-function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?, profile: string?): frame.View
+function M.details(width: integer, height: integer, preferences: appearance.Preferences, item: protocol.SessionSnapshot, access: {string}?, profile: string?, wait: agents.Wait?): frame.View
     local painter = frame.new(width, height, preferences)
     frame.header(painter, "SESSION DETAILS", agents.label(item.provider, item.title))
     local lines: {string} = {"Session: " .. item.session, "Bee: " .. (item.node or "This bee"), profile or "Profile: none", "Definition: " .. (item.definition or "Unavailable"),
-        "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, false)}
+        "Workspace: " .. (item.workspace or "Unavailable"), "State: " .. state(item, wait)}
     local function add(more: {string}) for _, line in ipairs(more) do lines[#lines + 1] = line end end
     if item.effective_profile then add(profiles.shown(item.effective_profile, {"placement", "worktree", "account", "role"})) end
     if item.last_result and item.last_result.summary ~= "" then add({"Last reply: " .. item.last_result.summary}) end

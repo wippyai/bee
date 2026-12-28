@@ -147,7 +147,8 @@ function M.held(operation: string, raw_request: unknown, method: (unknown) -> Re
     return reply
 end
 
--- waits answers what each named session waits for, to a caller that may read
+-- waits answers what each named session waits for, with the request the person
+-- is to review, to a caller that may read
 -- sessions through the sessions contract.
 function M.waits(raw_request: unknown): Reply
     if not security.can("contract.call", "list") then return fail("DENIED", "reading session waits requires reading sessions") end
@@ -157,14 +158,15 @@ function M.waits(raw_request: unknown): Reply
     if not sessions or bounds.fields(request, {"sessions"}) then return fail("INVALID", "waits reads a bounded list of sessions") end
     return replies.answer(replies.read(function(tx: sql.Transaction, who: Principal): Result
         local found: Object = table.create(0, 1)
+        local reviews: Object = table.create(0, 1)
         for _, raw in ipairs(sessions) do
             local session = ref(raw)
             if not session then return transaction.failure("INVALID_ARGUMENT", "sessions must be session refs") end
             local current, unread = session_store.describe(tx, access.visible(who, session), session, true)
-            if current then found[session] = current.wait
+            if current then found[session], reviews[session] = current.wait, current.review
             elseif unread and unread.code ~= "NOT_FOUND" then return unread end
         end
-        return transaction.success({waits = found}, false)
+        return transaction.success({waits = found, reviews = reviews}, false)
     end))
 end
 

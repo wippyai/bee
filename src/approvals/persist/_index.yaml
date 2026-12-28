@@ -6,6 +6,7 @@ entries:
   source: file://store.lua
   modules:
   - sql
+  - json
   imports:
     grants: bee.approvals.grants:store
     windows: bee.approvals.types:windows

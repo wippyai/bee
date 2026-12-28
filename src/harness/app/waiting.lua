@@ -18,12 +18,14 @@ function M.read(thread_id: string): (Review?, string?)
     return {approval_id = id, title = title}, nil
 end
 -- concerns says whether an attention event announces a change to a request
--- bound to the thread.
-function M.concerns(event: unknown, thread_id: string): boolean
+-- bound to the thread, asked by the session, or already shown.
+function M.concerns(event: unknown, thread_id: string?, session: string?, shown: string?): boolean
     local announced = bounds.object(event)
     if not announced or (announced.kind ~= "approval.requested" and announced.kind ~= "approval.changed") then return false end
     local data = bounds.object(announced.data)
     local request = data and bounds.object(data.request)
-    return request ~= nil and request.thread_id == thread_id
+    if not request then return false end
+    return thread_id ~= nil and request.thread_id == thread_id or session ~= nil and request.requesting_session == session
+        or shown ~= nil and request.approval_id == shown
 end
 return M

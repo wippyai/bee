@@ -22,11 +22,12 @@ type Quiet = {kind: "quiet", turn: string, last_progress_at_ms: integer, quiet_p
 -- Wait is what a session waits for: the person's answer to a request it asked,
 -- or a bounded await or join in flight.
 type Wait = "person" | "reply"
+type Review = {approval_id: string, title: string}
 type Description = {session: string, thread_ref: string, thread_shared: boolean, workspace: string, removal_requested: boolean,
     removal_history: boolean, active_turn: ActiveTurn?, last_result: LastResult?, title: string, name: string?, state: string, route: Route,
     revision: integer, created_at: string, updated_at: string, queued: integer, active: integer, execution_running: boolean,
     terminal_input: journal.TerminalInput?, settled: integer, uncertain: integer, recovery_blocked: integer,
-    activity: "idle" | "working" | "blocked" | "stalled", activity_evidence: Quiet?, quiet: Quiet?, wait: Wait?, budget_consumption: Consumption, head_sequence: integer}
+    activity: "idle" | "working" | "blocked" | "stalled", activity_evidence: Quiet?, quiet: Quiet?, wait: Wait?, review: Review?, budget_consumption: Consumption, head_sequence: integer}
 type Creation = {thread_id: string, title: string, route: Row, operation_key: string}
 type Page = {items: {string}, next: string?}
 local failure = records.failure
@@ -227,6 +228,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         end
     end
     local wait: Wait? = nil
+    local review: Review? = nil
     local explained = false
     if activity ~= "blocked" and session.state ~= "closed" and (reasons or silence) then
         local rows, asked_error = approvals.session_asked(tx, session_ref, session.owner_actor, records.now_ms())
@@ -238,6 +240,8 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
             local attempt = asked and bounds.id(asked.attempt_id)
             if asked and (not attempt or not route.native_attempt_id or attempt == route.native_attempt_id) then
                 wait = "person"
+                local id = bounds.id(asked.approval_id)
+                if id and not review then review = {approval_id = id, title = approvals.review_title(asked)} end
                 if linked[tostring(asked.approval_id)] then explained = true end
             end
         end
@@ -265,7 +269,7 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         revision = session.revision, created_at = session.created_at, updated_at = session.updated_at,
         queued = counts.queued, active = counts.reserved + counts.accepted, settled = counts.settled, uncertain = uncertain,
         execution_running = counts.accepted > 0 and recovery_blocked == 0, recovery_blocked = recovery_blocked, terminal_input = terminal_input,
-        activity = activity, activity_evidence = evidence, quiet = silence, wait = reasons and wait or nil, budget_consumption = used, head_sequence = head_sequence}, nil
+        activity = activity, activity_evidence = evidence, quiet = silence, wait = reasons and wait or nil, review = reasons and review or nil, budget_consumption = used, head_sequence = head_sequence}, nil
 end
 
 -- begin_wait records that the calling session is in a bounded await or join

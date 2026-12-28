@@ -334,7 +334,7 @@ local function define_tests()
                 test.eq(seen[name], expected)
             end
         end)
-        test.it("say on the directory row and the conversation header what a session waits for", function()
+        test.it("say what a session waits for on every screen that shows its state", function()
             local look = appearance.defaults()
             local row = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":waiting", "Ship it", "working", 0)
             local function text(view: {rows: {string}}, wanted: string): string
@@ -344,18 +344,47 @@ local function define_tests()
                 end
                 return ""
             end
-            for _, case in ipairs({{wait = "person", label = "waiting for you"}, {wait = "reply", label = "waiting for a reply"}}) do
+            for _, case in ipairs({{wait = "person", label = "waiting for you", short = "needs you"},
+                {wait = "reply", label = "waiting for a reply", short = "awaiting"}}) do
                 local listed = directory_view.draw(90, 20, look, {row}, 1, "", false, WORKSPACES, false, {[row.session] = case.wait})
                 test.contains(text(listed, "Ship it"), case.label)
+                local details = directory_view.details(90, 20, look, row, nil, nil, case.wait)
+                test.contains(text(details, case.label), case.label)
                 local open = conversation(row, {})
                 open.wait_reason = case.wait
                 local shown = session_view.draw(90, 20, look, open, typed(""), "")
                 test.contains(tty.text.plain(shown.rows[2]), case.label)
                 test.eq(text(shown, "working"), "")
+                local beside = session_view.draw(140, 20, look, open, typed(""), "", {row}, nil, {[row.session] = case.wait})
+                test.contains(text(beside, case.short .. " · "), "Ship")
             end
+            local silent = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":silent", "Quiet", "stalled", 0, nil, QUIET)
+            local listed = directory_view.draw(90, 20, look, {silent}, 1, "", false, WORKSPACES, false, {[silent.session] = "person"})
+            test.contains(text(listed, "Quiet"), "stalled · waiting for you")
+            local open = conversation(silent, {})
+            open.wait_reason = "person"
+            test.contains(tty.text.plain(session_view.draw(90, 20, look, open, typed(""), "").rows[2]), "stalled · waiting for you")
+            local asleep = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":asleep", "Asleep", "idle", 0, "suspended")
+            listed = directory_view.draw(90, 20, look, {asleep}, 1, "", false, WORKSPACES, false, {[asleep.session] = "person"})
+            test.contains(text(listed, "Asleep"), "waiting for you")
             local closed = fixtures.fixture_snapshot("bs:n:" .. ONE .. ":done", "Done", "idle", 0, "closed")
-            local listed = directory_view.draw(90, 20, look, {closed}, 1, "", false, WORKSPACES, true, {[closed.session] = "reply"})
+            listed = directory_view.draw(90, 20, look, {closed}, 1, "", false, WORKSPACES, true, {[closed.session] = "person"})
             test.contains(text(listed, "Done"), "closed")
+            test.eq(text(listed, "waiting for"), "")
+            local ended = conversation(closed, {})
+            ended.wait_reason = "person"
+            test.eq(text(session_view.draw(90, 20, look, ended, typed(""), ""), "waiting for"), "")
+        end)
+        test.it("take an approval event as a conversation's own only when it names it", function()
+            local open = conversation(fixtures.fixture_snapshot("bs:n:" .. ONE .. ":mine", "Mine", "idle", 0), {})
+            local function event(request: {[string]: unknown}): {[string]: unknown}
+                return {kind = "approval.changed", data = {request = request}}
+            end
+            test.is_true(agents.concerns(open, event({requesting_session = open.session:ref()})))
+            open.review = {approval_id = "shown", title = "Shown"}
+            test.is_true(agents.concerns(open, event({approval_id = "shown"})))
+            test.is_false(agents.concerns(open, event({requesting_session = "bs:n:" .. ONE .. ":other", thread_id = "elsewhere", approval_id = "other"})))
+            test.is_false(agents.concerns(open, event({approval_id = "other"})))
         end)
         test.it("show why an agent could not start in full, above the footer", function()
             local reason = "UNAVAILABLE: the folder of this profile is on a disk that is not mounted; mount it, or choose another folder in the profile, then start the agent again"

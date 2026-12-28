@@ -33,9 +33,11 @@ type TurnState = "queued" | "starting" | "working" | "ready" | "failed" | "block
 type Turn = {work: sessions.Work, input: string, state: TurnState, text: string, progress: string?, cancel_key: string?, segments: {[string]: string}?, tools: {[string]: string}?, diagnostics: string?}
 type Verb = "close" | "remove" | "rename"
 type Unsent = {text: string, key: string}
--- Wait is why a session's turn is quiet, and Waits names it per session.
+-- Wait is what a session waits for, and Awaited names it per session with the
+-- request the person is to review.
 type Wait = "person" | "reply"
 type Waits = {[string]: Wait}
+type Awaited = {waits: Waits, reviews: {[string]: waiting.Review}}
 type Conversation = {review: waiting.Review?, wait_reason: Wait?, node: string?, read_only: boolean?, peer_scope: string?, session: sessions.Session, turns: {Turn}, details: boolean?, access: {string}?, profile: string?, unsent: Unsent?, notice: string, thread_cursor: integer?, keys: {[string]: string}?}
 
 local function describe(fault: Fault?): string
@@ -317,16 +319,25 @@ local function look(turn: Turn, read_only: boolean?): string?
     return nil
 end
 
--- wait_label words a wait as a session's state.
-function M.wait_label(wait: Wait?): string?
-    if wait == "person" then return "waiting for you" end
-    if wait == "reply" then return "waiting for a reply" end
+-- wait_label words a wait as a session's state; a stall stays named beside a
+-- request that does not explain it.
+function M.wait_label(wait: Wait?, activity: string?): string?
+    local label: string? = nil
+    if wait == "person" then label = "waiting for you" elseif wait == "reply" then label = "waiting for a reply" end
+    if label and activity == "stalled" then return "stalled · " .. label end
+    return label
+end
+
+-- wait_short is the wait in the width of the sidebar rail.
+function M.wait_short(wait: Wait?): string?
+    if wait == "person" then return "needs you" end
+    if wait == "reply" then return "awaiting" end
     return nil
 end
 
--- waits reads why each of this bee's sessions is quiet.
-function M.waits(refs: {string}): (Waits?, string?)
-    local found: Waits = {}
+-- waits reads what each of this bee's sessions waits for.
+function M.waits(refs: {string}): (Awaited?, string?)
+    local found: Awaited = {waits = {}, reviews = {}}
     for first = 1, #refs, M.MAX_WAIT_REFS do
         local batch: {string} = {}
         for index = first, math.min(#refs, first + M.MAX_WAIT_REFS - 1) do batch[#batch + 1] = refs[index] end
@@ -335,15 +346,26 @@ function M.waits(refs: {string}): (Waits?, string?)
         local reply = bounds.object(raw)
         local value = reply and reply.ok == true and bounds.object(reply.value)
         local waits = value and bounds.object(value.waits)
-        if not waits then
+        local reviews = value and bounds.object(value.reviews)
+        if not waits or not reviews then
             local fault = reply and bounds.object(reply.error)
             return nil, fault and bounds.text(fault.message, 512) or "session waits are unavailable"
         end
         for session, wait in pairs(waits) do
-            if wait == "person" then found[session] = "person" elseif wait == "reply" then found[session] = "reply" end
+            if wait == "person" then found.waits[session] = "person" elseif wait == "reply" then found.waits[session] = "reply" end
+        end
+        for session, review in pairs(reviews) do
+            local item = bounds.object(review)
+            local id, title = item and bounds.id(item.approval_id), item and bounds.line(item.title, 160)
+            if id and title then found.reviews[session] = {approval_id = id, title = title} end
         end
     end
     return found, nil
+end
+
+-- concerns says whether an approval event is this conversation's own.
+function M.concerns(conv: Conversation, event: unknown): boolean
+    return waiting.concerns(event, conv.session.snapshot.thread_ref, conv.session:ref(), conv.review and conv.review.approval_id)
 end
 
 -- Reads the session snapshot and observes each unsettled turn without waiting.
@@ -361,13 +383,10 @@ function M.refresh(conv: Conversation): boolean
     end
     observe_thread(conv)
     if not conv.node then
-        local found, err = M.waits({conv.session:ref()})
-        if found then conv.wait_reason = found[conv.session:ref()] else conv.notice = err or conv.notice end
-    end
-    local thread = conv.session.snapshot.thread_ref
-    if not conv.node and thread then
-        local review, err = waiting.read(thread)
-        if err then conv.notice = err else conv.review = review end
+        local ref = conv.session:ref()
+        local found, err = M.waits({ref})
+        if found then conv.wait_reason, conv.review = found.waits[ref], found.reviews[ref]
+        else conv.notice = err or conv.notice end
     end
     if not conv.node and conv.notice == "" then conv.notice = conv.session.snapshot.admission_refusal or "" end
     return true

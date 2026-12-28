@@ -26,6 +26,10 @@ local CALLER = "bee.session.viewer/"
 local TOPIC = "bee.session.window.request"
 local REPLY = "bee.session.window.reply"
 local REVIEW = "bee.session.window.review"
+-- What the window executor says of its agent's start, and what asks it to
+-- start again while it shows that the agent did not.
+local START = "bee.session.window.start"
+local RETRY = "bee.session.window.retry"
 local env = require("env")
 local logger = require("logger")
 -- idle_period is the host's idle period for an unused agent, a duration such
@@ -182,6 +186,7 @@ local function start(workspace_id: string, request_id: string, resume_state: str
 end
 local function run(value: unknown, name: unknown, initial_token: string, operation_key: string, supervisor: string)
     local requests = assert(process.listen(TOPIC, {message = true}))
+    local starts = assert(process.listen(START, {message = true}))
     local events = assert(process.events())
     local attention = assert(eventbus.subscribe("bee.attention"))
     local self_actor = security.actor()
@@ -200,6 +205,23 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     local function ensure_started()
         if view or not launch then return end
         launch()
+    end
+    -- The last start of the agent failed. retrying: a new start was asked of
+    -- the executor, which has not taken it up.
+    local start_failed, retrying = false, false
+    -- resume starts the agent a message needs and says whether it did.
+    local function resume(): boolean
+        if start_failed then
+            start_failed = false
+            if pid then
+                retrying = true
+                process.send(pid, RETRY, {})
+                return true
+            end
+        end
+        local absent = view == nil and launch ~= nil
+        ensure_started()
+        return absent
     end
     local function reply_to(token: string, reply: Object)
         reply.caller_token = token
@@ -222,7 +244,8 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         session_ref = session
         thread_id = saved.thread_id
         local encoded = assert(recovery.encode(saved))
-        view, pid = start(workspace, assert(uuid.v7()), encoded, operation_key)
+        launch = function() view, pid = start(workspace, assert(uuid.v7()), encoded, operation_key) end
+        ensure_started()
         reply_to(initial_token, {ok = true, value = {session = session, started = true}})
     else
         local asked, invalid = part_request.decode_request(request_body and request_body.request)
@@ -262,6 +285,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
     -- An agent nobody uses stops after the host's idle period: idle since its
     -- last turn ended with nothing waiting, and no viewer attached. A message,
     -- a start or a viewer keeps it running; the next message resumes it.
+    local stopped = false
     local idle = false
     local idle_after = idle_period()
     local idle_timer: time.Timer? = nil
@@ -273,7 +297,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
         if idle and not recipient and pid and not idle_timer and idle_after then idle_timer = time.timer(idle_after) end
     end
     while true do
-        local cases = {requests:case_receive(), events:case_receive(), attention:channel():case_receive()}
+        local cases = {requests:case_receive(), events:case_receive(), attention:channel():case_receive(), starts:case_receive()}
         local stopping = idle_timer
         if stopping then cases[#cases + 1] = stopping:channel():case_receive() end
         local event = channel.select(cases)
@@ -292,6 +316,23 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 if check_error or not verdict then logger:warn("Session idle check unavailable", {session = session_ref, cause = tostring(check_error)}) end
                 arm()
             end
+        elseif event.channel == starts then
+            local body = bounds.object(event.value:payload():data())
+            if body and tostring(event.value:from()) == pid then
+                retrying = false
+                local attempt, reason = bounds.id(body.attempt_id), bounds.text(body.failure, 4096)
+                if attempt and reason then
+                    start_failed = true
+                    local raw, call_error = funcs.call("bee.threads.sessions.binding:detach", {session = session_ref, attempt_id = attempt,
+                        operation_key = "start-failed:" .. attempt, start_failure = reason})
+                    local reported = bounds.object(raw)
+                    if call_error or not reported or reported.ok ~= true then
+                        local fault = reported and bounds.object(reported.error)
+                        logger:error("Waiting messages of an agent that did not start were not failed", {session = session_ref,
+                            cause = tostring(call_error or (fault and fault.message) or "no reply")})
+                    end
+                end
+            end
         elseif event.channel == attention:channel() then
             attend(event.value)
         elseif event.channel == events then
@@ -299,7 +340,16 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 local shown = view and view:snapshot()
                 local settled, settle_error = window_end.settle(event.value.result, shown and shown.rows or {})
                 if not settled then ending_error = "Managed window end: " .. tostring(settle_error) end
-                break
+                -- A terminal that only showed a failed start ends without
+                -- ending the session's owner: the next message starts another.
+                if stopped or ending_error or not (start_failed or retrying) then break end
+                if view then view:close() end
+                if recipient then process.unmonitor(recipient) end
+                view, pid, mount, recipient = nil, nil, nil, nil
+                if retrying then
+                    retrying = false
+                    ensure_started()
+                end
             end
             if recipient and tostring(event.value.from) == recipient
                 and (event.value.kind == process.event.EXIT or event.value.kind == process.event.MONITOR_DOWN) then
@@ -307,6 +357,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
                 arm()
             end
             if event.value.kind == process.event.CANCEL then
+                stopped = true
                 if not pid then break end
                 process.cancel(pid, "session owner stopping")
             end
@@ -331,9 +382,7 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
             elseif body.op == "start" then
                 idle = false
                 disarm()
-                local started = view == nil and launch ~= nil
-                ensure_started()
-                reply = {ok = true, value = {started = started}}
+                reply = {ok = true, value = {started = resume()}}
             elseif body.op == "attach" and recipient and recipient ~= sender then
                 -- A session has one viewer; another window asking for it
                 -- brings the viewing window forward.
@@ -353,10 +402,10 @@ local function run(value: unknown, name: unknown, initial_token: string, operati
             elseif body.op == "type" and bounds.text(body.text, 65536) then
                 idle = false
                 disarm()
-                if not view then
+                if not view or start_failed then
                     -- A terminal that has not started takes the waiting
                     -- message as its agent's launch prompt.
-                    ensure_started()
+                    resume()
                     reply = {ok = true, value = {typed = false}}
                 else
                     -- The message reaches the agent the way a person's typing

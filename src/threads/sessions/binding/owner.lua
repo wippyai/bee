@@ -345,7 +345,9 @@ function M.detach(raw_request: unknown): Reply
     local request, refused = request_input(raw_request)
     if not request then return assert(refused) end
     local session, attempt, operation_key = ref(request.session), bounds.id(request.attempt_id), key(request.operation_key)
-    if not session or not attempt or not operation_key or bounds.fields(request, {"session", "attempt_id", "operation_key"}) then
+    local start_failure = request.start_failure ~= nil and bounds.text(request.start_failure, 4096) or nil
+    if not session or not attempt or not operation_key or (request.start_failure ~= nil and not start_failure)
+        or bounds.fields(request, {"session", "attempt_id", "operation_key", "start_failure"}) then
         return fail("INVALID", "interactive detach identities are incomplete", operation_key)
     end
     local stored, read = describe(session)
@@ -353,6 +355,12 @@ function M.detach(raw_request: unknown): Reply
     local route = stored.route
     if not security.can("bee.sessions.attach", tostring(route.definition)) and not security.can("bee.sessions.window_exit", session) then
         return fail("DENIED", "interactive detach requires a host grant", operation_key)
+    end
+    -- A terminal whose agent did not start attached nothing to prove exited;
+    -- what waits for it fails with the reason.
+    if start_failure then
+        if route.delivery ~= "hook" then return fail("STALE", "detach belongs to another attachment", operation_key) end
+        return delivery.start_failed(session, attempt, start_failure)
     end
     if route.delivery ~= "hook" or route.native_attempt_id ~= attempt then return fail("STALE", "detach belongs to another attachment", operation_key) end
     local refusal = verify_window_exit(route, attempt, operation_key)

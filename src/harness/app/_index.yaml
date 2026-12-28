@@ -88,6 +88,8 @@ entries:
     appearance: bee.ui:appearance
     restore_view: bee.harness.app:restore_view
     frame: bee.ui:frame
+    diagnostics: bee.diagnostics:keep
+    utf8_text: bee.values:text
 - name: app
   kind: process.lua
   source: file://app.lua

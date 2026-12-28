@@ -32,6 +32,8 @@ type Typed = {kind: "type", turn: string, claim: string, input: unknown, sender:
 type Plan = Typed | {kind: "none"} | {kind: "idle"} | {kind: "resume", await_turn: boolean?} | {kind: "warn", message: string}
 local failure = records.failure
 local storage = transaction.statement_failure
+-- The result code of a message whose agent did not start.
+M.START_FAILED = "START_FAILED"
 M.OUTPUT = "bee:Text@1"
 
 -- queue records a message for a session as its next work. admit refuses a
@@ -286,6 +288,23 @@ function M.drain(tx: sql.Transaction, who: Principal, session: Session, attempt:
     local settled = M.settle(tx, who, active, {state = "cancelled", error = {code = "CANCELLED", message = "session closed"}, artifacts = artifacts},
         key("cancel-settle", active.turn.turn_ref))
     return not settled.ok and settled or nil
+end
+
+-- refuse fails every message that waits for an agent that did not start, with
+-- why it did not: the reserved one and each queued one. A turn an agent has
+-- already taken is its own.
+function M.refuse(tx: sql.Transaction, who: Principal, session: Session, attempt: string, reason: string, key: (string, string) -> string): Result?
+    while true do
+        local active, stopped = M.in_flight(tx, who, session)
+        if not active and not stopped then active, stopped = M.reserve(tx, who, session, nil) end
+        if stopped then return stopped end
+        if not active or active.turn.phase ~= "reserved" then return nil end
+        local accepted = M.accept(tx, who, active, {attempt_id = attempt}, key("start-failed-accept", active.turn.turn_ref))
+        if not accepted.ok then return accepted end
+        local settled = M.settle(tx, who, active, {state = "failed", error = {code = M.START_FAILED, message = reason}},
+            key("start-failed", active.turn.turn_ref))
+        if not settled.ok then return settled end
+    end
 end
 
 -- typed is the message of a reserved turn as its terminal takes it, naming a

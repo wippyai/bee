@@ -273,8 +273,11 @@ cleanup. Retained session homes remain available for a subsequent admitted attem
 
 ## Folders
 
-`bee.node:folder_roots` lists the `fs.directory` roots a launch may name with
-the widest access the host allows. A start looks up the folders its definition
+`bee.node:folder_roots` lists the `fs.directory` roots agents may work in with
+the widest access the host allows. A folder chosen under a node root
+(`bee.node.roots`, such as `bee.node:machine`) is placed under the admitted root
+that holds it, and is refused when none does; `bee.node:folders.place` is the
+one rule for it, asked when a session opens and at every start. A start looks up the folders its definition
 and profile name, and records them with the attempt: each is one row of
 `bee_approval_grants` in the domain `attempt`, held by the attempt alone and
 written in the transaction that inserts it. The row names the root, the

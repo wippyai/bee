@@ -84,6 +84,27 @@ local function type_message(session: string, message: work_store.Typed): string?
     return not settled.ok and (settled.message or "could not settle the undelivered turn") or nil
 end
 
+-- session_row reads the session an operation changes, with its route.
+function M.session_row(tx: sql.Transaction, who: Principal, session: string): (journal.Session?, journal.Route?, Result?)
+    local row, row_error = journal.session(tx, session, access.visible(who, session))
+    if not row then return nil, nil, records.missing(row_error, "session") end
+    local route, route_error = journal.route(row)
+    if not route then return nil, nil, transaction.failure("INTERNAL", route_error or "session route is corrupt") end
+    return row, route, nil
+end
+
+-- start_failed settles the messages waiting for a session whose agent did not
+-- start; their senders' waits answer with the reason.
+function M.start_failed(session: string, attempt: string, reason: string): Reply
+    local settled = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local row, _, missing = M.session_row(tx, who, session)
+        if not row then return assert(missing) end
+        local refused = work_store.refuse(tx, who, row, attempt, reason, replies.derived)
+        return refused or transaction.success(nil, false)
+    end)
+    return settled.ok and succeed({session = session, attempt_id = attempt}) or replies.answer(settled)
+end
+
 -- execute does what a plan asks of the session's terminal once its
 -- transaction committed.
 function M.execute(session: string, plan: Plan): string?
@@ -99,15 +120,6 @@ function M.execute(session: string, plan: Plan): string?
         return "the session's terminal is already running with no completed turn; the message waits for its first turn to end or a restart"
     end
     return refused
-end
-
--- session_row reads the session an operation changes, with its route.
-function M.session_row(tx: sql.Transaction, who: Principal, session: string): (journal.Session?, journal.Route?, Result?)
-    local row, row_error = journal.session(tx, session, access.visible(who, session))
-    if not row then return nil, nil, records.missing(row_error, "session") end
-    local route, route_error = journal.route(row)
-    if not route then return nil, nil, transaction.failure("INTERNAL", route_error or "session route is corrupt") end
-    return row, route, nil
 end
 
 type Attempt = {plan: Plan, undecided: string?}

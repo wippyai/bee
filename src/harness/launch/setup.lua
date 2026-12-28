@@ -60,20 +60,24 @@ local function host_place(workspace: string, name: string, project: boolean): (P
     if not root_ref or not subpath then return nil, refused end
     return {name = name, root_ref = root_ref, subpath = subpath}, nil
 end
--- chosen_place is the folder a caller or its saved profile names. The name is
--- derived from the folder, so one folder is one name however often chosen.
-local function chosen_place(folder: part_request.Folder): Place?
-    local digest = hash.sha256(folder.root_ref .. "\n" .. folder.path)
-    return digest and {name = "folder-" .. digest:sub(1, 32), root_ref = folder.root_ref, subpath = folder.path} or nil
+-- chosen_place is the folder a caller or its saved profile names, where the
+-- host admits it. The name is derived from that folder, so one folder is one
+-- name however often and however it is chosen.
+local function chosen_place(folder: part_request.Folder): (Place?, resolution.Reply?)
+    local placed, code, refused = folders.place(folder.root_ref, folder.path, "workdir", "write")
+    if not placed then return nil, fail(code or "DENIED", refused or "the working folder is unavailable") end
+    local digest = hash.sha256(placed.root_ref .. "\n" .. placed.subpath)
+    if not digest then return nil, fail("UNAVAILABLE", "the working folder could not be named") end
+    return {name = "folder-" .. digest:sub(1, 32), root_ref = placed.root_ref, subpath = placed.subpath}, nil
 end
--- work_place is where an agent of this plan works, before it has a name.
+-- work_place is where an agent of this plan works, before it has a name. The
+-- session's open and every start of its agent ask it, so a folder the host
+-- refuses is refused at open.
 function M.work_place(plan: resolution.Plan, workspace: string, workdir: part_request.Workdir?): (Place?, resolution.Reply?)
     local folder: part_request.Workdir? = workdir or plan.effective_profile.workdir
     if type(folder) == "table" then
         if not resolution.overrides(plan, "workdir") then return nil, fail("FORBIDDEN", "the launch does not allow a workdir override") end
-        local place = chosen_place(folder)
-        if not place then return nil, fail("UNAVAILABLE", "the working folder could not be named") end
-        return place, nil
+        return chosen_place(folder)
     end
     if folder then
         local db, open_error = database.open()

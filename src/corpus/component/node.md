@@ -21,7 +21,7 @@ running node.
 | `bee.node.binding:tests_backend` | Plans and records runs and reads results, in the private test backend scope |
 | `bee.node.persist:test_runs` | The run table's access |
 | `bee.node:tests` | The tests request, its bounds and its reply envelope |
-| `bee.node:folders` | The folder roots the host admits (`bee.node:folder_roots`, each `fs.directory` root with the widest access) and the names each workspace gives folders under them, in `bee_node_folders`. `find` answers with a folder narrowed to the access and subpath asked for |
+| `bee.node:folders` | The folder roots the host admits (`bee.node:folder_roots`, each `fs.directory` root with the widest access), where a chosen folder lies under them (`place`) and the names each workspace gives folders under them, in `bee_node_folders`. `find` answers with a folder narrowed to the access and subpath asked for |
 | `bee.node:headless` | The `node` command |
 
 ## Commands
@@ -53,7 +53,8 @@ Apps never hold the node database; the application boundary denies it.
 
 The admitted roots are the `registry.entry` of `meta.type: bee.node.roots`
 (`data.roots`: `root_ref`, `access` read or write); `bee.node:machine` is
-the filesystem root. `bee.ui.picker:folder` is the picker model over these
+the filesystem root. A node root addresses folders; it admits no agent into
+them, which `bee.node:folder_roots` does. `bee.ui.picker:folder` is the picker model over these
 operations.
 
 ## Application admission

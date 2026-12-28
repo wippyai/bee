@@ -29,7 +29,8 @@ local STATEMENTS: {string} = {
   policy_ref TEXT,
   workspace_id TEXT,
   origin_view_json TEXT,
-  workspace_name TEXT
+  workspace_name TEXT,
+  CHECK (placement_backed = 1 OR expires_at IS NOT NULL)
 )]],
     [[CREATE UNIQUE INDEX bee_gateway_bindings_replay ON bee_gateway_bindings(subject, idempotency_key) WHERE idempotency_key IS NOT NULL]],
     [[CREATE INDEX bee_gateway_bindings_attempt ON bee_gateway_bindings(attempt_id, carrier_epoch)]],

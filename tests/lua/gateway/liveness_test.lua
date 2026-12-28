@@ -6,6 +6,7 @@ local sql = require("sql")
 local time = require("time")
 local liveness = require("liveness")
 local clock = require("clock")
+local schema = require("schema")
 local DATABASE = "bee.tests.gateway:liveness_test_db"
 local NOW = "2026-10-01T12:00:00.000Z"
 type Expiry = {name: string, at: string?, well_formed: boolean, ahead: boolean}
@@ -37,7 +38,6 @@ local STOPS: {{name: string, reason: string?, exit: string?}} = {
 local PROVENANCE: {{name: string, value: unknown}} = {
     {name = "placement", value = 1},
     {name = "synthetic", value = 0},
-    {name = "unrecorded", value = nil},
     {name = "two", value = 2},
     {name = "text", value = "placement"},
 }
@@ -45,7 +45,9 @@ local function open(): sql.DB
     local db = assert(sql.get(DATABASE))
     assert(db:execute("DROP TABLE IF EXISTS bee_gateway_bindings"))
     assert(db:execute("DROP TABLE IF EXISTS bee_attempts"))
-    assert(db:execute("CREATE TABLE bee_gateway_bindings (binding_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, placement_backed INTEGER, expires_at TEXT, revoked_at TEXT, sealed_at TEXT)"))
+    for _, statement in ipairs(schema.STATEMENTS) do
+        if statement:find('CREATE TABLE "bee_gateway_bindings"', 1, true) then assert(db:execute(statement)) end
+    end
     assert(db:execute("CREATE TABLE bee_attempts (attempt_id TEXT PRIMARY KEY, execution_state TEXT NOT NULL, stop_reason TEXT, exit_source TEXT)"))
     for _, state in ipairs(STATES) do
         for _, stop in ipairs(STOPS) do
@@ -72,6 +74,8 @@ local function define_tests()
             local held: {[string]: boolean} = {}
             local open_for_intake: {[string]: boolean} = {}
             local cases = 0
+            -- The rule also refuses what the store never accepts.
+            assert(db:execute("PRAGMA ignore_check_constraints = ON"))
             local tx = assert(db:begin())
             for _, expiry in ipairs(EXPIRIES) do
                 for _, provenance in ipairs(PROVENANCE) do
@@ -88,8 +92,9 @@ local function define_tests()
                                     held[id] = not revoked and expiry.well_formed and backed
                                     expected[id] = held[id] and (expiry.at == nil or expiry.ahead)
                                     open_for_intake[id] = expected[id] and not sealed
-                                    assert(tx:execute("INSERT INTO bee_gateway_bindings VALUES (?, ?, ?, ?, ?, ?)",
-                                        {id, attempt, provenance.value or sql.NULL, expiry.at or sql.NULL, revoked and NOW or sql.NULL, sealed and NOW or sql.NULL}))
+                                    assert(tx:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, created_at, attempt_id, placement_backed, expires_at, revoked_at, sealed_at) " ..
+                                        "VALUES (?, 's', 'a', 'th', 1, 1, '[]', 1, 0, '" .. NOW .. "', ?, ?, ?, ?, ?)",
+                                        {id, attempt, provenance.value, expiry.at or sql.NULL, revoked and NOW or sql.NULL, sealed and NOW or sql.NULL}))
                                     cases = cases + 1
                                 end
                             end
@@ -98,6 +103,7 @@ local function define_tests()
                 end
             end
             assert(tx:commit())
+            assert(db:execute("PRAGMA ignore_check_constraints = OFF"))
             local live_rows, intake_rows = selected(db, liveness.condition), selected(db, liveness.intake)
             local refused_rows = selected(db, "NOT (" .. liveness.intake .. ")")
             local rows = assert(db:query("SELECT b.*, a.execution_state AS attempt_state, (a.stop_reason IS NOT NULL OR a.exit_source IS NOT NULL) AS attempt_stopped FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id"))

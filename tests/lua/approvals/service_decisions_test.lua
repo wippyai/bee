@@ -223,7 +223,8 @@ local function define_tests()
             local other = executed(service.execute(db, REQUESTER, "request", request_of(workspace, {origin = {instance_id = "transport-two"}}), 1000, nil))
             close_origin(db, "transport-one", 1001)
             -- The gateway revokes the binding whose transport closed.
-            assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, revoked_at) VALUES ('transport-one', 'now')"))
+            assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, placement_backed, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, expires_at, revoked_at, created_at) " ..
+                "VALUES ('transport-one', 's', 'a', 't', 0, 'th', 1, 1, '[]', 1, 0, '2099-01-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z')"))
             test.eq(executed(service.execute(db, REQUESTER, "read", {approval_id = pending.approval_id}, 1002, nil)).state, "withdrawn")
             test.eq(executed(service.execute(db, REQUESTER, "read", {approval_id = other.approval_id}, 1002, nil)).state, "pending")
             test.eq(service.execute(db, REQUESTER, "request", first, 1002, nil).replayed, true)

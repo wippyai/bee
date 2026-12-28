@@ -58,10 +58,10 @@ local function new()
         return principals.replayed_reply(data)
     end
     local function open_test_store(): sql.DB
-        local db = schema.open(TEST_STORE, "bee.approvals.migrations")
-        -- The agent connections a request names as its origin.
-        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings (binding_id TEXT PRIMARY KEY, attempt_id TEXT, expires_at TEXT, revoked_at TEXT, sealed_at TEXT, placement_backed INTEGER)"))
-        return db
+        schema.open(TEST_STORE, "bee.approvals.migrations"):release()
+        -- The agent connections a request names as its origin, and the Hub
+        -- work an approval leaves with them.
+        return schema.open(TEST_STORE, "bee.gateway.migrations")
     end
     local function executed(result: {ok: boolean, code: string?, message: string?, value: unknown, replayed: boolean}): {[string]: unknown}
         if not result.ok then error(tostring(result.code) .. ": " .. tostring(result.message)) end
@@ -183,7 +183,6 @@ local function new()
     -- approved_publication files a Hub publication for a session and approves
     -- it, leaving its work with the gateway.
     local function approved_publication(db: sql.DB, workspace: string, session: string, text: string): {[string]: unknown}
-        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_hub_changes (approval_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL, kind TEXT NOT NULL)"))
         local created = executed(service.execute(db, "bee.gov.activation", "request", request_of(workspace,
             {proposal = {kind = "operation", ref = "bee.hub:publish", revision = "1", payload = {binding_id = "binding"}},
                 origin = {session_id = session}, prompt = {text = text}}), 1000, nil))

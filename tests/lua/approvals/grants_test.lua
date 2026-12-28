@@ -1,4 +1,5 @@
 local test = require("test")
+local sql = require("sql")
 local registry = require("registry")
 local uuid = require("uuid")
 local grants = require("grants")
@@ -13,6 +14,16 @@ local function value(result: {ok: boolean,code: string?,message: string?,value: 
 end
 local function record(workspace: string, domain: string, now: integer): grants.Grant
     return {grant_id = assert(uuid.v4()),domain = domain,owner_node = "node",workspace_id = workspace,requester_id = "subject",granted_by = "another-person",subject = {principal_id = "subject",audience = "destination"},scope = {type = "exact",parameters = {path = "one"}},terms = {kind = "bounded",time_basis = "absolute"},provenance = {kind = "legacy",source = "test-domain"},metadata = {},state = "active",revision = 1,used = 0,until_ms = now + 100,max_uses = 1,created_at = clock.stamp(now)}
+end
+-- connections opens the approvals store beside the gateway's, whose bindings a
+-- grant of one connection names.
+local function connections(): sql.DB
+    schema.open("bee.tests.approvals:test_db","bee.approvals.migrations"):release()
+    return schema.open("bee.tests.approvals:test_db","bee.gateway.migrations")
+end
+local function connect(db: sql.DB, binding_id: string, sealed_at: string?)
+    assert(db:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, placement_backed, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, expires_at, sealed_at, created_at) " ..
+        "VALUES (?, 's', 'a', ?, 0, 'th', 1, 1, '[]', 1, 0, '2099-01-01T00:00:00.000Z', ?, '2026-10-01T00:00:00.000Z')",{binding_id,binding_id,sealed_at or sql.NULL}))
 end
 local function define_tests()
     test.describe("common Grant authority",function()
@@ -162,11 +173,10 @@ local function define_tests()
             db:release()
         end)
         test.it("ends a binding grant with the attempt of its connection, without any revocation",function()
-            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local db = connections()
             local now, workspace = clock.milliseconds(),assert(uuid.v4())
             local binding_id = "binding-" .. assert(uuid.v4())
-            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,attempt_id TEXT,expires_at TEXT,revoked_at TEXT,sealed_at TEXT,placement_backed INTEGER)"))
-            assert(db:execute("INSERT INTO bee_gateway_bindings(binding_id,attempt_id,expires_at,placement_backed) VALUES (?,?,'2099-01-01T00:00:00.000Z',0)",{binding_id,binding_id}))
+            connect(db,binding_id,nil)
             local grant = record(workspace,"gateway_access",now)
             grant.terms = {kind = "binding",time_basis = "absolute"}
             grant.metadata = {binding_id = binding_id}
@@ -180,11 +190,10 @@ local function define_tests()
             db:release()
         end)
         test.it("persists revocation on a physically active grant whose binding is already sealed",function()
-            local db = schema.open("bee.tests.approvals:test_db","bee.approvals.migrations")
+            local db = connections()
             local now, workspace = clock.milliseconds(),assert(uuid.v4())
             local binding_id = "binding-" .. assert(uuid.v4())
-            assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings(binding_id TEXT PRIMARY KEY,attempt_id TEXT,expires_at TEXT,revoked_at TEXT,sealed_at TEXT,placement_backed INTEGER)"))
-            assert(db:execute("INSERT INTO bee_gateway_bindings(binding_id,expires_at,revoked_at,sealed_at,placement_backed) VALUES (?,'2099-01-01T00:00:00.000Z',NULL,?,0)",{binding_id,clock.stamp(now)}))
+            connect(db,binding_id,clock.stamp(now))
             local grant = record(workspace,"gateway_access",now)
             grant.terms = {kind = "binding",time_basis = "absolute"}
             grant.metadata = {binding_id = binding_id}

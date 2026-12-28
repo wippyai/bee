@@ -59,6 +59,23 @@ local function define_tests()
             test.is_nil(provenance[1].dflt_value)
             db:release()
         end)
+        test.it("stores no binding that names neither a placement attempt nor an expiry", function()
+            local db = reset()
+            db:release()
+            local reply, err = run_baseline()
+            assert(not err, tostring(err))
+            assert(type(reply) == "table" and reply.status ~= "error", tostring(type(reply) == "table" and reply.error))
+            db = assert(sql.get(DATABASE))
+            local function insert(id: string, backed: integer, expires_at: unknown): boolean
+                local _, problem = db:execute("INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, placement_backed, thread_id, owner_incarnation, carrier_epoch, tools_json, epoch, credential_generation, expires_at, created_at) " ..
+                    "VALUES (?, 's', 'a', 't', ?, 'th', 1, 1, '[]', 1, 0, ?, '2026-10-01T00:00:00.000Z')", {id, backed, expires_at})
+                return problem == nil
+            end
+            test.is_false(insert("unbounded", 0, sql.NULL))
+            test.is_true(insert("expiring", 0, "2099-01-01T00:00:00.000Z"))
+            test.is_true(insert("backed", 1, sql.NULL))
+            db:release()
+        end)
         test.it("refuses a database that holds gateway tables and leaves it untouched", function()
             local db = reset()
             assert(db:execute("CREATE TABLE bee_gateway_bindings (id TEXT PRIMARY KEY)"))

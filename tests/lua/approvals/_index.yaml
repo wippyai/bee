@@ -321,7 +321,7 @@ entries:
   kind: function.lua
   source: file://grants_test.lua
   method: run
-  modules: [uuid, registry]
+  modules: [uuid, registry, sql]
   meta: {type: test, suite: bee}
   security:
     policies:

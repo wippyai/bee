@@ -60,7 +60,7 @@ local function new()
     local function open_test_store(): sql.DB
         local db = schema.open(TEST_STORE, "bee.approvals.migrations")
         -- The agent connections a request names as its origin.
-        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings (binding_id TEXT PRIMARY KEY, revoked_at TEXT, sealed_at TEXT)"))
+        assert(db:execute("CREATE TABLE IF NOT EXISTS bee_gateway_bindings (binding_id TEXT PRIMARY KEY, attempt_id TEXT, expires_at TEXT, revoked_at TEXT, sealed_at TEXT, placement_backed INTEGER)"))
         return db
     end
     local function executed(result: {ok: boolean, code: string?, message: string?, value: unknown, replayed: boolean}): {[string]: unknown}

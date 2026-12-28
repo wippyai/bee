@@ -27,8 +27,8 @@ local function begin(db: sql.DB): sql.Transaction
 end
 local function bind(tx: sql.Transaction, binding: string, subject: string)
     assert(tx:execute([[INSERT INTO bee_gateway_bindings
-        (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at,workspace_id)
-        VALUES (?,?,?,?,'thread',1,1,'[]','[]',0,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z',?)]], {binding, subject, binding, binding, WORKSPACE}))
+        (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at,workspace_id,placement_backed)
+        VALUES (?,?,?,?,'thread',1,1,'[]','[]',0,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z',?,0)]], {binding, subject, binding, binding, WORKSPACE}))
     local state, initialize_error = store.initialize(tx, binding, "{}", "[]", "{}")
     if not state then error(tostring(initialize_error and initialize_error.message)) end
 end

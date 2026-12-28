@@ -14,6 +14,7 @@ local resolution = require("resolution")
 local catalog = require("catalog")
 local adapter = require("adapter")
 local configuration = require("configuration")
+local harness = require("harness")
 type Object = {[string]: unknown}
 local M = {}
 local ACCEPTANCE = "bee.tests.threads.sessions:muse_hook_acceptance"
@@ -115,6 +116,13 @@ function M.binding(provider: string, session: string, thread: string, attempt: s
     local caller = funcs.new():with_actor(assert(security.new_actor("sessions-owner", {workspace_id = WORKSPACE}))):with_scope(
         policies({"bee.harness.security:carrier_policy", "bee.tests.support:gateway_manage_policy"}))
     value(caller, "bee.gateway.binding:open", {address = assert(configuration.endpoint())})
+    -- The window's binding belongs to a placement attempt of its session.
+    local owner = harness.principal("sessions-owner", harness.ALL, WORKSPACE)
+    local enlisted = harness.admitted()
+    enlisted.principal_id = session
+    harness.value(owner:call("admit_action", {thread_id = thread, action_id = action, idempotency_key = harness.key(), admitted = enlisted}))
+    harness.value(owner:call("prepare_attempt", {thread_id = thread, action_id = action, attempt_id = attempt,
+        prepared = harness.prepared(), idempotency_key = harness.key()}))
     local admitted = value(caller, "bee.gateway.binding:admit", {subject = session, thread_id = thread, attempt_id = attempt,
         action_id = action, owner_incarnation = 1, carrier_epoch = 1, hooks = {"PermissionRequest"}, tools = {},
         policy_ref = "bee.driver." .. provider .. ".security:launch_policy_" .. provider .. "_window", workspace_id = WORKSPACE})

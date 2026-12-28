@@ -119,15 +119,17 @@ end
 local WORKSPACE = string.rep("d", 32)
 local ADMITTER = {"bee.tests.harness:carrier_client_policy", "bee.tests.harness:gateway_client_policy", "bee.harness.security:carrier_policy",
     "bee.threads.security:create", "bee.threads.security:observe", "bee.tests.support:gateway_manage_policy", "bee.tests.support:gateway_admit_policy"}
-local function gateway_call(target: string, request: unknown): {[string]: unknown}
+local function gateway_reply(target: string, request: unknown)
     local raw, problem = funcs.new():with_actor(principals.actor(OWNER, WORKSPACE)):with_scope(shared_authority.scope(ADMITTER)):call(target, request)
     assert(not problem, tostring(problem))
-    local reply = principals.reply(raw)
+    return principals.reply(raw)
+end
+local function gateway_call(target: string, request: unknown): {[string]: unknown}
+    local reply = gateway_reply(target, request)
     assert(reply.ok, target .. ": " .. tostring(reply.error and reply.error.message))
     return assert(bounds.object(reply.value))
 end
--- bound admits an expiring gateway binding for the attempt, which only an
--- explicit revocation ends.
+-- bound admits an expiring gateway binding for the attempt.
 local function bound(id: string): string
     local endpoint = assert(registry.get("bee.gateway.api:gateway_endpoint"))
     gateway_call("bee.gateway.binding:open", {address = tostring(assert(bounds.object(endpoint.data)).address)})
@@ -225,7 +227,20 @@ local function define_tests()
                 kill(runner)
                 local ending = function() observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed by the case"}, RUNNERS) end
                 local reconciling = function() observe("bee.tests.placement.native:fixture_sweep", {}, SWEEPER) end
-                if reconcile_first then reconciling(); ending() else ending(); reconciling() end
+                if reconcile_first then
+                    reconciling(); ending()
+                else
+                    ending()
+                    test.eq(failed_once(id), ENDED_UNSTARTED)
+                    test.is_false(revoked(binding), "the runner service revokes nothing")
+                    local checked = gateway_call("bee.gateway.binding:check", {binding_id = binding})
+                    test.eq(checked.valid, false)
+                    test.eq(checked.reason, "the attempt of this binding ended")
+                    local refused = gateway_reply("bee.gateway.binding:authorize_materialization", {attempt_id = id, carrier_epoch = 1, binding_id = binding})
+                    test.is_false(refused.ok == true)
+                    test.eq(assert(refused.error).code, "DENIED")
+                    reconciling()
+                end
                 sweeper_hold.release(sweeper)
                 assert(process.send(process.pid(), protocol.TOPIC_STARTED, {barrier = true}))
                 local hints: {{[string]: unknown}} = {}

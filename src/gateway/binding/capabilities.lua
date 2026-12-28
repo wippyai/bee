@@ -32,9 +32,8 @@ local function own_binding(value: unknown): (Binding?, Reply?)
     db:release()
     if not binding then return nil, missing end
     if binding.subject ~= caller then return nil, fail("DENIED", "only the bound subject acts for its own attempt") end
-    if binding.revoked then return nil, fail("DENIED", "binding is revoked") end
-    local lives, reason = part_listener.lives(binding.expires_at, binding.attempt_state)
-    if not lives then return nil, fail("DENIED", reason) end
+    local live, reason = part_listener.live(binding)
+    if not live then return nil, fail("DENIED", reason) end
     return binding, nil
 end
 local function elevation_policy(binding: Binding): (string?, Reply?)

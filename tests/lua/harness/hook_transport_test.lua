@@ -52,6 +52,15 @@ local function read_event(tool_use_id: string, content_bytes: integer): string
         tool_response = {type = "text", file = {filePath = "/work/large.txt", content = content, numLines = content_bytes // #line,
             startLine = 1, totalLines = content_bytes // #line}}}))
 end
+-- prepare records the action and the placement attempt a binding is bound to.
+local function prepare(thread_id: string, action_id: string, attempt_id: string)
+    call("bee.threads.binding:admit_action", {thread_id = thread_id, action_id = action_id, idempotency_key = fresh("admit"),
+        admitted = {request_id = fresh("request"), principal_id = ACTOR, binding_ref = "test-binding", binding_digest = "test-digest",
+            grant_refs = {}, budget_ref = "test-budget", input = {text = "Hook transport"}}})
+    call("bee.tests.threads:prepare_attempt", {thread_id = thread_id, action_id = action_id, attempt_id = attempt_id,
+        idempotency_key = fresh("prepare"), prepared = {binding_ref = "test-binding", binding_digest = "test-digest", profile_id = "test-profile",
+            profile_digest = "test-profile-digest", placement_binding = "test-placement", placement_attempt_id = attempt_id, plan_digest = "test-plan"}})
+end
 local function define_tests()
     test.describe("hook transport", function()
         test.it("queues a PostToolUse carrying a large tool output as its bounded fact, up to the transport ceiling", function()
@@ -59,6 +68,7 @@ local function define_tests()
             local thread = call("bee.threads.binding:create", {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Hook transport"})
             local attempt_id = fresh("attempt")
             local action_id = "action-" .. attempt_id
+            prepare(tostring(thread.thread_id), action_id, attempt_id)
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
                 thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PostToolUse"}})
             local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
@@ -110,6 +120,7 @@ local function define_tests()
             local thread = call("bee.threads.binding:create", {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Hook command"})
             local attempt_id = fresh("attempt")
             local action_id = "action-" .. attempt_id
+            prepare(tostring(thread.thread_id), action_id, attempt_id)
             local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
                 thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"},
                 hooks = {"PostToolUse", "PreToolUse", "UserPromptSubmit", "Stop"}})
@@ -161,6 +172,7 @@ local function define_tests()
                 local thread = call("bee.threads.binding:create", {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Escaping reader"})
                 local attempt_id = fresh("attempt")
                 local action_id = "action-" .. attempt_id
+                prepare(tostring(thread.thread_id), action_id, attempt_id)
                 local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
                     thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = {"PreToolUse"}})
                 local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)

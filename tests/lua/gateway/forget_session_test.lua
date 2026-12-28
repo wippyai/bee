@@ -40,8 +40,18 @@ local function address(): string
     if not entry then error("gateway endpoint entry") end
     return tostring((assert(bounds.object(entry.data))).address)
 end
+-- prepare records the action and the placement attempt a binding is bound to.
+local function prepare(thread_id: string, action_id: string, attempt_id: string)
+    call("bee.threads.binding:admit_action", {thread_id = thread_id, action_id = action_id, idempotency_key = fresh("admit"),
+        admitted = {request_id = fresh("request"), principal_id = ACTOR, binding_ref = "test-binding", binding_digest = "test-digest",
+            grant_refs = {}, budget_ref = "test-budget", input = {text = "Forget session"}}})
+    call("bee.tests.threads:prepare_attempt", {thread_id = thread_id, action_id = action_id, attempt_id = attempt_id,
+        idempotency_key = fresh("prepare"), prepared = {binding_ref = "test-binding", binding_digest = "test-digest", profile_id = "test-profile",
+            profile_digest = "test-profile-digest", placement_binding = "test-placement", placement_attempt_id = attempt_id, plan_digest = "test-plan"}})
+end
 local function admit(subject: string, thread_id: string): string
     local attempt_id = fresh("attempt")
+    prepare(thread_id, "action-" .. attempt_id, attempt_id)
     local admitted = call("bee.gateway.binding:admit", {subject = subject, action_id = "action-" .. attempt_id, attempt_id = attempt_id,
         thread_id = thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read", "app_tools"}, hooks = {"PostToolUse"}})
     local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)

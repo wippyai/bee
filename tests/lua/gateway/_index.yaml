@@ -512,7 +512,32 @@ entries:
     mcp: bee.gateway.api:mcp
     node_database: bee.persist:database
     grant_store: bee.approvals.grants:store
+    surface_store: bee.gateway.persist:surface_store
     bounds: bee.drivers.values:bounds
+- name: liveness_test_db
+  kind: db.sql.sqlite
+  meta: {type: test_support}
+  file: .wippy/gateway-liveness-test.db
+  lifecycle: {auto_start: true}
+- name: liveness_test
+  kind: function.lua
+  source: file://liveness_test.lua
+  method: run
+  meta: {type: test, suite: bee}
+  modules: [sql, time]
+  imports:
+    test: wippy.test:test
+    liveness: bee.gateway.persist:liveness
+    clock: bee.drivers.values:clock
+  security:
+    policies: [bee.tests.gateway:liveness_test_policy]
+- name: liveness_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [db.get]
+    resources: [bee.tests.gateway:liveness_test_db]
+    effect: allow
 - name: migration_test_db
   kind: db.sql.sqlite
   meta: {type: test_support}

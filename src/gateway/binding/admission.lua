@@ -74,11 +74,6 @@ function M.effect_binding(value: unknown): Reply
     return succeed({binding_id = binding.binding_id, subject = binding.subject, action_id = binding.action_id,
         attempt_id = binding.attempt_id, thread_id = binding.thread_id, workspace_id = binding.workspace_id})
 end
--- admit: binds the admitted subject, action, attempt, thread, owner
--- incarnation, the carrier's epoch, tools and expiry. No token exists yet:
--- bytes are minted only when placement materializes them. The caller holds
--- bee.gateway.admit on the action and names the subject the launch
--- admission established; it cannot widen the tool set beyond the catalog.
 local function admission_reply(binding: Binding, raw: unknown, replayed: boolean): Reply
     local declaration = assert(bounds.object(raw))
     local access = bounds.object(declaration.access)
@@ -114,7 +109,13 @@ local function admission_reply(binding: Binding, raw: unknown, replayed: boolean
     if not current then return surface_error or fail("STORAGE", "binding surface is unavailable") end
     return succeed({binding = view(binding), replayed = replayed, trait_approval_id = approval_id})
 end
-function M.admit(value: unknown): Reply
+-- admission binds the admitted subject, action, attempt, thread, owner
+-- incarnation, the carrier's epoch, tools and expiry, and records whether a
+-- placement attempt backs the binding. No token exists yet: bytes are minted
+-- only when placement materializes them. The caller holds bee.gateway.admit on
+-- the action and names the subject the launch admission established; it cannot
+-- widen the tool set beyond the catalog.
+local function admission(value: unknown, placement_backed: boolean): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end
     local unknown_field = bounds.fields(object, {"subject", "action_id", "attempt_id", "thread_id", "owner_incarnation", "carrier_epoch", "tools", "hooks", "ttl_ms", "idempotency_key", "surface", "policy_ref", "workspace_id", "workspace_name", "origin_view", "listener_fenced"})
@@ -182,13 +183,14 @@ function M.admit(value: unknown): Reply
         admitted_hooks = declared
     end
     if #tools == 0 and #admitted_hooks == 0 then return fail("INVALID", "binding needs tools or hooks") end
-    -- A binding of an attempt lives as long as it; only one that belongs to no
-    -- attempt names how long it lasts.
+    -- A binding of a placement attempt lives at most as long as it, so it may
+    -- name no expiry. One that names no placement attempt has only its expiry.
     local ttl: integer? = nil
     if object.ttl_ms ~= nil then
         ttl = bounds.integer(object.ttl_ms)
         if not ttl or ttl < 1 or ttl > part_model.MAX_TTL_MS then return fail("INVALID", "ttl_ms must be between 1 and " .. tostring(part_model.MAX_TTL_MS)) end
     end
+    if not placement_backed and not ttl then return fail("INVALID", "a binding that names no placement attempt needs ttl_ms") end
     local idempotency_key: string? = nil
     if object.idempotency_key ~= nil then
         idempotency_key = bounds.id(object.idempotency_key)
@@ -204,7 +206,7 @@ function M.admit(value: unknown): Reply
         if not security.can(part_model.ADMIT_UNFENCED, action_id) then return fail("DENIED", "caller may not admit bindings outside the listener epoch for action " .. action_id) end
         fenced = false
     end
-    local request_digest, digest_error = digest_of({subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation, carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, surface = selected_surface, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view, unfenced = (not fenced) or nil})
+    local request_digest, digest_error = digest_of({subject = subject, action_id = action_id, attempt_id = attempt_id, thread_id = thread_id, owner_incarnation = incarnation, carrier_epoch = carrier_epoch, tools = tools, hooks = admitted_hooks, surface = selected_surface, policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = workspace_name, origin_view = origin_view, unfenced = (not fenced) or nil, synthetic = (not placement_backed) or nil})
     if not request_digest then return fail("INVALID", digest_error or "request is not measurable") end
     local db, open_failure = open()
     if not db then return open_failure end
@@ -264,7 +266,7 @@ function M.admit(value: unknown): Reply
         return replay_binding(stored, "attempt " .. attempt_id .. " already holds a different binding under carrier epoch " .. tostring(carrier_epoch))
     end
     if workspace_id then
-        local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch)
+        local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch, stamp(now_ms()))
         if name_error or not names then return abort("STORAGE", "read workspace session names") end
         if #names > 0 then return abort("CONFLICT", "workspace_name is already assigned to another live action") end
     end
@@ -280,7 +282,7 @@ function M.admit(value: unknown): Reply
     if origin_view and not origin_json then return abort("INVALID", "origin_view is not JSON") end
     local _, insert_error = binding_store.insert(tx, binding_id, subject, action_id, attempt_id, thread_id, incarnation, carrier_epoch,
         json.encode(tools), json.encode(admitted_hooks), binding_epoch, expires_at, idempotency_key, request_digest, stamp(created),
-        policy_ref or "", workspace_id or "", workspace_name, origin_json)
+        policy_ref or "", workspace_id or "", workspace_name, origin_json, placement_backed)
     if insert_error then return abort("STORAGE", "record binding") end
     local authorized_surface, authority_error = surface_store.bind_authority(tx,assert(system.node.id()),workspace_id,subject,binding_id,resolved_surface,policy_ref)
     if not authorized_surface then return abort("STORAGE",authority_error and authority_error.message or "record surface authority") end
@@ -303,4 +305,10 @@ function M.admit(value: unknown): Reply
     if not binding then return unread or fail("STORAGE", "read admitted binding") end
     return admission_reply(binding, resolved_surface, false)
 end
+-- admit_attempt is the admission of a placement attempt, which the carrier asks
+-- for through bee.gateway.binding:admit.
+function M.admit_attempt(value: unknown): Reply return admission(value, true) end
+-- admit admits an identity that names no placement attempt, as the pairing of
+-- an external client does.
+function M.admit(value: unknown): Reply return admission(value, false) end
 return M

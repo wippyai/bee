@@ -10,6 +10,7 @@ local STATEMENTS: {string} = {
   subject TEXT NOT NULL,
   action_id TEXT NOT NULL,
   attempt_id TEXT NOT NULL,
+  placement_backed INTEGER NOT NULL CHECK (placement_backed IN (0, 1)),
   thread_id TEXT NOT NULL,
   owner_incarnation INTEGER NOT NULL CHECK (owner_incarnation > 0),
   carrier_epoch INTEGER NOT NULL CHECK (carrier_epoch >= 0),

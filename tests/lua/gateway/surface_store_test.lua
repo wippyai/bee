@@ -39,8 +39,8 @@ local function run()
             declaration.profile = bee
             test.is_nil((store.profile_authority(tx,"binding","another-workspace",declaration)))
             assert(tx:execute([[INSERT INTO bee_gateway_bindings
-                (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at)
-                VALUES ('saved-binding','author','saved-action','saved-attempt','thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z')]]))
+                (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at,placement_backed)
+                VALUES ('saved-binding','author','saved-action','saved-attempt','thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z',0)]]))
             local initial, initialize_error = store.initialize(tx,"saved-binding",'{}','[]','{}')
             assert(initial,initialize_error and initialize_error.message)
             declaration.access = {policy = "access",traits = {"bee.app:runtime","notes"}}
@@ -68,8 +68,8 @@ local function run()
             local record: grants.Grant = {grant_id = "unprojected",domain = "gateway_access",owner_node = "node",workspace_id = "workspace",requester_id = "author",granted_by = "person",subject = {principal_id = "author",audience = "unprojected-binding"},scope = {type = "exact",parameters = {configuration = {base_tools = {"app_tools"}}}},terms = {kind = "binding",time_basis = "absolute"},provenance = {kind = "host_policy"},metadata = {binding_id = "unprojected-binding",legacy_surface = true},state = "active",revision = 1,used = 0,created_at = clock.now()}
             assert(not grants.create(tx,record))
             assert(tx:execute([[INSERT INTO bee_gateway_bindings
-                (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at)
-                VALUES ('unprojected-binding','author','unprojected-action','unprojected-attempt','thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z')]]))
+                (binding_id,subject,action_id,attempt_id,thread_id,owner_incarnation,carrier_epoch,tools_json,hooks_json,epoch,credential_generation,expires_at,created_at,placement_backed)
+                VALUES ('unprojected-binding','author','unprojected-action','unprojected-attempt','thread',1,1,'[]','[]',1,0,'2099-01-01T00:00:00.000Z','2026-09-15T00:00:00.000Z',0)]]))
             local admitted, refusal = store.profile_authority(tx,"unprojected-binding","workspace",declaration)
             test.is_nil(admitted)
             test.eq(assert(refusal).message,"surface consent belongs to another context")
@@ -81,8 +81,8 @@ local function run()
             for _, id in ipairs({"surface-a", "surface-b"}) do
                 local _, err = db:execute([[INSERT INTO bee_gateway_bindings
                     (binding_id, subject, action_id, attempt_id, thread_id, owner_incarnation, carrier_epoch, tools_json, hooks_json,
-                    epoch, credential_generation, expires_at, created_at)
-                    VALUES (?, 'author', ?, ?, 'thread', 1, 1, '[]', '[]', 1, 0, '2099-01-01T00:00:00.000Z', '2026-09-15T00:00:00.000Z')]], {id, id, id})
+                    epoch, credential_generation, expires_at, created_at, placement_backed)
+                    VALUES (?, 'author', ?, ?, 'thread', 1, 1, '[]', '[]', 1, 0, '2099-01-01T00:00:00.000Z', '2026-09-15T00:00:00.000Z', 0)]], {id, id, id})
                 if err then error(tostring(err)) end
             end
             local tx = begin(db)

@@ -64,6 +64,8 @@ local function binding_of(row: Row): (Binding?, string?)
     if not expires_valid then return nil, "binding expiry is corrupt" end
     local revoked_at, revoked_valid = optional_timestamp(row.revoked_at)
     local sealed_at, sealed_valid = optional_timestamp(row.sealed_at)
+    local placement_backed = bounds.count(row.placement_backed)
+    if placement_backed ~= 0 and placement_backed ~= 1 then return nil, "binding provenance is corrupt" end
     local policy_ref, policy_valid = optional_text(row.policy_ref, 160)
     local workspace_id, workspace_valid = optional_text(row.workspace_id, 160)
     local stored_name = bounds.line(row.workspace_name, 80)
@@ -78,7 +80,7 @@ local function binding_of(row: Row): (Binding?, string?)
     if origin_error then return nil, origin_error end
     return {binding_id = binding_id, subject = subject, action_id = action_id, attempt_id = attempt_id,
         thread_id = thread_id, owner_incarnation = owner_incarnation, carrier_epoch = carrier_epoch, tools = names, hooks = hook_names,
-        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, attempt_state = optional_text(row.attempt_state, 40), revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
+        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, attempt_state = optional_text(row.attempt_state, 40), placement_backed = placement_backed == 1, revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
         policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = stored_name, origin_view = origin}, nil
 end
 local function view(binding: Binding): Object

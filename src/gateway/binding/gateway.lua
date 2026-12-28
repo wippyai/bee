@@ -48,6 +48,7 @@ M.generation = part_listener.generation
 M.valid = part_listener.valid
 M.open = part_listener.open
 M.admit = part_admission.admit
+M.admit_attempt = part_admission.admit_attempt
 M.materialize = part_credentials.materialize
 M.authorize_materialization = part_credentials.authorize_materialization
 M.reissue = part_credentials.reissue

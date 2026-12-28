@@ -4,14 +4,14 @@ local json = require("json")
 local grants = require("grants")
 local bounds = require("bounds")
 local clock = require("clock")
-local binding_store = require("binding_store")
+local liveness = require("liveness")
 local M = {}
 
 -- in_use reports whether a live binding's surface names the grant as its
 -- authority.
 function M.in_use(db: sql.DB | sql.Transaction, grant_id: string, now: integer): (boolean?, string?)
     local rows, err = db:query([[SELECT 1 AS found FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
-        WHERE json_extract(s.surface_json, '$.authority_grant_id') = ? AND ]] .. binding_store.LIVE .. " LIMIT 1",
+        WHERE json_extract(s.surface_json, '$.authority_grant_id') = ? AND ]] .. liveness.condition .. " LIMIT 1",
         {grant_id, clock.stamp(now)})
     if not rows or err then return nil, "read binding consent use: " .. tostring(err) end
     return #rows > 0, nil

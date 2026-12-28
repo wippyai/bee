@@ -18,7 +18,7 @@ entries:
 - name: admit
   kind: function.lua
   source: file://methods.lua
-  method: admit
+  method: admit_attempt
   imports:
     gateway: bee.gateway.binding:gateway
   security:
@@ -432,7 +432,7 @@ entries:
   - crypto
   - http_client
   imports:
-    transitions: bee.placement:transitions
+    liveness: bee.gateway.persist:liveness
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     configuration: bee.gateway.env:configuration
@@ -488,6 +488,7 @@ entries:
   - security
   - events
   imports:
+    liveness: bee.gateway.persist:liveness
     bounds: bee.drivers.values:bounds
     hooks: bee.gateway.hooks:hooks
     binding_store: bee.gateway.persist:binding_store

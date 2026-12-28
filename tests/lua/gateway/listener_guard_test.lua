@@ -16,6 +16,7 @@ local gateway = require("gateway")
 local mcp = require("mcp")
 local node_database = require("node_database")
 local grant_store = require("grant_store")
+local surface_store = require("surface_store")
 local WORKSPACE = "mcp-listener-guard-tests"
 local BASE_TIME = "2026-10-01T12:00:00.000Z"
 local GRACE_TIME = "2026-10-01T12:00:04.999Z"
@@ -63,9 +64,10 @@ local function tool_call(id: integer, name: string): () -> (mcp.Call?, number?, 
         return {id = id, method = "tools/call", params = {name = name, arguments = {content = "probe"}}, notification = false}, nil, nil, nil
     end
 end
-local function open_fenced(): (gateway.Binding, string, string, string, string)
+-- admit_fenced admits a binding of a prepared attempt under the current
+-- listener epoch and gives it one granted trait.
+local function admit_fenced(ttl_ms: integer?, workspace_name: string?): (gateway.Binding, string, string, string, string)
     local endpoint = assert(gateway.endpoint())
-    value(gateway.open({address = endpoint}))
     local profile, profile_error = external_profile.current()
     if not profile then error(tostring(profile_error)) end
     local tag = assert(uuid.v7())
@@ -80,7 +82,8 @@ local function open_fenced(): (gateway.Binding, string, string, string, string)
         idempotency_key = identity .. ".prepare", prepared = {binding_ref = "bee.gateway.binding:external", binding_digest = profile.digest,
             profile_id = profile.id, profile_digest = profile.digest, placement_binding = "bee.gateway.service:external",
             placement_attempt_id = identity, plan_digest = profile.digest}}))
-    local admitted = value(gateway.admit({
+    local admitted = value(gateway.admit_attempt({
+        ttl_ms = ttl_ms,
         subject = subject,
         action_id = identity,
         attempt_id = identity,
@@ -90,7 +93,7 @@ local function open_fenced(): (gateway.Binding, string, string, string, string)
         tools = profile.tools,
         surface = profile.surface,
         workspace_id = WORKSPACE,
-        workspace_name = identity,
+        workspace_name = workspace_name or identity,
     }))
     local binding_id = assert(bounds.id(assert(bounds.object(admitted.binding)).binding_id))
     local authorized = value(gateway.authorize_materialization({attempt_id = identity, carrier_epoch = 1, binding_id = binding_id}))
@@ -104,6 +107,11 @@ local function open_fenced(): (gateway.Binding, string, string, string, string)
     local current = assert((gateway.surface(binding)))
     value(gateway.select_surface(binding, current.revision, {"bee.mcp:notes"}, {}))
     return binding, token, identity, endpoint, approval_id .. ":grant"
+end
+local function open_fenced(ttl_ms: integer?): (gateway.Binding, string, string, string, string)
+    value(gateway.open({address = assert(gateway.endpoint())}))
+    local binding, token, identity, endpoint, grant_id = admit_fenced(ttl_ms, nil)
+    return binding, token, identity, endpoint, grant_id
 end
 local function open_external(): (gateway.Binding, string, string, string, string, string)
     local endpoint = assert(gateway.endpoint())
@@ -167,6 +175,71 @@ local function define_tests()
                 local refused = select(2, gateway.authenticate(token, action_id, "tool"))
                 test.eq(error_code(refused), "UNAUTHENTICATED")
                 test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-end", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DENIED")
+            end)
+        end)
+        test.it("ends an expiring binding with its attempt, although nothing revokes it", function()
+            with_clean_listener(function()
+                local binding, token, action_id = open_fenced(600000)
+                test.not_nil(binding.expires_at)
+                test.is_true(value(gateway.check({binding_id = binding.binding_id})).valid == true)
+                local transport = {attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch, binding_id = binding.binding_id}
+                local authorized = value(gateway.authorize_materialization(transport))
+                local surface = assert((gateway.surface(binding)))
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'start_failed', start_failure = 'no child' WHERE attempt_id = ?", {binding.attempt_id}))
+                local rows = assert(db:query("SELECT revoked_at, sealed_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding.binding_id}))
+                test.is_nil(rows[1].revoked_at)
+                test.is_nil(rows[1].sealed_at)
+                db:release()
+                local checked = value(gateway.check({binding_id = binding.binding_id}))
+                test.eq(checked.valid, false)
+                test.eq(checked.reason, "the attempt of this binding ended")
+                test.eq(error_code(gateway.authorize_materialization(transport)), "DENIED")
+                test.eq(error_code(gateway.materialize({attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch,
+                    binding_id = binding.binding_id, materialization_key = assert(bounds.id(authorized.materialization_key))})), "DENIED")
+                test.eq(error_code(select(2, gateway.authenticate(token, action_id, "tool"))), "UNAUTHENTICATED")
+                test.eq(error_code(gateway.admit_call(binding, surface, "thread_message")), "DENIED")
+                test.eq(error_code(gateway.select_surface(binding, surface.revision, {}, {})), "DENIED")
+                test.eq(error_code(gateway.request_access(binding, {idempotency_key = "after-failed-start", traits = {"bee.mcp:notes"}, reason = "Should fail"})), "DENIED")
+                local tx_db = assert(node_database.open())
+                local tx = assert(tx_db:begin())
+                local closed, closed_error = surface_store.closed(tx, binding.binding_id)
+                test.is_nil(closed_error)
+                test.is_true(closed == true, "a request of an ended connection is refused")
+                tx:rollback()
+                tx_db:release()
+            end)
+        end)
+        test.it("takes no hook from a connection whose attempt ended after it authenticated", function()
+            with_clean_listener(function()
+                local binding = open_fenced(600000)
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'exited' WHERE attempt_id = ?", {binding.attempt_id}))
+                db:release()
+                binding.hooks = {"PostToolUse"}
+                local refused = gateway.submit_hook(binding, {hook_event_name = "PostToolUse", tool_name = "Read", tool_use_id = "late",
+                    tool_input = {file_path = "/work/late.txt"}, tool_response = {type = "text"}}, "hook")
+                test.eq(error_code(refused), "DENIED")
+                test.contains(tostring(assert(bounds.object(refused.error)).message), "the attempt of this binding ended")
+                local bound = funcs.new():with_actor(security.new_actor(binding.subject, {workspace_id = WORKSPACE}))
+                local status = bound:call("bee.gateway.binding:elevation", {operation = "status", binding_id = binding.binding_id, approval_id = "none"})
+                test.eq(error_code(status), "DENIED")
+                test.eq(assert(bounds.object(assert(bounds.object(status)).error)).message, "the attempt of this binding ended")
+            end)
+        end)
+        test.it("frees the workspace name of a connection whose attempt ended", function()
+            with_clean_listener(function()
+                local name = "named-" .. assert(uuid.v7()):sub(-12)
+                value(gateway.open({address = assert(gateway.endpoint())}))
+                local first = admit_fenced(nil, name)
+                local conflicted, fault = pcall(admit_fenced, nil, name)
+                test.is_false(conflicted)
+                test.contains(tostring(fault), "workspace_name is already assigned")
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'exited' WHERE attempt_id = ?", {first.attempt_id}))
+                db:release()
+                local second = admit_fenced(nil, name)
+                test.eq(second.workspace_name, name)
             end)
         end)
         test.it("admits within drain grace and refuses at the deadline after transport auth", function()

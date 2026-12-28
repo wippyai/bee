@@ -1,11 +1,9 @@
 -- MIT. Binding row persistence.
-local transitions = require("transitions")
+local liveness = require("liveness")
 local M = {}
--- A binding without an expiry lives as long as its attempt. BOUND reads it with
--- that attempt's state; LIVE is the same rule as a condition on b.
+-- BOUND reads a binding with the state of its attempt, which decides with the
+-- row whether the binding is live.
 local BOUND = "SELECT b.*, a.execution_state AS attempt_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE "
-M.LIVE = "b.revoked_at IS NULL AND b.sealed_at IS NULL AND (b.expires_at > ? OR (b.expires_at IS NULL AND EXISTS (" ..
-    "SELECT 1 FROM bee_attempts a WHERE a.attempt_id = b.attempt_id AND a.execution_state NOT IN " .. transitions.DISCONNECTED .. ")))"
 
 function M.by_id(db: sql.DB | sql.Transaction, binding_id: string)
     return db:query(BOUND .. "b.binding_id = ?", {binding_id})
@@ -24,19 +22,20 @@ function M.live_at_carrier_epoch(tx: sql.Transaction, attempt_id: string, carrie
 end
 
 function M.workspace_name_conflict(tx: sql.Transaction, workspace_id: string, workspace_name: string,
-    action_id: string, listener_epoch: integer)
-    return tx:query("SELECT action_id FROM bee_gateway_bindings WHERE workspace_id = ? AND workspace_name = ? AND action_id <> ? AND revoked_at IS NULL AND sealed_at IS NULL AND epoch = ? LIMIT 1",
-        {workspace_id, workspace_name, action_id, listener_epoch})
+    action_id: string, listener_epoch: integer, now: string)
+    return tx:query("SELECT b.action_id FROM bee_gateway_bindings b WHERE b.workspace_id = ? AND b.workspace_name = ? AND b.action_id <> ? AND b.epoch = ? AND " ..
+        liveness.condition .. " LIMIT 1", {workspace_id, workspace_name, action_id, listener_epoch, now})
 end
 
 function M.insert(tx: sql.Transaction, binding_id: string, subject: string, action_id: string, attempt_id: string,
     thread_id: string, owner_incarnation: integer, carrier_epoch: integer, tools_json: string, hooks_json: string,
     listener_epoch: integer, expires_at: string?, idempotency_key: string?, request_digest: string, created_at: string,
-    policy_ref: string, workspace_id: string, workspace_name: string, origin_view_json: string)
+    policy_ref: string, workspace_id: string, workspace_name: string, origin_view_json: string, placement_backed: boolean)
     return tx:execute([[INSERT INTO bee_gateway_bindings (binding_id, subject, action_id, attempt_id, thread_id, owner_incarnation, carrier_epoch, tools_json, hooks_json,
-        epoch, credential_generation, expires_at, revoked_at, idempotency_key, request_digest, created_at, policy_ref, workspace_id, workspace_name, origin_view_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?, ?, ?)]],
+        epoch, credential_generation, expires_at, revoked_at, idempotency_key, request_digest, created_at, policy_ref, workspace_id, workspace_name, origin_view_json, placement_backed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)]],
         {binding_id, subject, action_id, attempt_id, thread_id, owner_incarnation, carrier_epoch, tools_json, hooks_json, listener_epoch,
-            expires_at, idempotency_key, request_digest, created_at, policy_ref, workspace_id, workspace_name, origin_view_json})
+            expires_at, idempotency_key, request_digest, created_at, policy_ref, workspace_id, workspace_name, origin_view_json,
+            placement_backed and 1 or 0})
 end
 
 function M.by_carrier(db: sql.DB, attempt_id: string, carrier_epoch: integer, live: boolean)
@@ -111,12 +110,8 @@ function M.credential_presentation(db: sql.DB, binding_id: string, generation: i
     return db:query("SELECT presented_count, last_presented_at FROM bee_gateway_credentials WHERE binding_id = ? AND generation = ? AND kind = 'tool'", {binding_id, generation})
 end
 
-function M.surface_authority(tx: sql.Transaction, binding_id: string)
+function M.authority(tx: sql.Transaction, binding_id: string)
     return tx:query(BOUND .. "b.binding_id = ?", {binding_id})
-end
-
-function M.intake_state(tx: sql.Transaction, binding_id: string)
-    return tx:query("SELECT sealed_at, revoked_at FROM bee_gateway_bindings WHERE binding_id = ?", {binding_id})
 end
 
 return M

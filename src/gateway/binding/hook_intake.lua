@@ -8,6 +8,7 @@ local security = require("security")
 local bounds = require("bounds")
 local hooks = require("hooks")
 local binding_store = require("binding_store")
+local liveness = require("liveness")
 local hook_store = require("hook_store")
 local listener_store = require("listener_store")
 local part_listener = require("part_listener")
@@ -31,7 +32,6 @@ local actor = part_values.actor
 local integer = part_values.integer
 local open = part_values.open
 local optional_text = part_values.optional_text
-local optional_timestamp = part_values.optional_timestamp
 local binding_of = part_records.binding_of
 local binding_by_id = part_records.binding_by_id
 local restarts = part_listener.restarts
@@ -122,12 +122,11 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
         db:release()
         return reply
     end
-    local state, state_error = binding_store.intake_state(tx, binding.binding_id)
-    if state_error or not state or #state ~= 1 then return done(fail("STORAGE", "read binding")) end
-    local current = bounds.object(state[1])
-    local revoked_at, valid_revoked_at = optional_timestamp(current and current.revoked_at)
-    local sealed_at, valid_sealed_at = optional_timestamp(current and current.sealed_at)
-    if not current or not valid_revoked_at or not valid_sealed_at then return done(fail("STORAGE", "binding intake state is corrupt")) end
+    local rows, rows_error = binding_store.authority(tx, binding.binding_id)
+    if rows_error or not rows or #rows ~= 1 then return done(fail("STORAGE", "read binding")) end
+    local current = bounds.object(rows[1])
+    local facts = current and liveness.facts(current)
+    if not facts then return done(fail("STORAGE", "binding intake state is corrupt")) end
     if not submission.ambiguous then
         local existing, existing_error = hook_store.existing_occurrence(tx, binding.binding_id, event, submission.occurrence)
         if existing_error or not existing then return done(fail("STORAGE", "read hooks")) end
@@ -146,8 +145,10 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
             return done(succeed({event = event, event_id = stored_id, status = stored_status, replayed = true, ambiguous = false, rejected_reason = rejected_reason}))
         end
     end
-    if revoked_at ~= nil then return done(fail("DENIED", "intake is closed: binding revoked")) end
-    if sealed_at ~= nil then return done(fail("DENIED", "intake is sealed: the attempt's child has ended")) end
+    if facts.revoked then return done(fail("DENIED", "intake is closed: binding revoked")) end
+    if facts.sealed then return done(fail("DENIED", "intake is sealed: the attempt's child has ended")) end
+    local live, ended = part_listener.live(facts)
+    if not live then return done(fail("DENIED", "intake is closed: " .. ended)) end
     local queued, count_error = hook_store.queued_count(tx, binding.binding_id)
     if count_error or not queued or #queued ~= 1 then return done(fail("STORAGE", "count hooks")) end
     local queued_row = bounds.object(queued[1])

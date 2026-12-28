@@ -1,13 +1,22 @@
 version: '1.0'
 namespace: bee.gateway.persist
 entries:
+- name: liveness
+  kind: library.lua
+  source: file://liveness.lua
+  modules:
+  - time
+  imports:
+    transitions: bee.placement:transitions
+    bounds: bee.drivers.values:bounds
+    clock: bee.drivers.values:clock
 - name: binding_store
   kind: library.lua
   source: file://binding_store.lua
   modules:
   - sql
   imports:
-    transitions: bee.placement:transitions
+    liveness: bee.gateway.persist:liveness
 - name: profile_consent
   kind: library.lua
   source: file://profile_consent.lua
@@ -15,7 +24,7 @@ entries:
   - sql
   - json
   imports:
-    binding_store: bee.gateway.persist:binding_store
+    liveness: bee.gateway.persist:liveness
     grants: bee.approvals.grants:store
     bounds: bee.drivers.values:bounds
     clock: bee.drivers.values:clock
@@ -42,7 +51,7 @@ entries:
   - json
   - hash
   imports:
-    binding_store: bee.gateway.persist:binding_store
+    liveness: bee.gateway.persist:liveness
     seam: bee.process:seam
     access: bee.gateway.security:access
     bounds: bee.drivers.values:bounds

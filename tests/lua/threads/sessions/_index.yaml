@@ -605,6 +605,7 @@ entries:
     catalog: bee.harness.catalog:catalog
     adapter: bee.harness.permission:adapter
     configuration: bee.gateway.env:configuration
+    harness: bee.tests.threads:harness
 - name: hive_authorization_test
   kind: function.lua
   source: file://hive_authorization_test.lua

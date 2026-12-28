@@ -297,6 +297,7 @@ return {
     "bee.gateway.persist:external_store",
     "bee.gateway.persist:hook_store",
     "bee.gateway.persist:listener_store",
+    "bee.gateway.persist:liveness",
     "bee.gateway.persist:surface_store",
     "bee.gateway.security:access",
     "bee.gateway.security:access_call_policy",

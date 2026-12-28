@@ -195,7 +195,7 @@ function M.select_surface(binding: Binding, expected_revision: integer, active: 
     local tx, tx_error = db:begin({isolation = sql.isolation.SERIALIZABLE})
     if not tx or tx_error then db:release(); return fail("STORAGE", "open surface mutation") end
     local function abort(code: string, message: string): Reply tx:rollback(); db:release(); return fail(code, message) end
-    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
+    local rows, read_error = binding_store.authority(tx, binding.binding_id)
     local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now_ms(), "binding was revoked or credential replaced")
     if authority_failure then
         local fault = authority_failure.error or {code = "DENIED", message = "binding was revoked or credential replaced"}
@@ -218,7 +218,7 @@ function M.request_access(binding: Binding, request: unknown): Reply
     if not db then return open_failure or fail("STORAGE", "open binding authority") end
     local tx, tx_error = db:begin()
     if not tx or tx_error then db:release(); return fail("STORAGE", "begin binding authority check") end
-    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
+    local rows, read_error = binding_store.authority(tx, binding.binding_id)
     local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now_ms(), "binding no longer admits calls")
     tx:rollback()
     db:release()

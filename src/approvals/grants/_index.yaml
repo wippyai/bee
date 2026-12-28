@@ -10,6 +10,8 @@ entries:
   source: file://store.lua
   modules: [sql, json, hash, security]
   imports:
+    binding_store: bee.gateway.persist:binding_store
+    liveness: bee.gateway.persist:liveness
     transitions: bee.placement:transitions
     ended: bee.approvals.types:ended
     bounds: bee.drivers.values:bounds

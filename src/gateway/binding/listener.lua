@@ -14,7 +14,7 @@ local listener_store = require("listener_store")
 local part_model = require("part_model")
 local part_records = require("part_records")
 local part_values = require("part_values")
-local transitions = require("transitions")
+local liveness = require("liveness")
 local M = {}
 type Reply = part_model.Reply
 type Row = part_model.Row
@@ -130,20 +130,14 @@ function M.generation(db: sql.DB): (Generation?, Reply?)
     local generation, _, failure = M.generation_row(db, nil)
     return generation, failure
 end
--- Binding validity requires a live, unrevoked binding issued under the current epoch; epoch 0 marks a binding no listener epoch fences.
--- One that names no expiry lives as long as its attempt, which a stop ends:
--- from its commit on the agent gets nothing new.
-local function lives(expires_at: unknown, attempt_state: unknown): (boolean, string)
-    if expires_at == nil then
-        local live = transitions.connects(attempt_state)
-        return live, live and "" or "the attempt of this binding ended"
-    end
-    local expires = time.parse(FORMAT, tostring(expires_at))
-    if not expires or not seam.now("bee.gateway.binding.clock"):before(expires) then return false, "binding has expired" end
-    return true, ""
+-- Binding validity is the liveness of the binding under the current listener
+-- epoch; epoch 0 marks a binding no listener epoch fences.
+local function live(facts: liveness.Facts): (boolean, string)
+    local ok, reason = liveness.live(facts, seam.now("bee.gateway.binding.clock"))
+    return ok, reason
 end
 -- kept says that a binding was not taken back. Its carrier still collects what
--- the child was answered for, although the attempt ended.
+-- the child was answered for, although the binding admits nothing new.
 function M.kept(binding: Binding, generation: Generation): (boolean, string)
     if binding.revoked then return false, "binding is revoked" end
     if binding.epoch ~= 0 and binding.epoch ~= generation.epoch then return false, "binding belongs to an earlier listener epoch" end
@@ -152,10 +146,10 @@ end
 function M.valid(binding: Binding, generation: Generation): (boolean, string)
     local kept, taken = M.kept(binding, generation)
     if not kept then return false, taken end
-    local live, reason = lives(binding.expires_at, binding.attempt_state)
-    return live, reason
+    local ok, reason = live(binding)
+    return ok, reason
 end
-M.lives = lives
+M.live = live
 -- check_authority validates a binding authority row and the live listener
 -- epoch and drain deadline inside the caller's transaction with no new DB
 -- opens or external calls. Epoch 0 stays unfenced by listener epoch changes
@@ -166,8 +160,9 @@ function M.check_authority(tx: sql.Transaction, rows: {Row}?, read_error: unknow
     local row = rows and #rows == 1 and bounds.object(rows[1]) or nil
     local epoch = row and bounds.count(row.epoch)
     local generation = row and bounds.count(row.credential_generation)
-    if not row or epoch == nil or generation == nil or row.revoked_at ~= nil or row.sealed_at ~= nil
-        or generation ~= binding.credential_generation or not lives(row.expires_at, row.attempt_state) then
+    local facts = row and liveness.facts(row)
+    if not row or epoch == nil or generation == nil or not facts
+        or generation ~= binding.credential_generation or not live(facts) then
         return fail("DENIED", denied_message)
     end
     local listener_rows, listener_error = listener_store.state(tx)

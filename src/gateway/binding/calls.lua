@@ -69,7 +69,7 @@ local function admit_on(db: sql.DB, binding: Binding, current: BoundSurface, nam
     local tx, err = db:begin({isolation = sql.isolation.SERIALIZABLE})
     if not tx then db:release(); return nil, fail("STORAGE", "begin call admission") end
     local function abort(code: string, message: string): (Admitted?, Reply?) tx:rollback(); db:release(); return nil, fail(code, message) end
-    local rows, read_error = binding_store.surface_authority(tx, binding.binding_id)
+    local rows, read_error = binding_store.authority(tx, binding.binding_id)
     local now = now_ms()
     local authority_failure = part_listener.check_authority(tx, rows, read_error, binding, now, "binding no longer admits calls")
     if authority_failure then

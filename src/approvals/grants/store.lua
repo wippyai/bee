@@ -9,6 +9,8 @@ local fencing = require("fencing")
 local revocation = require("revocation")
 local ended = require("ended")
 local transitions = require("transitions")
+local binding_store = require("binding_store")
+local liveness = require("liveness")
 local M = {}
 type Object = {[string]: unknown}
 -- What an attempt holds; such a grant ends with the attempt.
@@ -106,16 +108,15 @@ function M.observe(tx: sql.Transaction | sql.DB, grant: Grant): string?
         return nil
     end
     if grant.terms.kind ~= "binding" then return nil end
-    local rows, err = tx:query("SELECT b.expires_at,b.revoked_at,b.sealed_at,a.execution_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE b.binding_id = ?",{grant.metadata.binding_id or sql.NULL})
+    local rows, err = binding_store.by_id(tx, tostring(grant.metadata.binding_id or ""))
     if not rows or err then return "read grant connection: " .. tostring(err) end
-    local held = rows[1]
-    if not held or held.revoked_at ~= nil or held.sealed_at ~= nil then grant.state = "revoked"; return nil end
-    -- A connection of an attempt names no expiry: it lives as long as it.
-    if held.expires_at == nil then
-        if not transitions.connects(held.execution_state) then grant.state = "revoked" end
-        return nil
-    end
-    local instant = clock.parse(held.expires_at)
+    if #rows == 0 then grant.state = "revoked"; return nil end
+    local facts = liveness.facts(rows[1])
+    if not facts then return "grant connection is corrupt" end
+    if not liveness.held(facts) then grant.state = "revoked"; return nil end
+    -- The expiry of the connection bounds the grant.
+    if facts.expires_at == nil then return nil end
+    local instant = clock.parse(facts.expires_at)
     if not instant then return "grant connection expiry is invalid" end
     local deadline = math.floor(instant:unix_nano() / 1000000)
     if not grant.until_ms or deadline < grant.until_ms then grant.until_ms = deadline end
@@ -226,17 +227,18 @@ function M.expire(tx: sql.Transaction | sql.DB, grant: Grant, now: integer): str
 end
 -- holds is whether the grant is the holder's own. A saved profile's consent is
 -- held by whoever has a live connection that was opened under it.
-local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string): boolean
+local function holds(tx: sql.Transaction | sql.DB, grant: Grant, holder: string, now: integer): boolean
     if grant.requester_id == holder then return true end
     if grant.domain ~= "profile_choices" then return false end
     local rows = tx:query([[SELECT 1 FROM bee_gateway_bindings b JOIN bee_gateway_surfaces s ON s.binding_id = b.binding_id
-        WHERE b.subject = ? AND b.revoked_at IS NULL AND b.sealed_at IS NULL AND json_extract(s.surface_json,'$.authority_grant_id') = ? LIMIT 1]],{holder,grant.grant_id})
+        WHERE b.subject = ? AND json_extract(s.surface_json,'$.authority_grant_id') = ? AND ]] .. liveness.condition .. " LIMIT 1",
+        {holder,grant.grant_id,clock.stamp(now)})
     return rows ~= nil and #rows == 1
 end
 -- allowed is the one rule for acting under a grant: its holder, in its
 -- workspace, while it is active. It names the refusal, or nothing.
 function M.allowed(tx: sql.Transaction | sql.DB, grant: Grant, holder: string, workspace: string, now: integer): string?
-    if not holds(tx, grant, holder) or grant.workspace_id ~= workspace then return "DENIED: grant belongs to another holder or workspace" end
+    if not holds(tx, grant, holder, now) or grant.workspace_id ~= workspace then return "DENIED: grant belongs to another holder or workspace" end
     local state = M.state(grant,now)
     if state ~= "active" then return (state == "exhausted" and "CONFLICT" or "DENIED") .. ": grant is " .. state end
     return nil

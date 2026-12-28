@@ -74,7 +74,11 @@ local function named(value: unknown): (string?, Reply?)
     if not id then return nil, fail("INVALID", "attempt_id is not an identifier") end
     return id, nil
 end
+-- A read that fails says nothing about the attempt: whoever asked answers with
+-- the failure.
 local function recorded_row(attempt_id: string): (store.Row?, string?)
+    local fault = seam.call("bee.placement.native.service.service.attempt_read", {attempt_id = attempt_id})
+    if fault then return nil, tostring(fault) end
     local db, open_error = store.open()
     if not db then return nil, open_error end
     local row, row_error = store.row(db, attempt_id)
@@ -224,12 +228,13 @@ function M.stop_attempt(attempt: types.Attempt, mode: types.StopMode): Reply
         attempt = current
     end
     if not transitions.live(attempt.execution_state) then return succeed(attempt) end
-    local row = recorded_row(attempt.attempt_id)
-    if row and M.leftovers(row) then return (M.settle_leftovers(attempt, row, mode)) end
-    local runner = row and row.runner_pid or nil
-    local request = row and store.spec(row) or nil
+    local row, row_error = recorded_row(attempt.attempt_id)
+    if not row then return fail("STORAGE", row_error or "attempt is not recorded") end
+    if M.leftovers(row) then return (M.settle_leftovers(attempt, row, mode)) end
+    local runner = row.runner_pid
+    local request = store.spec(row)
     local grace = request and request.timeouts.stop_grace_ms or types.DEFAULT_STOP_GRACE_MS
-    if row and type(runner) == "string" and runner ~= "" then
+    if type(runner) == "string" and runner ~= "" then
         -- The intent is recorded before the runner acts on it: a runner that
         -- observes the exit at once records exited next, and stopping is the
         -- only state that exit follows from here.
@@ -241,7 +246,7 @@ function M.stop_attempt(attempt: types.Attempt, mode: types.StopMode): Reply
         end
         local sent, send_error = process.send(runner, protocol.TOPIC_CONTROL, {command = "stop", control_token = row.control_token, mode = mode, grace_ms = grace})
         if sent then return requested end
-        if attempt.execution_state == "starting" and (not row or row.pid == nil) then
+        if attempt.execution_state == "starting" and row.pid == nil then
             -- The durable stop is also checked by the runner before launch.
             return transition(attempt.attempt_id, {change = "note", evidence = {kind = "stop.delivery_failed", detail = tostring(send_error) .. "; durable stop remains requested during startup"}})
         end
@@ -367,52 +372,63 @@ local function settle_ended_start(attempt_id: string, kind: unknown, ending: str
     db:release()
     return settled
 end
-function M.reconcile_attempt(attempt: types.Attempt): Reply
+-- settle_unobserved settles an attempt nobody is left to report on: it proves
+-- what ended, or records that nothing does. It asks no process anything, which
+-- is what lets the sweep call it.
+function M.settle_unobserved(attempt: types.Attempt): Reply
     if attempt.execution_state == "uncertain" then
         local proof, detail = M.exit_proof(recorded_row(attempt.attempt_id))
         if proof and detail then return proven_exit(attempt, proof, detail) end
     end
     if not transitions.live(attempt.execution_state) then return succeed(attempt) end
-    local row = recorded_row(attempt.attempt_id)
+    local row, row_error = recorded_row(attempt.attempt_id)
+    if not row then return fail("STORAGE", row_error or "attempt is not recorded") end
     -- What an ended agent left runs on until somebody asked it to stop, a
     -- grant it rested on ended, or it ends by itself.
-    if row and M.leftovers(row) then return (M.settle_leftovers(attempt, row, row.stop_reason ~= nil and "forced" or nil)) end
-    if attempt.execution_state == "starting" and row then
-        -- The process that claimed the attempt owns its outcome while it
-        -- lives. Once it does not and no child was asked for, nothing started.
-        local present = M.runner_present(row)
-        if present == false and row.spawn == "none" then
-            M.retire_gateway(attempt, "runtime owner ended before child creation")
-            -- A runner's start fails. A window, and a start that names no
-            -- runner, end with proof that nothing ran.
-            if row.is_window ~= 1 and bounds.id(row.runner_pid) then
-                local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, "the runtime reports the runner gone")
-                if not settled.ok then return fail(settled.code or "STORAGE", settled.message or "record failed start") end
-                local db, open_error = store.open()
-                if not db then return fail("STORAGE", open_error or "open placement store") end
-                local current, read_error = store.attempt(db, attempt.attempt_id)
-                db:release()
-                return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
-            end
-            return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
+    if M.leftovers(row) then return (M.settle_leftovers(attempt, row, row.stop_reason ~= nil and "forced" or nil)) end
+    -- The process that claimed the attempt owns its outcome while it lives.
+    -- Once it does not and no child was asked for, nothing started.
+    if attempt.execution_state == "starting" and row.spawn == "none" and M.runner_present(row) == false then
+        M.retire_gateway(attempt, "runtime owner ended before child creation")
+        -- A runner's start fails. A window, and a start that names no
+        -- runner, end with proof that nothing ran.
+        if row.is_window ~= 1 and bounds.id(row.runner_pid) then
+            local settled = settle_ended_start(attempt.attempt_id, row.placement_kind, "the runtime reports the runner gone")
+            if not settled.ok then return fail(settled.code or "STORAGE", settled.message or "record failed start") end
+            local db, open_error = store.open()
+            if not db then return fail("STORAGE", open_error or "open placement store") end
+            local current, read_error = store.attempt(db, attempt.attempt_id)
+            db:release()
+            return current and succeed(current) or fail("STORAGE", read_error or "attempt is not recorded")
         end
-        if present then
-            local enforcement = M.supervise_grants(attempt)
-            if enforcement then return enforcement end
-            return transition(attempt.attempt_id, {change = "note", evidence = {kind = "reconcile.supervised", detail = "the start belongs to its runner"}})
-        end
-    end
-    local detail = row and runner_status(row, attempt) or nil
-    if detail then
-        local enforcement = M.supervise_grants(attempt)
-        if enforcement then return enforcement end
-        return transition(attempt.attempt_id, {change = "note", evidence = {kind = "reconcile.supervised", detail = detail}})
+        return transition(attempt.attempt_id, {change = "prove", evidence = {kind = "child.not_started", detail = "runtime monitor reports owner absent; no child was asked for"}})
     end
     local proof, proven, unobservable = M.exit_proof(row)
     if proof and proven then return proven_exit(attempt, proof, proven) end
     M.retire_gateway(attempt, "runtime owner unavailable")
     return transition(attempt.attempt_id, {change = "lose", evidence = {kind = "reconcile.unobserved",
         detail = unproven_detail("runtime owner unavailable; native handle recovery is unsupported", unobservable)}})
+end
+-- reconcile_attempt is the owner's own question: it asks a live runner what it
+-- observes, and waits for the answer or the runner's end.
+function M.reconcile_attempt(attempt: types.Attempt): Reply
+    if transitions.live(attempt.execution_state) then
+        local row, row_error = recorded_row(attempt.attempt_id)
+        if not row then return fail("STORAGE", row_error or "attempt is not recorded") end
+        if not M.leftovers(row) then
+            local detail: string? = nil
+            -- A starting runner answers once its child runs; its presence
+            -- supervises the start.
+            if attempt.execution_state == "starting" and M.runner_present(row) then detail = "the start belongs to its runner"
+            else detail = runner_status(row, attempt) end
+            if detail then
+                local enforcement = M.supervise_grants(attempt)
+                if enforcement then return enforcement end
+                return transition(attempt.attempt_id, {change = "note", evidence = {kind = "reconcile.supervised", detail = detail}})
+            end
+        end
+    end
+    return M.settle_unobserved(attempt)
 end
 -- runners names the attempts that run under a runner of their own.
 function M.runners(): {[string]: string}
@@ -540,17 +556,22 @@ function M.sweep(): Reply
     end
     db:release()
     local outcomes: {{attempt_id: string, ok: boolean, code: string?}} = {}
+    local unread: string? = nil
     local watched: {string} = {}
     for index, attempt in ipairs(live) do
         local result: Reply
         local owner = owners[attempt.attempt_id]
         local session = window_sessions[attempt.attempt_id]
         local present: boolean? = owner ~= nil
+        local read_failure: string? = nil
         if owner and attempt.execution_state ~= "intended" and (attempt.execution_state ~= "exited" or session) then
-            local row = recorded_row(attempt.attempt_id)
-            if row then present = alive(row.runner_pid) else present = false end
+            local row, row_error = recorded_row(attempt.attempt_id)
+            if row_error then read_failure = row_error
+            elseif row then present = alive(row.runner_pid) else present = false end
         end
-        if attempt.execution_state == "intended" then
+        if read_failure then
+            result = fail("STORAGE", read_failure)
+        elseif attempt.execution_state == "intended" then
             result = M.await_starter(attempt, {starter_pid = owner})
         elseif types.ended(attempt.execution_state) then
             if owner and present then watched[#watched + 1] = owner end
@@ -558,7 +579,7 @@ function M.sweep(): Reply
             local cleanup = M.cleanup_attempt(attempt, true)
             if result.ok then result = cleanup end
         elseif present == false or attempt.exit_source then
-            result = M.reconcile_attempt(attempt)
+            result = M.settle_unobserved(attempt)
             local reconciled = result.ok and bounds.object(result.value) or nil
             if reconciled and (reconciled.execution_state == "exited" or reconciled.execution_state == "start_failed") then
                 local db_after = store.open()
@@ -578,8 +599,12 @@ function M.sweep(): Reply
                 evidence = {kind = "reconcile.supervised", detail = "resource grants checked; child lifecycle belongs to its runtime owner"}})
             if owner then watched[#watched + 1] = owner end
         end
+        if result.error and result.error.code == "STORAGE" then unread = result.error.message end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
+    -- The pass served every attempt it could read; the worker runs it again
+    -- for the rest.
+    if unread then return fail("STORAGE", unread) end
     return succeed({reconciled = #live, outcomes = outcomes, owners = watched})
 end
 

@@ -3,6 +3,7 @@ local exec = require("exec")
 local fs = require("fs")
 local registry = require("registry")
 local git_roots = require("git_roots")
+local private_check = require("private_check")
 local paths = require("paths")
 local bounds = require("bounds")
 local quote = require("quote")
@@ -123,6 +124,8 @@ function M.detect_git_roots(workdir: string, write_roots: {string}, host_files_o
     for _, path in ipairs(detected) do
         local admitted = paths.admit(path, write_roots, executor_ref)
         if not admitted then return {}, nil end
+        local private = private_check.reaches(admitted)
+        if private then return nil, private end
         roots[#roots + 1] = admitted
     end
     return roots, nil
@@ -247,6 +250,8 @@ function M.plan_dedicated(workdir: string, attempt_id: string, write_roots: {str
     if metadata_code ~= 0 or not metadata then return nil, "cannot resolve Git common directory: " .. tostring(metadata_error) end
     local allowed, admission_error = paths.admit(metadata, write_roots, executor)
     if not allowed then return nil, admission_error end
+    local private = private_check.inside(repo) or private_check.reaches(allowed)
+    if private then return nil, private end
     local state: State = {common_directory = allowed, attempt_id = attempt_id, working_directory = admitted, worktree_path = admitted .. "/.worktrees/" .. component,
         branch = "bee-worker-" .. component, repository = repo, base_ref = branch_code == 0 and base_ref or base_commit, base_commit = base_commit}
     local parent_error = safe_parent(state, executor)
@@ -267,6 +272,8 @@ function M.apply_dedicated(state: State, write_roots: {string}, executor_overrid
         local allowed, err = paths.admit(path, write_roots, executor)
         if allowed ~= path then return nil, nil, state, err or "planned directory no longer admitted" end
     end
+    local private = private_check.inside(state.repository) or private_check.reaches(state.common_directory)
+    if private then return nil, nil, state, private end
     local parent_error = safe_parent(state, executor)
     if parent_error then return nil, nil, state, parent_error end
     local present, present_error = predicate({"test", "-e", state.worktree_path}, executor)

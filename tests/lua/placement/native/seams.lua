@@ -128,6 +128,22 @@ points["bee.placement.native.service.service.unstarted_settling"] = function(pay
         payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
 end
 
+-- One read of the named attempt fails in the call that carries the fault.
+local refused_reads: {[string]: boolean} = {}
+points["bee.placement.native.service.service.attempt_read"] = function(payload: unknown?): unknown
+    local faulted = ctx.get("bee.test.read.fault")
+    if type(faulted) ~= "string" or faulted ~= attempt_of(payload) or refused_reads[faulted] then return nil end
+    refused_reads[faulted] = true
+    return "attempt read refused by the case"
+end
+
+points["bee.placement.native.service.service.lost_settling"] = function(payload: unknown?): unknown
+    local controller = ctx.get("bee.test.lost.controller")
+    if type(controller) ~= "string" then return nil end
+    return {controller = controller, report = "bee.test.lost.held", release = "bee.test.lost.release",
+        payload = {attempt_id = attempt_of(payload), observer = process.pid()}}
+end
+
 points["bee.placement.native.service.service.supervision_woken"] = function(payload: unknown?): unknown
     local controller = ctx.get("bee.test.wake.controller")
     if type(controller) == "string" then assert(process.send(controller, "bee.test.woken", {attempt_id = attempt_of(payload)})) end

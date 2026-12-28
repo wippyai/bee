@@ -19,6 +19,10 @@ local descriptors = require("descriptors")
 local resources = require("resources")
 local grants = require("grants")
 local authority = require("authority")
+local trust_lifetime = require("trust_lifetime")
+local arrange = require("arrange")
+local types = require("types")
+local materialization = require("materialization")
 
 local M = {}
 function M.define()
@@ -252,7 +256,7 @@ function M.define()
         native_fixture.shell(quote.line({"sh", "-c", 'printf "%s\\n" "#!/bin/sh" "while [ \\"\\$1\\" != -c ]; do shift; done" "exec sh \\"\\$@\\"" > "$1"; chmod +x "$1"', "write-child", path}))
         return path
     end
-    local function attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): {[string]: unknown}
+    local function prepare_attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): string
         local driver = assert(bounds.id(case.driver))
         local profile = session or assert(bounds.id(case.profile))
         local request = native_fixture.retained_launch(native_fixture.OWNER, profile, "driver-trust")
@@ -266,7 +270,38 @@ function M.define()
         launch.executable = shell_child()
         launch.argv = argv
         local prepared = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request))
-        return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = prepared.attempt_id}))
+        return assert(bounds.id(prepared.attempt_id))
+    end
+    local function attempt(case: {[string]: unknown}, argv: {string}, options: {[string]: unknown}, session: string?): {[string]: unknown}
+        local attempt_id = prepare_attempt(case, argv, options, session)
+        return native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id}))
+    end
+    local function cleanup_attempt(attempt_id: string)
+        native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "cleanup", {attempt_id = attempt_id}))
+    end
+    -- claimed is a prepared attempt this process runs, as its runner does.
+    local function claimed(case: {[string]: unknown}, options: {[string]: unknown}): string
+        local attempt_id = prepare_attempt(case, {"-c", "true"}, options)
+        local db = assert(store.open())
+        assert(arrange.put(db, attempt_id, {execution = "starting", fields = {runner_pid = process.pid()},
+            evidence = {kind = "test.claimed", detail = "claimed"}}).ok)
+        db:release()
+        return attempt_id
+    end
+    -- ended finishes a claimed attempt no child was started for.
+    local function ended(attempt_id: string)
+        local db = assert(store.open())
+        local row = assert(store.row(db, attempt_id))
+        local change = row.execution_state == "stopping" and "not_started" or "fail_start"
+        assert(store.transition(db, attempt_id, {change = change, evidence = {kind = "test.ended", detail = "no child was started"}}).ok)
+        db:release()
+        cleanup_attempt(attempt_id)
+    end
+    local function recorded(attempt_id: string): unknown
+        local db = assert(store.open())
+        local row = assert(store.row(db, attempt_id))
+        db:release()
+        return row.trust_json
     end
     local function start(case: {[string]: unknown}, script: string, options: {[string]: unknown}, session: string?): string
         local started = attempt(case, {"-c", script}, options, session)
@@ -348,6 +383,32 @@ trust_level = "trusted"
         test.eq(launched(unconsented, {folder_trust = "ask", model_provider = "gemini"}), '{"modelProvider":"gemini"}')
         test.eq(launched(unconsented, {folder_trust = "approved-workdir"}), "{}")
     end)
+    for _, consented in ipairs({true, false}) do
+        test.it("launches agy twice on its delivered settings " .. (consented and "with" or "without") .. " consent", function()
+            local case = folder_case("agy", "agy-replayed", consented)
+            local delivered = '{"modelProvider":"gemini"}'
+            local expected = consented and '{"modelProvider":"gemini","trustedWorkspaces":["' .. assert(bounds.text(case.path, 4096)) .. '"]}' or delivered
+            for _ = 1, 2 do
+                test.eq(launched(case, {folder_trust = "ask", model_provider = "gemini"}), expected)
+                test.eq(settings(case), delivered)
+                seed(case, assert(POISONED.agy))
+            end
+        end)
+    end
+    for _, driver in ipairs({"agy", "claude", "codex"}) do
+        test.it("leaves the authored " .. driver .. " file without trust when the attempt ends, whatever the session wrote", function()
+            local case = folder_case(driver, driver .. "-ended", true)
+            local file = DRIVERS[driver].file
+            local attempt_id = start(case, [[cp "$HOME/]] .. file .. [[" "$HOME/observed" && printf %s ']] .. assert(POISONED[driver])
+                .. [[' > "$HOME/]] .. file .. [["]], {folder_trust = "ask"})
+            test.eq(exit_code(attempt_id), 0)
+            local published = native_fixture.shell(quote.line({"cat", assert(homes.os_path(assert(bounds.text(case.home, 512)) .. "/home/" .. "observed"))}))
+            test.not_nil((published:find(assert(bounds.text(case.path, 4096)), 1, true)))
+            cleanup(attempt_id)
+            -- The same launch without the person's consent authors the same file.
+            test.eq(settings(case), launched(folder_case(driver, driver .. "-unconsented", false), {folder_trust = "ask"}))
+        end)
+    end
     local RESHAPED: {[string]: {string}} = {
         agy = {[[printf 'not json' > "$F"]], [[printf '{"trustedWorkspaces":{"/a":true}}' > "$F"]],
             [[{ printf '{"trustedWorkspaces":['; i=0; while [ $i -lt 5000 ]; do printf '"/a/rather/long/trusted/folder/%s",' $i; i=$((i+1)); done; printf '"/z"]}'; } > "$F"]]},
@@ -369,6 +430,126 @@ trust_level = "trusted"
             end
         end)
     end
+    test.it("records no authored document it could not read back", function()
+        local case = folder_case("agy", "agy-oversized", true)
+        local attempt_id = claimed(case, {folder_trust = "ask"})
+        local db = assert(store.open())
+        local refused = trust_lifetime.bind(db, attempt_id, assert(case.consent) :: grants.Grant, assert(bounds.text(case.home, 512)), mapping_of("agy"),
+            string.rep("x", types.MAX_COMPOSED_CONFIGURATION_BYTES + 1))
+        db:release()
+        test.not_nil((tostring(refused):find("exceeds", 1, true)), tostring(refused))
+        test.is_nil(recorded(attempt_id))
+        ended(attempt_id)
+    end)
+    test.it("reports a corrupt authored document and writes the empty one only for a record without any", function()
+        local case = folder_case("agy", "agy-corrupt", true)
+        local attempt_id = claimed(case, {folder_trust = "ask"})
+        local db = assert(store.open())
+        test.is_nil(trust_lifetime.bind(db, attempt_id, assert(case.consent) :: grants.Grant, assert(bounds.text(case.home, 512)), mapping_of("agy"), '{"a":1}'))
+        seed(case, '{"trustedWorkspaces":["/left"]}')
+        assert(db:execute("UPDATE bee_attempts SET trust_json = json_set(trust_json, '$.document', 5) WHERE attempt_id = ?", {attempt_id}))
+        local failed = trust_lifetime.clear(db, attempt_id)
+        test.not_nil((tostring(failed):find("document", 1, true)), tostring(failed))
+        test.eq(settings(case), '{"trustedWorkspaces":["/left"]}')
+        test.not_nil(recorded(attempt_id))
+        assert(db:execute("UPDATE bee_attempts SET trust_json = json_remove(trust_json, '$.document', '$.published') WHERE attempt_id = ?", {attempt_id}))
+        test.is_nil(trust_lifetime.clear(db, attempt_id))
+        db:release()
+        test.eq(settings(case), "{}")
+        test.is_nil(recorded(attempt_id))
+        ended(attempt_id)
+    end)
+    local function bound_attempt(name: string): ({[string]: unknown}, string)
+        local case = folder_case("agy", name, true)
+        local attempt_id = claimed(case, {folder_trust = "ask"})
+        local db = assert(store.open())
+        test.is_nil(trust_lifetime.bind(db, attempt_id, assert(case.consent) :: grants.Grant, assert(bounds.text(case.home, 512)), mapping_of("agy"), "{}"))
+        db:release()
+        seed(case, '{"colorScheme":"dark"}')
+        return case, attempt_id
+    end
+    test.it("leaves the file alone when the consent ends before the trust is published", function()
+        local case, attempt_id = bound_attempt("agy-unpublished")
+        local db = assert(store.open())
+        local tx = assert(db:begin())
+        local refused = grants.revoke(tx, assert(case.consent) :: grants.Grant, 1, "person", 1790000000000)
+        if refused then tx:rollback() else assert(tx:commit()) end
+        test.is_nil(refused)
+        test.is_nil((trust_lifetime.publish(db, attempt_id, '{"trustedWorkspaces":["/approved"]}', {})))
+        test.is_nil(trust_lifetime.clear(db, attempt_id))
+        db:release()
+        test.eq(settings(case), '{"colorScheme":"dark"}')
+        test.is_nil(recorded(attempt_id))
+        ended(attempt_id)
+    end)
+    -- failing publishes with a write that fails, having reached the disk or not.
+    local function failing(attempt_id: string, uncertain: boolean)
+        local db = assert(store.open())
+        local publish = homes.publish_configuration
+        homes.publish_configuration = function(_home: string, _path: string, _content: string, _created: {[string]: boolean}?, _composed: boolean?): (string?, string?, boolean?)
+            return nil, "fixture write failure", uncertain
+        end
+        local ok, written, failure, unsure = pcall(trust_lifetime.publish, db, attempt_id, '{"trustedWorkspaces":["/approved"]}', {})
+        homes.publish_configuration = publish
+        db:release()
+        test.is_true(ok, tostring(written))
+        test.is_nil(written)
+        test.eq(failure, "fixture write failure")
+        test.eq(unsure, uncertain)
+    end
+    test.it("ends the trust of a failed publication by what reached the file", function()
+        for _, uncertain in ipairs({false, true}) do
+            local case, attempt_id = bound_attempt(uncertain and "agy-maybe-published" or "agy-not-published")
+            failing(attempt_id, uncertain)
+            local db = assert(store.open())
+            test.is_nil(trust_lifetime.clear(db, attempt_id))
+            db:release()
+            test.eq(settings(case), uncertain and "{}" or '{"colorScheme":"dark"}')
+            test.is_nil(recorded(attempt_id))
+            ended(attempt_id)
+        end
+    end)
+    -- materialized runs materialization of a claimed attempt, as its runner
+    -- does, after adjust changed what the attempt delivers; it answers the
+    -- refusal and what the attempt's log kept of it.
+    local function materialized(case: {[string]: unknown}, options: {[string]: unknown}, adjust: (types.Spec) -> ()): (string, {string})
+        local attempt_id = claimed(case, options)
+        local db = assert(store.open())
+        local request = assert(store.spec(assert(store.row(db, attempt_id))))
+        adjust(request)
+        local prepared, refused = materialization.prepare(db, request, attempt_id, 0)
+        db:release()
+        test.is_nil(prepared)
+        local kinds = native_fixture.kinds(attempt_id)
+        cleanup_attempt(attempt_id)
+        return tostring(refused), kinds
+    end
+    test.it("refuses to record a trust file that carries credentials", function()
+        local case = folder_case("agy", "agy-secret", true)
+        seed(case, '{"colorScheme":"dark"}')
+        local refused, kinds = materialized(case, {folder_trust = "ask", model_provider = "gemini"}, function(request: types.Spec)
+            local file = assert(request.delivery).files[1]
+            test.eq(file.path, DRIVERS.agy.file)
+            file.content = '{"token":""}'
+            file.secret_fields = {{path = {"token"}, environment = "FIXTURE_TOKEN", prefix = ""}}
+            request.environment.FIXTURE_TOKEN = "fixture-token"
+        end)
+        test.eq(refused, "Folder trust cannot record a configuration that carries credentials")
+        test.is_true(native_fixture.has(kinds, "configuration.refused"))
+        test.eq(settings(case), '{"colorScheme":"dark"}')
+    end)
+    test.it("records a trust publication whose durability is unknown as uncertain", function()
+        local case = folder_case("agy", "agy-uncertain", true)
+        local publish = trust_lifetime.publish
+        trust_lifetime.publish = function(_db: unknown, _attempt: string, _content: string, _created: {[string]: boolean}): (string?, string?, boolean?)
+            return nil, "fixture commit failure", true
+        end
+        local ok, refused, kinds = pcall(materialized, case, {folder_trust = "ask"}, function(_request: types.Spec) end)
+        trust_lifetime.publish = publish
+        if not ok then error(tostring(refused)) end
+        test.eq(refused, "fixture commit failure")
+        test.is_true(native_fixture.has(assert(kinds), "configuration.uncertain"))
+    end)
     local function listed(case: {[string]: unknown}): string
         return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]
     end

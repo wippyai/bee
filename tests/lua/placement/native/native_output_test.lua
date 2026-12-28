@@ -436,6 +436,30 @@ local function output_tests()
             test.eq(assert(grants.read(db, grant_id)).state, "revoked")
             db:release()
         end)
+        test.it("stops a revoked agent while another runner cannot answer", function()
+            local held = assert(process.listen("bee.test.runner.held", {message = true}))
+            local slow = native_fixture.launch({"sh", "-c", "sleep 8"}, "process_group")
+            slow.environment.BEE_TEST_STARTUP_CONTROLLER = tostring(process.pid())
+            local slow_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", slow)).attempt_id
+            local _, start_error = native_fixture.caller(native_fixture.OWNER):call("bee.placement.native.binding:start", {attempt_id = slow_id})
+            assert(not start_error, tostring(start_error))
+            -- The runner is held on its way to its child and reads no control
+            -- message until released.
+            local runner = tostring(assert((held:receive())):from())
+            native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "stop", {attempt_id = slow_id}))
+            local request = native_fixture.launch({"sh", "-c", "sleep 30"}, "process_group")
+            local attempt_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request)).attempt_id
+            test.eq(native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "start", {attempt_id = attempt_id})).execution_state, "running")
+            native_fixture.resource_call("revoke", {grant_id = attempt_id .. ":folder:1"})
+            local function exited(id: string): boolean
+                return (native_fixture.value(native_fixture.call(native_fixture.OWNER, "status", {attempt_id = id})).attempt).execution_state == "exited"
+            end
+            local stopped = native_fixture.wait_for(function() return exited(attempt_id) end, 8000)
+            assert(process.send(runner, "bee.test.runner.release", {}))
+            test.is_true(native_fixture.wait_for(function() return exited(slow_id) end, 8000))
+            test.is_true(stopped, "the revoked agent is stopped while the other runner is held")
+            process.unlisten(held)
+        end)
         test.it("stops a running attempt whose folder is revoked, in the same transaction and then for real", function()
             local request = native_fixture.launch({"sh", "-c", "sleep 8"}, "process_group")
             local attempt_id = native_fixture.attempt_of(native_fixture.call(native_fixture.OWNER, "prepare", request)).attempt_id

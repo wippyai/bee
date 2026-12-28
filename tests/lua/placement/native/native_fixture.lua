@@ -135,7 +135,7 @@ local function admit_login_source(source: string, private_codex_home: boolean?)
     local applied, apply_error = changes:apply()
     if not applied then error("admit login source: " .. tostring(apply_error)) end
 end
-local function admit_claude_login_source(source: string)
+local function admit_claude_login_source(source: string, write_back: boolean?)
     local entry = registry.get("bee.credentials.env:credential_sources")
     if not entry then error("credential sources entry") end
     local data = assert(bounds.object(entry.data))
@@ -144,12 +144,13 @@ local function admit_claude_login_source(source: string)
     local matched = false
     for _, item in ipairs(list) do
         if item.ref == source and item.provider == "claude" and item.audience == OWNER then
+            item.write_back = write_back == true
             matched = true
         end
     end
     if not matched then
         list[#list + 1] = {ref = source, workspace_id = "*", audience = OWNER, provider = "claude", projection_kinds = {"file"},
-            path = ".claude/.credentials.json", write_back = false, setup_path = ".claude/settings.json",
+            path = ".claude/.credentials.json", write_back = write_back == true, setup_path = ".claude/settings.json",
             setup_destination = ".claude/settings.json", setup_content_format = "opaque"}
     end
     local file_policy = registry.get("bee.credentials.security:credential_file_policy")

@@ -8,7 +8,8 @@ local function define_tests()
             local db = assert(sql.get("bee.tests.placement.native.persist:eligibility_db"))
             assert(db:execute([[CREATE TABLE bee_attempts (attempt_id TEXT, placement_kind TEXT, execution_state TEXT,
                 cleanup_state TEXT, updated_at TEXT, exit_source TEXT, session_ref TEXT, is_window INTEGER DEFAULT 0, exit_reported INTEGER DEFAULT 0,
-                cleanup_requested INTEGER DEFAULT 0, prepared_json TEXT DEFAULT '[]', starter_pid TEXT, trust_json TEXT)]]))
+                cleanup_requested INTEGER DEFAULT 0, prepared_json TEXT DEFAULT '[]', starter_pid TEXT, trust_json TEXT,
+                runner_pid TEXT, pgid INTEGER, boot_id TEXT)]]))
             assert(db:execute([[INSERT INTO bee_attempts (attempt_id, placement_kind, execution_state, cleanup_state, updated_at)
                 VALUES ('a', 'native', 'intended', 'pending', 'now')]]))
             test.eq(supervision.pending(db, "native"), false)
@@ -24,6 +25,20 @@ local function define_tests()
             end
             assert(db:execute("UPDATE bee_attempts SET execution_state = 'uncertain'"))
             test.eq(supervision.pending(db, "native"), false)
+            -- An unproven attempt is looked at by a pass that runs and is no
+            -- reason to run one.
+            local function looked_at(): integer
+                test.eq(supervision.pending(db, "native"), false)
+                return #assert(supervision.rows(db, "native", 4))
+            end
+            assert(db:execute("UPDATE bee_attempts SET boot_id = 'a boot', runner_pid = 'a runner'"))
+            test.eq(looked_at(), 0, "its runner's end is not recorded")
+            assert(db:execute("UPDATE bee_attempts SET runner_pid = NULL"))
+            test.eq(looked_at(), 1, "its child's end can still be proven")
+            assert(db:execute("UPDATE bee_attempts SET boot_id = NULL, pgid = 7"))
+            test.eq(looked_at(), 1)
+            assert(db:execute("UPDATE bee_attempts SET pgid = NULL"))
+            test.eq(looked_at(), 0, "nothing recorded can prove it")
             assert(db:execute("UPDATE bee_attempts SET placement_kind = 'docker'"))
             test.eq(supervision.pending(db, "docker"), true)
             assert(db:execute("UPDATE bee_attempts SET execution_state = 'exited'"))

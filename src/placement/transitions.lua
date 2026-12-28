@@ -39,6 +39,9 @@ CHANGES.abandon = {from = {"intended"}, to = "exited", cleanup = "complete", by 
 CHANGES.revoke_unstarted = {from = {"intended"}, to = "start_failed", cleanup = "complete", by = {"grantor"}, reason = true, writes = {}}
 CHANGES.revoke = {from = {"starting", "running", "stopping"}, to = "stopping", by = {"grantor"}, reason = true, writes = {}}
 CHANGES.trust = {from = {"starting"}, by = {"runner"}, writes = {"trust_json"}}
+-- A publication that left the provider's file as it was is withdrawn from the
+-- record, also when the attempt is meanwhile asked to stop.
+CHANGES.trust_unwritten = {from = {"starting", "stopping"}, by = {"runner"}, writes = {"trust_json"}}
 CHANGES.untrust = {from = ANY, by = {"runner", "supervision"}, clears = {"trust_json"}, writes = {}}
 CHANGES.attach = {from = {"intended", "starting", "running", "stopping", "exited"}, by = {"carrier"}, writes = {"attachment_generation", "recipient"}}
 CHANGES.ask_child = {from = {"starting"}, by = {"runner"}, spawn_from = "none", spawn = "intended", writes = {}}

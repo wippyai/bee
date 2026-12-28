@@ -389,6 +389,15 @@ function M.login_replayed(home_path: string, destination: LoginDestination): (bo
     if not vol:exists(target) and destination.source.optional ~= true then return nil, "retained login is incomplete" end
     return true, nil
 end
+-- login_held reports whether a home marked for this login source holds its
+-- login file, which the seed or a sign-in inside the home writes.
+function M.login_held(home_path: string, destination: LoginDestination): (boolean?, string?)
+    local replayed, replay_error = M.login_replayed(home_path, destination)
+    if replayed ~= true then return replayed, replay_error end
+    local vol, vol_error = volume()
+    if not vol then return nil, vol_error end
+    return vol:exists(home_path .. "/home/" .. destination.path) == true, nil
+end
 -- Seeds one admitted login destination. On later resumes it verifies
 -- the non-secret source identity and leaves the destination untouched: the
 -- harness's opaque refresh is therefore retained without applying immutable

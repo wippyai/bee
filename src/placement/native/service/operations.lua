@@ -53,9 +53,11 @@ function M.activity(value: unknown): Reply
     if not attempt then return assert(denied) end
     return fail("UNSUPPORTED_CAPABILITY", "runtime exposes no native descendant activity measurement")
 end
--- forget_session removes the files placement materialized into a removed
--- session's home and their records. Everything else in the home, such as the
--- agent's own conversation files, stays where the agent wrote it.
+-- forget_session removes the files a removed session's home holds under a
+-- retained digest, which are the admitted login initializers, and their
+-- records. Everything else stays: the login and its marker, the agent's own
+-- files, and the configuration placement publishes without a digest, among
+-- them the composed trust file.
 function M.forget_session(value: unknown): Reply
     local object = bounds.object(value)
     if not object then return fail("INVALID", "request must be an object") end

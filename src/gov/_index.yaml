@@ -164,8 +164,9 @@ entries:
   kind: security.policy
   policy: {actions: [events.send], resources: [bee.attention], effect: allow}
 - name: service_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [fs.get, process.registry.lookup, process.send, db.get, registry.get, registry.snapshot, registry.preview, hub.versions.open, hub.versions.list, system.read, funcs.call, funcs.security, security.actor.get, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.shadow, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow
@@ -217,9 +218,10 @@ entries:
     resources: [security, '*', bee.gov:super_edit_execution_scope, bee.gov:super_edit_backend]
     effect: allow
 - name: super_edit_execution_policy
-  kind: security.policy
+  kind: security.policy.expr
   groups: [super_edit_execution_scope]
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [bee.gov.super_edit.execute, registry.get, registry.snapshot, registry.apply, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*, system.read]
     resources: '*'
     effect: allow
@@ -231,15 +233,17 @@ entries:
     resources: [security, bee.gov:super_edit_recovery_scope, bee.gov:super_edit_backend]
     effect: allow
 - name: super_edit_recovery_execution_policy
-  kind: security.policy
+  kind: security.policy.expr
   groups: [super_edit_recovery_scope]
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [bee.gov.super_edit.recover, registry.get, registry.snapshot, registry.apply, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*, system.read]
     resources: '*'
     effect: allow
 - name: recovery_command_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [db.get, registry.get, registry.snapshot, registry.apply, system.read, funcs.call, funcs.security, security.actor.create, security.scope.create, security.policy.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.*, registry.overlay.update.*, registry.overlay.delete.*]
     resources: '*'
     effect: allow

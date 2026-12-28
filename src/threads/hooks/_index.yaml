@@ -52,8 +52,11 @@ entries:
   imports: {dispatcher: bee.threads.hooks:dispatcher}
   security: {policies: [bee.threads.hooks:execution_policy]}
 - name: execution_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
+    expression: (action == "db.get" && resource == "bee:db") || (action == "system.read" && resource == "node")
+      || (action in ["events.subscribe", "events.send"] && resource startsWith "bee.session.hook/")
+      || !(action in ["db.get", "system.read", "events.subscribe", "events.send"])
     actions: [bee.threads.app_alias, db.get, registry.get, registry.find, registry.snapshot, registry.overlay.get, security.actor.create, security.scope.create, security.policy.get, security.policy_group.get, system.read, funcs.security, funcs.context, funcs.call, events.subscribe, events.send]
     resources: '*'
     effect: allow

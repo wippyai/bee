@@ -405,10 +405,11 @@ entries:
     expression: (action == "system.read" && resource in ["node", "cluster"]) || (action == "funcs.call" && resource == "bee.threads.sessions.binding:agent_name")
     effect: allow
 - name: workspace_allowance_authority
-  kind: security.policy
+  kind: security.policy.expr
   meta:
     comment: Target-side remote workspace authorizer reads target workspaces and requests central approval windows under hive-workspace-agents
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [db.get, system.read, funcs.call, funcs.context, bee.approvals.request]
     resources: '*'
     effect: allow

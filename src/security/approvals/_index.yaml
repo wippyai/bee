@@ -61,10 +61,11 @@ entries:
     resources: '*'
     effect: allow
 - name: approval_store_policy
-  kind: security.policy
+  kind: security.policy.expr
   meta:
     comment: The approval owner's store, linked references, node identity, exact migration source and worker wake
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions:
     - db.get
     - registry.get

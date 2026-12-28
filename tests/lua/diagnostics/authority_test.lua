@@ -4,6 +4,7 @@ local funcs = require("funcs")
 local registry = require("registry")
 local security = require("security")
 local bounds = require("bounds")
+local application = require("application")
 
 -- declared is the policy list a shell command runs under.
 local function declared(command: string): {string}
@@ -72,6 +73,46 @@ local function define_tests()
                 end
             end
             test.eq(table.concat(holders, ","), "bee.shell:main")
+        end)
+    end)
+
+    test.describe("what reaches a raw cause another way", function()
+        local actor = security.new_actor("bee.test.scan", {})
+        local function allows(name: string, action: string, resource: string): boolean
+            return security.new_scope({assert(security.policy(name))}):evaluate(actor, action, resource) == "allow"
+        end
+        test.it("lets no hook or peer directory policy open every database or follow every event", function()
+            for _, name in ipairs({"bee.threads.hooks:execution_policy", "bee.threads.sessions.security:peer_directory_policy"}) do
+                test.is_false(allows(name, "db.get", "bee:diagnostics_db"), name .. " opens the ring")
+                test.is_false(allows(name, "events.subscribe", "logs"), name .. " follows the log")
+                test.is_false(allows(name, "events.send", "supervisor"), name .. " asks the supervisor")
+                test.is_false(allows(name, "system.read", "supervisor"), name .. " reads the supervisor")
+            end
+            test.is_false(allows("bee.threads.sessions.security:peer_directory_policy", "db.get", "bee:db"))
+        end)
+        test.it("reads the supervisor's service errors only where services are managed or observed", function()
+            test.eq(table.concat(allowing("system.read", "supervisor"), ","), table.concat({
+                "bee.apps.processes:observe",
+                "bee.diagnostics.security:listener",
+                "bee.gateway.security:supervisor_policy",
+                "bee.hive.security:demand",
+                "bee.hub.security:lifecycle_policy",
+                "bee.placement.docker.security:environment_listener_policy",
+            }, ","))
+        end)
+        test.it("opens the ring from no application's scope", function()
+            local applications = 0
+            for _, entry in ipairs(assert(registry.find({[".kind"] = "process.lua", ["meta.type"] = "bee.application"}))) do
+                if entry.id:sub(1, 4) == "bee." and entry.id:sub(1, 10) ~= "bee.tests." then
+                    applications = applications + 1
+                    local definition = assert(application.definition(entry.id))
+                    local held = assert(application.scope(definition, string.rep("a", 32)))
+                    local identity = assert(application.actor(string.rep("a", 32), "scan", definition, 1))
+                    test.is_false(held:evaluate(identity, "db.get", "bee:diagnostics_db") == "allow", entry.id .. " opens the ring")
+                    test.is_false(held:evaluate(identity, "bee.diagnostics.read", "bee:diagnostics_db") == "allow", entry.id .. " reads causes")
+                end
+            end
+            test.is_true(applications >= 5)
         end)
     end)
 end

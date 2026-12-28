@@ -163,10 +163,11 @@ entries:
     resources: '*'
     effect: allow
 - name: display
-  kind: security.policy
+  kind: security.policy.expr
   meta:
     comment: A display reads its node identity and monitors the owner of the node it shows
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions: [system.read, process.monitor, process.unmonitor]
     resources: '*'
     effect: allow

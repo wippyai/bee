@@ -122,7 +122,7 @@ entries:
       "bee.gateway.binding:forget_session", "bee.harness.binding:forget_session_windows", "bee.approvals.binding:forget_session"]) || (action == "bee.approvals.forget_session" && resource startsWith "bs:")
     effect: allow
 - name: owner_registry_read_policy
-  kind: security.policy
+  kind: security.policy.expr
   meta:
     comment: The Agents application stack (the Sessions owner and its hook endpoints) reads the whole registry, application overlays
       included, because drivers and their hook declarations are declarations it discovers by meta and profiles name
@@ -130,6 +130,7 @@ entries:
       grants no registry mutation or launch permission and belongs to these host functions only, never to a scope handed
       to a launched agent
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions:
     - registry.get
     - registry.snapshot
@@ -161,10 +162,13 @@ entries:
     resources: [bee.threads.sessions.binding:deliver]
     effect: allow
 - name: peer_directory_policy
-  kind: security.policy
+  kind: security.policy.expr
   meta:
     comment: The peer directory follows the hive's membership, this bee's registry and grants, and tells windows and the other bees' directories
   policy:
+    expression: (action == "cdc.subscribe" && resource == "bee:changes") || (action == "events.subscribe" && resource in ["cluster",
+      "registry"]) || (action == "events.send" && resource == "bee.sessions.peers") || (action in ["process.registry.register",
+      "process.registry.register.eventual"] && (resource == "bee.sessions.peer_directory" || resource startsWith "bee.sessions.peer_directory/"))
     actions: [cdc.subscribe, events.subscribe, events.send, process.registry.register, process.registry.register.eventual]
     resources: '*'
     effect: allow
@@ -183,8 +187,9 @@ entries:
     resources: '*'
     effect: allow
 - name: allowance_authority_policy
-  kind: security.policy
+  kind: security.policy.expr
   policy:
+    expression: action != "system.read" || resource in ["node", "cluster", "cwd"]
     actions:
     - registry.get
     - registry.find

@@ -59,6 +59,9 @@ entries:
     part_request: bee.harness.launch:request
     runtime: bee.harness.app:runtime
     windows: bee.harness.binding:windows
+  security:
+    policies:
+    - bee.diagnostics.security:capture
 - name: open
   kind: function.lua
   source: file://presentation.lua

@@ -94,6 +94,14 @@ end
 local function read(path: string): string
     return native_fixture.shell(quote.line({"sh", "-c", 'if [ -e "$1" ]; then cat "$1"; fi', "read", path}))
 end
+-- bound counts the retained digests of one file of a session's home.
+local function bound(session_ref: string, path: string): integer
+    local db = assert(store.open())
+    local rows = assert(db:query("SELECT COUNT(*) AS count FROM bee_placement_session_files WHERE owner_id = ? AND session_ref = ? AND path = ?",
+        {native_fixture.OWNER, session_ref, path}))
+    db:release()
+    return math.floor(tonumber(rows[1].count) or -1)
+end
 local function writes(content: string, name: string): string
     return "printf %s " .. quote.posix(content) .. " > \"$CLAUDE_CONFIG_DIR/" .. name .. "\"\n"
 end
@@ -119,6 +127,24 @@ local function define_tests()
                 end
             end)
         end
+        test.it("forgets the bound files of a removed session and keeps what its home holds besides", function()
+            local case = session({consented = true, retained = true, source_login = true})
+            case.launch("")
+            test.eq(bound(case.profile, ".claude/settings.json"), 1)
+            local forgotten = native_fixture.value(native_fixture.call(native_fixture.OWNER, "forget_session",
+                {session = case.profile, thread_id = "thread-forget", owner_id = native_fixture.OWNER}))
+            test.eq(forgotten.files, 1)
+            test.eq(bound(case.profile, ".claude/settings.json"), 0)
+            local function present(relative: string): boolean
+                return read(assert(homes.os_path(case.home .. "/home/" .. relative))) ~= ""
+            end
+            test.is_false(present(".claude/settings.json"))
+            -- The login and its marker are the CLI's and never bound; the
+            -- composed file is not bound and ended without the consented trust.
+            test.is_true(present(".claude/.credentials.json"))
+            test.is_true(present(".bee-retained-login-ready.json"))
+            test.eq(read(assert(homes.os_path(case.home .. "/home/.claude/.claude.json"))), UNTRUSTED)
+        end)
         test.it("applies onboarding once the retained home holds a login a person made there", function()
             local case = session({consented = false, retained = true, source_login = false})
             case.launch("")

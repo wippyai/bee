@@ -11,6 +11,7 @@ local system = require("system")
 local app_scope = require("app_scope")
 local catalog = require("catalog")
 local registry = require("registry")
+local env = require("env")
 
 type Object = {[string]: unknown}
 
@@ -124,6 +125,26 @@ local function define_tests()
             local inside = value(call(executor, "bee.node.binding:folders",
                 {root_ref = "bee.node:machine", path = parent .. "/" .. name, limit = 1}))
             test.eq(inside.workspace_id, workspace.id)
+        end)
+
+        test.it("neither adds, browses nor offers Bee's private state", function()
+            local workspace = home()
+            local state = assert(env.get("bee.env:state_dir"))
+            local node = assert(system.node.id())
+            for _, path in ipairs({state, state .. "/placement", state .. "/placement/sessions"}) do
+                local added, refused = client.call(node, "workspace_add", {path = path, label = "private"})
+                test.is_nil(added, path)
+                test.contains(tostring(refused), "private state")
+            end
+            local executor = caller(workspace.id, {BROWSE_POLICY})
+            local inside = call(executor, "bee.node.binding:folders", {root_ref = "bee.node:machine", path = state:sub(2), limit = 100})
+            test.is_false(inside.ok == true)
+            test.eq((assert(bounds.object(inside.error))).code, "FORBIDDEN")
+            local parent, name = state:match("^/(.*)/([^/]+)$")
+            local page = value(call(executor, "bee.node.binding:folders", {root_ref = "bee.node:machine", path = parent, limit = 100}))
+            for _, raw in ipairs(assert(bounds.array(page.folders, 100))) do
+                test.neq((assert(bounds.object(raw))).name, name)
+            end
         end)
 
         test.it("refuses to browse without the browse grant or under a root the node does not admit", function()

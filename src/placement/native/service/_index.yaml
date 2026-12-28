@@ -85,6 +85,7 @@ entries:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     paths: bee.placement.profiles:paths
+    private_check: bee.node:private_check
     seam: bee.process:seam
 - name: service
   kind: library.lua
@@ -221,6 +222,7 @@ entries:
     - bee.diagnostics.security:capture
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -271,6 +273,7 @@ entries:
       - bee.diagnostics.security:capture
       - bee.placement.native.security:placement_preparer_lock_policy
       - bee.placement.native.security:placement_exec_policy
+      - bee.node.security:private_state_ask
       - bee.placement.native.security:placement_service_policy
       - bee.credentials.security:credential_materialize_policy
       - bee.placement.native.security:placement_sweeper_policy

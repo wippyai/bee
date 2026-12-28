@@ -7,6 +7,7 @@ local env = require("env")
 local system = require("system")
 local sql = require("sql")
 local bounds = require("bounds")
+local private_check = require("private_check")
 local M = {}
 M.ROOTS = "bee.node:folder_roots"
 M.MAX_ROOTS = 64
@@ -16,6 +17,10 @@ type Folder = {root_ref: string, subpath: string, access: Access}
 type Named = {workspace_id: string, name: string, root_ref: string, subpath: string, access: Access}
 type Store = sql.DB | sql.Transaction
 local PROJECT_ROOT = "bee.env:project_root"
+-- The host's session store is the placement root, named whole under this one
+-- name: placement gives an attempt only the home of its own session in it.
+M.SESSION_STORE_REF = "bee.placement.native.env:root_ref"
+M.SESSION_STORE_NAME = "session"
 local function access_of(value: unknown): Access?
     if value == "read" then return "read" end
     if value == "write" then return "write" end
@@ -110,12 +115,22 @@ function M.names(db: Store, workspace: string): ({Named}?, string?)
     end
     return found, nil
 end
+-- store_root reports whether a root is the host's session store.
+local function store_root(root_ref: string): boolean
+    local linked = registry.get(M.SESSION_STORE_REF)
+    local store = linked and bounds.object(linked.data) or nil
+    return store ~= nil and store.resource_ref == root_ref
+end
 -- define gives a folder of a workspace its name, or the name another folder.
 -- Agents that already run keep the folder they were granted.
 function M.define(db: Store, named: Named): (string?, string?)
     if bounds.subpath(named.subpath) ~= named.subpath then return "INVALID", "folder " .. named.name .. " must be a plain path inside its root" end
     local directory, code, refused = M.admit(named.root_ref, named.access)
     if not directory then return code, refused end
+    if not (store_root(named.root_ref) and named.name == M.SESSION_STORE_NAME and named.subpath == "") then
+        local private = private_check.inside(named.subpath == "" and directory or directory .. "/" .. named.subpath)
+        if private then return "DENIED", "folder " .. named.name .. ": " .. private end
+    end
     local _, err = db:execute([[INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(workspace_id, name) DO UPDATE SET root_ref = excluded.root_ref, subpath = excluded.subpath, access = excluded.access]],
         {named.workspace_id, named.name, named.root_ref, named.subpath, named.access})
@@ -138,6 +153,10 @@ function M.find(db: Store, workspace: string, name: string, access: Access, subp
     end
     local directory, code, refused = M.admit(named.root_ref, access)
     if not directory then return nil, code, refused end
+    -- A name other than the session store's own never answers with the store.
+    if store_root(named.root_ref) and not (name == M.SESSION_STORE_NAME and chosen == "") then
+        return nil, "DENIED", "folder " .. name .. ": the folder is Bee's private state"
+    end
     return {root_ref = named.root_ref, subpath = chosen, access = access}, nil, nil
 end
 return M

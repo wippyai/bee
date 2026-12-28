@@ -586,7 +586,7 @@ entries:
   meta: {type: test, suite: bee}
   modules: [funcs, security, registry, hash]
   security:
-    policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.tests.threads.sessions:window_profile_test_policy]
+    policies: [bee.tests.harness:apply_test_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask, bee.tests.threads.sessions:window_profile_test_policy]
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness

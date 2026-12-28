@@ -21,6 +21,11 @@ entries:
   variable: project_root
   default: .
   readonly: true
+- name: state_dir
+  kind: env.variable
+  storage: bee.harness.host:environment
+  variable: state_dir
+  readonly: true
 - name: project_root
   kind: fs.directory
   directory: ${env:bee.env:project_root_path}
@@ -30,6 +35,12 @@ entries:
   kind: env.variable
   storage: bee.env:workspace_environment
   variable: HOME
+  readonly: true
+- name: machine_config_home
+  kind: env.variable
+  storage: bee.env:workspace_environment
+  variable: XDG_CONFIG_HOME
+  default: ''
   readonly: true
 - name: accounts_root
   kind: env.variable

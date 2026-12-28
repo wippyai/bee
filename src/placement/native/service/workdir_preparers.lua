@@ -6,6 +6,7 @@ local sql = require("sql")
 local json = require("json")
 local bounds = require("bounds")
 local paths = require("paths")
+local private_check = require("private_check")
 local types = require("types")
 local resources = require("resources")
 local store = require("store")
@@ -140,6 +141,8 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
             if not proposed then return failed("invalid preparer working_directory") end
             local admitted, path_error = paths.admit(proposed, write_roots, executor)
             if not admitted then return failed(path_error or "workdir outside write grants") end
+            local private_error = private_check.inside(admitted)
+            if private_error then return failed(private_error) end
             current_work_dir = admitted
         end
         if value.extra_writable_roots ~= nil then
@@ -150,6 +153,8 @@ function M.setup(db: sql.DB, request: types.Spec, attempt_id: string, initial_wo
                 if not path then return failed("invalid preparer writable root") end
                 local admitted, path_error = paths.admit(path, write_roots, executor)
                 if not admitted then return failed(path_error or "root outside write grants") end
+                local private_error = private_check.reaches(admitted)
+                if private_error then return failed(private_error) end
                 if not seen[admitted] then seen[admitted] = true; extra_roots[#extra_roots + 1] = admitted end
             end
         end

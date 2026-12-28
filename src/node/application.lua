@@ -118,6 +118,14 @@ function M.admission(definition_id: string, workspace_id: string): (materialize.
     return nil, nil, nil
 end
 
+-- private_refusal is why the folders of an installed application may not be
+-- used: one of them reaches Bee's private state.
+function M.private_refusal(definition_id: string, workspace_id: string): string?
+    local _, record, err = M.admission(definition_id, workspace_id)
+    if err then return "admission: " .. err end
+    return record and materialize.installed_refusal(record.overlay_owner) or nil
+end
+
 function M.origin(definition_id: string, workspace_id: string): (materialize.AdmissionRecord?, string?)
     local pinned = assert(registry.snapshot())
     local selection, selection_error = materialize.read_admissions(pinned, pinned:version():string(), workspace_id,

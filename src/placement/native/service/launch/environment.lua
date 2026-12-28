@@ -6,8 +6,10 @@ local resources = require("resources")
 local spec_codec = require("spec")
 local types = require("types")
 local paths = require("paths")
+local private_check = require("private_check")
 local workdir_preparers = require("workdir_preparers")
 local writable_roots = require("writable_roots")
+local homes = require("homes")
 local M = {}
 local function resolve_environment(request: types.Spec, home: string): ({[string]: string}?, string?)
     local values: {[string]: string} = {}
@@ -40,14 +42,71 @@ local function folder_of(place: types.Place, executor: string): (types.FolderIde
     if not root then return nil, root_error or "granted root unavailable" end
     return paths.identity(place.subpath == "" and root or root .. "/" .. place.subpath, executor, root)
 end
+-- own_session_homes narrows every session resource on the placement root to
+-- the home of this session, which Bee creates, and answers the grants that
+-- name it. Any other session grant there stays as asked and is refused.
+local function own_session_homes(request: types.Spec, own: string?): ({[types.ResourceGrant]: boolean}?, string?)
+    local found: {[types.ResourceGrant]: boolean} = {}
+    local session = request.session_ref
+    if not session or not own then return found, nil end
+    local key, key_error = homes.session_key(request.owner_id, session)
+    if not key then return nil, key_error end
+    local home = homes.SESSIONS .. "/" .. key
+    for _, grant in ipairs(request.resources) do
+        if grant.purpose == "session" and grant.root_ref == own and (grant.subpath == "" or grant.subpath == home) then
+            local _, ensure_error = homes.ensure_session(key)
+            if ensure_error then return nil, ensure_error end
+            grant.subpath = home
+            found[grant] = true
+        end
+    end
+    return found, nil
+end
+-- mounted names the resources a container placement mounts.
+local function mounted(request: types.Spec): {[string]: boolean}
+    local found: {[string]: boolean} = {}
+    local profile = request.placement_profile
+    for _, mount in ipairs(profile and profile.profile.mounts or {}) do found[mount.resource] = true end
+    return found
+end
 -- record_folders fixes which directories a spec names, for the grants that
 -- give them. It answers with the refusal's code and reason.
+--
+-- No folder of an attempt is, or lies in, Bee's private state, except the home
+-- of its own session. A folder a container mounts holds the state only where a
+-- mask can hide it. Every other folder that holds it is refused, but the native
+-- child's working folder: a native child runs as the person, whom the state
+-- folder does not exclude.
+type Refusal = {code: string, reason: string}
+-- judged is why one of the folders may not be used as mode says.
+local function judged(paths: {string}, names: {string}, mode: "inside" | "tree" | "mask"): Refusal?
+    local answers, answer_error = private_check.answers(paths, mode)
+    if not answers then return {code = "UNAVAILABLE", reason = answer_error or "private state check failed"} end
+    for index, answer in ipairs(answers) do
+        if not answer.allowed then return {code = "DENIED", reason = "folder " .. names[index] .. ": " .. tostring(answer.reason)} end
+    end
+    return nil
+end
+-- record_folders fixes which directories a spec names, for the grants that
+-- give them. It answers with the refusal's code and reason.
+--
+-- No folder of an attempt is, or lies in, Bee's private state, except the home
+-- of its own session. A folder that holds the state is refused unless the
+-- placement masks it (a container) or it is the native child's working folder:
+-- a native child runs as the person, whom the state folder does not exclude.
 function M.record_folders(request: types.Spec): (string?, string?)
-    local held = spec_codec.held(request)
-    if #held == 0 then return nil, nil end
+    if #spec_codec.held(request) == 0 then return nil, nil end
     local executor, executor_error = resources.executor()
     if not executor then return "UNAVAILABLE", executor_error or "placement executor unavailable" end
     local own = resources.root()
+    local session_homes, session_error = own_session_homes(request, own)
+    if not session_homes then return "UNAVAILABLE", session_error end
+    local held = spec_codec.held(request)
+    local working_paths: {string}, working_names: {string} = {}, {}
+    local exposed_paths: {string}, exposed_names: {string} = {}, {}
+    local mount_paths: {string}, mount_names: {string} = {}, {}
+    local container = request.placement_binding.placement_kind == "docker"
+    local mounts = container and mounted(request) or {}
     for _, item in ipairs(held) do
         local place = item.place
         -- Bee's own root exists once its volume is opened.
@@ -55,7 +114,20 @@ function M.record_folders(request: types.Spec): (string?, string?)
         local folder, folder_error = folder_of(place, executor)
         if not folder then return "DENIED", "folder " .. place.name .. ": " .. tostring(folder_error) end
         place.folder = folder
+        if not session_homes[place] then
+            local working = not item.file and place.name == request.launch.working_directory_ref
+            if container and not item.file and mounts[place.name] then
+                mount_paths[#mount_paths + 1], mount_names[#mount_names + 1] = folder.path, place.name
+            elseif container or working then
+                working_paths[#working_paths + 1], working_names[#working_names + 1] = folder.path, place.name
+            else
+                exposed_paths[#exposed_paths + 1], exposed_names[#exposed_names + 1] = folder.path, place.name
+            end
+        end
     end
+    local refusal = judged(working_paths, working_names, "inside") or judged(exposed_paths, exposed_names, "tree")
+        or judged(mount_paths, mount_names, "mask")
+    if refusal then return refusal.code, refusal.reason end
     return nil, nil
 end
 -- folders_changed is why a child may not start in the folders its spec

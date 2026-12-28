@@ -75,7 +75,7 @@ entries:
   kind: function.lua
   source: file://workspace_catalog_test.lua
   method: run
-  modules: [funcs, security, system, registry]
+  modules: [funcs, security, system, registry, env]
   meta: {type: test, suite: bee}
   imports:
     test: wippy.test:test
@@ -726,4 +726,60 @@ entries:
   policy:
     actions: [db.get]
     resources: [bee.tests.node:migration_test_db]
+    effect: allow
+- name: private_paths_test
+  kind: function.lua
+  source: file://private_paths_test.lua
+  method: run
+  modules: [exec, env, uuid]
+  meta: {type: test, suite: bee}
+  security:
+    policies: [bee.node.security:private_state_ask]
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    private_paths: bee.node:private_paths
+    private_check: bee.node:private_check
+- name: any_call_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [funcs.call]
+    resources: '*'
+    effect: allow
+- name: private_state_test
+  kind: function.lua
+  source: file://private_state_test.lua
+  method: run
+  modules: [funcs, security, registry]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+- name: private_state_scope_test
+  kind: function.lua
+  source: file://private_state_scope_test.lua
+  method: run
+  modules: [registry, security]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+- name: private_state_start_test
+  kind: function.lua
+  source: file://private_state_start_test.lua
+  method: run
+  modules: [process, registry, security, time, channel]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+  security:
+    policies: [bee.tests.resources:apply_test_policy, bee.tests.node:start_test_policy]
+- name: start_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [registry.get, security.policy.get, security.actor.create, security.scope.create, process.spawn, process.spawn.monitored, process.terminate, process.security, process.host, process.context, funcs.security]
+    resources: '*'
     effect: allow

@@ -8,6 +8,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
+    private_check: bee.node:private_check
 - name: catalog
   kind: function.lua
   source: file://catalog.lua
@@ -16,6 +17,7 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     workspaces: bee.node.persist:workspaces
+    private_check: bee.node:private_check
 - name: read
   kind: function.lua
   meta:

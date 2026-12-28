@@ -23,6 +23,7 @@ entries:
   imports:
     spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
+    bounds: bee.drivers.values:bounds
     spec: bee.placement.docker.binding:spec
     profiles: bee.placement.profiles:profiles
     types: bee.placement:types
@@ -74,6 +75,24 @@ entries:
   - ALL
   tmpfs:
     /tmp: rw,nosuid,nodev,size=128m
+- name: mount_executor
+  kind: exec.docker
+  meta:
+    type: test_support
+  image: *fixture_image
+  host: unix:///var/run/docker.sock
+  user: 1000:1000
+  network_mode: none
+  memory_limit: 536870912
+  cpu_quota: 100000
+  pids_limit: 64
+  auto_remove: true
+  read_only_rootfs: true
+  no_new_privileges: true
+  cap_drop:
+  - ALL
+  tmpfs:
+    /tmp: rw,nosuid,nodev,size=128m
 - name: client_policy
   kind: security.policy
   meta:
@@ -105,6 +124,7 @@ entries:
   - process
   - channel
   - cdc
+  - fs
   imports:
     person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
@@ -143,6 +163,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -191,6 +212,7 @@ entries:
     latency: external
     timeout: 120s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -238,6 +260,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -287,6 +310,7 @@ entries:
     latency: external
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -348,7 +372,7 @@ entries:
     test: wippy.test:test
     image: bee.placement.docker.service:image
     daemon: bee.placement.docker.service:daemon
-  security: {policies: [bee.placement.native.security:placement_exec_policy, bee.placement.native.security:placement_store_policy]}
+  security: {policies: [bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask, bee.placement.native.security:placement_store_policy]}
 - name: measured_executable
   kind: env.variable
   meta: {type: test_support}
@@ -401,6 +425,7 @@ entries:
   meta:
     type: test_support
   modules:
+  - fs
   - json
   - events
   - logger
@@ -442,6 +467,7 @@ entries:
     suite: bee
     timeout: 60s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -549,6 +575,7 @@ entries:
     latency: external
     timeout: 180s
   modules:
+  - fs
   - json
   - events
   - logger
@@ -587,6 +614,7 @@ entries:
     - bee.tests.placement.docker:creator_policy
     - bee.tests.placement.docker:cleanup_test_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.docker.security:host_user_policy
@@ -656,7 +684,7 @@ entries:
     daemon: bee.placement.docker.service:daemon
     bounds: bee.drivers.values:bounds
   security:
-    policies: [bee.placement.native.security:placement_exec_policy, bee.placement.native.security:placement_store_policy, bee.placement.docker.security:docker_policy, bee.placement.docker.security:docker_socket_policy]
+    policies: [bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask, bee.placement.native.security:placement_store_policy, bee.placement.docker.security:docker_policy, bee.placement.docker.security:docker_socket_policy]
 - name: seams
   kind: library.lua
   source: file://seams.lua
@@ -717,3 +745,14 @@ entries:
     resources: bee.placement.native.env:resources
     admission: bee.harness.launch:admission
     person: bee.tests.diagnostics:person
+- name: private_mount_test
+  kind: function.lua
+  source: file://private_mount_test.lua
+  method: run
+  modules: [exec, uuid]
+  meta: {type: test, suite: bee_docker, latency: external, timeout: 120s}
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    private_paths: bee.node:private_paths
+    private_check: bee.node:private_check

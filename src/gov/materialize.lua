@@ -208,6 +208,24 @@ function M.provide_library_database(owner: string): (boolean, Refusal?)
     return true, nil
 end
 
+M.private_refusal = admission.private_refusal
+
+-- installed_refusal is why an installed overlay's folders may not be used as
+-- they stand on this machine.
+function M.installed_refusal(owner: string): string?
+    local id = capabilities.record_id(owner)
+    if not id then return "installed overlay owner is invalid" end
+    local record, err = registry.get(id)
+    -- An overlay without capabilities holds no grant record and no folders.
+    if errors.is(err, errors.NOT_FOUND) then return nil end
+    local data = record and bounds.object(record.data) or nil
+    if not data then return "the installed grant record is unavailable: " .. tostring(err) end
+    local volumes = bounds.array(data.volumes or {}, 128)
+    local executors = bounds.array(data.executors or {}, 128)
+    if not volumes or not executors then return "the installed grant record is malformed" end
+    return admission.private_refusal(volumes, executors)
+end
+
 -- Materialize an approved Artifact + Review into the slot's overlay.
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)
@@ -241,6 +259,8 @@ function M.apply(art: artifact.Artifact, review: admission.Review, generation: i
         end
         local prop, perr = capabilities.propose(voc, review.owner, app_id, reqs, workspace_folder)
         if not prop then return false, refuse("CAPABILITY_DENIED", perr or "capability realization failed", app_id) end
+        local private_error = M.private_refusal(prop.volumes, prop.executors)
+        if private_error then return false, refuse("CAPABILITY_DENIED", private_error, app_id) end
         for _, v in ipairs(prop.volumes) do complete[#complete + 1] = v end
         for _, d in ipairs(prop.databases) do complete[#complete + 1] = d end
         for _, e in ipairs(prop.executors) do complete[#complete + 1] = e end

@@ -36,6 +36,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
     - bee.credentials.security:credential_issue_policy
@@ -81,6 +82,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
     - bee.credentials.security:credential_issue_policy
@@ -112,6 +114,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
     - bee.credentials.security:credential_issue_policy
@@ -143,6 +146,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
     - bee.credentials.security:credential_issue_policy
@@ -171,6 +175,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.placement.native.security:window_observer_policy
     - bee.credentials.security:credential_issue_policy

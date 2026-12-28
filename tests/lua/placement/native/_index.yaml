@@ -5,13 +5,13 @@ entries:
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/placement-project
+  directory: placement-project
   auto_init: true
 - name: readonly_fixture
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/placement-readonly
+  directory: placement-readonly
   auto_init: true
 - name: sentinel_storage
   kind: env.storage.memory
@@ -232,6 +232,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
   imports:
     run: bee.placement.native.service:run
@@ -261,6 +262,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -289,6 +291,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
   imports:
     operations: bee.placement.native.service:operations
@@ -317,6 +320,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -335,6 +339,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -353,6 +358,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
   imports:
     operations: bee.placement.native.service:operations
@@ -367,6 +373,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
   imports:
     operations: bee.placement.native.service:operations
@@ -401,6 +408,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
@@ -419,6 +427,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.native.security:placement_sweeper_policy
@@ -457,6 +466,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.native.security:placement_sweeper_policy
@@ -478,6 +488,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
@@ -512,6 +523,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
@@ -574,6 +586,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
     - bee.git.worktree.security:worktree_policy
@@ -848,6 +861,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -889,6 +903,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -922,6 +937,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -958,6 +974,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -998,6 +1015,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1071,6 +1089,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1109,6 +1128,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1155,6 +1175,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_sweeper_policy
     - bee.node.security:folder_read_policy
@@ -1183,6 +1204,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.process:client_policy
@@ -1204,6 +1226,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1269,6 +1292,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.tests.placement.native:fixture_retirement_policy
@@ -1403,6 +1427,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1599,6 +1624,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1623,6 +1649,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_service_policy
     - bee.node.security:folder_read_policy
     - bee.credentials.security:credential_store_policy
@@ -1688,3 +1715,18 @@ entries:
     actions: [db.get]
     resources: [bee.tests.placement.native:migration_test_db]
     effect: allow
+- name: private_folder_test
+  kind: function.lua
+  source: file://private_folder_test.lua
+  method: run
+  modules: [env, exec, uuid]
+  meta: {type: test, suite: bee}
+  security:
+    policies: [bee.node.security:private_state_ask]
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    spec_fixture: bee.tests.placement:spec_fixture
+    environment: bee.placement.native.service.launch:environment
+    types: bee.placement:types
+    homes: bee.placement.native.service:homes

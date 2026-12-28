@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 local person = require("person")
 local test = require("test")
+local fs = require("fs")
 local funcs = require("funcs")
 local registry = require("registry")
 local security = require("security")
@@ -304,6 +305,49 @@ local function run()
             call("stop", {attempt_id = id, mode = "forced"})
             call("cleanup", {attempt_id = id})
             completion.join(started.runner)
+            if not ok then error(tostring(failure)) end
+        end)
+        test.it("hides Bee's state folder from a container the executor gives the folder that holds it", function()
+            local id = "docker-private-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
+            local proof = id .. ".proof"
+            local spec = request(id)
+            spec.resources = {{name = "project", root_ref = "bee.env:workspace_root", subpath = "", access = "write", purpose = "project"}}
+            spec.launch.argv = {"-c", "{ echo 'database:'; cat /workspace/.wippy/bee.db | head -c 15; echo; echo 'listing:'; ls -A /workspace/.wippy; "
+                .. "touch /workspace/.wippy/planted && echo planted; echo end; } > /workspace/" .. proof .. " 2>&1; sleep 60"}
+            local project = assert(fs.get("bee.env:workspace_root"))
+            test.is_true(project:exists(".wippy/bee.db"), "the mounted folder holds the node's database")
+            local roots = assert(registry.get("bee.node:folder_roots"))
+            local admitted = roots.data
+            local widened = principals.objects(assert(bounds.object(admitted)).roots)
+            widened[#widened + 1] = {root_ref = "bee.env:workspace_root", access = "write"}
+            local changes = registry.snapshot():changes()
+            roots.data = {roots = widened}
+            changes:update(roots)
+            assert(changes:apply())
+            value(call("prepare", {spec = spec}))
+            local started = running(id)
+            local ok, failure = pcall(function()
+                test.eq(started.execution_state, "running")
+                local seen = ""
+                for _ = 1, 100 do
+                    seen = project:exists(proof) and tostring(project:readfile(proof)) or ""
+                    if seen:find("\nend\n", 1, true) then break end
+                    time.sleep("100ms")
+                end
+                test.contains(seen, "database:")
+                test.is_nil((seen:find("SQLite format", 1, true)), "the database is not readable inside the container")
+                test.contains(seen, "listing:\ntouch:", "the state folder is empty and read-only")
+                test.is_nil((seen:find("planted\n", 1, true)))
+                test.is_false((project:exists(".wippy/planted")))
+            end)
+            call("stop", {attempt_id = id, mode = "forced"})
+            call("cleanup", {attempt_id = id})
+            completion.join(started.runner)
+            project:remove(proof)
+            local restore = registry.snapshot():changes()
+            roots.data = admitted
+            restore:update(roots)
+            assert(restore:apply())
             if not ok then error(tostring(failure)) end
         end)
         test.it("stops a live container whose folder was revoked", function()

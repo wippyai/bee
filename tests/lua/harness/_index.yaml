@@ -574,6 +574,7 @@ entries:
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
@@ -675,13 +676,13 @@ entries:
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/carrier-project
+  directory: carrier-project
   auto_init: true
 - name: git_project_fixture
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy
+  directory: .
   auto_init: true
 - name: fixture_bin
   kind: env.variable
@@ -863,6 +864,7 @@ entries:
     - bee.tests.diagnostics:node_scan_policy
     - bee.tests.diagnostics:person_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.tests.placement.native:log_watch_policy
@@ -921,6 +923,7 @@ entries:
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     node_scan: bee.tests.diagnostics:node_scan
     person: bee.tests.diagnostics:person
@@ -963,6 +966,7 @@ entries:
     policies:
     - bee.tests.diagnostics:node_scan_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
   imports:
@@ -1674,6 +1678,7 @@ entries:
   security:
     policies:
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -1949,6 +1954,7 @@ entries:
     - bee.tests.harness:carrier_spawn_policy
     - bee.security.approvals:approval_store_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     processes: bee.tests.support:processes
     exits: bee.tests.harness:exits
@@ -1980,6 +1986,7 @@ entries:
   security:
     policies:
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     driver_types: bee.drivers:types
     bounds: bee.drivers.values:bounds
@@ -2113,6 +2120,7 @@ entries:
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
@@ -2142,6 +2150,7 @@ entries:
   security:
     policies:
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test
@@ -2205,6 +2214,7 @@ entries:
     - bee.tests.harness:carrier_spawn_policy
     - bee.security.approvals:approval_store_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
   imports:
@@ -2239,6 +2249,7 @@ entries:
   security:
     policies:
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
   imports:
     driver_types: bee.drivers:types
     bounds: bee.drivers.values:bounds
@@ -2284,6 +2295,7 @@ entries:
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.credentials.security:credential_store_policy
@@ -3291,6 +3303,7 @@ entries:
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.docker.security:docker_policy
 - name: refused_windows
   kind: library.lua

@@ -75,6 +75,31 @@ local function provider_home(loaded: Loaded): (string?, string?)
     if not executor then return nil, executor_error end
     return paths.resolve(path, executor)
 end
+-- mask_source is the host path of the empty folder a launch binds over what it
+-- masks, beside the attempt's configured home.
+local function mask_source(loaded: Loaded): (string?, string?)
+    local path, path_error = local_attempts.configured_home(loaded.request)
+    if not path then return nil, path_error end
+    local executor, executor_error = resources.executor()
+    if not executor then return nil, executor_error end
+    local home, resolve_error = paths.resolve(path, executor)
+    if not home then return nil, resolve_error end
+    local beside = home:match("^(.*)/[^/]+$")
+    if not beside then return nil, "the attempt's home has no folder beside it" end
+    return beside .. "/mask", nil
+end
+-- verified judges one inspected container of this attempt.
+local function verified_container(loaded: Loaded, inspected: unknown, home: string, image_id: string): (spec_codec.Observation?, string?)
+    local masked, masked_error = spec_codec.masked(inspected)
+    if not masked then return nil, masked_error end
+    local empty: string? = nil
+    if #masked > 0 then
+        local empty_error: string? = nil
+        empty, empty_error = mask_source(loaded)
+        if not empty then return nil, empty_error end
+    end
+    return spec_codec.inspect(inspected, loaded.spec, home, image_id, empty)
+end
 function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
     local known: string? = nil
     local known_image: string? = nil
@@ -93,7 +118,7 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
         local inspected, inspect_error = daemon.inspect("container", known)
         if not inspected and not inspect_error then return nil, nil, true end
         if inspect_error or not inspected then return nil, inspect_error or "Docker container inspection returned no object" end
-        local verified, verify_error = spec_codec.inspect(inspected, loaded.spec, home, known_image)
+        local verified, verify_error = verified_container(loaded, inspected, home, known_image)
         return verified, verify_error, false
     end
     local image, image_error = daemon.inspect("image", loaded.spec.image)
@@ -117,7 +142,7 @@ function M.find(loaded: Loaded): (spec_codec.Observation?, string?, boolean?)
             local attempt, attempt_error = spec_codec.attempt(inspected)
             if known or attempt == loaded.spec.attempt_id then
                 if attempt_error then return nil, attempt_error end
-                local verified, verify_error = spec_codec.inspect(inspected, loaded.spec, home, image_id)
+                local verified, verify_error = verified_container(loaded, inspected, home, image_id)
                 if not verified then return nil, verify_error end
                 if found then return nil, "multiple containers have this attempt identity" end
                 found = verified

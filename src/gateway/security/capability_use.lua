@@ -11,6 +11,7 @@ local quote = require("quote")
 local probe_capture = require("probe_capture")
 local folders = require("folders")
 local capabilities = require("capabilities")
+local private_check = require("private_check")
 local subject_call = require("subject_call")
 local M = {}
 M.EXECUTOR = "bee.gateway.env:process_executor"
@@ -56,6 +57,8 @@ local function folder(binding: Binding, subpath: unknown): (string?, Reply?)
         if not verified then return nil, fail("DENIED", tostring(subpath_error)) end
         under(verified)
     end
+    local private_error = private_check.inside(path)
+    if private_error then return nil, fail("DENIED", private_error) end
     return path, nil
 end
 

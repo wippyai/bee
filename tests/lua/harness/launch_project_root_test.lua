@@ -83,7 +83,8 @@ local function define_tests()
         shell("mkdir -p " .. root_a .. " " .. root_b .. " " .. outside)
 
         test.it("prefers existing node cwd before the provisioned project root", function()
-            local ws_dir = cwd .. "/.wippy/" .. fresh("cwd-first")
+            -- A folder below the node's, outside its state folder.
+            local ws_dir = cwd .. "/fixture-folders/" .. fresh("cwd-first")
             local ws = add_workspace_at(ws_dir, "cwd-first")
             with_standard_setup_root(function()
                 with_project_root_value(root_a, function()

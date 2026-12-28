@@ -25,7 +25,7 @@ entries:
   method: run
   meta: {type: test, suite: bee}
   security:
-    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_exec_policy]
+    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask]
   imports:
     test: wippy.test:test
     fixture: bee.tests.support.driver:opencode_hooks
@@ -39,7 +39,7 @@ entries:
   meta: {type: test, suite: bee}
   modules: [funcs, security, hash]
   security:
-    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_exec_policy]
+    policies: [bee.placement.native.security:placement_store_policy, bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask]
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness

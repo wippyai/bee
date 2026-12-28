@@ -403,8 +403,8 @@ workspace catalog (through `bee.node.binding:read` under
 `bee.node.security:workspace_folder_read_policy`), the grant record measures
 that folder, the pinned runtime confines traversal and symlinks below the
 volume, a read grant is read-only at the filesystem boundary, and private
-paths and Bee state (`.wippy`) are refused, including ancestor subroots that
-would expose them. A database grant installs a host-provisioned dedicated
+paths and the node's private folders (see [storage](storage.md)) are refused,
+including ancestor subroots that would expose them. A database grant installs a host-provisioned dedicated
 SQLite store under `bee.capability:app_databases` (rooted at `BEE_APP_DATABASE_ROOT`, default `.wippy/app-db`), outside the readable tree, with a `db.get`-only policy on that store.
 An approved folder is an `fs.directory` entry in the application's own
 namespace named by its subpath (`docs` of `app.notes.app:app` is `app.notes.app:docs`),

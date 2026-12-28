@@ -21,6 +21,7 @@ entries:
     service: bee.placement.docker.binding:methods
     spec: bee.placement.docker.binding:spec
     paths: bee.placement.profiles:paths
+    private_check: bee.node:private_check
     quote: bee.drivers.binding:quote
 - name: runner
   kind: process.lua
@@ -35,6 +36,7 @@ entries:
     - bee.diagnostics.security:capture
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_runner_policy
     - bee.credentials.security:credential_materialize_policy
     - bee.security.gateway:gateway_materialize_policy
@@ -109,6 +111,7 @@ entries:
       - bee.placement.native.security:placement_store_policy
       - bee.placement.native.security:placement_preparer_lock_policy
       - bee.placement.native.security:placement_exec_policy
+      - bee.node.security:private_state_ask
       - bee.placement.native.security:placement_runner_policy
       - bee.placement.docker.security:docker_policy
       - bee.placement.docker.security:host_user_policy

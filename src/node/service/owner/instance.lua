@@ -27,6 +27,10 @@ function M.start(id: string, app: string, desktop_id: string, app_args: {[string
     if not desktop then return nil, desktop_error end
     local workspace, workspace_error = workspaces.workspace(workspace_id or desktop.workspace_id)
     if not workspace then return nil, workspace_error end
+    -- A granted folder is judged again at every start: a link in it may have
+    -- been changed since the application was installed.
+    local private = application.private_refusal(definition.process, workspace.id)
+    if private then return nil, definition.title .. " is not started: " .. private end
     local view, view_error = retained and retained.view or nil, nil
     if not view then
         view, view_error = tty.viewport({width = 80, height = 24,

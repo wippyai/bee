@@ -51,6 +51,7 @@ entries:
     - bee.harness.security:carrier_policy
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.credentials.security:credential_materialize_policy
     - bee.placement.docker.security:docker_policy
     - bee.placement.docker.security:host_user_policy

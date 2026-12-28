@@ -7,6 +7,7 @@ local setup_method = require("setup_method")
 local cleanup_method = require("cleanup_method")
 local funcs = require("funcs")
 local security = require("security")
+local env = require("env")
 
 local function unauthorized_call(target: string, request: {[string]: unknown}): {[string]: unknown}
     local policy, policy_error = security.policy("bee.tests.git.worktree:caller_policy")
@@ -31,7 +32,8 @@ local function temp_dir(): string
     counter = counter + 1
     local temporary, status, problem = checked_run({"pwd", "-P"})
     if not temporary or status ~= 0 then error("test working directory: " .. tostring(problem)) end
-    temporary = temporary:gsub("%s+$", "") .. "/.wippy"
+    -- Repositories lie outside the node's state folder.
+    temporary = temporary:gsub("%s+$", "") .. "/fixture-folders"
     local dir = temporary .. "/bee-test-gitwt-" .. tostring(math.floor(time.now():unix_nano() / 1000)) .. "-" .. tostring(counter)
     checked_run({"mkdir", "-p", dir})
     return dir
@@ -180,6 +182,22 @@ local function define_tests()
             test.is_false(retained_after_merge)
 
             cleanup_dir(repo)
+        end)
+
+        test.it("takes no Git directory in Bee's private state as a writable root", function()
+            local repo, held = temp_dir(), assert(env.get("bee.env:state_dir")) .. "/git-" .. tostring(math.floor(time.now():unix_nano() / 1000))
+            init_repo(repo)
+            checked_run({"mkdir", "-p", held})
+            checked_run({"git", "init", "--quiet", "--separate-git-dir", held .. "/repository", repo})
+            local roots = {repo, held}
+            local detected, detect_problem = worktree.detect_git_roots(repo, roots)
+            local plan, plan_problem = worktree.plan_dedicated(repo, "private-metadata", roots)
+            cleanup_dir(repo)
+            cleanup_dir(held)
+            test.is_nil(detected)
+            test.contains(tostring(detect_problem), "private state")
+            test.is_nil(plan)
+            test.contains(tostring(plan_problem), "private state")
         end)
 
         test.it("rejects unsafe attempt paths before creating anything", function()

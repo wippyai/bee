@@ -68,6 +68,7 @@ entries:
   source: file://desktops.lua
   modules: [process]
   imports:
+    private_check: bee.node:private_check
     workspaces: bee.node.persist:workspaces
     protocol: bee.hive:protocol
     confirmation: bee.approvals.app:confirmation

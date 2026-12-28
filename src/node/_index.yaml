@@ -21,6 +21,37 @@ entries:
   modules: [registry, env, system, sql]
   imports:
     bounds: bee.drivers.values:bounds
+    private_check: bee.node:private_check
+- name: path_executor
+  kind: exec.native
+  meta:
+    comment: Resolves directories against the node's private folders
+  default_env:
+    PATH: /usr/local/bin:/usr/bin:/bin
+- name: private_paths
+  kind: library.lua
+  source: file://private_paths.lua
+  modules: [env, exec, registry, system]
+  imports:
+    bounds: bee.drivers.values:bounds
+    folders: bee.node:folders
+    quote: bee.drivers.binding:quote
+- name: private_state
+  kind: function.lua
+  source: file://private_state.lua
+  method: handle
+  modules: [security, system]
+  imports:
+    bounds: bee.drivers.values:bounds
+    private_paths: bee.node:private_paths
+  security:
+    policies: [bee.node.security:private_state_policy]
+- name: private_check
+  kind: library.lua
+  source: file://private_check.lua
+  modules: [funcs]
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: folder_roots
   kind: registry.entry
   meta:

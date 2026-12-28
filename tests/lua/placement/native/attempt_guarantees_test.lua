@@ -75,7 +75,7 @@ local function define_tests()
         end)
 
         test.it("starts nothing in a work folder replaced by a link out of its granted root", function()
-            local base = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy"
+            local base = native_fixture.shell("pwd"):gsub("\n$", "")
             local name = native_fixture.fresh("folder")
             local folder, outside = base .. "/placement-project/" .. name, base .. "/" .. name .. "-outside"
             native_fixture.shell("mkdir '" .. folder .. "' '" .. outside .. "'")
@@ -88,7 +88,7 @@ local function define_tests()
         end)
 
         test.it("starts nothing once any folder it may reach was replaced, also one only its tools use", function()
-            local base = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/placement-project/"
+            local base = native_fixture.shell("pwd"):gsub("\n$", "") .. "/placement-project/"
             local name = native_fixture.fresh("files")
             native_fixture.shell("mkdir '" .. base .. name .. "'")
             local request = assert((native_fixture.resolved(native_fixture.launch({"sh", "-c", "true"}, "process_group"))))
@@ -332,7 +332,7 @@ local function define_tests()
         end)
 
         test.it("refuses a work folder replaced before the child starts", function()
-            local project = native_fixture.shell("pwd"):gsub("\n$", "") .. "/.wippy/placement-project"
+            local project = native_fixture.shell("pwd"):gsub("\n$", "") .. "/placement-project"
             for _, replace in ipairs({'mv "$folder" "$folder-kept"; mkdir "$folder"', 'rmdir "$folder"; mkdir "$folder-other"; ln -s "$folder-other" "$folder"'}) do
                 local name = native_fixture.fresh("folder")
                 native_fixture.shell("mkdir '" .. project .. "/" .. name .. "'")

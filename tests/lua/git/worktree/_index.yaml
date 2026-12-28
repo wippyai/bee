@@ -14,9 +14,9 @@ entries:
   source: file://worktree_test.lua
   method: run
   meta: {type: test, suite: bee, timeout: '60s'}
-  modules: [time, funcs, security]
+  modules: [time, funcs, security, env]
   security:
-    policies: [bee.git.worktree.security:worktree_policy, bee.placement.native.security:placement_runner_policy, bee.placement.native.security:placement_service_policy, bee.tests.git.worktree:caller_policy]
+    policies: [bee.git.worktree.security:worktree_policy, bee.placement.native.security:placement_runner_policy, bee.placement.native.security:placement_service_policy, bee.tests.git.worktree:caller_policy, bee.node.security:private_state_ask]
   imports:
     bounds: bee.drivers.values:bounds
     test: wippy.test:test

@@ -13,6 +13,11 @@ function M.by_idempotency_key(db: sql.DB, subject: string, key: string)
     return db:query(BOUND .. "b.subject = ? AND b.idempotency_key = ?", {subject, key})
 end
 
+-- connected_attempt reads the placement attempt a binding may be admitted for.
+function M.connected_attempt(tx: sql.Transaction, attempt_id: string)
+    return tx:query("SELECT 1 FROM bee_attempts a WHERE a.attempt_id = ? AND " .. liveness.connected, {attempt_id})
+end
+
 function M.highest_carrier_epoch(tx: sql.Transaction, attempt_id: string)
     return tx:query("SELECT MAX(carrier_epoch) AS highest FROM bee_gateway_bindings WHERE attempt_id = ?", {attempt_id})
 end

@@ -265,6 +265,11 @@ local function admission(value: unknown, placement_backed: boolean): Reply
         tx:rollback(); db:release()
         return replay_binding(stored, "attempt " .. attempt_id .. " already holds a different binding under carrier epoch " .. tostring(carrier_epoch))
     end
+    if placement_backed then
+        local connected, connected_error = binding_store.connected_attempt(tx, attempt_id)
+        if connected_error or not connected then return abort("STORAGE", "read placement attempt") end
+        if #connected ~= 1 then return abort("CONFLICT", "attempt " .. attempt_id .. " has no connected placement attempt") end
+    end
     if workspace_id then
         local names, name_error = binding_store.workspace_name_conflict(tx, workspace_id, workspace_name, action_id, epoch, stamp(now_ms()))
         if name_error or not names then return abort("STORAGE", "read workspace session names") end

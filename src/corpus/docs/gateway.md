@@ -38,7 +38,7 @@ or seen to end. The binding of an external
 MCP client names no placement attempt and lives until its expiry. Names must be
 unique among live actions in one workspace; an omitted name is the action ID.
 The binding is created after durable launch preparation and before placement
-starts. It is not created by a plan, and the carrier cannot choose its subject
+starts; admission refuses an attempt without a connected placement row. It is not created by a plan, and the carrier cannot choose its subject
 or thread. A replacement carrier may inherit the current binding for its child;
 older epochs cannot replace it.
 

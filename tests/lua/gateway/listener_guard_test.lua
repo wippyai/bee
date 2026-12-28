@@ -331,6 +331,29 @@ local function define_tests()
                 test.eq(second.workspace_name, name)
             end)
         end)
+        test.it("admits no binding for an attempt that has no connected placement row", function()
+            with_clean_listener(function()
+                value(gateway.open({address = assert(gateway.endpoint())}))
+                local function request(attempt_id: string, carrier_epoch: integer): {[string]: unknown}
+                    return {subject = "bs:guard-admission", action_id = attempt_id, attempt_id = attempt_id, thread_id = attempt_id,
+                        owner_incarnation = 1, carrier_epoch = carrier_epoch, tools = {"docs"}, workspace_id = WORKSPACE}
+                end
+                local absent = "absent." .. assert(uuid.v7())
+                test.eq(error_code(gateway.admit_attempt(request(absent, 1))), "CONFLICT")
+                local first = open_fenced()
+                local db = assert(node_database.open())
+                test.eq(#assert(db:query("SELECT 1 FROM bee_gateway_bindings WHERE attempt_id = ?", {absent})), 0)
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'stopping', stop_reason = 'stop.requested: by the case' WHERE attempt_id = ?", {first.attempt_id}))
+                db:release()
+                local newer = request(first.attempt_id, 2)
+                newer.action_id, newer.thread_id = first.action_id, first.thread_id
+                test.eq(error_code(gateway.admit_attempt(newer)), "CONFLICT")
+                db = assert(node_database.open())
+                test.eq(#assert(db:query("SELECT 1 FROM bee_gateway_bindings WHERE attempt_id = ? AND revoked_at IS NULL", {first.attempt_id})), 1,
+                    "a refused admission supersedes nothing")
+                db:release()
+            end)
+        end)
         test.it("frees the workspace name of a connection whose attempt ended", function()
             with_clean_listener(function()
                 local name = "named-" .. assert(uuid.v7()):sub(-12)

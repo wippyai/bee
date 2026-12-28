@@ -119,7 +119,7 @@ function M.admission(definition_id: string, workspace_id: string): (materialize.
 end
 
 -- private_refusal is why the folders of an installed application may not be
--- used now: one of them has come to reach Bee's private state.
+-- used: one of them reaches Bee's private state.
 function M.private_refusal(definition_id: string, workspace_id: string): string?
     local _, record, err = M.admission(definition_id, workspace_id)
     if err then return "admission: " .. err end

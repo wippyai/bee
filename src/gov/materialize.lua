@@ -211,7 +211,7 @@ end
 M.private_refusal = admission.private_refusal
 
 -- installed_refusal is why an installed overlay's folders may not be used as
--- they stand now.
+-- they stand on this machine.
 function M.installed_refusal(owner: string): string?
     local id = capabilities.record_id(owner)
     if not id then return "installed overlay owner is invalid" end

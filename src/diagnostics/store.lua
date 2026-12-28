@@ -18,6 +18,13 @@ M.FILE = "ring.json"
 M.MAX_ENTRIES = 256
 M.MAX_CAUSE_BYTES = 4096
 M.MAX_LINE_BYTES = 160
+M.MAX_STAGE_BYTES = 64
+-- The largest file a ring takes. JSON writes a byte of text in six at most;
+-- an entry's text is its kind, id, stage, label, reason and cause, and 200
+-- bytes hold its field names, numbers and punctuation.
+local MAX_ENTRY_BYTES = 6 * (#"attempt" + bounds.MAX_ID_BYTES + M.MAX_STAGE_BYTES + 2 * M.MAX_LINE_BYTES
+    + M.MAX_CAUSE_BYTES) + 200
+M.MAX_FILE_BYTES = M.MAX_ENTRIES * MAX_ENTRY_BYTES + 128
 -- recorded_at is in milliseconds since the Unix epoch.
 type Entry = {kind: string, id: string, stage: string, label: string, reason: string, recorded_at: integer, cause: string,
     truncated: boolean}
@@ -67,12 +74,35 @@ local function volume(): (fs.FS?, string?)
     return found, nil
 end
 
--- load reads the ring. A file that is missing is an empty ring. One that
--- cannot be read or decoded is a problem.
-local function load(files: fs.FS): (Ring?, string?)
-    if not files:exists(M.FILE) then return empty(), nil end
-    local content = files:readfile(M.FILE)
+-- listed reports whether the folder holds the ring's name, which a link out of
+-- the folder does although the volume refuses to stat it.
+local function listed(files: fs.FS): boolean
+    local found = false
+    for held in files:readdir(".") do found = found or held.name == M.FILE end
+    return found
+end
+
+-- read takes the file's bytes, never more than the largest ring.
+local function read(files: fs.FS, size: integer): (string?, string?)
+    if size > M.MAX_FILE_BYTES then return nil, "the diagnostics file is larger than a ring" end
+    local file = files:open(M.FILE, "r")
+    if not file then return nil, "the diagnostics file cannot be read" end
+    local content = file:read(size + 1)
+    file:close()
     if not content then return nil, "the diagnostics file cannot be read" end
+    return tostring(content), nil
+end
+
+-- load reads the ring. A file that is missing is an empty ring. One that
+-- cannot be read or decoded, or is larger than any ring, is a problem.
+local function load(files: fs.FS): (Ring?, string?)
+    local info = files:stat(M.FILE)
+    if not info then
+        if listed(files) then return nil, "the diagnostics file cannot be read" end
+        return empty(), nil
+    end
+    local content, read_error = read(files, math.floor(info.size))
+    if not content then return nil, read_error end
     local ring = decode(content)
     if not ring then return nil, "the diagnostics file cannot be decoded" end
     return ring, nil

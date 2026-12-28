@@ -11,6 +11,9 @@ type Expected = {read: string, keep: string, again: string}
 local CASES: {[string]: Expected} = {
     corrupt = {read = "STORAGE", keep = "ok", again = "ok"},
     read_only = {read = "ok", keep = "STORAGE", again = "ok"},
+    linked_inside = {read = "ok", keep = "STORAGE", again = "ok"},
+    linked_outside = {read = "STORAGE", keep = "STORAGE", again = "STORAGE"},
+    linked_folder = {read = "ok", keep = "ok", again = "ok"},
 }
 
 local function define_tests(damage: string)
@@ -36,5 +39,9 @@ local function suite(damage: string): (unknown) -> unknown
     return test.run_cases(function() define_tests(damage) end)
 end
 local corrupt, read_only = suite("corrupt"), suite("read_only")
+local linked_inside, linked_outside, linked_folder = suite("linked_inside"), suite("linked_outside"), suite("linked_folder")
 return {run_corrupt = function(options: unknown) return corrupt(options) end,
-    run_read_only = function(options: unknown) return read_only(options) end}
+    run_read_only = function(options: unknown) return read_only(options) end,
+    run_linked_inside = function(options: unknown) return linked_inside(options) end,
+    run_linked_outside = function(options: unknown) return linked_outside(options) end,
+    run_linked_folder = function(options: unknown) return linked_folder(options) end}

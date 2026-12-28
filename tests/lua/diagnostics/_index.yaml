@@ -86,7 +86,7 @@ entries:
     suite: bee
   source: file://ring_test.lua
   method: run
-  modules: [funcs, security, channel]
+  modules: [funcs, security, channel, json]
   security:
     policies:
     - bee.tests.diagnostics:ring_files_policy
@@ -99,6 +99,7 @@ entries:
     bounds: bee.drivers.values:bounds
     ring_file: bee.tests.diagnostics:ring_file
     person: bee.tests.diagnostics:person
+    store: bee.diagnostics:store
 - name: services_test_policy
   kind: security.policy.expr
   meta:

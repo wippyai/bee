@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: MIT
 local test = require("test")
 local channel = require("channel")
+local json = require("json")
+local store = require("store")
 local funcs = require("funcs")
 local authority = require("authority")
 local person = require("person")
@@ -181,6 +183,30 @@ local function define_tests()
                     test.eq(#listed, 1)
                     test.eq(listed[1].id, "ring-replaced")
                 end
+            end)
+        end)
+        test.it("reads the largest ring its bounds allow, and takes a larger file for corrupt", function()
+            local rows: {{[string]: unknown}} = {}
+            for index = 1, 256 do
+                rows[index] = {seq = index, kind = "attempt", id = string.rep("<", 160), stage = string.rep("<", 64),
+                    label = string.rep("<", 160), reason = string.rep("<", 160), recorded_at = 9007199254740991,
+                    cause = string.rep("<", 4096), truncated = false}
+            end
+            local largest = assert(json.encode({last = 256, opened = 0, entries = rows}))
+            local held = ring_file.content()
+            damaged(function() ring_file.put(held) end, function()
+                ring_file.put(largest)
+                test.eq(#person.recent(), 256)
+                test.eq(record("app", "ring-largest", "raise", CAUSE).ok, true)
+                test.is_true(#largest <= store.MAX_FILE_BYTES, "the bound is below a full ring")
+                ring_file.put(largest .. string.rep(" ", store.MAX_FILE_BYTES - #largest))
+                test.eq(#person.recent(), 256)
+                ring_file.put(largest .. string.rep(" ", store.MAX_FILE_BYTES + 1 - #largest))
+                for _, request in ipairs({{}, {summary = true}, {seen = true}}) do
+                    test.eq(ask(request).code, "STORAGE")
+                end
+                test.eq(record("app", "ring-oversize", "raise", CAUSE).ok, true)
+                test.eq(#person.recent(), 1)
             end)
         end)
         test.it("lets only a reader of causes mark the list as opened", function()

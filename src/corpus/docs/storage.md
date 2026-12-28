@@ -24,7 +24,14 @@ never interleave; each write replaces the file in one rename. The file is never
 part of boot: a missing file is an empty ring; a file that cannot be read or
 decoded makes Recent failures say diagnostics are unavailable until the next
 cause replaces it; a folder that cannot be written answers a storage problem and
-the node runs on. A file at the folder's own path is a damaged state folder,
+the node runs on. A file larger than the largest ring the bounds allow (about
+6.9 MiB) is not read and counts as one that cannot be decoded.
+
+A link at `ring.json` is never written through: the runtime refuses to publish
+over it, so nothing is kept until the link is removed. A link to another file in
+the folder is read; one leading out of the folder is not. A link at the folder's
+own path is followed like any folder path: the ring is kept in the folder the
+link names. A file at the folder's own path is a damaged state folder,
 like one at the state path: the runtime refuses the boot and names it.
 
 `bee.diagnostics.service:listener` follows the supervisor and keeps the error of

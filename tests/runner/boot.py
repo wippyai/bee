@@ -6,6 +6,7 @@ seams or the suite's synthetic contract owners.
 """
 from pathlib import Path
 import json
+import os
 import sqlite3
 import shutil
 import subprocess
@@ -82,7 +83,18 @@ def check_future_writer(toolchain, root, workspace, application, environment):
 
 
 DAMAGE = {"corrupt": "a corrupt diagnostics file", "read-only": "a read-only diagnostics folder",
-          "file": "a file at the diagnostics folder path"}
+          "file": "a file at the diagnostics folder path",
+          "linked-inside": "a diagnostics file linked to another file in the folder",
+          "linked-outside": "a diagnostics file linked out of the folder",
+          "linked-folder": "a link to a folder at the diagnostics folder path"}
+
+EMPTY_RING = '{"last":0,"opened":0,"entries":[]}'
+
+
+def link_target(root, damaged):
+    """The file or folder a damage's link names."""
+    return {"linked-inside": root / "diagnostics" / "other.json", "linked-outside": root / "linked.json",
+            "linked-folder": root / "linked"}.get(damaged)
 
 
 def damage(directory, damaged):
@@ -90,7 +102,16 @@ def damage(directory, damaged):
     if damaged == "file":
         directory.write_text("not a folder")
         return
+    target = link_target(directory.parent, damaged)
+    if damaged == "linked-folder":
+        target.mkdir(mode=0o700)
+        directory.symlink_to(target, target_is_directory=True)
+        return
     directory.mkdir()
+    if target:
+        target.write_text(EMPTY_RING)
+        (directory / "ring.json").symlink_to(os.path.relpath(target, directory))
+        return
     if damaged == "corrupt":
         (directory / "ring.json").write_bytes(b"not a ring" * 512)
     else:
@@ -220,6 +241,13 @@ def run(toolchain, fault, damaged=None):
     if result.returncode:
         print(result.stdout + result.stderr)
     elif damaged:
+        target = link_target(root, damaged)
+        if damaged == "linked-folder":
+            held = target / "ring.json"
+            assert held.stat().st_mode & 0o777 == 0o600 and "unavailable-one" in held.read_text(), held
+        elif target:
+            assert (root / "diagnostics" / "ring.json").is_symlink()
+            assert target.read_text() == EMPTY_RING, "a write followed the link"
         assert "answers keeping and reading with what the damage leaves" in log, log
         print("PASS: a node boots with " + DAMAGE[damaged] + " and answers for its diagnostics")
     else:

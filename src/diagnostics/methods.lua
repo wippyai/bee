@@ -23,7 +23,7 @@ function M.record(value: unknown): Reply
     end
     if not security.can(RECORD, store.RESOURCE) then return {ok = false, code = "DENIED"} end
     local subject = request and store.subject(request.kind, request.id)
-    local stage = request and bounds.line(request.stage, 64)
+    local stage = request and bounds.line(request.stage, store.MAX_STAGE_BYTES)
     local label = request and bounds.line(request.label, store.MAX_LINE_BYTES)
     local reason = request and bounds.line(request.reason, store.MAX_LINE_BYTES)
     local cause = request and request.cause

@@ -22,6 +22,7 @@ local authority = require("authority")
 local trust_lifetime = require("trust_lifetime")
 local arrange = require("arrange")
 local types = require("types")
+local materialization = require("materialization")
 
 local M = {}
 function M.define()
@@ -507,6 +508,47 @@ trust_level = "trusted"
             test.is_nil(recorded(attempt_id))
             ended(attempt_id)
         end
+    end)
+    -- materialized runs materialization of a claimed attempt, as its runner
+    -- does, after adjust changed what the attempt delivers; it answers the
+    -- refusal and what the attempt's log kept of it.
+    local function materialized(case: {[string]: unknown}, options: {[string]: unknown}, adjust: (types.Spec) -> ()): (string, {string})
+        local attempt_id = claimed(case, options)
+        local db = assert(store.open())
+        local request = assert(store.spec(assert(store.row(db, attempt_id))))
+        adjust(request)
+        local prepared, refused = materialization.prepare(db, request, attempt_id, 0)
+        db:release()
+        test.is_nil(prepared)
+        local kinds = native_fixture.kinds(attempt_id)
+        cleanup_attempt(attempt_id)
+        return tostring(refused), kinds
+    end
+    test.it("refuses to record a trust file that carries credentials", function()
+        local case = folder_case("agy", "agy-secret", true)
+        seed(case, '{"colorScheme":"dark"}')
+        local refused, kinds = materialized(case, {folder_trust = "ask", model_provider = "gemini"}, function(request: types.Spec)
+            local file = assert(request.delivery).files[1]
+            test.eq(file.path, DRIVERS.agy.file)
+            file.content = '{"token":""}'
+            file.secret_fields = {{path = {"token"}, environment = "FIXTURE_TOKEN", prefix = ""}}
+            request.environment.FIXTURE_TOKEN = "fixture-token"
+        end)
+        test.eq(refused, "Folder trust cannot record a configuration that carries credentials")
+        test.is_true(native_fixture.has(kinds, "configuration.refused"))
+        test.eq(settings(case), '{"colorScheme":"dark"}')
+    end)
+    test.it("records a trust publication whose durability is unknown as uncertain", function()
+        local case = folder_case("agy", "agy-uncertain", true)
+        local publish = trust_lifetime.publish
+        trust_lifetime.publish = function(_db: unknown, _attempt: string, _content: string, _created: {[string]: boolean}): (string?, string?, boolean?)
+            return nil, "fixture commit failure", true
+        end
+        local ok, refused, kinds = pcall(materialized, case, {folder_trust = "ask"}, function(_request: types.Spec) end)
+        trust_lifetime.publish = publish
+        if not ok then error(tostring(refused)) end
+        test.eq(refused, "fixture commit failure")
+        test.is_true(native_fixture.has(assert(kinds), "configuration.uncertain"))
     end)
     local function listed(case: {[string]: unknown}): string
         return [[grep -q '"]] .. assert(bounds.text(case.path, 4096)) .. [["' "$HOME/.gemini/antigravity-cli/settings.json"]]

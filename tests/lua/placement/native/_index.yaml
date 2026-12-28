@@ -1530,6 +1530,7 @@ entries:
   - process
   imports:
     trust_lifetime: bee.placement.native.service:trust_lifetime
+    materialization: bee.placement.native.service:materialization
     arrange: bee.tests.placement:arrange
     types: bee.placement:types
     grants: bee.approvals.grants:store

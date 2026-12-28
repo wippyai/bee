@@ -503,6 +503,12 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local invalid = configuration_refusal(file.composition.base_path, base)
             if invalid then return refused(invalid) end
         end
+        -- The authored trust document is recorded with the attempt, which holds no credential.
+        if trusted_path and trust_mapping and trust_mapping.file == file.path and file.secret_fields then
+            local reason = "Folder trust cannot record a configuration that carries credentials"
+            evidence(db, attempt_id, "configuration.refused", reason)
+            return refused(reason)
+        end
         local content, content_error = configuration.render(file, environment, request.gateway, base)
         if not content then
             evidence(db, attempt_id, "configuration.refused", content_error or "configuration")
@@ -516,8 +522,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         local write_error: string? = nil
         local published_uncertain: boolean? = nil
         if trust_mapping and trust_mapping.file == file.path then
-            -- The authored document is recorded with the attempt, which holds no credential.
-            if trusted_path and file.secret_fields then return refused("Folder trust cannot record a configuration that carries credentials") end
             written, write_error, published_uncertain = compose_trust(trust_mapping, file.path, content)
             trust_written = true
         else
@@ -539,8 +543,11 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     if trust_mapping and trust_mapping.file and not trust_written then
         local path = bounds.subpath(trust_mapping.file)
         if not path then return refused("Trust configuration path unavailable") end
-        local written, write_error = compose_trust(trust_mapping, path, trust_input)
-        if not written then return refused(write_error or "Trust configuration publication refused") end
+        local written, write_error, published_uncertain = compose_trust(trust_mapping, path, trust_input)
+        if not written then
+            evidence(db, attempt_id, published_uncertain and "configuration.uncertain" or "configuration.refused", tostring(write_error))
+            return refused(write_error or "Trust configuration publication refused")
+        end
     end
     if trusted_path and consent then
         local current = grants.read(db, consent.grant_id)

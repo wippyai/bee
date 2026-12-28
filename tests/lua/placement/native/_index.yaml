@@ -501,9 +501,11 @@ entries:
   meta:
     type: test
     suite: bee
-  modules: [process, channel, time, funcs, security, events, logger, json, registry, cdc]
+  modules: [process, channel, time, funcs, security, events, logger, json, registry, cdc, sql]
   security:
     policies:
+    - bee.tests.diagnostics:person_policy
+    - bee.tests.diagnostics:ring_db_policy
     - bee.tests.placement.native:apply_test_policy
     - bee.tests.placement.native:log_watch_policy
     - bee.placement.native.security:placement_store_policy
@@ -512,6 +514,8 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
+    reasons: bee.placement.native.service:reasons
+    person: bee.tests.diagnostics:person
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents
     launch_environment: bee.placement.native.service.launch:environment

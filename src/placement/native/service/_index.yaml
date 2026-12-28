@@ -28,6 +28,7 @@ entries:
   kind: library.lua
   source: file://reasons.lua
   modules:
+  - funcs
   - logger
   imports:
     bounds: bee.drivers.values:bounds

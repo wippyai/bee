@@ -26,6 +26,9 @@ local sentinels = require("sentinels")
 local agents = require("agents")
 local launch_environment = require("launch_environment")
 local logger = require("logger")
+local sql = require("sql")
+local reasons = require("reasons")
+local person = require("person")
 local OWNER = "bee.test.start-outcome"
 local RUNNERS = "bee.placement.runners"
 local SWEEPER = "bee.placement.sweeper"
@@ -37,7 +40,7 @@ local CANCELLED_END = "it was cancelled"
 local COMMAND_UNSTARTED = "the executor could not start the command"
 local TERMINAL_UNSTARTED = "the executor could not start the terminal"
 local RAISED_ERROR = "it raised an unexpected error"
-local UNRECORDED_LOG = "Unexpected error text is kept out of the record"
+local UNKEPT_LOG = "Unexpected error text was not kept"
 local CRASH = "fixture executor crashed while it prepared"
 local counter = 0
 local function intend(gateway: boolean?, environment: {[string]: string}?): string
@@ -142,6 +145,19 @@ local function logged(logs, message: string, attempt_id: string): {[string]: unk
         local entry = assert(bounds.object(data.entry))
         if entry.message == marker then return found end
         if entry.message == message and assert(json.encode(data)):find(attempt_id, 1, true) then found = data end
+    end
+    error("unreachable")
+end
+-- carried counts the log entries written before this call that quote the
+-- sentinels.
+local function carried(logs): integer
+    local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
+    logger:info(marker)
+    local count = 0
+    while true do
+        local event = assert(bounds.object((logs:channel():receive())))
+        if assert(bounds.object(assert(bounds.object(event.data)).entry)).message == marker then return count end
+        if assert(json.encode(event.data)):find(sentinels.CREDENTIAL, 1, true) then count = count + 1 end
     end
     error("unreachable")
 end
@@ -649,36 +665,51 @@ local function define_tests()
             unrecorded(id)
             sweeper_hold.release(sweeper)
         end)
-        test.it("logs the raised text for the node's operator", function()
+        test.it("keeps the raised text for the person, and out of the log", function()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local id, runner = claimed()
             raise(runner, sentinels.cause())
-            local data = assert(logged(logs, UNRECORDED_LOG, id), "the raised text is not logged")
+            local held = assert(person.entry("attempt", id), "the raised text is not kept")
+            local quoted = carried(logs)
             logs:close()
-            local entry = assert(json.encode(data))
-            test.contains(entry, sentinels.CREDENTIAL)
-            test.contains(entry, id)
+            test.eq(held.stage, "raise")
+            test.contains(held.cause, sentinels.CREDENTIAL)
+            test.eq(quoted, 0)
             test.eq(failed_once(id), RAISED)
         end)
-        test.it("ends a raising runner with the recorded reason and logs its text once", function()
+        test.it("ends a raising runner with the recorded reason and keeps its text once", function()
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local sweeper = sweeper_hold.hold()
             local id, runner = claimed()
             local ended = raise(runner, sentinels.cause())
             service.runner_ended(id, runner, ended)
-            local marker = "start outcome log barrier " .. tostring(time.now():unix_nano())
-            logger:info(marker)
-            local carrying = 0
-            while true do
-                local event = assert(bounds.object((logs:channel():receive())))
-                local data = assert(bounds.object(event.data))
-                if assert(bounds.object(data.entry)).message == marker then break end
-                if assert(json.encode(event.data)):find(sentinels.CREDENTIAL, 1, true) then carrying = carrying + 1 end
-            end
+            local quoted = carried(logs)
             logs:close()
             test.eq(tostring(ended.error), RAISED_ERROR)
-            test.eq(carrying, 1)
+            test.eq(quoted, 0)
+            local db = assert(sql.get("bee:diagnostics_db"))
+            local rows = assert(db:query("SELECT cause FROM bee_diagnostics WHERE subject_id = ?", {id}))
+            db:release()
+            local quoting = 0
+            for _, row in ipairs(rows) do
+                if tostring(row.cause):find(sentinels.CREDENTIAL, 1, true) then quoting = quoting + 1 end
+            end
+            test.eq(quoting, 1)
             sweeper_hold.release(sweeper)
+        end)
+        test.it("says a cause was not kept without quoting it", function()
+            local id = "unkept-" .. tostring(time.now():unix_nano())
+            local db = assert(sql.get("bee:diagnostics_db"))
+            assert(db:execute("CREATE TRIGGER unkept_refusal BEFORE INSERT ON bee_diagnostics WHEN NEW.subject_id = '" .. id .. "' BEGIN SELECT RAISE(ABORT, 'refused'); END"))
+            local logs = assert(events.subscribe("logs", "logs.entry"))
+            local recorded = reasons.recorded(id, "raise", sentinels.cause())
+            local data = assert(logged(logs, UNKEPT_LOG, id), "the unkept cause is not reported")
+            logs:close()
+            assert(db:execute("DROP TRIGGER unkept_refusal"))
+            db:release()
+            test.eq(recorded, RAISED_ERROR)
+            test.is_nil(sentinels.leaked(assert(json.encode(data))))
+            test.eq(person.attempt(id), nil)
         end)
         test.it("ends a runner that raises before its claim with the recorded reason", function()
             local id = intend()

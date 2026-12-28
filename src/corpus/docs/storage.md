@@ -5,6 +5,26 @@ A node keeps its durable state in one SQLite database, the resource `bee:db`
 `.wippy/bee.db` under the node's state directory unless `BEE_DB` names another
 path. Registry history is kept apart by the runtime.
 
+## Failure causes
+
+The raw text of an unexpected failure can quote a credential, an environment
+value, a command argument or a path. Records carry a fixed reason, and the text
+goes to `bee:diagnostics_db`, its own file: `diagnostics.db` in the state
+directory of the built binary, `.wippy/diagnostics.db` or the path
+`BEE_DIAGNOSTICS_DB` names otherwise. It holds the newest 256 causes, each cut
+at 4 KiB on a character boundary, keyed by the attempt or service that failed.
+It has no change capture, sync export or workspace mount.
+
+`bee.diagnostics:record` writes it. `bee.diagnostics:read` answers it to a
+caller holding `bee.diagnostics.read`, which of the shell's commands only
+`bee.shell:main` holds; `bee client` does not. Bee puts the text in no tool,
+gateway or MCP reply, sync or hive message, thread record or session snapshot.
+
+A process running as the same OS user, such as a native agent or Terminal, can
+read the file: this boundary does not keep it out. The runtime's supervisor
+holds a service's error itself, and a scope granted `system.read` on
+`supervisor` reads it there.
+
 ## Ownership
 
 Each component owns the tables with its own prefix and no other component

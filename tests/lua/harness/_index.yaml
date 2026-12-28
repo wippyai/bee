@@ -860,11 +860,13 @@ entries:
   - json
   security:
     policies:
+    - bee.tests.diagnostics:person_policy
     - bee.placement.native.security:placement_exec_policy
     - bee.tests.harness:apply_test_policy
     - bee.tests.harness:carrier_spawn_policy
     - bee.tests.placement.native:log_watch_policy
   imports:
+    person: bee.tests.diagnostics:person
     sentinels: bee.tests.placement.native:sentinels
     agents: bee.harness.app:agents
     carrier_fixtures: bee.tests.harness:carrier_fixtures

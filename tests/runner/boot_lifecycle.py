@@ -55,6 +55,7 @@ def run(toolchain, failing):
     environment = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                    "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
                    "XDG_CACHE_HOME": str(home / ".cache"), "BEE_DB": str(root / "bee.db"),
+                   "BEE_DIAGNOSTICS_DB": str(root / "diagnostics.db"),
                    "BEE_ENV": str(root / "bee.env"), "GOMAXPROCS": "2"}
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true", "-o", "bee:terminal:hide_logs=false",

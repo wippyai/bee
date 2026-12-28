@@ -1,9 +1,10 @@
 -- SPDX-License-Identifier: MIT
 -- What placement records and answers for an error Bee did not write. Such text
 -- can quote a credential, an environment value, a command argument or a path,
--- so it goes to the runtime log alone, and the record names the step that
--- failed and how it ended.
+-- so it is kept for the person in bee.diagnostics alone, and the record names
+-- the step that failed and how it ended.
 local logger = require("logger")
+local funcs = require("funcs")
 local bounds = require("bounds")
 local M = {}
 -- raise: an error raised while a runner starts its attempt. command_start and
@@ -29,7 +30,11 @@ function M.recorded(attempt_id: string, source: Source, cause: unknown, cancelle
         if raw == nil then return cancelled and CANCELLED or RETURNED end
         text = ERRORED
     end
-    logger:error("Unexpected error text is kept out of the record", {attempt_id = attempt_id, recorded = text, cause = tostring(raw)})
+    local reply, call_error = funcs.call("bee.diagnostics:record", {kind = "attempt", id = attempt_id, stage = source, cause = tostring(raw)})
+    local kept = bounds.object(reply)
+    if call_error or not kept or kept.ok ~= true then
+        logger:error("Unexpected error text was not kept", {attempt_id = attempt_id, recorded = text})
+    end
     return text
 end
 -- contained runs work of a process that holds an attempt. An error it raises

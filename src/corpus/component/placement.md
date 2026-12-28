@@ -104,8 +104,8 @@ Failures are recorded as placement evidence.
 - Docker start refusal records `child.start_failed` and exposes its recorded reason
   as `start_failure` in status and placement events. An error raised in a runner,
   a runner's exit error and an executor's start error are recorded as a fixed
-  reason naming the step and how it ended; their raw text is in the node's
-  runtime log only. Threads reports a failed
+  reason naming the step and how it ended; their raw text is kept for the
+  person alone (`docs/storage`, Failure causes). Threads reports a failed
   launch as `start_failed`; cleanup still requires daemon proof of a stopped or absent container.
 - Joined Docker cleanup callers observe the first failure recorded after their
   request, even if a later supervision round completes cleanup before they read

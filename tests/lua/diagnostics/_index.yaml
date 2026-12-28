@@ -30,6 +30,35 @@ entries:
     actions: [funcs.call]
     resources: '*'
     effect: allow
+- name: person_policy
+  kind: security.policy.expr
+  meta:
+    type: test_support
+    comment: A suite that reads causes as the person does
+  policy:
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || (action == "funcs.security" && resource ==
+      "security") || action in ["security.policy.get", "security.scope.create"]
+    actions: [funcs.call, funcs.security, security.policy.get, security.scope.create]
+    resources: '*'
+    effect: allow
+- name: ring_db_policy
+  kind: security.policy
+  meta:
+    type: test_support
+    comment: A suite that inspects or refuses writes to the ring
+  policy:
+    actions: [db.get]
+    resources: [bee:diagnostics_db]
+    effect: allow
+- name: person
+  kind: library.lua
+  source: file://person.lua
+  meta:
+    type: test_support
+  modules: [funcs]
+  imports:
+    authority: bee.tests.support:authority
+    bounds: bee.drivers.values:bounds
 - name: ring_test
   kind: function.lua
   meta:

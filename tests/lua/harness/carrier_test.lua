@@ -26,6 +26,7 @@ local await_changes = require("await_changes")
 local json = require("json")
 local events = require("events")
 local logger = require("logger")
+local person = require("person")
 local sentinels = require("sentinels")
 local agents = require("agents")
 local ACTOR = "bee.test.carrier"
@@ -171,18 +172,16 @@ local function observations(records: {{[string]: unknown}}, event_name: string?)
     end
     return out
 end
--- logged answers the first unrecorded cause logged for the attempt, among the
--- entries written before this call.
-local function logged(logs, attempt_id: string): string?
+-- carried reports a log entry, written before this call, that quotes the
+-- sentinels.
+local function carried(logs): boolean
     local marker = "carrier log barrier " .. tostring(time.now():unix_nano())
     logger:info(marker)
-    local found: string? = nil
+    local quoted = false
     while true do
         local event = assert(bounds.object((logs:channel():receive())))
-        local entry = assert(bounds.object(assert(bounds.object(event.data)).entry))
-        if entry.message == marker then return found end
-        local data = assert(json.encode(event.data))
-        if entry.message == "Unexpected error text is kept out of the record" and data:find(attempt_id, 1, true) then found = found or data end
+        if assert(bounds.object(assert(bounds.object(event.data)).entry)).message == marker then return quoted end
+        if assert(json.encode(event.data)):find(sentinels.CREDENTIAL, 1, true) then quoted = true end
     end
     error("unreachable")
 end
@@ -275,7 +274,8 @@ local function define_tests()
             local thread_id, attempt_id = thread(), fresh("attempt")
             local logs = assert(events.subscribe("logs", "logs.entry"))
             local outcome = run_carrier("bee.harness.service:carrier", request(thread_id, attempt_id, {BEE_TEST_RAISE_AT_CLAIM = "1"}), "open", nil)
-            local raw = assert(logged(logs, attempt_id), "the raise is not logged")
+            local raw = assert(person.attempt(attempt_id), "the raise is not kept")
+            test.is_false(carried(logs))
             logs:close()
             test.contains(raw, sentinels.CREDENTIAL)
             settles_without_text(thread_id, attempt_id, outcome, "the runner ended before it started the agent: it raised an unexpected error")
@@ -303,7 +303,8 @@ local function define_tests()
             assert(process.send(tostring(message:from()), "bee.test.runner.release", {}))
             local outcome = await_carrier(pid, "carrier of a start error")
             install_policy()
-            local raw = assert(logged(logs, attempt_id), "the start error is not logged")
+            local raw = assert(person.attempt(attempt_id), "the start error is not kept")
+            test.is_false(carried(logs))
             logs:close()
             test.contains(raw, "fork/exec")
             test.contains(raw, sentinels.CREDENTIAL)

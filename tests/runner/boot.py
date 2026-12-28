@@ -156,7 +156,7 @@ def run(toolchain, fault):
     environment = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
                    "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CACHE_HOME": str(home / ".cache"),
                    "TMPDIR": str(temporary), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
-                   "BEE_DB": str(root / "bee.db"), "BEE_ENV": str(root / "bee.env"),
+                   "BEE_DB": str(root / "bee.db"), "BEE_DIAGNOSTICS_DB": str(root / "diagnostics.db"), "BEE_ENV": str(root / "bee.env"),
                    "WIPPY_CACHE_DIR": str(REPO / ".wippy/cache/boot"), "GOMAXPROCS": "2", "GOMEMLIMIT": "1GiB"}
     result = subprocess.run([str(toolchain), "-c", "test", "--host", "bee:terminal",
                              "--set", "security.strict_mode=true",

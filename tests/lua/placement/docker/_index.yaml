@@ -98,8 +98,6 @@ entries:
     timeout: 300s
   modules:
   - json
-  - events
-  - logger
   - time
   - funcs
   - registry
@@ -108,6 +106,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -130,8 +129,8 @@ entries:
     threads: bee.tests.threads:harness
   security:
     policies:
+    - bee.tests.diagnostics:person_policy
     - bee.tests.placement.native:apply_test_policy
-    - bee.tests.placement.native:log_watch_policy
     - bee.tests.placement.docker:creator_policy
     - bee.placement.docker.security:host_user_policy
 - name: stdin_test

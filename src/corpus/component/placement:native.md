@@ -328,7 +328,7 @@ Evidence names what failed: `grant.revoked`, `credential.replaced` or
 inside a running child cannot be scrubbed; enforcement is the stop. Startup
 refusals record their reason in `child.start_failed`; an error raised in the
 runner or returned by the executor's start is a fixed reason there, with its
-text in the node's runtime log only. Grant and
+text kept for the person alone (`docs/storage`, Failure causes). Grant and
 credential enforcement evidence names the refused authorization without
 recording credential values.
 

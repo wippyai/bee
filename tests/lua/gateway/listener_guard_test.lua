@@ -59,6 +59,25 @@ local function grant_used(grant_id: string): integer
     if not grant or read_error then error(tostring(read_error or "missing grant " .. grant_id)) end
     return grant.used
 end
+-- binding_grant gives a grant that lasts as long as one connection.
+local function binding_grant(binding_id: string): string
+    local db = assert(node_database.open())
+    local grant: grant_store.Grant = {grant_id = "guard-grant-" .. binding_id, domain = "gateway_access", owner_node = "node", workspace_id = WORKSPACE,
+        requester_id = "guard", granted_by = "guard", subject = {principal_id = "guard", audience = binding_id}, scope = {type = "exact", parameters = {}},
+        terms = {kind = "binding", time_basis = "absolute"}, provenance = {kind = "host_policy"}, metadata = {binding_id = binding_id},
+        state = "active", revision = 1, used = 0, created_at = BASE_TIME}
+    local problem = grant_store.create(db, grant)
+    db:release()
+    assert(not problem, problem)
+    return grant.grant_id
+end
+local function grant_state(grant_id: string): string
+    local db = assert(node_database.open())
+    local grant, read_error = grant_store.read(db, grant_id)
+    db:release()
+    assert(grant and not read_error, read_error)
+    return grant.state
+end
 local function tool_call(id: integer, name: string): () -> (mcp.Call?, number?, integer?, string?)
     return function(): (mcp.Call?, number?, integer?, string?)
         return {id = id, method = "tools/call", params = {name = name, arguments = {content = "probe"}}, notification = false}, nil, nil, nil
@@ -225,6 +244,56 @@ local function define_tests()
                 local status = bound:call("bee.gateway.binding:elevation", {operation = "status", binding_id = binding.binding_id, approval_id = "none"})
                 test.eq(error_code(status), "DENIED")
                 test.eq(assert(bounds.object(assert(bounds.object(status)).error)).message, "the attempt of this binding ended")
+            end)
+        end)
+        test.it("never brings back a binding whose attempt was stopped or ended, when the attempt becomes uncertain", function()
+            with_clean_listener(function()
+                for _, ending in ipairs({"stop_reason = 'stop.requested: by the case'", "exit_source = 'runner'"}) do
+                    local binding, token, action_id = open_fenced()
+                    local transport = {attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch, binding_id = binding.binding_id}
+                    local authorized = value(gateway.authorize_materialization(transport))
+                    local surface = assert((gateway.surface(binding)))
+                    local grant_id = binding_grant(binding.binding_id)
+                    test.eq(grant_state(grant_id), "active")
+                    local db = assert(node_database.open())
+                    for _, step in ipairs({"execution_state = 'running'", "execution_state = 'stopping', " .. ending, "execution_state = 'uncertain'"}) do
+                        assert(db:execute("UPDATE bee_attempts SET " .. step .. " WHERE attempt_id = ?", {binding.attempt_id}))
+                    end
+                    db:release()
+                    test.eq(value(gateway.check({binding_id = binding.binding_id})).valid, false)
+                    test.eq(error_code(select(2, gateway.authenticate(token, action_id, "tool"))), "UNAUTHENTICATED")
+                    test.eq(error_code(gateway.authorize_materialization(transport)), "DENIED")
+                    test.eq(error_code(gateway.materialize({attempt_id = binding.attempt_id, carrier_epoch = binding.carrier_epoch,
+                        binding_id = binding.binding_id, materialization_key = assert(bounds.id(authorized.materialization_key))})), "DENIED")
+                    test.eq(error_code(gateway.admit_call(binding, surface, "thread_message")), "DENIED")
+                    test.eq(grant_state(grant_id), "revoked")
+                end
+            end)
+        end)
+        test.it("keeps a connection whose attempt was lost without a stop", function()
+            with_clean_listener(function()
+                local binding, token, action_id = open_fenced()
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'uncertain' WHERE attempt_id = ?", {binding.attempt_id}))
+                db:release()
+                test.is_true(value(gateway.check({binding_id = binding.binding_id})).valid == true)
+                test.not_nil((gateway.authenticate(token, action_id, "tool")))
+            end)
+        end)
+        test.it("leaves one live holder of a workspace name after the stopped attempt that freed it becomes uncertain", function()
+            with_clean_listener(function()
+                local name = "stopped-" .. assert(uuid.v7()):sub(-12)
+                value(gateway.open({address = assert(gateway.endpoint())}))
+                local first = admit_fenced(nil, name)
+                local db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'stopping', stop_reason = 'stop.requested: by the case' WHERE attempt_id = ?", {first.attempt_id}))
+                db:release()
+                local second = admit_fenced(nil, name)
+                db = assert(node_database.open())
+                assert(db:execute("UPDATE bee_attempts SET execution_state = 'uncertain' WHERE attempt_id = ?", {first.attempt_id}))
+                db:release()
+                test.eq(value(gateway.check({binding_id = first.binding_id})).valid, false)
+                test.is_true(value(gateway.check({binding_id = second.binding_id})).valid == true)
             end)
         end)
         test.it("frees the workspace name of a connection whose attempt ended", function()

@@ -33,7 +33,8 @@ Every admitted attempt has one revocable binding for its subject, action,
 attempt, thread, host-assigned workspace name, owner incarnation, carrier epoch
 and exact tool set. A binding is live while it is not revoked, sealed or
 expired; admission records whether a placement attempt backs it, and such a
-binding is live only while that attempt is connected. The binding of an external
+binding is live only while that attempt is connected and was never asked to stop
+or seen to end. The binding of an external
 MCP client names no placement attempt and lives until its expiry. Names must be
 unique among live actions in one workspace; an omitted name is the action ID.
 The binding is created after durable launch preparation and before placement

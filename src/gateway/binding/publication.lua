@@ -11,7 +11,7 @@ type Fault = {code: string, message: string}
 type Reply = {ok: boolean, error: Fault?, value: unknown}
 type OriginView = {view_id: string, instance_id: string}
 type Binding = {binding_id: string, subject: string, action_id: string, attempt_id: string, thread_id: string, owner_incarnation: integer, carrier_epoch: integer,
-    tools: {string}, hooks: {string}, epoch: integer, credential_generation: integer, expires_at: string?, attempt_state: string?, placement_backed: boolean, revoked: boolean, sealed: boolean, policy_ref: string?, workspace_id: string?, workspace_name: string, origin_view: OriginView?}
+    tools: {string}, hooks: {string}, epoch: integer, credential_generation: integer, expires_at: string?, attempt_state: string?, attempt_stopped: boolean, placement_backed: boolean, revoked: boolean, sealed: boolean, policy_ref: string?, workspace_id: string?, workspace_name: string, origin_view: OriginView?}
 local function publication_call(value: unknown, fields: {string}): (Binding?, string?, unknown?, Reply?)
     local binding, refusal = gateway.own_binding(value)
     if not binding then return nil, nil, nil, refusal end

@@ -684,7 +684,7 @@ local function define_tests()
         end)
         test.it("holds a binding valid only under its epoch, before expiry and until revoked", function()
             local binding: gateway.Binding = {binding_id = "b", subject = "s", action_id = "a", attempt_id = "t", thread_id = "th", owner_incarnation = 1, carrier_epoch = 1, credential_generation = 1,
-                tools = {"thread_read"}, hooks = {}, epoch = 2, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, workspace_name = "a"}
+                tools = {"thread_read"}, hooks = {}, epoch = 2, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_name = "a"}
             local ok = gateway.valid(binding, {epoch = 2, restarts = 0})
             test.is_true(ok)
             local _, epoch = gateway.valid(binding, {epoch = 3, restarts = 0})
@@ -714,7 +714,7 @@ local function define_tests()
         end)
         test.it("does not fence a binding that carries no listener epoch, yet honors expiry and revocation", function()
             local binding: gateway.Binding = {binding_id = "b", subject = "s", action_id = "a", attempt_id = "t", thread_id = "th", owner_incarnation = 1, carrier_epoch = 1, credential_generation = 1,
-                tools = {"thread_read"}, hooks = {}, epoch = 0, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, workspace_name = "a"}
+                tools = {"thread_read"}, hooks = {}, epoch = 0, expires_at = "2999-01-01T00:00:00.000Z", revoked = false, sealed = false, placement_backed = false, attempt_stopped = false, workspace_name = "a"}
             test.is_true((gateway.valid(binding, {epoch = 9, restarts = 3})))
             binding.expires_at = "2000-01-01T00:00:00.000Z"
             local _, expired = gateway.valid(binding, {epoch = 9, restarts = 0})

@@ -1,9 +1,9 @@
 -- MIT. Binding row persistence.
 local liveness = require("liveness")
 local M = {}
--- BOUND reads a binding with the state of its attempt, which decides with the
+-- BOUND reads a binding with what its attempt records, which decides with the
 -- row whether the binding is live.
-local BOUND = "SELECT b.*, a.execution_state AS attempt_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE "
+local BOUND = "SELECT b.*, a.execution_state AS attempt_state, " .. liveness.stopped .. " AS attempt_stopped FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id WHERE "
 
 function M.by_id(db: sql.DB | sql.Transaction, binding_id: string)
     return db:query(BOUND .. "b.binding_id = ?", {binding_id})

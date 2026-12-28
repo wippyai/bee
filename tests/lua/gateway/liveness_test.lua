@@ -16,14 +16,25 @@ local EXPIRIES: {{name: string, at: string?}} = {
 local MISSING = "row missing"
 local STATES: {string} = {"intended", "starting", "running", "uncertain", "stopping", "exited", "start_failed", MISSING}
 local CONNECTED: {[string]: boolean} = {intended = true, starting = true, running = true, uncertain = true}
+-- What an attempt row records of a stop: the request to stop it, or the exit
+-- of its agent.
+local STOPS: {{name: string, reason: string?, exit: string?}} = {
+    {name = "never stopped"},
+    {name = "asked to stop", reason = "stop.requested: by the case"},
+    {name = "agent ended", exit = "runner"},
+}
 local function open(): sql.DB
     local db = assert(sql.get(DATABASE))
     assert(db:execute("DROP TABLE IF EXISTS bee_gateway_bindings"))
     assert(db:execute("DROP TABLE IF EXISTS bee_attempts"))
     assert(db:execute("CREATE TABLE bee_gateway_bindings (binding_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, placement_backed INTEGER NOT NULL, expires_at TEXT, revoked_at TEXT, sealed_at TEXT)"))
-    assert(db:execute("CREATE TABLE bee_attempts (attempt_id TEXT PRIMARY KEY, execution_state TEXT NOT NULL)"))
+    assert(db:execute("CREATE TABLE bee_attempts (attempt_id TEXT PRIMARY KEY, execution_state TEXT NOT NULL, stop_reason TEXT, exit_source TEXT)"))
     for _, state in ipairs(STATES) do
-        if state ~= MISSING then assert(db:execute("INSERT INTO bee_attempts VALUES (?, ?)", {state, state})) end
+        for _, stop in ipairs(STOPS) do
+            if state ~= MISSING then
+                assert(db:execute("INSERT INTO bee_attempts VALUES (?, ?, ?, ?)", {state .. ", " .. stop.name, state, stop.reason or sql.NULL, stop.exit or sql.NULL}))
+            end
+        end
     end
     return db
 end
@@ -37,15 +48,19 @@ local function define_tests()
             for _, expiry in ipairs(EXPIRIES) do
                 for _, backed in ipairs({true, false}) do
                     for _, state in ipairs(STATES) do
-                        for _, revoked in ipairs({false, true}) do
-                            for _, sealed in ipairs({false, true}) do
-                                local id = table.concat({expiry.name, backed and "placement" or "synthetic", state,
-                                    revoked and "revoked" or "unrevoked", sealed and "sealed" or "unsealed"}, ", ")
-                                local unexpired = expiry.name == "future" or (expiry.name == "none" and backed)
-                                expected[id] = not revoked and not sealed and unexpired and (not backed or CONNECTED[state] == true)
-                                assert(db:execute("INSERT INTO bee_gateway_bindings VALUES (?, ?, ?, ?, ?, ?)",
-                                    {id, state, backed and 1 or 0, expiry.at or sql.NULL, revoked and NOW or sql.NULL, sealed and NOW or sql.NULL}))
-                                cases = cases + 1
+                        for _, stop in ipairs(STOPS) do
+                            for _, revoked in ipairs({false, true}) do
+                                for _, sealed in ipairs({false, true}) do
+                                    local attempt = state .. ", " .. stop.name
+                                    local id = table.concat({expiry.name, backed and "placement" or "synthetic", attempt,
+                                        revoked and "revoked" or "unrevoked", sealed and "sealed" or "unsealed"}, ", ")
+                                    local unexpired = expiry.name == "future" or (expiry.name == "none" and backed)
+                                    local connected = CONNECTED[state] == true and stop.name == "never stopped"
+                                    expected[id] = not revoked and not sealed and unexpired and (not backed or connected)
+                                    assert(db:execute("INSERT INTO bee_gateway_bindings VALUES (?, ?, ?, ?, ?, ?)",
+                                        {id, attempt, backed and 1 or 0, expiry.at or sql.NULL, revoked and NOW or sql.NULL, sealed and NOW or sql.NULL}))
+                                    cases = cases + 1
+                                end
                             end
                         end
                     end
@@ -55,7 +70,7 @@ local function define_tests()
             for _, row in ipairs(assert(db:query("SELECT b.binding_id FROM bee_gateway_bindings b WHERE " .. liveness.condition, {NOW}))) do
                 selected[tostring(row.binding_id)] = true
             end
-            local rows = assert(db:query("SELECT b.*, a.execution_state AS attempt_state FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id"))
+            local rows = assert(db:query("SELECT b.*, a.execution_state AS attempt_state, (a.stop_reason IS NOT NULL OR a.exit_source IS NOT NULL) AS attempt_stopped FROM bee_gateway_bindings b LEFT JOIN bee_attempts a ON a.attempt_id = b.attempt_id"))
             test.eq(#rows, cases)
             for _, row in ipairs(rows) do
                 local id = tostring(row.binding_id)

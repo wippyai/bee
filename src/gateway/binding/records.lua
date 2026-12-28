@@ -80,7 +80,7 @@ local function binding_of(row: Row): (Binding?, string?)
     if origin_error then return nil, origin_error end
     return {binding_id = binding_id, subject = subject, action_id = action_id, attempt_id = attempt_id,
         thread_id = thread_id, owner_incarnation = owner_incarnation, carrier_epoch = carrier_epoch, tools = names, hooks = hook_names,
-        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, attempt_state = optional_text(row.attempt_state, 40), placement_backed = placement_backed == 1, revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
+        epoch = epoch, credential_generation = credential_generation, expires_at = expires_at, attempt_state = optional_text(row.attempt_state, 40), attempt_stopped = row.attempt_stopped == 1, placement_backed = placement_backed == 1, revoked = revoked_at ~= nil, sealed = sealed_at ~= nil,
         policy_ref = policy_ref, workspace_id = workspace_id, workspace_name = stored_name, origin_view = origin}, nil
 end
 local function view(binding: Binding): Object

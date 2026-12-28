@@ -28,6 +28,14 @@ function M.draw(width: integer, height: integer, preferences: appearance.Prefere
     return screen(width, height, preferences, {{y = 3, text = heading or "Restoring Agent"}, {y = 5, text = status}}, footer or "Esc or Ctrl+Q cancels recovery")
 end
 
+-- A failed start shows why no agent runs and where the person reads what Bee
+-- kept of the cause.
+function M.failed(width: integer, height: integer, preferences: appearance.Preferences, status: string,
+    footer: string): frame.View
+    return screen(width, height, preferences, {{y = 3, text = "Agent launch failed"}, {y = 5, text = status},
+        {y = 7, text = "Causes Bee kept are in BEE → Recent failures on this node.", role = "muted"}}, footer)
+end
+
 -- A refused restore names its reason and the way to a new session. While an
 -- earlier agent may still run, the person can look for it and say it is gone;
 -- what an ended agent left running, the person can end from here, and where

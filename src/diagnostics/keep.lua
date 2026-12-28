@@ -6,14 +6,15 @@ local registry = require("registry")
 local bounds = require("bounds")
 local utf8_text = require("utf8_text")
 local M = {}
-type Failure = {kind: string, id: string, stage: string, label: string, reason: string, cause: unknown}
+-- announced says the producer raises the notice of this failure itself.
+type Failure = {kind: string, id: string, stage: string, label: string, reason: string, cause: unknown, announced: boolean?}
 
 -- keep records one failure and reports whether the ring holds it. The answer
 -- carries no text of the cause.
 function M.keep(failure: Failure): boolean
     local label = utf8_text.cut((failure.label:gsub("%c", " ")), 160)
     local reply, call_error = funcs.call("bee.diagnostics:record", {kind = failure.kind, id = failure.id, stage = failure.stage,
-        label = label, reason = failure.reason, cause = tostring(failure.cause)})
+        label = label, reason = failure.reason, cause = tostring(failure.cause), announced = failure.announced})
     local kept = bounds.object(reply)
     return not call_error and kept ~= nil and kept.ok == true
 end

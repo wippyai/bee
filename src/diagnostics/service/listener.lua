@@ -20,7 +20,7 @@ end
 
 local function hold(state: transitions.State)
     if not keep.keep({kind = "service", id = state.id, stage = state.status, label = label(state.id),
-        reason = "the supervisor reports it " .. state.status, cause = state.details or state.status}) then
+        reason = "the supervisor reports it " .. state.status, cause = state.details or state.status, announced = true}) then
         logger:error("A service's error text was not kept", {service = state.id, status = state.status})
     end
 end

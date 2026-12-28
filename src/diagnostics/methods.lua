@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
 local security = require("security")
+local events = require("events")
+local logger = require("logger")
 local store = require("store")
 local bounds = require("bounds")
 local M = {}
@@ -18,6 +20,12 @@ function M.record(value: unknown): Reply
     if not subject or not stage or not label or not reason or type(cause) ~= "string" then return {ok = false, code = "INVALID"} end
     local kept = store.record(subject, {stage = stage, label = label, reason = reason, cause = cause})
     if not kept then return {ok = false, code = "STORAGE"} end
+    -- The node's own shell raises its notice. A producer that announces the
+    -- failure itself says so.
+    if request.announced ~= true then
+        local sent = events.send("bee.attention", "failure.kept", subject.id, {subject = subject.id})
+        if not sent then logger:error("A kept failure raised no notice", {kind = subject.kind, id = subject.id}) end
+    end
     return {ok = true}
 end
 

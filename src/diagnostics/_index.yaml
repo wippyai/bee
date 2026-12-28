@@ -36,19 +36,19 @@ entries:
     comment: Keeps the raw cause of a failure for the person at the node
   source: file://methods.lua
   method: record
-  modules: [security]
+  modules: [security, events, logger]
   imports:
     store: bee.diagnostics:store
     bounds: bee.drivers.values:bounds
   security:
-    policies: [bee.diagnostics.security:ring]
+    policies: [bee.diagnostics.security:ring, bee.diagnostics.security:announce]
 - name: recent
   kind: function.lua
   meta:
     comment: Answers the kept failures and their raw causes, newest first, or whether any is new to the person, to a caller allowed bee.diagnostics.read
   source: file://methods.lua
   method: recent
-  modules: [security]
+  modules: [security, events, logger]
   imports:
     store: bee.diagnostics:store
     bounds: bee.drivers.values:bounds

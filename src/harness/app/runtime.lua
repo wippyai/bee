@@ -103,7 +103,7 @@ local function failed(screen: Screen, status: string, settle: (() -> string)?)
         waits[1] = {channel = settled, take = function(message: unknown): string? status, pending = tostring(message), false; return nil end}
     end
     launch_screen.hold(screen, function(width: integer, height: integer, preferences: appearance.Preferences): frame_ui.View
-        return restore_view.draw(width, height, preferences, status, "Agent launch failed", pending and "Cleanup pending; Esc closes without waiting" or "Esc or Ctrl+Q closes")
+        return restore_view.failed(width, height, preferences, status, pending and "Cleanup pending; Esc closes without waiting" or "Esc or Ctrl+Q closes")
     end, waits)
 end
 

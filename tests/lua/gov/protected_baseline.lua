@@ -149,6 +149,7 @@ return {
     "bee.docs.env:corpus_ref",
     "bee.docs.env:resources",
     "bee.docs:protocol",
+    "bee.diagnostics.security:announce",
     "bee.diagnostics.security:attach",
     "bee.diagnostics.security:capture",
     "bee.diagnostics.security:listener",

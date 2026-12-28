@@ -3306,7 +3306,7 @@ entries:
     type: test_support
     comment: A suite that composes the session owner's scope and reads the attempts it admitted
   policy:
-    actions: [security.policy_group.get, security.policy.get, security.scope.create]
+    actions: [security.policy_group.get, security.policy.get, security.scope.create, events.subscribe]
     resources: '*'
     effect: allow
 - name: retained_failure_test
@@ -3317,7 +3317,7 @@ entries:
     type: test
     suite: bee
     timeout: 120s
-  modules: [registry, security, process, channel, time, tty, uuid, sql]
+  modules: [registry, security, process, channel, time, tty, uuid, sql, events]
   security:
     policies:
     - bee.tests.harness:apply_test_policy

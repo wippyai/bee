@@ -21,6 +21,14 @@ entries:
     actions: [db.get, fs.get, env.get, registry.overlay.get, registry.overlay.apply, registry.overlay.create.db.sql.sqlite]
     resources: '*'
     effect: allow
+- name: announce
+  kind: security.policy
+  meta:
+    comment: The record function announces a kept failure to the node's shell
+  policy:
+    actions: [events.send]
+    resources: [bee.attention]
+    effect: allow
 - name: capture
   kind: security.policy.expr
   meta:

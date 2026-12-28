@@ -86,6 +86,8 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     -- hears it nor shows the causes.
     local attention_events = own and assert(events.subscribe("bee.attention", "service.failed")) or nil
     local attention = attention_events and attention_events:channel() or nil
+    local kept_events = own and assert(events.subscribe("bee.attention", "failure.kept")) or nil
+    local kept = kept_events and kept_events:channel() or nil
     for _, member in ipairs(system.cluster.members() or {}) do
         if type(member.id) == "string" then actions.check(state, membership.member(state.hive, member.id)) end
     end
@@ -108,6 +110,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
             cluster:case_receive(), served:case_receive()}
         if state.alert_fade then list[#list + 1] = state.alert_fade:case_receive() end
         if attention then list[#list + 1] = attention:case_receive() end
+        if kept then list[#list + 1] = kept:case_receive() end
         for _, updated in pairs(state.updates) do list[#list + 1] = updated:case_receive() end
         return list
     end
@@ -116,8 +119,9 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     local function handle(chosen: channel.SelectResult): boolean
         if chosen.channel == state.alert_fade then
             state.alert_fade = nil; state.alert_popup = false
-        elseif attention and chosen.channel == attention then
-            if not chosen.ok then attention = nil
+        elseif (attention and chosen.channel == attention) or (kept and chosen.channel == kept) then
+            if not chosen.ok then
+                if chosen.channel == attention then attention = nil else kept = nil end
             elseif state.failures then actions.load_failures(state)
             else state.failed = true end
         elseif chosen.channel == lifecycle then
@@ -208,12 +212,14 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         local saved_state = display_state.handover(state, unhandled)
         membership_events:close()
         if attention_events then attention_events:close() end
+        if kept_events then kept_events:close() end
         surface:close()
         process.upgrade("", saved_state)
         return 0
     end
     membership_events:close()
     if attention_events then attention_events:close() end
+    if kept_events then kept_events:close() end
     display_state.detach(state)
     surface:close()
     tty.mouse(false)

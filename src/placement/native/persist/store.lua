@@ -360,6 +360,21 @@ function M.claim(db: sql.DB, attempt_id: string, update: Update): (Result, Row?)
     end)
     return result, claimed
 end
+-- lose_unended records that the end of a child is unproven. An attempt whose
+-- end another recorded meanwhile is answered as it stands.
+function M.lose_unended(db: sql.DB, attempt_id: string, evidence: {kind: string, detail: string}): Result
+    return commit(db, function(tx: sql.Transaction): Result
+        local row, row_error = state(tx, attempt_id)
+        if not row then return {ok = false, code = "STORAGE", message = row_error or "attempt is not recorded"} end
+        local execution = placement_decode.execution(row.execution_state)
+        if execution and types.ended(execution) then
+            local attempt, invalid = project(row)
+            if not attempt then return {ok = false, code = "STORAGE", message = invalid} end
+            return {ok = true, attempt = attempt}
+        end
+        return M.change(tx, attempt_id, {change = "lose", evidence = evidence})
+    end)
+end
 local function failed_start(tx: sql.Transaction, attempt_id: string, row: Row, reason: string): Result
     local execution = placement_decode.execution(row.execution_state)
     if row.placement_kind ~= "docker" and row.spawn ~= "none" then

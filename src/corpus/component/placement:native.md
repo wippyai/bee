@@ -170,7 +170,15 @@ session home use separate attempt homes.
 its admitted setup initializers into a newly created attempt home. Claude's
 format also initializes `.claude/.claude.json` with only `hasCompletedOnboarding: true`
 when login bytes are present; this lets Claude Code recognize the imported
-subscription without importing unrelated home state. Setup configuration is
+subscription without importing unrelated home state.
+
+A file the driver's folder trust names has one writer per launch.
+Materialization composes it from the login initializer or the delivery that
+targets it, applies the trust the person's consent admits, and publishes it
+once; nothing a CLI wrote there is read. A login initializer applies when the
+launch delivers a login or the retained home marked for that source holds its
+login file, as after a sign-in inside it. The composed file has no retained digest: the attempt
+records the document without the trust, and ending the trust writes that back. Setup configuration is
 copied as admitted, or created empty only when its host declaration marks it as
 a composition base. Bee's generated provider configuration is then composed by
 the selected driver.
@@ -320,6 +328,13 @@ their rows change in the transaction that replaces it, with
 `sweep_bound` live attempts every scheduling delay through the
 owner-independent `reconcile_attempt` and `stop_attempt`, so an attempt
 whose authority no longer holds is stopped without waiting for the next owner call.
+A pass asks a live runner or window nothing and waits for no answer from it: it
+checks grants, delivers a recorded stop and watches the process, and reconciles
+the attempt once that process is gone. A process that cannot answer holds up the
+supervision of no other attempt. An attempt left `uncertain` by a runner whose
+end is recorded is proven by a later pass, once its process group is empty or
+the machine restarted; it takes a place in a pass only after the attempts that
+run.
 `capabilities` reports `revocation_enforcement` with the scheduling delay,
 the reconcile timeout, the per-attempt stop grace and the sweep bound as
 separate figures, because the sweep interval alone is not a stop deadline.

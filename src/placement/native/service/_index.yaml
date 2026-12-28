@@ -378,6 +378,7 @@ entries:
     bounds: bee.drivers.values:bounds
     homes: bee.placement.native.service:homes
     trust: bee.driver.descriptor:trust
+    types: bee.placement:types
 - name: preparation
   kind: library.lua
   source: file://preparation.lua

@@ -123,6 +123,13 @@ local function reconcile(id: string)
     local reply = service.reconcile_attempt(attempt)
     test.is_true(reply.ok, reply.error and reply.error.message)
 end
+-- retire ends an attempt a case leaves unproven, which supervision would
+-- otherwise keep looking at.
+local function retire(id: string)
+    local db = assert(store.open())
+    assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+    db:release()
+end
 local function failed_once(id: string): string
     local attempt, _, kinds = read(id)
     test.eq(attempt.execution_state, "start_failed")
@@ -368,6 +375,7 @@ local function define_tests()
                 test.eq(read(id).execution_state, "uncertain")
                 test.eq(detail(id, "child.unproven"), "the runner ended: " .. FAILED_END .. "; a child may exist")
                 unrecorded(id)
+                retire(id)
                 sweeper_hold.release(sweeper)
             end)
         end
@@ -581,6 +589,152 @@ local function define_tests()
             test.eq(kinds["runner.exited"], 1)
             failed_once(id)
         end)
+        test.it("serves every other attempt when the presence of a live runner cannot be read", function()
+            local sweeper = sweeper_hold.hold()
+            -- A live runner that reads no control message, so a question to
+            -- it is never answered.
+            local silent, runner = claimed()
+            local db = assert(store.open())
+            assert(arrange.put(db, silent, {execution = "running", evidence = {kind = "child.started", detail = "the case runs it"}}).ok)
+            local stops = assert(process.listen(protocol.TOPIC_CONTROL, {message = true}))
+            local other = intend()
+            assert(arrange.put(db, other, {execution = "stopping", fields = {runner_pid = process.pid(), control_token = other},
+                evidence = {kind = "stop.requested", detail = "the case runs it"}}).ok)
+            db:release()
+            local client = funcs.new():with_context({["bee.test.read.fault"] = silent}):with_actor(principals.actor(SWEEPER))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+            local pass = assert(client:async("bee.tests.placement.native:fixture_sweep", {}))
+            local finished = channel.select({pass:response():case_receive(), time.after("10s"):case_receive()}).channel == pass:response()
+            local served = false
+            if finished then
+                while not served do
+                    local selected = channel.select({stops:case_receive(), time.after("5s"):case_receive()})
+                    if selected.channel ~= stops then break end
+                    served = assert(bounds.object(selected.value:payload():data())).control_token == other
+                end
+            end
+            kill(runner)
+            db = assert(store.open())
+            for _, id in ipairs({silent, other}) do
+                assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+            end
+            db:release()
+            process.unlisten(stops)
+            sweeper_hold.release(sweeper)
+            test.is_true(finished, "the pass waits for a live runner")
+            test.is_true(served, "the other attempt's recorded stop is delivered")
+            local payload, problem = pass:result()
+            assert(not problem, tostring(problem))
+            local reply = assert(bounds.object(assert(payload):data()))
+            test.eq(assert(bounds.object(reply.error)).code, "STORAGE", "a pass that could not read an attempt is not a success")
+        end)
+        test.it("answers a stop with a storage failure and leaves the live runner's attempt when it cannot be read", function()
+            local sweeper = sweeper_hold.hold()
+            local id, runner = claimed()
+            local db = assert(store.open())
+            assert(arrange.put(db, id, {execution = "running", evidence = {kind = "child.started", detail = "the case runs it"}}).ok)
+            db:release()
+            local client = funcs.new():with_context({["bee.test.read.fault"] = id}):with_actor(principals.actor(OWNER))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+            local raw, problem = client:call("bee.placement.native.binding:stop", {attempt_id = id})
+            assert(not problem, tostring(problem))
+            local reply = principals.reply(raw)
+            local attempt, _, kinds = read(id)
+            kill(runner)
+            db = assert(store.open())
+            assert(arrange.put(db, id, {execution = "exited", cleanup = "complete", evidence = {kind = "test.retired", detail = "the case ends its own attempt"}}).ok)
+            db:release()
+            sweeper_hold.release(sweeper)
+            test.eq(attempt.execution_state, "running")
+            test.is_nil(kinds["stop.unproven"])
+            test.eq(assert(reply.error).code, "STORAGE")
+        end)
+        -- A process group number no process holds.
+        local EMPTY_GROUP = 2147480000
+        -- swept and runner_end are the two observers, each in a call of its own.
+        local function swept() observe("bee.tests.placement.native:fixture_sweep", {}, SWEEPER) end
+        local function runner_end(id: string, runner: string)
+            observe("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed"}, RUNNERS)
+        end
+        -- unusable asserts that the gateway refuses the binding of the attempt.
+        local function unusable(binding: string)
+            test.eq(gateway_call("bee.gateway.binding:check", {binding_id = binding}).valid, false)
+        end
+        -- running_without_child_exit is a claimed attempt whose child is recorded
+        -- in a group with no member left, with no exit recorded.
+        local function emptied(): (string, string, string)
+            local id, runner = claimed(true)
+            local binding = bound(id)
+            local db = assert(store.open())
+            assert(arrange.put(db, id, {execution = "running", fields = {pid = EMPTY_GROUP, pgid = EMPTY_GROUP, boot_id = service.host_boot()},
+                evidence = {kind = "child.started", detail = "the case runs it"}}).ok)
+            db:release()
+            return id, runner, binding
+        end
+        -- proven asserts what the runner's end and the proof of the empty group
+        -- leave behind.
+        local function proven(id: string, binding: string)
+            local attempt, row, kinds = read(id)
+            test.eq(attempt.execution_state, "exited")
+            test.eq(attempt.exit_source, "reconcile")
+            test.is_nil(row.runner_pid)
+            test.eq(kinds["group.ended"], 1)
+            test.eq(kinds["gateway.revoked"], 1)
+            test.not_nil(kinds["runner.exited"])
+            test.is_nil(kinds["reconcile.unobserved"])
+            test.is_true(revoked(binding))
+            unusable(binding)
+        end
+        for name, sweep_first in pairs(ORDERS) do
+            test.it("ends a stopped start whose runner ended before asking for a child: " .. name, function()
+                local sweeper = sweeper_hold.hold()
+                local id, runner = claimed(true)
+                local binding = bound(id)
+                local db = assert(store.open())
+                assert(store.transition(db, id, {change = "stop", facts = {stop_mode = "forced"}, evidence = {kind = "stop.requested", detail = "by the case"}}).ok)
+                db:release()
+                kill(runner)
+                if sweep_first then swept(); runner_end(id, runner) else runner_end(id, runner); swept() end
+                sweeper_hold.release(sweeper)
+                local attempt, row, kinds = read(id)
+                test.eq(attempt.execution_state, "exited")
+                test.is_true(attempt.start_cancelled)
+                test.is_nil(attempt.start_failure)
+                test.is_nil(row.runner_pid)
+                test.eq(kinds["child.not_started"], 1)
+                for _, kind in ipairs({"reconcile.unobserved", "child.unproven", "child.start_failed", "runner.exited"}) do
+                    test.is_nil(kinds[kind], kind)
+                end
+                unusable(binding)
+            end)
+            test.it("proves the exit of a child whose group is empty when its runner ends: " .. name, function()
+                local sweeper = sweeper_hold.hold()
+                local id, runner, binding = emptied()
+                kill(runner)
+                if sweep_first then swept(); runner_end(id, runner) else runner_end(id, runner) end
+                swept()
+                sweeper_hold.release(sweeper)
+                proven(id, binding)
+            end)
+        end
+        test.it("releases a runner whose child the sweep proves while the runner's end is recorded", function()
+            local sweeper = sweeper_hold.hold()
+            local id, runner, binding = emptied()
+            kill(runner)
+            local held = assert(process.listen("bee.test.lost.held", {message = true}))
+            local client = funcs.new():with_context({["bee.test.lost.controller"] = process.pid()}):with_actor(principals.actor(RUNNERS))
+                :with_scope(security.new_scope({assert(security.policy("bee.tests.placement.native:client_test_policy"))}))
+            local ending = assert(client:async("bee.tests.placement.native:fixture_runner_ended", {attempt_id = id, runner = runner, cause = "killed"}))
+            local message = assert((held:receive()))
+            swept()
+            assert(process.send(assert(bounds.id(assert(bounds.object(message:payload():data())).observer)), "bee.test.lost.release", {}))
+            assert(ending:response():receive())
+            local _, problem = ending:result()
+            assert(not problem, tostring(problem))
+            process.unlisten(held)
+            sweeper_hold.release(sweeper)
+            proven(id, binding)
+        end)
         test.it("leaves an ended attempt as it is when its failure is recorded late", function()
             local id, runner = claimed()
             kill(runner)
@@ -647,6 +801,7 @@ local function define_tests()
             test.eq(read(id).execution_state, "uncertain")
             test.eq(detail(id, "runner.exited"), "the runner ended without its child's result: " .. FAILED_END)
             unrecorded(id)
+            retire(id)
             sweeper_hold.release(sweeper)
         end)
         test.it("logs the raised text for the node's operator", function()

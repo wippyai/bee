@@ -174,6 +174,18 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         if file.composition then composed[file.composition.base_path] = true end
     end
     local provider_home = request.launch.provider_home
+    local trust_mapping: {[string]: unknown}? = nil
+    local trusted_path: string? = nil
+    local trust_written = false
+    -- What a login initializer gives the trust file, which is composed once below.
+    local trust_input: string? = nil
+    local isolated = provider_home and provider_home.private
+    if isolated then
+        local fields = descriptor and bounds.object(descriptor.options.fields)
+        local field = fields and bounds.object(fields.folder_trust)
+        local mapping = field and bounds.object(field.trust)
+        if mapping and mapping.file then trust_mapping = mapping end
+    end
     for _, secret in ipairs(request.secrets) do
         local label = "credential " .. secret.name
         local function denied(reason: string): (Prepared?, string?, string?)
@@ -246,6 +258,18 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                 evidence(db, attempt_id, "configuration.refused", "configuration overlaps provider login state")
                 return refused("configuration overlaps provider login state")
             end
+            -- An initializer for the trust file is an input of its composition,
+            -- neither written nor bound on its own.
+            local own_files: {formats.Initializer} = {}
+            local trust_initializer: formats.Initializer? = nil
+            for _, item in ipairs(login_file.initialize) do
+                if not trust_mapping or item.path ~= trust_mapping.file then
+                    own_files[#own_files + 1] = item
+                else
+                    trust_initializer = item
+                end
+            end
+            login_file.initialize = own_files
             local replayed = false
             if retained_home then
                 local session_ref = request.session_ref
@@ -293,6 +317,17 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
                         writebacks[#writebacks + 1] = {name = secret.name, source_digest = tostring(delivered.source_digest), path = item.path}
                     end
                 end
+            end
+            -- A login initializer describes a home that has a login: the
+            -- delivered one, or the one this session's retained home holds.
+            if trust_initializer then
+                local held = delivered.value ~= nil
+                if not held and replayed then
+                    local retained, held_error = homes.login_held(selected_home_path, source)
+                    if retained == nil then return denied(held_error or "file login refused") end
+                    held = retained
+                end
+                if held or trust_initializer.on_missing_login == true then trust_input = trust_initializer.content end
             end
             evidence(db, attempt_id, "credential.materialized", label .. " file login " .. (replayed and "retained" or (delivered.value and "seeded" or "unseeded")))
         elseif not delivered.value then
@@ -347,16 +382,6 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         evidence(db, attempt_id, "workdir.failed", prepare_error or "workdir preparation failed")
         return refused(prepare_error or "workdir preparation failed")
     end
-    local trust_mapping: {[string]: unknown}? = nil
-    local trusted_path: string? = nil
-    local trust_written = false
-    local isolated = provider_home and provider_home.private
-    if isolated then
-        local fields = descriptor and bounds.object(descriptor.options.fields)
-        local field = fields and bounds.object(fields.folder_trust)
-        local mapping = field and bounds.object(field.trust)
-        if mapping and mapping.file then trust_mapping = mapping end
-    end
     local authority = request.authority_grant_id
     local consent: grants.Grant? = nil
     if authority and isolated and not guest_home then
@@ -393,10 +418,28 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
         local physical, trust_error = trust.admit(work_dir, roots, executor, mapping.repository_root == true, bounds.ids(mapping.project_config, true), extra_roots)
         if not physical then return refused(trust_error or "Folder trust scope refused") end
         trust_mapping, trusted_path, work_dir = mapping, physical, physical
-        local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping)
-        if lifetime_error then return refused(lifetime_error) end
         local flag = bounds.line(mapping.flag, 128)
-        if flag then arguments[#arguments + 1] = flag; trust_written = true end
+        if flag then
+            local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping, nil)
+            if lifetime_error then return refused(lifetime_error) end
+            arguments[#arguments + 1] = flag
+            trust_written = true
+        end
+    end
+    -- compose_trust publishes the trust file once: what Bee gives it, then the
+    -- trust the consent admits.
+    local function compose_trust(mapping: {[string]: unknown}, path: string, input: string?): (string?, string?, boolean?)
+        local content, render_error = trust.render(mapping, trusted_path, input)
+        if not content then return nil, render_error or "Trust configuration refused", false end
+        if not owns_attempt() then return nil, "attempt no longer owns configuration materialization", false end
+        if trusted_path and consent then
+            local untrusted, untrusted_error = trust.render(mapping, nil, input)
+            if not untrusted then return nil, untrusted_error or "Trust configuration refused", false end
+            local lifetime_error = trust_lifetime.bind(db, attempt_id, consent, selected_home_path, mapping, untrusted)
+            if lifetime_error then return nil, lifetime_error, false end
+            return trust_lifetime.publish(db, attempt_id, content, created_parents)
+        end
+        return homes.publish_configuration(selected_home_path, path, content, created_parents, true)
     end
     for _, file in ipairs(delivery.files) do
         local base: string? = nil
@@ -460,6 +503,12 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local invalid = configuration_refusal(file.composition.base_path, base)
             if invalid then return refused(invalid) end
         end
+        -- The authored trust document is recorded with the attempt, which holds no credential.
+        if trusted_path and trust_mapping and trust_mapping.file == file.path and file.secret_fields then
+            local reason = "Folder trust cannot record a configuration that carries credentials"
+            evidence(db, attempt_id, "configuration.refused", reason)
+            return refused(reason)
+        end
         local content, content_error = configuration.render(file, environment, request.gateway, base)
         if not content then
             evidence(db, attempt_id, "configuration.refused", content_error or "configuration")
@@ -469,24 +518,21 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
             local privacy_error = homes.check_private_root()
             if privacy_error then return refused(privacy_error) end
         end
-        if trust_mapping and trust_mapping.file == file.path then
-            local trusted, trust_error = trust.render(trust_mapping, trusted_path, content)
-            if not trusted then return refused(trust_error or "Trust configuration refused") end
-            content = trusted
-            trust_written = true
-        end
-        if not owns_attempt() then
-            return refused("attempt no longer owns configuration materialization")
-        end
         local written: string? = nil
         local write_error: string? = nil
         local published_uncertain: boolean? = nil
-        if trusted_path and trust_mapping and trust_mapping.file == file.path then
-            written, write_error, published_uncertain = trust_lifetime.publish(db, attempt_id, content, created_parents)
-        elseif retained_home then
-            written, write_error, published_uncertain = homes.publish_configuration(selected_home_path, file.path, content, created_parents, file.composition ~= nil)
+        if trust_mapping and trust_mapping.file == file.path then
+            written, write_error, published_uncertain = compose_trust(trust_mapping, file.path, content)
+            trust_written = true
         else
-            written, write_error = homes.write_protected(selected_home_path, file.path, content, created_parents)
+            if not owns_attempt() then
+                return refused("attempt no longer owns configuration materialization")
+            end
+            if retained_home then
+                written, write_error, published_uncertain = homes.publish_configuration(selected_home_path, file.path, content, created_parents, file.composition ~= nil)
+            else
+                written, write_error = homes.write_protected(selected_home_path, file.path, content, created_parents)
+            end
         end
         if not written then
             evidence(db, attempt_id, published_uncertain and "configuration.uncertain" or "configuration.refused", tostring(write_error))
@@ -496,14 +542,12 @@ function M.prepare(db: sql.DB, request: types.Spec, attempt_id: string, generati
     end
     if trust_mapping and trust_mapping.file and not trust_written then
         local path = bounds.subpath(trust_mapping.file)
-        local content, trust_error = trust.render(trust_mapping, trusted_path, nil)
-        if not path or not content then return refused(trust_error or "Trust configuration path unavailable") end
-        if not owns_attempt() then return refused("attempt no longer owns configuration materialization") end
-        local written: string? = nil
-        local write_error: string? = nil
-        if trusted_path then written, write_error = trust_lifetime.publish(db, attempt_id, content, created_parents)
-        else written, write_error = homes.publish_configuration(selected_home_path, path, content, created_parents, true) end
-        if not written then return refused(write_error or "Trust configuration publication refused") end
+        if not path then return refused("Trust configuration path unavailable") end
+        local written, write_error, published_uncertain = compose_trust(trust_mapping, path, trust_input)
+        if not written then
+            evidence(db, attempt_id, published_uncertain and "configuration.uncertain" or "configuration.refused", tostring(write_error))
+            return refused(write_error or "Trust configuration publication refused")
+        end
     end
     if trusted_path and consent then
         local current = grants.read(db, consent.grant_id)

@@ -4,6 +4,7 @@ local json = require("json")
 local access = require("access")
 local profile_values = require("profile_values")
 local placement_profiles = require("placement_profiles")
+local utf8_text = require("utf8_text")
 local M = {}
 M.SCHEMA = "bee.agent-profile@3"
 M.MAX_OPTIONS = 128
@@ -207,12 +208,7 @@ end
 function M.bounded_name(base: string, suffix: string): string
     local room = M.MAX_NAME_BYTES - #suffix
     if #base <= room then return base .. suffix end
-    local lead = room
-    while lead > 1 and base:byte(lead) >= 128 and base:byte(lead) < 192 do lead = lead - 1 end
-    local first = base:byte(lead)
-    local width = first >= 240 and 4 or first >= 224 and 3 or first >= 192 and 2 or 1
-    local cut = base:sub(1, lead + width - 1 <= room and room or lead - 1)
-    return trimmed(cut) .. suffix
+    return trimmed(utf8_text.cut(base, room)) .. suffix
 end
 local function list(items: {string}?): string
     return items and #items > 0 and table.concat(items, ", ") or "none"

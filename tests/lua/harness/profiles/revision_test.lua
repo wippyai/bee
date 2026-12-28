@@ -48,6 +48,19 @@ local function record(workspace: string, profile_id: string, value: Object)
     if not written.ok then error(tostring(written.message)) end
 end
 local function define_tests()
+    test.describe("Profile names", function()
+        test.it("shortens a long title at a character boundary and keeps the suffix", function()
+            local suffix = " · local"
+            local room = protocol.MAX_NAME_BYTES - #suffix
+            for _, character in ipairs({"é", "€", "😀"}) do
+                for offset = 0, #character - 1 do
+                    local title = ("a"):rep(offset) .. character:rep(protocol.MAX_NAME_BYTES)
+                    local kept = ("a"):rep(offset) .. character:rep(math.floor((room - offset) / #character))
+                    test.eq(protocol.default_name(title, false), kept .. suffix)
+                end
+            end
+        end)
+    end)
     test.describe("Profile schema revision", function()
         test.it("refuses every other revision naming the one it has and the one Bee reads", function()
             for _, revision in ipairs({"bee.agent-profile@1", "bee.agent-profile@2", "bee.agent-profile-migration@1", "bee.agent-profile@4"}) do

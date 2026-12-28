@@ -12,6 +12,7 @@ entries:
     access: bee.drivers.profiles:profile_access
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
+    utf8_text: bee.values:text
 - name: grants
   kind: library.lua
   source: file://grants.lua

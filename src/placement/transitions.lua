@@ -19,10 +19,8 @@ type Change = {from: {types.ExecutionState}, to: types.ExecutionState?, by: {Rol
 local ANY: {types.ExecutionState} = {"intended", "starting", "running", "stopping", "exited", "start_failed", "uncertain"}
 local LIVE: {types.ExecutionState} = {"starting", "running", "stopping"}
 local ENDED: {types.ExecutionState} = {"exited", "start_failed"}
--- The states of an attempt that is over, and those that end its connection:
--- a stop ends that at once.
+-- The states of an attempt that is over.
 M.ENDED = "('exited', 'start_failed')"
-M.DISCONNECTED = "('stopping', 'exited', 'start_failed')"
 local IDENTITY = {"pid", "pgid", "identity_json"}
 local CHANGES: {[string]: Change} = {}
 -- note only appends to the log.
@@ -92,9 +90,6 @@ end
 -- exited, never uncertain, never while anything may still run.
 function M.may_clean(execution: types.ExecutionState): boolean
     return execution == "exited"
-end
-function M.connects(execution: unknown): boolean
-    return execution ~= nil and execution ~= "stopping" and not types.ended(execution)
 end
 function M.live(execution: types.ExecutionState): boolean
     return member(LIVE, execution)

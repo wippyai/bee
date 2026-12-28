@@ -8,7 +8,7 @@ M.MAX_PROCESSES = 2048
 M.MAX_SERVICES = 1024
 
 type Process = {pid: string, source: string, host: string, state: string, steps: integer?}
-type Service = {id: string, state: string, desired: string, restarts: integer?, title: string?, detail: string?, owner: string?}
+type Service = {id: string, state: string, desired: string, restarts: integer?, title: string?, errored: boolean?, owner: string?}
 type Snapshot = {
     processes: {Process}, services: {Service}, heap: integer?, heap_objects: integer?, reserved: integer?,
     gc_cycles: integer?, goroutines: integer?, queue: integer?, executed: integer?,
@@ -64,11 +64,9 @@ local function service_record(raw: unknown): (Service?, string?)
     if not id or not state or not desired then return nil, "malformed service identity" end
     local problem: string? = nil
     if value.retry_count == nil or not restarts then problem = "service restart counter unavailable for " .. id end
-    -- Any reported detail means the service stopped with an error; its text
-    -- is shown on one line.
-    local detail: string? = nil
-    if value.details ~= nil then detail = (tostring(value.details):gsub("%c", " ")):sub(1, 200) end
-    return {id = id, state = state, desired = desired, restarts = restarts, detail = detail}, problem
+    -- Any reported detail means the service stopped with an error. Its text
+    -- stays out of the sample: the app's viewport reaches every display.
+    return {id = id, state = state, desired = desired, restarts = restarts, errored = value.details ~= nil}, problem
 end
 
 local function aggregate_hosts(snapshot: Snapshot, errors: {string}, sources: Sources)

@@ -25,11 +25,11 @@ local function define_tests()
                     {id = "bee.threads.service:service", owner = "bee/bee", title = "Threads · owner", state = "running", desired = "running", restarts = 0},
                     {id = "bee.approvals.service:worker_service", owner = "bee/bee", title = "Approvals · delivery", state = "running", desired = "running", restarts = 1},
                     {id = "bee.gov.service:recovery_service", owner = "bee/bee", title = "Library · boot recovery", state = "exited", desired = "running", restarts = 0},
-                    {id = "bee.sync.service:service", owner = "bee/bee", state = "exited", desired = "running", restarts = 3, detail = "sync store unavailable"},
+                    {id = "bee.sync.service:service", owner = "bee/bee", state = "exited", desired = "running", restarts = 3, errored = true},
                     {id = "bee:db", state = "running", desired = "running", restarts = 0},
                     {id = "wippy.terminal:host", state = "running", desired = "running", restarts = 0},
                     {id = "wippy.bootloader:bootloader.service", state = "exited", desired = "running", restarts = 0},
-                    {id = "wippy.relay:central.service", owner = "wippy/relay", state = "failed", desired = "running", restarts = 2, detail = "the relay cannot register"},
+                    {id = "wippy.relay:central.service", owner = "wippy/relay", state = "failed", desired = "running", restarts = 2, errored = true},
                 }}
             local rows = view.items(listed, true)
             local labels: {string} = {}
@@ -37,7 +37,32 @@ local function define_tests()
             test.eq(table.concat(labels, "|"), "Approvals · delivery=running|bee.sync.service:service=exited|Library · boot recovery=done|Threads · owner=running|wippy.relay:central.service=failed|Runtime=2 running · 1 done")
             test.eq(rows[#rows].steps, 0)
             local drawn = view.draw(120, 24, listed, history_values.new_history(), appearance.defaults(), "wippy.relay:central.service", 0, false, "", false, true, rows, false)
-            test.contains(tty.text.plain(table.concat(drawn.rows, "\n")), "wippy.relay:central.service · the relay cannot register")
+            local shown = tty.text.plain(table.concat(drawn.rows, "\n"))
+            test.contains(shown, "wippy.relay:central.service")
+            test.contains(shown, "failed")
+        end)
+        test.it("draws a failed service's status and none of the error the supervisor holds", function()
+            local sample = probe.sample_with({
+                hosts = function(): (unknown, unknown?) return {}, nil end,
+                processes = function(id: string): (unknown, unknown?) return {}, nil end,
+                services = function(): (unknown, unknown?) return {
+                    {id = "extension:failed", status = "failed", desired = "running", retry_count = 2, details = "refused sk-bee-sentinel-view-7a1c"},
+                    {id = "extension:exited", status = "exited", desired = "running", retry_count = 0, details = "refused sk-bee-sentinel-view-7a1c"},
+                    {id = "extension:done", status = "exited", desired = "running", retry_count = 0},
+                }, nil end,
+                memory = function(): (unknown, unknown?) return {heap_alloc = 1, heap_objects = 1, sys = 1, num_gc = 1}, nil end,
+                goroutines = function(): (unknown, unknown?) return 1, nil end,
+            })
+            local rows = view.items(sample, true)
+            local labels: {string} = {}
+            for _, row in ipairs(rows) do labels[#labels + 1] = row.source .. "=" .. row.state end
+            test.eq(table.concat(labels, "|"), "extension:exited=exited|extension:failed=failed|Runtime=1 done")
+            for _, selected in ipairs({"extension:failed", "extension:exited"}) do
+                local drawn = view.draw(160, 24, sample, history_values.new_history(), appearance.defaults(), selected, 0, false, "", false, true, rows, false)
+                local shown = tty.text.plain(table.concat(drawn.rows, "\n"))
+                test.contains(shown, selected)
+                test.is_nil((shown:find("sentinel", 1, true)))
+            end
         end)
         test.it("classifies services by their registry owner", function()
             local sample = snapshot()

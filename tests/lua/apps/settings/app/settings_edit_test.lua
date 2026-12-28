@@ -8,6 +8,9 @@ local interaction = require("interaction")
 local view = require("view")
 local model = require("model")
 local forms = require("forms")
+local dialog = require("dialog")
+local render = require("render")
+local shell_model = require("shell_model")
 local super_edit = require("super_edit")
 
 local function define_tests()
@@ -149,6 +152,25 @@ local function define_tests()
             test.is_nil(interaction.spec({version = 1, request_id = "batch-2", id = "bee.inbox:batch", instance_id = "inbox",
                 kind = "confirm", title = "Batch", message = "", accept = "Approve", initial = "",
                 target = {oversized = string.rep("x", 8192)}}))
+        end)
+        test.it("says on the confirmation that editing the shell reaches the raw causes", function()
+            local warning = "The shell can read the raw text of failures kept on this node"
+            for _, input in ipairs({"bee.shell --for 5m", "bee.shell.display --for 5m", "bee.ux_demo bee.shell --for 5m"}) do
+                local message = assert(view.confirm_message(input))
+                local spec = assert(interaction.spec({version = 1, request_id = "r-3", id = "bee.settings:edit",
+                    instance_id = "settings", kind = "confirm", title = "Confirm edit mode", message = message, accept = "Enable", initial = ""}))
+                local modal = dialog.open({id = "settings", kind = "confirm", title = spec.title, message = spec.message,
+                    accept = spec.accept, initial = ""})
+                local drawn = render.draw(shell_model.new(80, 24), {}, {}, nil, nil, "", "Workspace", appearance.defaults(), {modal = modal})
+                -- The dialog's words, without the desktop around its borders.
+                local inside: {string} = {}
+                for _, row in ipairs(drawn.rows) do
+                    local words = tty.text.plain(row):match("│(.*)│")
+                    if words then inside[#inside + 1] = words end
+                end
+                test.contains((table.concat(inside, " "):gsub("%s+", " ")), warning)
+            end
+            test.is_nil((assert(view.confirm_message("bee.ux_demo --for 5m")):find(warning, 1, true)))
         end)
         test.it("builds a decoder-valid single-line edit-mode confirmation", function()
             local message = assert(view.confirm_message("bee.ux_demo --for 1m"))

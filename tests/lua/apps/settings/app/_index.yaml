@@ -43,6 +43,9 @@ entries:
     model: bee.apps.settings.app:edit_mode
     forms: bee.ui.forms:forms
     super_edit: bee.gov:super_edit
+    dialog: bee.approvals.app:dialog
+    render: bee.shell:render
+    shell_model: bee.shell:model
 - name: native_theme_test
   kind: function.lua
   source: file://native_theme_test.lua

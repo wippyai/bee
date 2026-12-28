@@ -70,6 +70,24 @@ local function define_tests()
                 test.is_nil((text:find("Broad authority", 1, true)), ref)
             end
         end)
+        test.it("says that a self-edit replacing shell entries inherits the raw causes", function()
+            local function drawn(replaces: {string}): string
+                local item = request("shell-edit", "pending", "Change Bee?")
+                item.proposal = {kind = "operation", ref = "bee.gov:establish-overlay", revision = string.rep("a", 64),
+                    input_digest = string.rep("a", 64), payload = {source_workspace = "bee.shell", version = "1.0.0",
+                        subject = "self_edit", replaces = replaces}}
+                local state = new_state({"ws-1"})
+                model.apply_inbox(state, "ws-1", reply({ok = true, value = {changes = {{seq = 1, request = item}}, next_seq = 1, more = false}}))
+                model.select(state, "shell-edit")
+                model.apply_read(state, "shell-edit", reply({ok = true, value = item}))
+                local frame = view.draw(120, 60, appearance.defaults(), state, model.rows(state), 0, "")
+                return (tty.text.plain(table.concat(frame.rows, "\n")):gsub("[%s│]+", " "))
+            end
+            local warning = "The shell can read the raw text of failures kept on this node"
+            test.contains(drawn({"bee.shell.display:actions"}), warning)
+            test.contains(drawn({"bee.apps.settings.app:view", "bee.shell:main"}), warning)
+            test.is_nil((drawn({"bee.apps.settings.app:view"}):find(warning, 1, true)))
+        end)
         test.it("reads the card of a library with many powerful parts as six short lines, most powerful first", function()
             local items: {Object} = {}
             local function add(entry: string, kind: string, power: string, of: string?) items[#items + 1] = {entry = "wippy.llm." .. entry, kind = kind, power = power, of = of} end

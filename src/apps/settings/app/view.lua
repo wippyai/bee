@@ -153,6 +153,15 @@ local TABS: {frame.Tab} = {{kind = "theme", label = "Themes", short = "Theme"}, 
     {kind = "taskbar", label = "Tabs", short = "Tabs"}, {kind = "edit_mode", label = "Edit mode", short = "Edit"},
     {kind = "about", label = "About", short = "About"}}
 
+-- reaches_shell reports whether an area holds shell code, which runs in the
+-- process that may read the raw causes of failures.
+local function reaches_shell(areas: {string}): boolean
+    for _, area in ipairs(areas) do
+        if area == "bee" or area == "bee.shell" or area:sub(1, 10) == "bee.shell." then return true end
+    end
+    return false
+end
+
 -- confirm_message is the one-line question an edit-mode change asks the
 -- person: the exact namespaces and duration, or what disabling removes.
 function M.confirm_message(input: string, disabling: boolean?): (string?, string?)
@@ -161,7 +170,11 @@ function M.confirm_message(input: string, disabling: boolean?): (string?, string
     end
     local areas, duration, problem = super_edit.parse_enable(input)
     if not areas or not duration then return nil, problem end
-    return "Allow changes to " .. table.concat(areas, ", ") .. " (with child namespaces) for " .. duration .. "? Changes to these areas affect the apps that use them.", nil
+    local message = "Allow changes to " .. table.concat(areas, ", ") .. " (with child namespaces) for " .. duration .. "? Changes to these areas affect the apps that use them."
+    if reaches_shell(areas) then
+        message = message .. " The shell can read the raw text of failures kept on this node, so changes to it can too."
+    end
+    return message, nil
 end
 -- count is the number of cards pane shows.
 function M.count(pane: Pane, themes: {appearance.Theme}): integer

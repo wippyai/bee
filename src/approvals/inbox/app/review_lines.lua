@@ -368,6 +368,15 @@ function M.card(value: unknown, machines: {[string]: string}): Card?
         for _, id in ipairs(shown.replaces) do replaced[#replaced + 1] = glyphs.capability .. " " .. wire.text(id, wire.LINE_LIMIT) end
         local more = bounds.count(payload.replaces_more)
         if more and more > 0 then replaced[#replaced + 1] = glyphs.capability .. " and " .. tostring(more) .. " more" end
+        -- Shell entries run in the process that may read the raw causes of
+        -- failures; an entry the card cannot name may be one.
+        local shell = more ~= nil and more > 0
+        for _, id in ipairs(shown.replaces) do
+            if id:sub(1, 10) == "bee.shell:" or id:sub(1, 10) == "bee.shell." then shell = true end
+        end
+        if shell then
+            replaced[#replaced + 1] = "The shell can read the raw text of failures kept on this node, so this change can too."
+        end
         sections[#sections + 1] = {heading = "It replaces part of Bee", lines = replaced}
         if #can > 0 then sections[#sections + 1] = {heading = "It can", lines = can} end
     else

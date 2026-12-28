@@ -13,6 +13,9 @@ M.HOOK_COMMAND = "/opt/bee/bin/bee"
 -- HOOK_GATEWAY names the variable that tells the hook command inside a
 -- container the one gateway address it may post to.
 M.HOOK_GATEWAY = "BEE_HOOK_GATEWAY"
+-- MASKS names the variable that lists the container paths the launch covered
+-- with an empty read-only folder; inspection requires each of them.
+M.MASKS = "BEE_MASKS"
 type Spec = {profile_ref: string, profile_digest: string, image: string, user: string, network: string, limits: profiles.Limits,
     home_volume: string?, hook_source: string?, mounts: {profiles.Mount}, interactive_route_ref: string?, attempt_id: string}
 type Observation = {backend_ref: string, state: string, attempt_id: string, home_source: string, observed_image_digest: string, exit_code: integer?}
@@ -92,6 +95,29 @@ function M.attempt(value: unknown): (string?, string?)
     end
     return found, nil
 end
+-- masked lists the container paths the launch covered.
+function M.masked(value: unknown): ({string}?, string?)
+    local raw = bounds.object(value)
+    local config = raw and bounds.object(raw.Config) or nil
+    local environment = config and bounds.array(config.Env, 256) or nil
+    if not environment then return nil, "container environment is malformed" end
+    local prefix = M.MASKS .. "="
+    local listed: {string}? = nil
+    for _, item in ipairs(environment) do
+        if type(item) ~= "string" then return nil, "container environment is malformed" end
+        if item:sub(1, #prefix) == prefix then
+            local targets = bounds.array(json.decode(item:sub(#prefix + 1)), 64)
+            if listed or not targets then return nil, "container has a malformed mask list" end
+            local found: {string} = {}
+            for _, target in ipairs(targets) do
+                if type(target) ~= "string" then return nil, "container has a malformed mask list" end
+                found[#found + 1] = target
+            end
+            listed = found
+        end
+    end
+    return listed or {}, nil
+end
 function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: string): (Observation?, string?)
     local raw = bounds.object(value)
     local config = raw and bounds.object(raw.Config) or nil
@@ -119,6 +145,22 @@ function M.inspect(value: unknown, spec: Spec, home_source: string, image_id: st
         end
     end
     if not found then return nil, "container has no provider home mount" end
+    local masked, masked_error = M.masked(raw)
+    if not masked then return nil, masked_error end
+    for _, target in ipairs(masked) do
+        local covered = 0
+        for _, value in ipairs(mounts) do
+            local mount = bounds.object(value)
+            if mount and mount.Destination == target then
+                local source = bounds.text(mount.Source)
+                if mount.Type ~= "bind" or mount.RW ~= false or not source or not source:match("/mask$") then
+                    return nil, "container does not mask " .. target
+                end
+                covered = covered + 1
+            end
+        end
+        if covered ~= 1 then return nil, "container does not mask " .. target end
+    end
     local status = bounds.member(state.Status, {"created", "running", "exited"})
     if not status then return nil, "container has an unsupported state" end
     local observed: Observation = {backend_ref = ref, state = status, attempt_id = spec.attempt_id, home_source = home_source,

@@ -71,6 +71,8 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
         mounts[#mounts + 1] = {source = source, target = mount.target, read_only = mount.access == "read"}
         mappings[#mappings + 1] = {host = source, guest = mount.target}
     end
+    -- The folders given to the container, judged before Bee's own mounts join.
+    local masks: {executors.Mount} = {}
     if #mounts > 0 then
         local volume, volume_error = homes.private_volume()
         if not volume then return nil, volume_error end
@@ -81,11 +83,10 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
         if not empty_os then return nil, empty_error end
         local empty, resolve_error = paths.resolve(empty_os, host_executor)
         if not empty then return nil, resolve_error end
-        local planned, private_error = private_check.mounts(mounts, empty)
-        if not planned then return nil, private_error end
-        mounts = {}
-        for _, item in ipairs(planned) do
-            mounts[#mounts + 1] = {source = item.source, target = item.target, read_only = item.read_only}
+        local hidden, private_error = private_check.masks(mounts, empty)
+        if not hidden then return nil, private_error end
+        for _, item in ipairs(hidden) do
+            masks[#masks + 1] = {source = item.source, target = item.target, read_only = true}
         end
     end
     if loaded.spec.hook_source then
@@ -150,6 +151,13 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
     else
         mounts[#mounts + 1] = {source = home, target = spec_codec.HOME, read_only = false}
     end
+    -- Masks are the last mounts, so no other one exposes a folder they cover.
+    local masked: {string} = {}
+    for _, mask in ipairs(masks) do
+        mounts[#mounts + 1] = mask
+        masked[#masked + 1] = mask.target
+    end
+    prepared.environment[spec_codec.MASKS] = #masked > 0 and assert(json.encode(masked)) or nil
     local executor, executor_error = exec.get(ref)
     if not executor then return nil, "Docker executor unavailable: " .. tostring(executor_error) end
     prepared.environment.BEE_ATTEMPT_ID = request.attempt_id

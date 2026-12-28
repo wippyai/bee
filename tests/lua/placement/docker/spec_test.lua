@@ -6,6 +6,7 @@ local spec = require("spec")
 local profiles = require("profiles")
 local types = require("types")
 local profile_home = require("profile_home")
+local bounds = require("bounds")
 local preparation = require("preparation")
 local HOME = "/placement/attempts/owned/home"
 local IMAGE_ID = "sha256:" .. string.rep("e", 64)
@@ -31,6 +32,32 @@ local function run()
             raw = inspect(value)
             raw.Mounts = {{Type = "bind", Source = "/foreign/home", Destination = "/home/bee", RW = true}}
             test.is_nil(spec.inspect(raw, value, HOME, IMAGE_ID))
+        end)
+        test.it("requires every mask the launch planned as a read-only bind over its folder", function()
+            local value = admitted()
+            local function planned(mounts: {{[string]: unknown}}): {[string]: unknown}
+                local raw = inspect(value)
+                local config = assert(bounds.object(raw.Config))
+                local environment: {unknown} = {}
+                for _, item in ipairs(assert(bounds.array(config.Env, 64))) do environment[#environment + 1] = item end
+                environment[#environment + 1] = spec.MASKS .. '=["/workspace/.bee"]'
+                config.Env = environment
+                local listed: {unknown} = {}
+                for _, item in ipairs(assert(bounds.array(raw.Mounts, 32))) do listed[#listed + 1] = item end
+                for _, mount in ipairs(mounts) do listed[#listed + 1] = mount end
+                raw.Mounts = listed
+                return raw
+            end
+            local mask = {Type = "bind", Source = "/srv/attempt/mask", Destination = "/workspace/.bee", RW = false}
+            test.not_nil(spec.inspect(planned({mask}), value, HOME, IMAGE_ID))
+            test.is_nil(spec.inspect(planned({}), value, HOME, IMAGE_ID), "a dropped mask")
+            for _, change in ipairs({{RW = true}, {Type = "volume"}, {Source = "/srv/project/.bee"}, {Destination = "/workspace/other"}}) do
+                local altered: {[string]: unknown} = {}
+                for key, item in pairs(mask) do altered[key] = item end
+                for key, item in pairs(change) do altered[key] = item end
+                test.is_nil(spec.inspect(planned({altered}), value, HOME, IMAGE_ID))
+            end
+            test.is_nil(spec.inspect(planned({mask, mask}), value, HOME, IMAGE_ID))
         end)
         test.it("keys homes by saved identity, independent of launch and profile revisions", function()
             local name = profile_home.name("node", "workspace", "profile")

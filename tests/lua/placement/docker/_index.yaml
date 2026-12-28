@@ -23,6 +23,7 @@ entries:
   imports:
     spec_fixture: bee.tests.placement:spec_fixture
     test: wippy.test:test
+    bounds: bee.drivers.values:bounds
     spec: bee.placement.docker.binding:spec
     profiles: bee.placement.profiles:profiles
     types: bee.placement:types
@@ -125,6 +126,7 @@ entries:
   - process
   - channel
   - cdc
+  - fs
   imports:
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
@@ -363,7 +365,7 @@ entries:
     test: wippy.test:test
     image: bee.placement.docker.service:image
     daemon: bee.placement.docker.service:daemon
-  security: {policies: [bee.placement.native.security:placement_exec_policy, bee.placement.native.security:placement_store_policy]}
+  security: {policies: [bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask, bee.placement.native.security:placement_store_policy]}
 - name: measured_executable
   kind: env.variable
   meta: {type: test_support}
@@ -416,6 +418,7 @@ entries:
   meta:
     type: test_support
   modules:
+  - fs
   - json
   - events
   - logger
@@ -599,6 +602,7 @@ entries:
     - bee.tests.placement.docker:creator_policy
     - bee.tests.placement.docker:cleanup_test_policy
     - bee.placement.native.security:placement_exec_policy
+    - bee.node.security:private_state_ask
     - bee.placement.native.security:placement_store_policy
     - bee.placement.native.security:placement_preparer_lock_policy
     - bee.placement.docker.security:host_user_policy
@@ -668,7 +672,7 @@ entries:
     daemon: bee.placement.docker.service:daemon
     bounds: bee.drivers.values:bounds
   security:
-    policies: [bee.placement.native.security:placement_exec_policy, bee.placement.native.security:placement_store_policy, bee.placement.docker.security:docker_policy, bee.placement.docker.security:docker_socket_policy]
+    policies: [bee.placement.native.security:placement_exec_policy, bee.node.security:private_state_ask, bee.placement.native.security:placement_store_policy, bee.placement.docker.security:docker_policy, bee.placement.docker.security:docker_socket_policy]
 - name: seams
   kind: library.lua
   source: file://seams.lua

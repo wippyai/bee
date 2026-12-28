@@ -47,8 +47,8 @@ local function define_tests()
                 shell("mkdir -p -m 755 " .. quote.line({root .. "/" .. state, empty}))
                 shell("printf project-file > " .. quote.posix(root .. "/readme") .. " && printf bee-secret > " .. quote.posix(root .. "/" .. state .. "/bee.db"))
                 local mounts = {{source = root, target = "/workspace", read_only = false}}
-                local relations = {assert(private_paths.relation(root, {root .. "/" .. state}, private_paths.EXECUTOR))}
-                local planned = assert(private_check.masked(mounts, relations, empty))
+                local answers = {assert(private_paths.answer(root, {root .. "/" .. state}, "mask", private_paths.EXECUTOR))}
+                local planned = {mounts[1], table.unpack(assert(private_check.masked(mounts, answers, empty)))}
                 local _, output = run(CONTAINERS, quote.line({"sh", "-c",
                     "exec 2>&1; cat /workspace/readme; cat /workspace/" .. state .. "/bee.db; touch /workspace/" .. state .. "/planted; echo \" $?\""}),
                     {mounts = planned})

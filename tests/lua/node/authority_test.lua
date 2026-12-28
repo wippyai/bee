@@ -350,12 +350,6 @@ local function define_tests()
             end
             test.is_true(call("list", {}).node == assert(system.node.id()))
             refused(try(assert(app), "node.list", {}), "node.list after the supervisor restarted")
-            -- The killed supervisor is a failed service, which opens Processes
-            -- on the watched desktop.
-            local shown = raw_event(events, "opened").instance :: Object
-            while shown.app ~= "bee.apps.processes.app:app" do shown = raw_event(events, "opened").instance :: Object end
-            call("close", {id = shown.id, force = true})
-            while raw_event(events, "closed").id ~= shown.id do end
         end)
 
         test.it("refuses an app approving a pending request by typing into Needs you", function()

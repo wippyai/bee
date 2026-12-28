@@ -11,7 +11,6 @@ entries:
       lifetime: view
       revision: '1'
       instance_policy: singleton
-      role: services
       menus: [bee.apps.processes.app:start_menu, bee.shell:desktop_menu]
   source: file://app.lua
   method: main

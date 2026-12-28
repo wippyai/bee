@@ -17,7 +17,6 @@ local M = {}
 type State = node_state.State
 type Request = part_handover.Request
 local APPROVALS_ROLE = "approvals"
-local SERVICES_ROLE = "services"
 
 -- present opens app with arguments on every desktop a display shows that
 -- works in workspace_id and asks those displays to bring it forward; it
@@ -77,32 +76,12 @@ function M.open_requested(state: State, workspace_id: unknown, app: unknown, giv
     return protocol.fail(problem or "no display shows a desktop of workspace " .. workspace_id)
 end
 
--- present_services opens the app that lists services on the desktops shown
--- for every workspace: a service belongs to the node, not to one workspace.
-local function present_services(state: State)
-    local seen: {[string]: boolean} = {}
-    for _, desktop_id in pairs(state.watchers) do
-        local desktop = desktop_id ~= "" and workspaces.desktop(desktop_id) or nil
-        if desktop and not seen[desktop.workspace_id] then
-            seen[desktop.workspace_id] = true
-            local services, services_error = part_catalog.role_app(SERVICES_ROLE, desktop.workspace_id)
-            if services_error then logger:error("Services app not resolved", {error = services_error})
-            elseif services then present(state, desktop.workspace_id, services, {}) end
-        end
-    end
-end
-
 -- A request waiting for the person opens Needs you; an application the
 -- person approved opens once it is installed; a window asked to show a
--- session another window already shows brings that window forward; a failed
--- service opens the app that lists services.
+-- session another window already shows brings that window forward.
 function M.attend(state: State, event: {[string]: unknown})
     local data = event.data
     if type(event.path) ~= "string" or type(data) ~= "table" then return end
-    if event.kind == "service.failed" then
-        present_services(state)
-        return
-    end
     local workspace_id: string = event.path
     if event.kind == "session.viewed" then
         local viewer = type(data.viewer) == "string" and state.by_pid[data.viewer] or nil

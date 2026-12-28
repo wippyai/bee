@@ -45,12 +45,12 @@ function M.prompt(target: Target): string
     return table.concat(parts, "\n")
 end
 -- propose asks as the caller itself; the same payload asks once.
-local function propose(workspace_id: string, ref: string, payload: Object, text: string): (string?, string?, string?)
+local function propose(workspace_id: string, ref: string, payload: Object, text: string, origin: Object?): (string?, string?, string?)
     local digest, digest_error = canonical.digest({ref = ref, payload = payload})
     if not digest then return nil, "INVALID", tostring(digest_error) end
     local view, err, code = ask.call(function(operation: string, request: Object): (unknown, unknown) return funcs.call(operation, request) end, "request", {
         workspace_id = workspace_id, idempotency_key = "session-resume:" .. digest, request_kind = "permission", policy = M.POLICY,
-        proposal = {kind = "operation", ref = ref, revision = M.REVISION, payload = payload}, prompt = {text = text}})
+        proposal = {kind = "operation", ref = ref, revision = M.REVISION, payload = payload}, prompt = {text = text}, origin = origin})
     local approval_id = view and bounds.id(view.approval_id)
     if not approval_id then return nil, code or "UNAVAILABLE", err or "approval authority omitted approval_id" end
     return approval_id, nil, nil
@@ -96,7 +96,7 @@ function M.propose_wider(target: Wider): (string?, string?, string?)
         if index > M.MAX_LISTED then lines[#lines + 1] = "and " .. tostring(#target.more - M.MAX_LISTED) .. " more"; break end
         lines[#lines + 1] = "- " .. power
     end
-    return propose(target.workspace_id, M.WIDER, wider_payload(target), table.concat(lines, "\n"))
+    return propose(target.workspace_id, M.WIDER, wider_payload(target), table.concat(lines, "\n"), {session_id = target.session})
 end
 function M.consume_wider(target: Wider, approval_id: string, operation_key: string): (boolean, string?, string?)
     return spend(target.workspace_id, target.requester, M.WIDER, wider_payload(target), approval_id, operation_key)

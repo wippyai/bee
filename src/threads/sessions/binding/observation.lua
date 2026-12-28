@@ -157,7 +157,7 @@ function M.waits(raw_request: unknown): Reply
         for _, raw in ipairs(sessions) do
             local session = ref(raw)
             if not session then return transaction.failure("INVALID_ARGUMENT", "sessions must be session refs") end
-            local current, unread = session_store.describe(tx, access.visible(who, session), session)
+            local current, unread = session_store.describe(tx, access.visible(who, session), session, true)
             if current then found[session] = current.wait
             elseif unread and unread.code ~= "NOT_FOUND" then return unread end
         end

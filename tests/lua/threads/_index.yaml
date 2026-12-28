@@ -814,7 +814,7 @@ entries:
   policy:
     actions: [funcs.call]
     resources: [bee.threads.sessions.binding:await, bee.threads.sessions.binding:join, bee.threads.sessions.binding:waits,
-      bee.approvals.binding:request, bee.approvals.binding:withdraw, bee.tests.threads:session_wait_probe]
+      bee.approvals.binding:request, bee.approvals.binding:withdraw, bee.threads.binding:get, bee.tests.threads:session_wait_probe]
     effect: allow
 - name: session_wait_probe
   kind: function.lua

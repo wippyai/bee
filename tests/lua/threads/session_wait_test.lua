@@ -18,9 +18,11 @@ type Object = {[string]: unknown}
 
 local function agent(session: string): funcs.Executor
     local actor = assert(security.new_actor(session, {workspace_id = WORKSPACE}))
-    local policy = assert(security.policy(CALLER_POLICY))
-    local request = assert(security.policy("bee.security.approvals:approval_request_policy"))
-    return assert(funcs.new():with_actor(actor):with_scope(security.new_scope({policy, request})))
+    local policies: {security.Policy} = {}
+    for _, id in ipairs({CALLER_POLICY, "bee.security.approvals:approval_request_policy", "bee.threads.security:observe"}) do
+        policies[#policies + 1] = assert(security.policy(id))
+    end
+    return assert(funcs.new():with_actor(actor):with_scope(security.new_scope(policies)))
 end
 
 local function reply_of(raw: unknown, err: unknown): Object
@@ -103,12 +105,12 @@ local function send(owner: harness.Client, session: string): string
     return tostring(harness.value(owner:call("work_send", {session = session, operation_key = harness.key(), input = "work"})).work)
 end
 
-local function accept(owner: harness.Client, session: string): string
+local function accept(owner: harness.Client, session: string, checkpoint: Object?): string
     send(owner, session)
     local reserved = harness.value(owner:call("turn_reserve", {session = session, operation_key = harness.key()}))
     local pulled = harness.value(owner:call("turn_pull", {turn = reserved.turn, claim = reserved.claim}))
     harness.value(owner:call("turn_accept", {turn = reserved.turn, claim = reserved.claim,
-        input_digest = pulled.input_digest, checkpoint = {}, operation_key = harness.key()}))
+        input_digest = pulled.input_digest, checkpoint = checkpoint or {}, operation_key = harness.key()}))
     return tostring(reserved.turn)
 end
 
@@ -151,10 +153,13 @@ local function shows(owner: harness.Client, session: string, activity: string, w
     if activity ~= "stalled" then test.is_nil(current.activity_evidence) end
 end
 
-local function ask(session: string): Object
-    return value_of(reply_of(agent(session):call("bee.approvals.binding:request", {workspace_id = WORKSPACE, idempotency_key = harness.key(),
-        policy = "agent-access", request_kind = "permission", prompt = {text = "Allow the command?"},
-        proposal = {kind = "operation", ref = "bee.tests.threads:command", revision = "r1", payload = {}}})))
+-- ask files a request as requester, with the thread or origin fields named.
+local function ask(requester: string, fields: Object?): Object
+    local request: Object = {workspace_id = WORKSPACE, idempotency_key = harness.key(), policy = "agent-access",
+        request_kind = "permission", prompt = {text = "Allow the command?"},
+        proposal = {kind = "operation", ref = "bee.tests.threads:command", revision = "r1", payload = {}}}
+    for name, value in pairs(fields or {}) do request[name] = value end
+    return value_of(reply_of(agent(requester):call("bee.approvals.binding:request", request)))
 end
 
 local function withdraw(session: string, asked: Object)
@@ -182,11 +187,23 @@ local function define_tests()
             shows(owner, session, "stalled", nil)
         end)
 
-        test.it("waits for the person while an approval the session asked for is pending", function()
+        test.it("shows a pending approval no turn is tied to without masking a stall", function()
             local owner = journal()
             local session = new_session(owner, nil)
-            quiet(accept(owner, session))
+            local turn = accept(owner, session)
             local asked = ask(session)
+            shows(owner, session, "working", "person")
+            quiet(turn)
+            shows(owner, session, "stalled", "person")
+            withdraw(session, asked)
+            shows(owner, session, "stalled", nil)
+        end)
+
+        test.it("does not call a turn stalled while the approval its own permission exchange asked is pending", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local asked = ask(session)
+            quiet(accept(owner, session, {permission_checkpoint = {plan_digest = "plan", permissions = {{approval_id = asked.approval_id}}}}))
             shows(owner, session, "working", "person")
             withdraw(session, asked)
             shows(owner, session, "stalled", nil)
@@ -200,6 +217,37 @@ local function define_tests()
             shows(owner, other, "idle", nil)
             execute("UPDATE bee_approval_requests SET expires_ms = 1 WHERE approval_id = ?", {asked.approval_id})
             shows(owner, session, "idle", nil)
+        end)
+
+        test.it("leaves a session alone for a request of its thread that names no session", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local thread = describe(owner, session).thread_ref
+            local asked = ask("sessions-owner", {thread_id = thread})
+            shows(owner, session, "idle", nil)
+            withdraw("sessions-owner", asked)
+        end)
+
+        test.it("takes the origin a request names only from the session's owner", function()
+            local owner = journal()
+            local session = new_session(owner, nil)
+            local foreign = ask("another-app", {origin = {session_id = session}})
+            shows(owner, session, "idle", nil)
+            local owned = ask("sessions-owner", {origin = {session_id = session}})
+            shows(owner, session, "idle", "person")
+            withdraw("another-app", foreign)
+            withdraw("sessions-owner", owned)
+        end)
+
+        test.it("leaves the request of an earlier attempt behind", function()
+            local owner = journal()
+            local session = new_session(owner, {delivery = "hook", provider = "claude"})
+            harness.value(owner:call("session_attach", {session = session, attempt_id = "first", operation_key = harness.key()}))
+            local asked = ask(session, {origin = {attempt_id = "first"}})
+            shows(owner, session, "idle", "person")
+            harness.value(owner:call("session_attach", {session = session, attempt_id = "second", operation_key = harness.key()}))
+            shows(owner, session, "idle", nil)
+            withdraw(session, asked)
         end)
 
         test.it("keeps a blocked session blocked while its approval is pending", function()

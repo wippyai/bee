@@ -46,7 +46,7 @@ local OPERATIONS: {[string]: Operation} = {
         return session_store.attach(tx, who, tostring(request.session), tostring(request.attempt_id), bounds.object(request.admission) or {}, tostring(request.operation_key))
     end,
     session_describe = function(tx, who, request)
-        return answer(session_store.describe(tx, access.visible(who, tostring(request.session)), tostring(request.session)))
+        return answer(session_store.describe(tx, access.visible(who, tostring(request.session)), tostring(request.session), true))
     end,
     session_scan = function(tx, who, request)
         return answer(session_store.scan(tx, who, bounds.id(request.workspace), bounds.text(request.cursor), bounds.integer(request.limit) or session_store.MAX_SCAN))

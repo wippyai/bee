@@ -16,6 +16,7 @@ local transaction = require("transaction")
 local artifact = require("artifact")
 local store = require("store")
 local guide = require("guide")
+local private_check = require("private_check")
 
 local M = {}
 
@@ -280,6 +281,13 @@ function M.source_read_with(reader: (string, string, integer, integer) -> (strin
 end
 
 function M.source_read(folder: unknown, req: Request): transaction.Result
+    -- A link inside the workspace may lead into Bee's private state.
+    local _, path = M.source_path(folder, req.path)
+    local selected = bounds.object(folder)
+    if path and selected then
+        local refused = private_check.inside(tostring(selected.directory) .. "/" .. path)
+        if refused then return transaction.failure("DENIED", refused) end
+    end
     return M.source_read_with(function(root: string, path: string, offset: integer, count: integer): (string?, string?)
         local vol, verr = fs.get(root)
         if not vol then return nil, tostring(verr or "source volume unavailable") end

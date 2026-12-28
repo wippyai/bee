@@ -183,6 +183,15 @@ entries:
     actions: [registry.get, env.get, system.read]
     resources: '*'
     effect: allow
+- name: private_state_policy
+  kind: security.policy.expr
+  meta:
+    comment: Locate the node's private folders and resolve directories against them through the node's path executor
+  policy:
+    expression: action == "registry.get" || action == "env.get" || (action == "system.read" && resource == "cwd") || (action == "exec.get" && resource == "bee.node:path_executor") || (action == "exec.run" && meta.executor == "bee.node:path_executor" && len(meta.env_names) == 0)
+    actions: [registry.get, env.get, system.read, exec.get, exec.run]
+    resources: '*'
+    effect: allow
 - name: workspace_folder_read_policy
   kind: security.policy.expr
   meta:

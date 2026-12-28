@@ -10,7 +10,7 @@ local function define_tests()
         test.it("reads and closes real filesystem windows including EOF", function()
             local volume = assert(fs.get("bee.tests.gov:source_test_dir"))
             assert(volume:writefile("cli", "abcdef"))
-            local folder = {root_ref = "bee.tests.gov:source_test_dir", directory = ".wippy/source-fixture", subpath = ""}
+            local folder = {root_ref = "bee.tests.gov:source_test_dir", directory = "source-fixture", subpath = ""}
             local reply = source.source_read(folder, assert(protocol.decode_overlay({operation = "source", path = "cli", offset = 2, limit = 3})))
             test.is_true(reply.ok)
             local value = assert(bounds.object(reply.value))

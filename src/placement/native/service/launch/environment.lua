@@ -6,6 +6,7 @@ local resources = require("resources")
 local spec_codec = require("spec")
 local types = require("types")
 local paths = require("paths")
+local private_check = require("private_check")
 local workdir_preparers = require("workdir_preparers")
 local writable_roots = require("writable_roots")
 local M = {}
@@ -55,6 +56,22 @@ function M.record_folders(request: types.Spec): (string?, string?)
         local folder, folder_error = folder_of(place, executor)
         if not folder then return "DENIED", "folder " .. place.name .. ": " .. tostring(folder_error) end
         place.folder = folder
+    end
+    -- The agent's working folder and the files its profile names are never
+    -- Bee's private state.
+    local worked: {string} = {}
+    local names: {string} = {}
+    for _, item in ipairs(held) do
+        local folder = item.place.folder
+        if folder and (item.file or item.place.name == request.launch.working_directory_ref) then
+            worked[#worked + 1] = folder.path
+            names[#names + 1] = item.place.name
+        end
+    end
+    local relations, relation_error = private_check.relations(worked)
+    if not relations then return "UNAVAILABLE", relation_error end
+    for index, relation in ipairs(relations) do
+        if relation.inside then return "DENIED", "folder " .. names[index] .. ": the folder is Bee's private state" end
     end
     return nil, nil
 end

@@ -504,7 +504,7 @@ entries:
     effect: allow
 - name: source_test_dir
   kind: fs.directory
-  directory: .wippy/source-fixture
+  directory: source-fixture
   base: project
   auto_init: true
 - name: driver_link_test
@@ -970,4 +970,30 @@ entries:
   policy:
     actions: [db.get]
     resources: [bee.tests.gov:migration_test_db]
+    effect: allow
+- name: private_grant_test
+  kind: function.lua
+  source: file://private_grant_test.lua
+  method: run
+  modules: [registry, json, env, fs, exec]
+  meta: {type: test, suite: bee, timeout: 240s}
+  security:
+    policies:
+    - bee.tests.gov:app_expiry_test_policy
+    - bee.tests.gov:private_grant_test_policy
+  imports:
+    bounds: bee.drivers.values:bounds
+    quote: bee.drivers.binding:quote
+    test: wippy.test:test
+    harness: bee.tests.gov:delivery_harness
+    guide: bee.gov:guide
+    test_fixtures: bee.tests.support:fixtures
+    capabilities: bee.gov:capabilities
+    materialize: bee.gov:materialize
+- name: private_grant_test_policy
+  kind: security.policy
+  meta: {type: test_support}
+  policy:
+    actions: [env.get, exec.get, exec.run, funcs.call, fs.get]
+    resources: '*'
     effect: allow

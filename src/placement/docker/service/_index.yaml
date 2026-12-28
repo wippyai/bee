@@ -21,6 +21,7 @@ entries:
     service: bee.placement.docker.binding:methods
     spec: bee.placement.docker.binding:spec
     paths: bee.placement.profiles:paths
+    private_check: bee.node:private_check
     quote: bee.drivers.binding:quote
 - name: runner
   kind: process.lua

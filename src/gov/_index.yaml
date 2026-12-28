@@ -334,6 +334,7 @@ entries:
   source: file://materialize.lua
   modules: [registry, hash]
   imports: &mat_imports
+    private_check: bee.node:private_check
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
     artifact: bee.gov:artifact
@@ -418,6 +419,7 @@ entries:
     artifact: bee.gov:artifact
     store: bee.gov:store
     guide: bee.gov:guide
+    private_check: bee.node:private_check
 - name: install
   kind: library.lua
   source: file://install.lua

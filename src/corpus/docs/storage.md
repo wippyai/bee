@@ -5,6 +5,20 @@ A node keeps its durable state in one SQLite database, the resource `bee:db`
 `.wippy/bee.db` under the node's state directory unless `BEE_DB` names another
 path. Registry history is kept apart by the runtime.
 
+## Private folders
+
+The node's private folders are the folders of its database and environment
+file, its application databases, placement root, provider account homes and the
+machine's Bee configuration (`bee.node:private_paths`). No file grant, working
+folder, profile file or container mount source is one of them or lies in one,
+through a link or by another spelling. A file grant whose folder holds one is
+refused. A container mount whose folder holds one is given an empty read-only
+folder over it.
+
+A native agent runs as the person's OS user and can read and change these
+folders directly: a working folder above them, and the driver's own sandbox,
+do not hide them. Container placement is the isolation that does.
+
 ## Ownership
 
 Each component owns the tables with its own prefix and no other component

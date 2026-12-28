@@ -74,6 +74,24 @@ entries:
   - ALL
   tmpfs:
     /tmp: rw,nosuid,nodev,size=128m
+- name: mount_executor
+  kind: exec.docker
+  meta:
+    type: test_support
+  image: *fixture_image
+  host: unix:///var/run/docker.sock
+  user: 1000:1000
+  network_mode: none
+  memory_limit: 536870912
+  cpu_quota: 100000
+  pids_limit: 64
+  auto_remove: true
+  read_only_rootfs: true
+  no_new_privileges: true
+  cap_drop:
+  - ALL
+  tmpfs:
+    /tmp: rw,nosuid,nodev,size=128m
 - name: client_policy
   kind: security.policy
   meta:
@@ -659,3 +677,14 @@ entries:
   imports:
     bounds: bee.drivers.values:bounds
     controllers: bee.tests.support:controllers
+- name: private_mount_test
+  kind: function.lua
+  source: file://private_mount_test.lua
+  method: run
+  modules: [exec, uuid]
+  meta: {type: test, suite: bee_docker, latency: external, timeout: 120s}
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    private_paths: bee.node:private_paths
+    private_check: bee.node:private_check

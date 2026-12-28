@@ -725,3 +725,14 @@ entries:
     actions: [db.get]
     resources: [bee.tests.node:migration_test_db]
     effect: allow
+- name: private_paths_test
+  kind: function.lua
+  source: file://private_paths_test.lua
+  method: run
+  modules: [exec, env, uuid]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    private_paths: bee.node:private_paths
+    private_check: bee.node:private_check

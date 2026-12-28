@@ -10,6 +10,7 @@ local artifact = require("artifact")
 local admission = require("admission")
 local driver_access = require("driver_access")
 local capabilities = require("capabilities")
+local private_check = require("private_check")
 local capability_model = require("capability_model")
 local store = require("store")
 
@@ -209,6 +210,27 @@ function M.provide_library_database(owner: string): (boolean, Refusal?)
 end
 
 -- Materialize an approved Artifact + Review into the slot's overlay.
+-- private_refusal is why generated folders may not be installed. A volume
+-- exposes its whole tree, so it must not hold Bee's private state either; a
+-- command runs as the person and may start above it.
+function M.private_refusal(volumes: {unknown}, executors: {unknown}): string?
+    for _, raw in ipairs(volumes) do
+        local data = bounds.object((bounds.object(raw) or {}).data)
+        local directory = data and bounds.text(data.directory) or nil
+        if not directory then return "generated capability volume is invalid" end
+        local refused = private_check.reaches(directory)
+        if refused then return refused end
+    end
+    for _, raw in ipairs(executors) do
+        local data = bounds.object((bounds.object(raw) or {}).data)
+        local directory = data and bounds.text(data.default_work_dir) or nil
+        if not directory then return "generated capability executor is invalid" end
+        local refused = private_check.inside(directory)
+        if refused then return refused end
+    end
+    return nil
+end
+
 function M.apply(art: artifact.Artifact, review: admission.Review, generation: integer, approval_id: string,
     workspace_folder: Object?): (boolean, Refusal?)
     local entries, err = admission.content(art)
@@ -241,6 +263,8 @@ function M.apply(art: artifact.Artifact, review: admission.Review, generation: i
         end
         local prop, perr = capabilities.propose(voc, review.owner, app_id, reqs, workspace_folder)
         if not prop then return false, refuse("CAPABILITY_DENIED", perr or "capability realization failed", app_id) end
+        local private_error = M.private_refusal(prop.volumes, prop.executors)
+        if private_error then return false, refuse("CAPABILITY_DENIED", private_error, app_id) end
         for _, v in ipairs(prop.volumes) do complete[#complete + 1] = v end
         for _, d in ipairs(prop.databases) do complete[#complete + 1] = d end
         for _, e in ipairs(prop.executors) do complete[#complete + 1] = e end

@@ -82,6 +82,7 @@ entries:
     bounds: bee.drivers.values:bounds
     store: bee.placement.native.persist:store
     paths: bee.placement.profiles:paths
+    private_check: bee.node:private_check
     seam: bee.process:seam
 - name: service
   kind: library.lua

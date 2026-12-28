@@ -675,13 +675,13 @@ entries:
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/carrier-project
+  directory: carrier-project
   auto_init: true
 - name: git_project_fixture
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy
+  directory: .
   auto_init: true
 - name: fixture_bin
   kind: env.variable

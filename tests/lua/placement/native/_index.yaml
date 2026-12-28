@@ -5,13 +5,13 @@ entries:
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/placement-project
+  directory: placement-project
   auto_init: true
 - name: readonly_fixture
   kind: fs.directory
   meta:
     type: test_support
-  directory: .wippy/placement-readonly
+  directory: placement-readonly
   auto_init: true
 - name: sentinel_storage
   kind: env.storage.memory
@@ -1648,3 +1648,15 @@ entries:
     actions: [db.get]
     resources: [bee.tests.placement.native:migration_test_db]
     effect: allow
+- name: private_folder_test
+  kind: function.lua
+  source: file://private_folder_test.lua
+  method: run
+  modules: [env, exec, uuid]
+  meta: {type: test, suite: bee}
+  imports:
+    test: wippy.test:test
+    quote: bee.drivers.binding:quote
+    spec_fixture: bee.tests.placement:spec_fixture
+    environment: bee.placement.native.service.launch:environment
+    types: bee.placement:types

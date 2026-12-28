@@ -263,7 +263,8 @@ def copy_workspace(root, address, identities=(), costs=None):
     policy["policy"]["expression"] = ('(action == "http_client.private_ip" && resource == "127.0.0.1") || '
                                         f'(action == "http_client.request" && resource == "http://{address}/ready")')
     index.write_text(yaml.safe_dump(document, sort_keys=False))
-    fixture = root / ".wippy/fixture"
+    # A suite's HOME and TMPDIR lie outside the node's state folder.
+    fixture = root / "scratch"
     for directory in ("home/.claude", "tmp", "bin"):
         (fixture / directory).mkdir(parents=True)
     (fixture / "home/.claude/.credentials.json").touch()

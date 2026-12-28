@@ -13,6 +13,7 @@ entries:
     artifact: bee.gov:artifact
     store: bee.gov:store
     guide: bee.gov:guide
+    private_check: bee.node:private_check
   security:
     policies: [bee.gov:service_policy]
   meta:

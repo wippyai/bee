@@ -15,6 +15,7 @@ local service = require("service")
 local spec_codec = require("spec")
 local store = require("store")
 local paths = require("paths")
+local private_check = require("private_check")
 local quote = require("quote")
 local function path_under(path: string, root: string): string?
     if path == root then return "" end
@@ -69,6 +70,23 @@ local function prepare(db: sql.DB, request: types.Spec, prepared: materializatio
         if not source then return nil, source_error end
         mounts[#mounts + 1] = {source = source, target = mount.target, read_only = mount.access == "read"}
         mappings[#mappings + 1] = {host = source, guest = mount.target}
+    end
+    if #mounts > 0 then
+        local volume, volume_error = homes.private_volume()
+        if not volume then return nil, volume_error end
+        local empty_path = prepared.home_path .. "/mask"
+        local ensure_error = homes.ensure(volume, empty_path)
+        if ensure_error then return nil, ensure_error end
+        local empty_os, empty_error = homes.os_path(empty_path)
+        if not empty_os then return nil, empty_error end
+        local empty, resolve_error = paths.resolve(empty_os, host_executor)
+        if not empty then return nil, resolve_error end
+        local planned, private_error = private_check.mounts(mounts, empty)
+        if not planned then return nil, private_error end
+        mounts = {}
+        for _, item in ipairs(planned) do
+            mounts[#mounts + 1] = {source = item.source, target = item.target, read_only = item.read_only}
+        end
     end
     if loaded.spec.hook_source then
         mounts[#mounts + 1] = {source = loaded.spec.hook_source, target = spec_codec.HOOK_COMMAND, read_only = true}

@@ -164,7 +164,7 @@ function M.terminal_input(tx: sql.Transaction, session_ref: string, attempt_id: 
     local rows, err = transaction.query(tx, "SELECT COALESCE(json_extract(w.result_json, '$.error.code'), '') AS code " ..
         "FROM bee_session_turns t JOIN bee_session_work w ON w.work_ref = t.work_ref JOIN bee_thread_records r ON r.record_id = t.settle_record_id " ..
         "WHERE t.session_ref = ? AND t.phase = 'settled' AND json_extract(t.checkpoint_json, '$.attempt_id') = ? " ..
-        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED') ORDER BY r.sequence DESC LIMIT 1", {session_ref, attempt_id}, "read attempt turns")
+        "AND COALESCE(json_extract(w.result_json, '$.error.code'), '') NOT IN ('UNDELIVERED', 'AGENT_EXITED', 'START_FAILED') ORDER BY r.sequence DESC LIMIT 1", {session_ref, attempt_id}, "read attempt turns")
     if not rows then return nil, err end
     if #rows == 0 then return "unproven", nil end
     return rows[1].code == "INTERACTIVE_FAILED" and "held" or "ready", nil

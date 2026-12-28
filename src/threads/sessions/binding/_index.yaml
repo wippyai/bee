@@ -136,8 +136,7 @@ entries:
               workdir:
                 type: object
                 additionalProperties: false
-                description: 'The working folder: a folder under an admitted node root. The stock root bee.node:machine is
-                  the machine root /, so path is the folder''s absolute path without its leading slash.'
+                description: 'The folder the agent works in. Omit it to use the profile''s folder, or else the workspace''s own folder. Accepted: root_ref bee.env:workspace_root (the folder Bee runs in) or bee.env:project_root (the project folder Bee was given) with path relative to it, or root_ref bee.node:machine with path the folder''s absolute path without its leading slash, inside one of those two folders. Any other folder is refused when the session opens.'
                 properties:
                   root_ref:
                     type: string
@@ -288,8 +287,7 @@ entries:
               workdir:
                 type: object
                 additionalProperties: false
-                description: 'The working folder: a folder under an admitted node root. The stock root bee.node:machine is
-                  the machine root /, so path is the folder''s absolute path without its leading slash.'
+                description: 'The folder the agent works in. Omit it to use the profile''s folder, or else the workspace''s own folder. Accepted: root_ref bee.env:workspace_root (the folder Bee runs in) or bee.env:project_root (the project folder Bee was given) with path relative to it, or root_ref bee.node:machine with path the folder''s absolute path without its leading slash, inside one of those two folders. Any other folder is refused when the session opens.'
                 properties:
                   root_ref:
                     type: string

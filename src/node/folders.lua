@@ -96,6 +96,90 @@ function M.admit(root_ref: string, access: Access): (string?, string?, string?)
     if not directory then return nil, "INVALID", directory_error end
     return directory, nil, nil
 end
+-- store_root reports whether a root is the host's session store.
+local function store_root(root_ref: string): boolean
+    local linked = registry.get(M.SESSION_STORE_REF)
+    local store = linked and bounds.object(linked.data) or nil
+    return store ~= nil and store.resource_ref == root_ref
+end
+-- A node roots entry is the address space folders are chosen in: the catalog
+-- names a folder by one of its roots and a path below it.
+M.CATALOG_TYPE = "bee.node.roots"
+-- catalog reports whether a root is one the node lists folders under.
+local function catalog(root_ref: string): (boolean?, string?)
+    local entries, err = registry.find({[".kind"] = "registry.entry", ["meta.type"] = M.CATALOG_TYPE})
+    if not entries then return nil, "node roots: " .. tostring(err) end
+    for _, entry in ipairs(entries) do
+        local data = bounds.object(entry.data)
+        for _, raw in ipairs(data and bounds.array(data.roots, M.MAX_ROOTS) or {}) do
+            local row = bounds.object(raw)
+            if row and row.root_ref == root_ref then return true, nil end
+        end
+    end
+    return false, nil
+end
+local function joined(directory: string, subpath: string): string
+    if subpath == "" then return directory end
+    return directory == "/" and "/" .. subpath or directory .. "/" .. subpath
+end
+-- private is why a folder of a root is Bee's own. The host's whole session
+-- store is named under the one name that stands for it.
+local function private(root_ref: string, directory: string, subpath: string, name: string): string?
+    if store_root(root_ref) and name == M.SESSION_STORE_NAME and subpath == "" then return nil end
+    return private_check.inside(joined(directory, subpath))
+end
+-- place is where the host admits a chosen folder: the folder itself under an
+-- admitted root, or the same folder addressed under a node root, placed under
+-- the admitted root that holds it most closely. It answers with a refusal for
+-- every other folder and for Bee's own.
+function M.place(root_ref: string, subpath: string, name: string, access: Access): (Folder?, string?, string?)
+    local roots, roots_error = M.roots()
+    if not roots then return nil, "UNAVAILABLE", roots_error end
+    local placed, within = root_ref, subpath
+    if not roots[root_ref] then
+        local listed, listed_error = catalog(root_ref)
+        if listed == nil then return nil, "UNAVAILABLE", listed_error end
+        if not listed then
+            local _, code, refused = M.admit(root_ref, access)
+            return nil, code, refused
+        end
+        local base, base_error = M.directory(root_ref)
+        if not base then return nil, "INVALID", base_error end
+        local chosen = joined(base, subpath)
+        local holding: string? = nil
+        local held = 0
+        local admitted: {string}, unprovided: {string} = {}, {}
+        for candidate in pairs(roots) do
+            if not store_root(candidate) then
+                -- A root the host gave no directory holds no folder; a
+                -- refusal says so.
+                local directory, directory_error = M.directory(candidate)
+                if not directory then unprovided[#unprovided + 1] = tostring(directory_error)
+                else
+                    admitted[#admitted + 1] = directory
+                    local prefix = directory == "/" and "/" or directory .. "/"
+                    local below = chosen == directory and "" or chosen:sub(1, #prefix) == prefix and chosen:sub(#prefix + 1) or nil
+                    if below and (#directory > held or (#directory == held and candidate < tostring(holding))) then
+                        holding, within, held = candidate, below, #directory
+                    end
+                end
+            end
+        end
+        if not holding then
+            table.sort(admitted)
+            table.sort(unprovided)
+            local missing = #unprovided == 0 and "" or " (" .. table.concat(unprovided, "; ") .. ")"
+            return nil, "FORBIDDEN", "folder " .. chosen .. " is not in a folder agents work in on this host: "
+                .. table.concat(admitted, ", ") .. missing .. ". Omit workdir to use the profile's folder, or else the workspace's own folder."
+        end
+        placed = holding
+    end
+    local directory, code, refused = M.admit(placed, access)
+    if not directory then return nil, code, refused end
+    local own = private(placed, directory, within, name)
+    if own then return nil, "DENIED", "folder " .. name .. ": " .. own end
+    return {root_ref = placed, subpath = within, access = access}, nil, nil
+end
 local function decode(raw: unknown): Named?
     local row = bounds.object(raw)
     local workspace, name, root = row and bounds.id(row.workspace_id), row and bounds.id(row.name), row and bounds.id(row.root_ref)
@@ -115,22 +199,14 @@ function M.names(db: Store, workspace: string): ({Named}?, string?)
     end
     return found, nil
 end
--- store_root reports whether a root is the host's session store.
-local function store_root(root_ref: string): boolean
-    local linked = registry.get(M.SESSION_STORE_REF)
-    local store = linked and bounds.object(linked.data) or nil
-    return store ~= nil and store.resource_ref == root_ref
-end
 -- define gives a folder of a workspace its name, or the name another folder.
 -- Agents that already run keep the folder they were granted.
 function M.define(db: Store, named: Named): (string?, string?)
     if bounds.subpath(named.subpath) ~= named.subpath then return "INVALID", "folder " .. named.name .. " must be a plain path inside its root" end
     local directory, code, refused = M.admit(named.root_ref, named.access)
     if not directory then return code, refused end
-    if not (store_root(named.root_ref) and named.name == M.SESSION_STORE_NAME and named.subpath == "") then
-        local private = private_check.inside(named.subpath == "" and directory or directory .. "/" .. named.subpath)
-        if private then return "DENIED", "folder " .. named.name .. ": " .. private end
-    end
+    local own = private(named.root_ref, directory, named.subpath, named.name)
+    if own then return "DENIED", "folder " .. named.name .. ": " .. own end
     local _, err = db:execute([[INSERT INTO bee_node_folders (workspace_id, name, root_ref, subpath, access) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(workspace_id, name) DO UPDATE SET root_ref = excluded.root_ref, subpath = excluded.subpath, access = excluded.access]],
         {named.workspace_id, named.name, named.root_ref, named.subpath, named.access})

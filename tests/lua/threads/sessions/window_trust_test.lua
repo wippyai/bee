@@ -19,6 +19,7 @@ local folders = require("folders")
 local configuration = require("configuration")
 local node_client = require("node_client")
 local application = require("application")
+local quote = require("quote")
 type Object = {[string]: unknown}
 local DEFINITION = "bee.driver.agy.profiles:default_window"
 local POLICY = "bee.driver.agy.security:launch_policy_agy_window"
@@ -61,6 +62,27 @@ local function shell(script: string): string
     end
     proc:wait(); stdout:close(); executor:release()
     return content
+end
+
+-- A session the agent opened, in its MCP call's reply.
+local function opened(reply: Object): string
+    assert(reply.ok == true, tostring(json.encode(reply)))
+    return assert(bounds.id(object(reply.value).session))
+end
+
+local function run(argv: {string}): string
+    local executor = assert(exec.get("bee.placement.native.env:placement_executor"))
+    local proc = assert(executor:exec(quote.line(argv)))
+    local stdout = proc:stdout_stream()
+    assert(proc:start())
+    local chunks: {string} = {}
+    while true do
+        local chunk: unknown = stdout:read(8192)
+        if type(chunk) ~= "string" or chunk == "" then break end
+        chunks[#chunks + 1] = chunk
+    end
+    proc:wait(); stdout:close(); executor:release()
+    return table.concat(chunks)
 end
 
 local function define_tests()
@@ -198,6 +220,20 @@ local function define_tests()
                 if event.value.kind == process.event.EXIT and tostring(event.value.from) == tostring(owner) then break end
             end
         end
+        local function id_of_tools(): string
+            local id = fresh("window-trust-caller")
+            local tools: {Object} = {}
+            for _, name in ipairs({"thread_read", "session_open", "session_run", "session_send", "session_await", "session_list"}) do
+                tools[#tools + 1] = {tool = name, scope = {}}
+            end
+            local saved = reply_of(person():call("bee.harness.binding:call", {operation = "put", workspace_id = workspace,
+                profile_id = id, expected_revision = 0, idempotency_key = fresh("put"), profile = {schema_revision = "bee.agent-profile@3",
+                    name = fresh("Calling agent"), definition_ref = DEFINITION, driver_binding_ref = BINDING,
+                    provider = {options = {folder_trust = "ask"}}, bee = {permission_answers = "provider", mcp = tools},
+                    placement = {kind = "native", home = "private"}}}))
+            assert(saved.ok == true, tostring(json.encode(saved)))
+            return id
+        end
         -- with_host binds each driver's window to a fixture executable and admits
         -- the fixture folders.
         local function with_host(body: () -> ())
@@ -218,7 +254,12 @@ local function define_tests()
             local listed = assert(registry.get("bee.node:folder_roots"))
             local roots = object(listed.data).roots :: {unknown}
             roots[#roots + 1] = {root_ref = ROOT, access = "write"}
-            assert(changes:update(listed)); assert(changes:apply())
+            assert(changes:update(listed))
+            -- The agent's sessions tools answer from the node's own owner.
+            originals[#originals + 1] = assert(registry.get("bee.tests.threads.sessions:fake_owner"))
+            local synthetic = assert(registry.get("bee.tests.threads.sessions:fake_owner"))
+            for _, implemented in ipairs(list(object(synthetic.data).contracts)) do object(implemented).default = false end
+            assert(changes:update(synthetic)); assert(changes:apply())
             local manage = funcs.new():with_actor(assert(security.new_actor("window-trust-host")))
                 :with_scope(scope_of({"bee.tests.harness:gateway_client_policy", "bee.tests.support:gateway_manage_policy"}))
             local opened = reply_of(manage:call("bee.gateway.binding:open", {address = assert(configuration.endpoint())}))
@@ -230,6 +271,139 @@ local function define_tests()
             assert(ok, tostring(failure))
         end
 
+        -- agent starts a session the way the person does and answers as its
+        -- agent: a call of one tool of the Bee server the agent was given.
+        local function agent(): (string, (string, Object) -> Object)
+            local profile = id_of_tools()
+            local session = started(result(open(person(), profile, nil)))
+            settings(session, own)
+            local config = object((json.decode(shell("sh -c 'cat " .. own .. "/.agy-config.json'"))))
+            local server = object(object(config.mcpServers).bee)
+            local authorization = tostring(object(server.headers).Authorization)
+            local function tool(name: string, arguments: Object): Object
+                local body = assert(json.encode({jsonrpc = "2.0", id = 1, method = "tools/call",
+                    params = {name = name, arguments = arguments}}))
+                local output = run({"curl", "-s", "-X", "POST", "-H", "Authorization: " .. authorization,
+                    "-H", "Content-Type: application/json", "-H", "Accept: application/json, text/event-stream",
+                    "-d", body, tostring(server.serverUrl)})
+                local response = object((json.decode(output)))
+                local answered = object(response.result)
+                assert(answered.structuredContent ~= nil, output)
+                return object(answered.structuredContent)
+            end
+            return session, tool
+        end
+        -- started_in waits for the fixture agent that runs in a folder.
+        local function started_in(absolute: string)
+            local deadline = time.after("30s")
+            while shell("sh -c 'cat " .. absolute .. "/.agy-seen.json 2>/dev/null || true'") == "" do
+                local event = channel.select({time.after("50ms"):case_receive(), deadline:case_receive()})
+                assert(event.ok and event.channel ~= deadline, "no agent started in " .. absolute)
+            end
+            shell("sh -c 'rm -f " .. absolute .. "/.agy-seen.json " .. absolute .. "/.agy-served.json " .. absolute .. "/.agy-config.json'")
+        end
+        local function sessions_of_workspace(): integer
+            local reply = reply_of(person():call("bee.threads.sessions.binding:list", {filter = {workspace = workspace}}))
+            assert(reply.ok == true, tostring(json.encode(reply)))
+            return #list(object(reply.value).items)
+        end
+        local function outside(reply: Object)
+            test.eq(reply.ok, false, tostring(json.encode(reply)))
+            local fault = object(reply.error)
+            test.eq(fault.code, "FORBIDDEN")
+            test.contains(tostring(fault.message), "folder /usr is not in a folder agents work in on this host")
+            test.contains(tostring(fault.message), assert(folders.directory("bee.env:workspace_root")))
+        end
+
+        test.it("refuses an agent a folder outside the admitted folders when it opens the session", function()
+            with_host(function()
+                local parent, tool = agent()
+                local before = sessions_of_workspace()
+                local state = assert(env.get("bee.env:state_dir"))
+                local private = tool("session_open", {spec = {definition = DEFINITION,
+                    workdir = {root_ref = "bee.node:machine", path = state:sub(2)}}, operation_key = fresh("open")})
+                test.eq(private.ok, false, tostring(json.encode(private)))
+                test.eq(object(private.error).code, "DENIED")
+                test.contains(tostring(object(private.error).message), "private state")
+                for _, workdir in ipairs({{root_ref = "bee.node:machine", path = "usr"}}) do
+                    outside(tool("session_open", {spec = {definition = DEFINITION, workdir = workdir}, operation_key = fresh("open")}))
+                    outside(tool("session_run", {spec = {definition = DEFINITION, workdir = workdir}, input = "hello", operation_key = fresh("run")}))
+                end
+                test.eq(sessions_of_workspace(), before)
+                stop(parent)
+            end)
+        end)
+        test.it("starts an agent's peer in a folder inside an admitted one, by either path form", function()
+            with_host(function()
+                local parent, tool = agent()
+                local _, absolute = folder("by-absolute-path")
+                local _, other = folder("by-relative-path")
+                local root = assert(folders.directory("bee.env:workspace_root"))
+                assert(other:sub(1, #root + 1) == root .. "/", other .. " is not under " .. root)
+                for _, case in ipairs({
+                    {folder = absolute, workdir = {root_ref = "bee.node:machine", path = absolute:sub(2)}},
+                    {folder = other, workdir = {root_ref = "bee.env:workspace_root", path = other:sub(#root + 2)}},
+                }) do
+                    local peer = opened(tool("session_open", {spec = {definition = DEFINITION, workdir = case.workdir}, operation_key = fresh("open")}))
+                    local sent = tool("session_send", {session = peer, input = "hello", operation_key = fresh("send")})
+                    test.eq(sent.ok, true, tostring(json.encode(sent)))
+                    started_in(case.folder)
+                    stop(peer)
+                end
+                stop(parent)
+            end)
+        end)
+        test.it("starts an agent's peer without a folder in the workspace's own folder", function()
+            with_host(function()
+                local parent, tool = agent()
+                local peer = opened(tool("session_open", {spec = {definition = DEFINITION}, operation_key = fresh("open")}))
+                local sent = tool("session_send", {session = peer, input = "hello", operation_key = fresh("send")})
+                test.eq(sent.ok, true, tostring(json.encode(sent)))
+                started_in(own)
+                stop(peer)
+                stop(parent)
+            end)
+        end)
+        test.it("answers the sender's await with the failure of a peer that cannot start", function()
+            with_host(function()
+                local parent, tool = agent()
+                local missing = own .. "/" .. fresh("missing")
+                local peer = opened(tool("session_open", {spec = {definition = DEFINITION,
+                    workdir = {root_ref = "bee.node:machine", path = missing:sub(2)}}, operation_key = fresh("open")}))
+                -- Each message starts the terminal again, and each is answered.
+                for _ = 1, 2 do
+                    local sent = tool("session_send", {session = peer, input = "hello", operation_key = fresh("send")})
+                    test.eq(sent.ok, true, tostring(json.encode(sent)))
+                    local work = assert(bounds.id(object(sent.value).work))
+                    local awaited = tool("session_await", {subject = work, timeout_ms = 30000})
+                    test.eq(awaited.ok, true, tostring(json.encode(awaited)))
+                    local observation = object(awaited.value)
+                    test.eq(observation.tag, "ready", tostring(json.encode(awaited)))
+                    local settled = object(observation.result)
+                    test.eq(settled.outcome, "failed")
+                    test.eq(object(settled.error).code, "START_FAILED")
+                    test.contains(tostring(object(settled.error).message), missing)
+                end
+                local listed = reply_of(person():call("bee.threads.sessions.binding:list", {filter = {workspace = workspace}}))
+                local row: Object? = nil
+                for _, raw in ipairs(list(object(listed.value).items)) do
+                    if object(raw).session == peer then row = object(raw) end
+                end
+                local last = object(assert(row).last_result)
+                test.eq(last.outcome, "failed")
+                test.contains(tostring(last.summary), missing)
+                local ring = reply_of(funcs.new():with_actor(assert(security.new_actor("window-trust-shell")))
+                    :with_scope(scope_of({"bee.shell:diagnostics"})):call("bee.diagnostics:recent", {}))
+                test.eq(ring.ok, true, tostring(json.encode(ring)))
+                local kept = false
+                for _, raw in ipairs(assert(bounds.array(ring.entries, 256))) do
+                    kept = kept or tostring(object(raw).cause):find(missing, 1, true) ~= nil
+                end
+                test.is_true(kept, "the ring does not hold the cause")
+                stop(peer)
+                stop(parent)
+            end)
+        end)
         test.it("asks the person once, trusts the folder, and reuses the grant for later starts", function()
             with_host(function()
                 local profile = save_profile()

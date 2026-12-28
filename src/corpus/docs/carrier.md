@@ -249,7 +249,7 @@ not establish a turn result when no turn ID exists.
 Structured placement startup returns while the monitored runner is `starting`.
 Carriers record that observation and follow `bee.placement.started` hints by
 reading the authenticated placement owner. `running` records the thread start;
-`start_failed` settles with the exact cause. Explicit cancellation before child
+`start_failed` settles with placement's recorded reason. Explicit cancellation before child
 creation settles from placement's `start_cancelled` evidence without inventing
 a process exit. The executor quiet period begins after startup acknowledgement. The external executor publishes
 the same placement observations to Agents. The Agents app shows `starting`

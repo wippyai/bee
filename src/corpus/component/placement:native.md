@@ -42,8 +42,8 @@ selects a different resource.
    runner has claimed it. The caller does not wait for the child. The runner
    service adopts a runner before it claims and watches it to its end. The
    runner records `running` with the child's identity, or `start_failed` with
-   the exact refusal; when it ends without either, the runner service records
-   the cause of its end. Recipient notifications use `bee.placement.started`
+   the refusal; when it ends without either, the runner service records how it
+   ended. Recipient notifications use `bee.placement.started`
    as a hint to read the owner's status; the row holds the state with its
    failure or cancellation.
    Slow startup stays `starting` until the child runs, a refusal, the end of the runner
@@ -326,7 +326,9 @@ separate figures, because the sweep interval alone is not a stop deadline.
 Evidence names what failed: `grant.revoked`, `credential.replaced` or
 `credential.revoked`, `grant.refused` or `credential.refused`. An environment value already
 inside a running child cannot be scrubbed; enforcement is the stop. Startup
-refusals retain the exact operation cause in `child.start_failed`; grant and
+refusals record their reason in `child.start_failed`; an error raised in the
+runner or returned by the executor's start is a fixed reason there, with its
+text in the node's runtime log only. Grant and
 credential enforcement evidence names the refused authorization without
 recording credential values.
 

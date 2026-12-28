@@ -45,9 +45,10 @@ that exact ID. A missing post-dispatch container is uncertain and never invoked
 again. Daemon exit evidence precedes removal; automatic removal is disabled so
 a lost owner can still observe the outcome.
 
-A failed create or start records `child.start_failed` with the original cause,
-projected as `start_failure` in status and placement events, without an
-invented exit code. Cancellation before runner claim records that no container
+A failed create or start records `child.start_failed`, projected as
+`start_failure` in status and placement events, without an invented exit code.
+An executor start error is recorded as `the executor could not start the
+command`; its text is in the node's runtime log only. Cancellation before runner claim records that no container
 was dispatched. After dispatch, cleanup requires an observed container exit.
 The runner is the native one with another executor. The sweeper reconciles live attempts and stops
 containers whose resource projections were revoked.

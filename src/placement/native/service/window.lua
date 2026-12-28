@@ -14,6 +14,7 @@ local service = require("service")
 local protocol = require("protocol")
 local executors = require("executor")
 local runs = require("run")
+local reasons = require("reasons")
 
 type Options = {width: integer, height: integer, term: string, expected_binding: string?, generation: integer?}
 type Window = {
@@ -134,7 +135,7 @@ function M.open_local(attempt_id: string, value: unknown, executor: executors.Ex
     local refused = runs.launch(run, chosen.expected_binding, key, true, function(ready: executors.Ready): runs.Opened
         local started, start_error = ready.runtime:terminal(quote.line(ready.argv), {work_dir = ready.options.work_dir, env = ready.options.env, mounts = ready.options.mounts,
             pty = {width = chosen.width, height = chosen.height, term = chosen.term}, process_group = ready.options.process_group})
-        if not started then return {refused = "start terminal: " .. tostring(start_error)} end
+        if not started then return {refused = reasons.recorded(id, "terminal_start", start_error)} end
         terminal = started
         run.close = function() started:close() end
         return {pid = (started:pid())}

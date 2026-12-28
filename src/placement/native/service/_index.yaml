@@ -24,6 +24,13 @@ entries:
   source: file://output_buffer.lua
   imports:
     protocol: bee.placement.native:protocol
+- name: reasons
+  kind: library.lua
+  source: file://reasons.lua
+  modules:
+  - logger
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: capability
   kind: library.lua
   source: file://capability.lua
@@ -90,6 +97,7 @@ entries:
   - sql
   - uuid
   imports:
+    reasons: bee.placement.native.service:reasons
     seam: bee.process:seam
     launch_environment: bee.placement.native.service.launch:environment
     trust_lifetime: bee.placement.native.service:trust_lifetime
@@ -111,6 +119,7 @@ entries:
   source: file://operations.lua
   modules: [channel, hostprocess, process, security, sql, uuid]
   imports:
+    reasons: bee.placement.native.service:reasons
     attempt_feed: bee.placement.native.persist:attempt_feed
     bounds: bee.drivers.values:bounds
     canonical: bee.drivers.values:canonical
@@ -144,6 +153,7 @@ entries:
   source: file://run.lua
   modules: [process, sql, logger]
   imports:
+    reasons: bee.placement.native.service:reasons
     bounds: bee.drivers.values:bounds
     types: bee.placement:types
     transitions: bee.placement:transitions
@@ -190,6 +200,7 @@ entries:
   method: main
   modules: &runner_modules [process, channel, time, exec]
   imports: &runner_imports
+    reasons: bee.placement.native.service:reasons
     bounds: bee.drivers.values:bounds
     service: bee.placement.native.service:service
     materialization: bee.placement.native.service:materialization
@@ -215,6 +226,7 @@ entries:
   source: file://window.lua
   modules: [process, exec, tty]
   imports:
+    reasons: bee.placement.native.service:reasons
     protocol: bee.placement.native:protocol
     store: bee.placement.native.persist:store
     quote: bee.drivers.binding:quote

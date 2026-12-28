@@ -11,6 +11,7 @@ local transitions = require("transitions")
 local store = require("store")
 local service = require("service")
 local protocol = require("protocol")
+local reasons = require("reasons")
 local materialization = require("materialization")
 local executors = require("executor")
 local seam = require("seam")
@@ -74,8 +75,8 @@ function M.refuse(run: Run, reason: string): string
     run.db:release()
     return reason
 end
--- record_failed_start records a raised cause as the failure of a start that is
--- still starting and asked for no child, and answers why it could not.
+-- record_failed_start records a raise as the failure of a start that is still
+-- starting and asked for no child, and answers why it could not.
 local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
     local row, row_error = store.row(db, run.attempt_id)
     if not row then return row_error or "attempt is not recorded" end
@@ -91,15 +92,16 @@ local function record_failed_start(db: sql.DB, run: Run, cause: string): string?
 end
 -- settling runs the work of a claimed start. An error that ends the work while
 -- the attempt is still starting and asked for no child is recorded here as the
--- start's failure, with its cause, and raised again. Once a child was asked
+-- start's failure, without its text, and raised again. Once a child was asked
 -- for, the rules of its placement decide. A failure to record is logged, and
 -- the error that ended the work is the one raised.
 function M.settling(run: Run, work: () -> ())
     local completed, failure = pcall(work)
     if completed then return end
+    local raised = reasons.recorded(run.attempt_id, "raise", failure)
     local db, problem = store.open()
     if db then
-        local ran, unrecorded = pcall(record_failed_start, db, run, tostring(failure))
+        local ran, unrecorded = pcall(record_failed_start, db, run, raised)
         if ran then problem = unrecorded else problem = tostring(unrecorded) end
         db:release()
     end

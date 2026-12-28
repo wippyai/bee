@@ -41,8 +41,7 @@ local function main()
                 for watched in pairs(runners) do process.cancel(watched, "runner service stopping") end
             elseif event.kind == process.event.EXIT and attempt_id then
                 runners[runner] = nil
-                local result = bounds.object(event.result)
-                service.runner_ended(attempt_id, runner, tostring(result and result.error or event.kind))
+                service.runner_ended(attempt_id, runner, event.result, stopping)
             end
         end
     end

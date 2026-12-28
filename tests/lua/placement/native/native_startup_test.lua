@@ -137,9 +137,7 @@ local function startup_tests()
                     elseif command == "refuse" then
                         test.eq(observed.start_failure, "fixture daemon refused containers/create")
                     else
-                        local detail = tostring(observed.start_failure)
-                        test.contains(detail, "the runner ended before it started the agent")
-                        test.contains(detail, "fixture runner crashed before its child ran")
+                        test.eq(observed.start_failure, "the runner ended before it started the agent: it raised an unexpected error")
                     end
                 end)
                 if command == "run" or not ok then assert(process.cancel(runner, "startup fixture complete")) end

@@ -14,7 +14,7 @@ function M.reconcile(value: unknown): service.Reply
 end
 function M.runner_ended(value: unknown): {ok: boolean, message: string?}
     local object = assert(bounds.object(value))
-    service.runner_ended(assert(bounds.id(object.attempt_id)), assert(bounds.id(object.runner)), tostring(object.cause or "terminated by the case"))
+    service.runner_ended(assert(bounds.id(object.attempt_id)), assert(bounds.id(object.runner)), {error = object.cause or "terminated by the case"})
     return {ok = true}
 end
 -- The sweeper's own pass, over every attempt it finds.

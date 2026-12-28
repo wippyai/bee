@@ -7,6 +7,9 @@ local process = require("process")
 local channel = require("channel")
 local cdc = require("cdc")
 local json = require("json")
+local events = require("events")
+local time = require("time")
+local logger = require("logger")
 local completion = require("completion")
 local protocol = require("protocol")
 local principals = require("principals")
@@ -216,10 +219,26 @@ local function put(id: string, state: arrange.State): store.Result
     db:release()
     return result
 end
+-- logged answers the unrecorded cause logged for an attempt, among the entries
+-- written before this call.
+local function logged(logs, id: string): string?
+    local marker = "docker start log barrier " .. tostring(time.now():unix_nano())
+    logger:info(marker)
+    local found: string? = nil
+    while true do
+        local event = assert(bounds.object((logs:channel():receive())))
+        local entry = assert(bounds.object(assert(bounds.object(event.data)).entry))
+        if entry.message == marker then return found end
+        local data = assert(json.encode(event.data))
+        if entry.message == "Unexpected error text is kept out of the record" and data:find(id, 1, true) then found = data end
+    end
+    error("unreachable")
+end
 local function run()
     test.describe("Real Docker placement lifecycle", function()
         configure()
-        test.it("retains the real daemon start refusal as a failed launch", function()
+        test.it("records a real daemon start refusal as a failed launch and logs its text", function()
+            local logs = assert(events.subscribe("logs", "logs.entry"))
             local id = "docker-start-refused-" .. tostring(process.pid()):gsub("[^A-Za-z0-9-]", "-")
             value(call("prepare", {spec = request(id, REFUSED_PROFILE)}))
             local reply: service.Reply = {ok = true, value = running(id, true)}
@@ -228,10 +247,13 @@ local function run()
             local attempt = status.attempt
             test.eq(attempt.execution_state, "start_failed")
             local reason = assert(attempt.start_failure)
-            test.is_true(reason:find("failed to start container", 1, true) ~= nil,
-                "expected a daemon start refusal; retained failure: " .. reason)
-            test.is_true(reason:find("user", 1, true) ~= nil,
-                "expected the invalid user refusal; retained failure: " .. reason)
+            test.eq(reason, "the executor could not start the command")
+            local refusal = assert(logged(logs, id), "the daemon's refusal is not logged")
+            logs:close()
+            test.is_true(refusal:find("failed to start container", 1, true) ~= nil,
+                "expected a daemon start refusal; logged: " .. refusal)
+            test.is_true(refusal:find("user", 1, true) ~= nil,
+                "expected the invalid user refusal; logged: " .. refusal)
             test.eq(value(reply).start_failure, reason)
             test.is_nil(attempt.exit)
             test.is_nil(attempt.exit_source)

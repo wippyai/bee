@@ -17,6 +17,7 @@ local executors = require("executor")
 local runs = require("run")
 local bounds = require("bounds")
 local seam = require("seam")
+local reasons = require("reasons")
 type Stream = "stdout" | "stderr"
 type Chunk = {stream: Stream, data: string?, eof: boolean}
 type Pending = {sequence: integer, stream: Stream, data: string?, eof: boolean, bytes: integer, truncated: boolean?}
@@ -78,7 +79,7 @@ local function supervise(run: runs.Run, events: channel.Channel<process.Event>, 
         local started, start_error = created:start()
         if not started then
             if not host then created:close(true) end
-            return {refused = tostring(start_error), absent = host}
+            return {refused = reasons.recorded(attempt_id, "command_start", start_error), absent = host}
         end
         if not host then stdout, stderr = created:stdout_stream(), created:stderr_stream() end
         child = created

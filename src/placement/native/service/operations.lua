@@ -3,6 +3,7 @@
 -- transition with evidence; the run does the external work.
 local process = require("process")
 local seam = require("seam")
+local reasons = require("reasons")
 local channel = require("channel")
 local sql = require("sql")
 local attempt_feed = require("attempt_feed")
@@ -296,8 +297,8 @@ function M.start_local(value: unknown, runner_ref: string?): Reply
                     or decoded.ok and succeed(decoded.value) or fail(decoded.error.code, decoded.error.message)
             end
         elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == tostring(runner) then
-            local result = bounds.object(selected.value.result)
-            outcome = fail("UNAVAILABLE", "the runner ended before it claimed the attempt: " .. tostring(result and result.error or selected.value.kind))
+            outcome = fail("UNAVAILABLE", "the runner ended before it claimed the attempt: "
+                .. reasons.recorded(attempt.attempt_id, "process_end", selected.value.result))
         elseif selected.value.kind == process.event.CANCEL then
             local current, load_error = load(attempt.attempt_id)
             local stopped = current and service.stop_attempt(current, "cooperative") or assert(load_error)

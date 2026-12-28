@@ -98,6 +98,7 @@ entries:
     - bee.placement.native.binding:evidence
     - bee.placement.native.binding:attach
     - bee.placement.native.binding:clear
+    - bee.placement.native.binding:close_stdin
     - bee.tests.resources:associate
     - bee.tests.resources:revoke
     - bee.tests.resources:expire
@@ -107,6 +108,9 @@ entries:
     - bee.tests.placement.native:fixture_start_unacknowledged
     - bee.tests.placement.native:fixture_start_raising
     - bee.tests.placement.native:fixture_open_window
+    - bee.tests.placement.native:fixture_unsafe_window
+    - bee.tests.placement.native:fixture_start_unsafe
+    - bee.tests.placement.native:fixture_start_unclaimed
     - bee.tests.placement.native:fixture_reconcile
     - bee.tests.placement.native:fixture_runner_ended
     - bee.tests.placement.native:fixture_sweep
@@ -288,6 +292,103 @@ entries:
     - bee.placement.native.security:placement_service_policy
   imports:
     operations: bee.placement.native.service:operations
+- name: sentinels
+  kind: library.lua
+  source: file://sentinels.lua
+  meta:
+    type: test_support
+- name: unsafe_executor
+  kind: library.lua
+  source: file://unsafe_executor.lua
+  meta:
+    type: test_support
+  modules: [exec]
+  imports:
+    executor: bee.placement.native.service:executor
+    sentinels: bee.tests.placement.native:sentinels
+- name: unsafe_runner
+  kind: process.lua
+  source: file://unsafe_runner.lua
+  method: main
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_runner_policy
+    - bee.credentials.security:credential_materialize_policy
+    - bee.security.gateway:gateway_materialize_policy
+    - bee.process:client_policy
+  imports:
+    runner: bee.placement.native.service:process_runner
+    unsafe: bee.tests.placement.native:unsafe_executor
+- name: fixture_start_unsafe
+  kind: function.lua
+  source: file://start_unsafe.lua
+  method: unsafe
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+  imports:
+    operations: bee.placement.native.service:operations
+- name: fixture_start_unclaimed
+  kind: function.lua
+  source: file://start_unsafe.lua
+  method: unclaimed
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+  imports:
+    operations: bee.placement.native.service:operations
+- name: crashing_runner
+  kind: process.lua
+  source: file://crashing_runner.lua
+  method: main
+  meta:
+    type: test_support
+  modules: [process]
+  imports:
+    sentinels: bee.tests.placement.native:sentinels
+    protocol: bee.placement.native:protocol
+- name: asked_runner
+  kind: process.lua
+  source: file://crashing_runner.lua
+  method: asked
+  meta:
+    type: test_support
+  modules: [process]
+  imports:
+    sentinels: bee.tests.placement.native:sentinels
+    protocol: bee.placement.native:protocol
+- name: fixture_unsafe_window
+  kind: function.lua
+  source: file://unsafe_window.lua
+  method: run
+  meta:
+    type: test_support
+  security:
+    policies:
+    - bee.placement.native.security:placement_store_policy
+    - bee.placement.native.security:placement_preparer_lock_policy
+    - bee.placement.native.security:placement_exec_policy
+    - bee.placement.native.security:placement_service_policy
+    - bee.placement.native.security:placement_runner_policy
+  imports:
+    window: bee.placement.native.service:window
+    unsafe: bee.tests.placement.native:unsafe_executor
+    bounds: bee.drivers.values:bounds
 - name: fixture_reconcile
   kind: function.lua
   source: file://settle_observer.lua
@@ -393,6 +494,9 @@ entries:
     - bee.placement.native.security:placement_service_policy
     - bee.placement.native.security:placement_runner_policy
   imports:
+    sentinels: bee.tests.placement.native:sentinels
+    agents: bee.harness.app:agents
+    launch_environment: bee.placement.native.service.launch:environment
     await: bee.tests.support:await
     shared_authority: bee.tests.support:authority
     sweeper_hold: bee.tests.placement.native:sweeper_hold

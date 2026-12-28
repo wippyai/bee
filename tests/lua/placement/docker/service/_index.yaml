@@ -69,6 +69,8 @@ entries:
   kind: library.lua
   source: file://attempts_fixture.lua
   modules: [process]
+  imports:
+    bounds: bee.drivers.values:bounds
 - name: runner_service_fixture
   kind: process.lua
   source: file://runner_service.lua

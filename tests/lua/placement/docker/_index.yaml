@@ -98,6 +98,9 @@ entries:
     timeout: 300s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -128,6 +131,7 @@ entries:
   security:
     policies:
     - bee.tests.placement.native:apply_test_policy
+    - bee.tests.placement.native:log_watch_policy
     - bee.tests.placement.docker:creator_policy
     - bee.placement.docker.security:host_user_policy
 - name: stdin_test
@@ -141,6 +145,9 @@ entries:
     timeout: 60s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -185,6 +192,9 @@ entries:
     timeout: 120s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -228,6 +238,9 @@ entries:
     timeout: 60s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -273,6 +286,9 @@ entries:
     timeout: 60s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -383,6 +399,9 @@ entries:
     type: test_support
   modules:
   - json
+  - events
+  - logger
+  - time
   - process
   - channel
   - funcs
@@ -420,6 +439,9 @@ entries:
     timeout: 60s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security
@@ -523,6 +545,9 @@ entries:
     timeout: 180s
   modules:
   - json
+  - events
+  - logger
+  - time
   - funcs
   - registry
   - security

@@ -13,6 +13,7 @@ local types = require("types")
 local transitions = require("transitions")
 local store = require("store")
 local resources = require("resources")
+local reasons = require("reasons")
 local homes = require("homes")
 local protocol = require("protocol")
 local workdir_preparers = require("workdir_preparers")
@@ -277,8 +278,7 @@ function M.ask_runner(row: store.Row, attempt: types.Attempt, command: string, t
             if answered(tostring(selected.value:from()), selected.value:payload():data(), expected) then break end
         elseif selected.value.kind == process.event.CANCEL then failure = "the question was cancelled"
         elseif selected.value.kind == process.event.EXIT and tostring(selected.value.from) == runner then
-            local result = bounds.object(selected.value.result)
-            ended = "its runner ended before it answered" .. (result and result.error and ": " .. tostring(result.error) or "")
+            ended = "its runner ended before it answered: " .. reasons.recorded(attempt.attempt_id, "process_end", selected.value.result)
         end
     end
     if monitored then process.unmonitor(runner) end
@@ -426,9 +426,10 @@ function M.runners(): {[string]: string}
     return found
 end
 -- runner_ended settles what a runner that ended still held: a start that asked
--- for no child failed with the runner's cause; a child it left is lost until
--- something proves its end.
-function M.runner_ended(attempt_id: string, runner: string, cause: string)
+-- for no child failed; a child it left is lost until something proves its end.
+-- ended is the runner's EXIT result, of which the record keeps the kind.
+function M.runner_ended(attempt_id: string, runner: string, ended: unknown, cancelled: boolean?)
+    local cause = reasons.recorded(attempt_id, "process_end", ended, cancelled)
     local db, open_error = store.open()
     if not db then logger:error("A runner's end was not recorded", {attempt_id = attempt_id, cause = tostring(open_error)}); return end
     local row = store.row(db, attempt_id)

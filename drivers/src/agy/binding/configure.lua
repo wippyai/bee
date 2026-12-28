@@ -13,6 +13,13 @@ local function handle(request: configure_protocol.Request): {[string]: unknown}
             if not hook_file then return {ok = false, error = tostring(hook_error)} end
             files[#files + 1] = hook_file
         end
+        for _, event in ipairs(request.gateway.hooks) do
+            if event == "Status" then
+                local status_file, status_error = configuration.status_file(request.gateway)
+                if not status_file then return {ok = false, error = tostring(status_error)} end
+                files[#files + 1] = status_file
+            end
+        end
         if #request.gateway.tools > 0 then
             local mcp_file, mcp_error = configuration.mcp_file(request.gateway)
             if not mcp_file then return {ok = false, error = tostring(mcp_error)} end

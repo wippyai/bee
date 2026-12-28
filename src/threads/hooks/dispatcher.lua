@@ -19,7 +19,8 @@ local M = {}
 type Object = {[string]: unknown}
 type Request = {session_ref: string, thread_id: string, workspace_id: string, point: string, occurrence_id: string,
     turn_ref: string?, tool_name: string?, tool_call_id: string?, input: unknown?, output: unknown?, text: string?}
-type Result = {input: unknown?, output: unknown?, text: string?, additional_context: string, denied: boolean, reason: string?, changed: boolean, original_refs: {string}}
+type Result = {input: unknown?, output: unknown?, text: string?, additional_context: string, denied: boolean, reason: string?, changed: boolean, original_refs: {string},
+    prompt: string?}
 type Invocation = {id: string, selection: traits.Selection, replay: Object?, pending: boolean, waiting: boolean}
 local function contains(items: {string}?, point: string): boolean
     for _, item in ipairs(items or {}) do if item == point then return true end end
@@ -224,6 +225,11 @@ local function run(db: sql.DB, request: Request): (Result?, string?)
     end)
     if not found.ok then return nil, found.message end
     local result: Result = {input = request.input, output = request.output, text = request.text, additional_context = "", denied = false, changed = false, original_refs = {}}
+    if request.point == "session.start" or request.point == capabilities.PROMPT_REPORT then
+        local declared, unread = capabilities.declaration(driver or "unknown")
+        if unread then return nil, unread end
+        result.prompt = capabilities.prompt_fact(declared, request.point, request.input)
+    end
     local capability = capabilities.at(driver or "unknown", request.point)
     if not capability or not capability.supported then
         if #ids > 0 then return nil, "UNSUPPORTED_CAPABILITY: " .. (capability and capability.reason or "unknown hook point") end
@@ -276,7 +282,7 @@ function M.dispatch(request: Request): (Result?, string?)
         or not (security.can("bee.sessions.hook_boundary", request.session_ref) or security.can("bee.threads.carrier", request.thread_id)) then
         return nil, "hook dispatch requires the authenticated execution owner"
     end
-    if not bounds.member(request.point, capabilities.POINTS) or not bounds.id(request.occurrence_id) then return nil, "invalid hook occurrence" end
+    if request.point ~= capabilities.PROMPT_REPORT and not bounds.member(request.point, capabilities.POINTS) or not bounds.id(request.occurrence_id) then return nil, "invalid hook occurrence" end
     local db, err = database.open()
     if not db then return nil, err end
     local ok, result, failure = pcall(run, db, request)

@@ -26,7 +26,10 @@ function M.signal(binding_id: string): string return "bee.gateway.hooks/" .. bin
 type Object = {[string]: unknown}
 -- The closed catalog of events a binding may admit, as both harnesses name
 -- them. Nothing outside it is accepted, whatever a harness sends.
-M.EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "StopFailure", "SessionEnd"}
+M.EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "StopFailure", "SessionEnd", "Status"}
+-- An observed event reports the agent's standing state. The session owner takes
+-- it at once; nothing queues it and no thread records it.
+M.OBSERVED = {Status = true}
 -- Fields kept verbatim: event kind, the harness's correlation claims and
 -- explicitly selected non-content values. Content fields are never kept;
 -- their byte length and a sha256 over their canonical JSON are, so a

@@ -19,11 +19,12 @@ type Reply = replies.Reply
 type Result = replies.Result
 type Principal = replies.Principal
 type Plan = work_store.Plan
+type PromptFact = "ready" | "waiting" | "busy"
 local fail, unavailable, succeed = replies.fail, replies.unavailable, replies.succeed
 local request_input, key, ref = replies.request_input, replies.key, replies.ref
 
-local EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure", "PermissionRequest"}
-local POINTS: {[string]: string} = {SessionStart = "session.start", UserPromptSubmit = "prompt.submit", PreToolUse = "tool.before", PostToolUse = "tool.after"}
+local EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "StopFailure", "PermissionRequest", "Status"}
+local POINTS: {[string]: string} = {SessionStart = "session.start", UserPromptSubmit = "prompt.submit", PreToolUse = "tool.before", PostToolUse = "tool.after", Status = "prompt.report"}
 local BOUNDARY = {"session", "binding_id", "event", "operation_key", "attempt_id", "permission", "input", "answer", "hook_payload"}
 
 -- turn_ended settles the turn its agent ended and plans the next message. A
@@ -49,6 +50,29 @@ local function turn_ended(stored: session_store.Description, attempt: string, re
     end)
     if not ended.ok then return replies.answer(ended, event_key) end
     local problem = plan.kind ~= "warn" and delivery.execute(stored.session, plan) or nil
+    return problem and unavailable(problem, event_key) or succeed({})
+end
+
+-- prompt_reported records what the agent shows at its prompt and types the
+-- waiting message once it waits there. A turn already in flight and a held
+-- queue plan nothing to type.
+local function prompt_reported(session: string, attempt: string, fact: PromptFact, standing: boolean, event_key: string): Reply
+    local plan: Plan = {kind = "none"}
+    local reported = replies.write(function(tx: sql.Transaction, who: Principal): Result
+        local row, _, missing = delivery.session_row(tx, who, session)
+        if not row then return assert(missing) end
+        local ready, refused = session_store.report_prompt(tx, row, attempt, fact, standing)
+        if refused then return refused end
+        if not ready then return transaction.success(nil, false) end
+        local current, route, unread = delivery.session_row(tx, who, session)
+        if not current or not route then return assert(unread) end
+        local planned, stopped = work_store.plan(tx, who, current, route)
+        if not planned then return assert(stopped) end
+        plan = planned
+        return transaction.success(nil, false)
+    end)
+    if not reported.ok then return replies.answer(reported, event_key) end
+    local problem = plan.kind == "type" and delivery.execute(session, plan) or nil
     return problem and unavailable(problem, event_key) or succeed({})
 end
 
@@ -107,7 +131,7 @@ function M.hook_boundary(raw_request: unknown): Reply
     if not stored then return replies.answer(result, event_key) end
     local route, active = stored.route, stored.active_turn
     if route.delivery ~= "hook" then
-        if event == "Stop" or event == "StopFailure" then return succeed({}) end
+        if event == "Stop" or event == "StopFailure" or event == "Status" then return succeed({}) end
         local binding = bounds.id(request.binding_id)
         if not binding then return fail("INVALID", "managed hook has no binding", event_key) end
         local target = event == "PermissionRequest" and "bee.harness.binding:permission_hook" or "bee.harness.binding:extension_hook"
@@ -145,6 +169,8 @@ function M.hook_boundary(raw_request: unknown): Reply
     end
     local tool_input: unknown, tool_output: unknown = payload.tool_input, payload.tool_response
     if type(tool_input) == "string" then tool_input = json.decode(tool_input) end
+    if event == "SessionStart" and payload.source ~= nil then tool_input = {source = payload.source} end
+    if event == "Status" then tool_input = {agent_state = payload.agent_state, tool_confirmation_pending = payload.tool_confirmation_pending} end
     local extension, extension_error = delivery.outcome("bee.threads.hooks:dispatch", {session_ref = session, thread_id = stored.thread_ref,
         workspace_id = stored.workspace, point = POINTS[event], occurrence_id = event_key, turn_ref = active and active.turn,
         tool_name = payload.tool_name, tool_call_id = payload.tool_use_id, input = tool_input, output = tool_output, text = input})
@@ -154,6 +180,15 @@ function M.hook_boundary(raw_request: unknown): Reply
             or extension.denied ~= true and prompt_taken(session, attempt, input, event_key) or nil
         if taken and not taken.ok then return replies.answer(taken, event_key) end
     end
+    local fact: PromptFact? = nil
+    if extension.prompt == "ready" then fact = "ready" elseif extension.prompt == "waiting" then fact = "waiting"
+    elseif extension.prompt == "busy" then fact = "busy" end
+    if fact then
+        local reported = prompt_reported(session, attempt, fact, event == "Status", event_key)
+        if reported.ok ~= true then return reported end
+    end
+    -- A Status report has no answer to give the agent.
+    if event == "Status" then return succeed({}) end
     return succeed({extension_response = extension, hook_driver = route.provider})
 end
 

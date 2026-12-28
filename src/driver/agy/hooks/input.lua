@@ -4,7 +4,9 @@
 -- prompt, through the placement that owns the session's HOME. The reply is
 -- {payload}, {skip = true} for an invocation that holds no new prompt, or
 -- {error}. Agy's one Stop hook reports a turn that failed by its error, which
--- is Bee's StopFailure.
+-- is Bee's StopFailure. Its status line reports the agent's state, of which only
+-- the state, a pending tool confirmation and the conversation pass: the status
+-- payload also carries the account's email, plan and quota.
 local funcs = require("funcs")
 local json = require("json")
 local bounds = require("bounds")
@@ -156,6 +158,13 @@ local function transcript_turn(hook: Object, event: string, conversation: string
     return {payload = payload}
 end
 
+local function status(report: Object): Reply
+    local state = report.agent_state
+    if type(state) ~= "string" or #state > 64 or not state:match("^[a-z_]+$") then return fail("invalid Agy status report") end
+    return {payload = {hook_event_name = "Status", agent_state = state, tool_confirmation_pending = report.tool_confirmation_pending == true,
+        session_id = segment(report.conversation_id, 160)}}
+end
+
 function M.read(raw: unknown): Reply
     local request = bounds.object(raw)
     local event = request and bounds.id(request.event)
@@ -163,6 +172,7 @@ function M.read(raw: unknown): Reply
     local attempt_id = request and bounds.id(request.attempt_id)
     if not event or type(body) ~= "string" or not attempt_id then return fail("Agy hook input names its event, body and attempt") end
     local hook = bounds.object((json.decode(body)))
+    if hook and event == "Status" then return status(hook) end
     local conversation = hook and segment(hook.conversationId, 160)
     if not hook or not conversation then return fail("invalid Agy hook identity") end
     if event == "PermissionRequest" or event == "PreToolUse" then return tool_gate(hook, event, conversation) end

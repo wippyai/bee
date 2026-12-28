@@ -52,7 +52,12 @@ var knownEvents = map[string]struct{}{
 	"Stop":               {},
 	"StopFailure":        {},
 	"SessionEnd":         {},
+	statusEvent:          {},
 }
+
+// statusEvent is a report of the agent's state from a CLI's status line, which
+// renders the command's stdout: the command writes none for it.
+const statusEvent = "Status"
 
 // Run validates the command values, reads stdin within its bound, and submits
 // it once. stdin must be closeable so cancellation can interrupt a blocked
@@ -133,7 +138,7 @@ func RunTo(ctx context.Context, stdin io.ReadCloser, stdout io.Writer, endpoint,
 		return errors.New("hook-post: response exceeds its bound or could not be read")
 	}
 	answer := bytes.TrimSpace(data)
-	if len(answer) == 0 {
+	if len(answer) == 0 || hookEvent == statusEvent {
 		return nil
 	}
 	if stdout == nil {

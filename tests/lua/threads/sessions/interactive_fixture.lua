@@ -105,13 +105,13 @@ function M.owner_call(method: string, input: {[string]: unknown}, actor_id: stri
     return assert(bounds.object(reply.value))
 end
 
-function M.hook_boundary(session: unknown, attempt: string): (event: string, input: string?, answer: string?) -> ()
+function M.hook_boundary(session: unknown, attempt: string): (event: string, input: string?, answer: string?, payload: {[string]: unknown}?) -> ()
     local session_ref = assert(bounds.id(session))
     local actor = assert(security.new_actor(session_ref, {workspace_id = M.WORKSPACE}))
     local boundary = funcs.new():with_actor(actor):with_scope(security.new_scope({assert(security.policy("bee.gateway.security:session_boundary_policy"))}))
-    return function(event: string, input: string?, answer: string?)
+    return function(event: string, input: string?, answer: string?, payload: {[string]: unknown}?)
         local raw, err = boundary:call("bee.threads.sessions.binding:hook_boundary", {session = session, event = event,
-            operation_key = harness.key(), attempt_id = attempt, input = input, answer = answer})
+            operation_key = harness.key(), attempt_id = attempt, input = input, answer = answer, hook_payload = payload})
         if err then error(tostring(err)) end
         local reply = assert(bounds.object(raw))
         if reply.ok ~= true then error(event .. ": " .. tostring((assert(bounds.object(reply.error))).message)) end

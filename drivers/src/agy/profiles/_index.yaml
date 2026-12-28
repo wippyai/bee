@@ -107,6 +107,7 @@ entries:
           - PostToolUse
           - PermissionRequest
           - Stop
+          - Status
         answer_path:
           strategy: none
         resume:

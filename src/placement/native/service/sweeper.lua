@@ -5,12 +5,12 @@ local attempt_feed = require("attempt_feed")
 local process = require("process")
 local bounds = require("bounds")
 local resources = require("resources")
--- watch monitors the managed window owners a sweep reports, so an owner
+-- watch monitors the attempt owners a sweep reports, so an owner
 -- that ends wakes the next sweep. It reports whether every owner is watched;
 -- one already gone is not, and the sweep runs again to prove its child.
 local function watch(swept: service.Reply): boolean
     local value = bounds.object(swept.value)
-    for _, owner in ipairs(bounds.ids(value and value.window_owners, true) or {}) do
+    for _, owner in ipairs(bounds.ids(value and value.owners, true) or {}) do
         local monitored, problem = process.monitor(owner)
         if not monitored and not (problem and problem:kind() == errors.ALREADY_EXISTS) then return false end
     end

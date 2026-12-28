@@ -328,6 +328,10 @@ their rows change in the transaction that replaces it, with
 `sweep_bound` live attempts every scheduling delay through the
 owner-independent `reconcile_attempt` and `stop_attempt`, so an attempt
 whose authority no longer holds is stopped without waiting for the next owner call.
+A pass asks a live runner or window nothing and waits for no answer from it: it
+checks grants, delivers a recorded stop and watches the process, and reconciles
+the attempt once that process is gone. A process that cannot answer holds up the
+supervision of no other attempt.
 `capabilities` reports `revocation_enforcement` with the scheduling delay,
 the reconcile timeout, the per-attempt stop grace and the sweep bound as
 separate figures, because the sweep interval alone is not a stop deadline.

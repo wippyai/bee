@@ -513,10 +513,11 @@ function M.sweep(): Reply
         return fail("STORAGE", "read live attempts")
     end
     local live: {types.Attempt} = {}
-    -- A managed window owns its child directly; no runner supervisor watches
-    -- that owner, so supervision proves the child's outcome once the owner
-    -- is gone and reports the live owners it watches.
-    local window_owners: {[string]: string} = {}
+    -- An attempt's runner, window or starter owns its outcome while it lives.
+    -- The pass asks a live owner nothing, so one that cannot answer holds up
+    -- no other attempt: it enforces grants, reports the owners it watches and
+    -- proves the outcome once an owner is gone.
+    local owners: {[string]: string} = {}
     local window_sessions: {[string]: string} = {}
     for _, row in ipairs(rows) do
         local attempt_id = bounds.id(row.attempt_id)
@@ -530,11 +531,11 @@ function M.sweep(): Reply
             return fail("STORAGE", attempt_error or "live attempt row is corrupt")
         end
         live[#live + 1] = attempt
-        if attempt.execution_state == "intended" then window_owners[attempt_id] = bounds.id(row.starter_pid)
-        elseif row.is_window == 1 then
-            local owner, session = bounds.id(row.runner_pid), attempt.session_ref
-            if owner then window_owners[attempt_id] = owner end
-            if row.exit_reported == 0 and session and session:match("^bs:") then window_sessions[attempt_id] = session end
+        if attempt.execution_state == "intended" then owners[attempt_id] = bounds.id(row.starter_pid)
+        else
+            owners[attempt_id] = bounds.id(row.runner_pid)
+            local session = attempt.session_ref
+            if row.is_window == 1 and row.exit_reported == 0 and session and session:match("^bs:") then window_sessions[attempt_id] = session end
         end
     end
     db:release()
@@ -542,7 +543,7 @@ function M.sweep(): Reply
     local watched: {string} = {}
     for index, attempt in ipairs(live) do
         local result: Reply
-        local owner = window_owners[attempt.attempt_id]
+        local owner = owners[attempt.attempt_id]
         local session = window_sessions[attempt.attempt_id]
         local present: boolean? = owner ~= nil
         if owner and attempt.execution_state ~= "intended" and (attempt.execution_state ~= "exited" or session) then
@@ -579,7 +580,7 @@ function M.sweep(): Reply
         end
         outcomes[index] = {attempt_id = attempt.attempt_id, ok = result.ok, code = result.error and result.error.code or nil}
     end
-    return succeed({reconciled = #live, outcomes = outcomes, window_owners = watched})
+    return succeed({reconciled = #live, outcomes = outcomes, owners = watched})
 end
 
 local function completion_observed(attempt: types.Attempt, row: store.Row): (boolean, string)

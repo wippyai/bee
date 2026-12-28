@@ -96,7 +96,8 @@ end
 -- occurrence the event carries: an identical replay answers the queued or
 -- committed event again, a changed submission under the same occurrence
 -- conflicts, and an event without a unique occurrence is recorded per
--- delivery as ambiguous.
+-- delivery as ambiguous. An observed event passes the same admission and
+-- answers without being queued.
 function M.submit_hook(binding: Binding, payload: Object, provenance: string): Reply
     local cleaned = hooks.control_free(payload)
     local event = bounds.id(cleaned.hook_event_name) or bounds.id(cleaned.event) or ""
@@ -127,7 +128,8 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
     local current = bounds.object(rows[1])
     local facts = current and liveness.facts(current)
     if not facts then return done(fail("STORAGE", "binding intake state is corrupt")) end
-    if not submission.ambiguous then
+    local observed = hooks.OBSERVED[event] == true
+    if not observed and not submission.ambiguous then
         local existing, existing_error = hook_store.existing_occurrence(tx, binding.binding_id, event, submission.occurrence)
         if existing_error or not existing then return done(fail("STORAGE", "read hooks")) end
         if #existing > 1 then return done(fail("STORAGE", "hook occurrence is duplicated")) end
@@ -149,6 +151,11 @@ function M.submit_hook(binding: Binding, payload: Object, provenance: string): R
     if facts.sealed then return done(fail("DENIED", "intake is sealed: the attempt's child has ended")) end
     local live, ended = part_listener.live(facts)
     if not live then return done(fail("DENIED", "intake is closed: " .. ended)) end
+    if observed then
+        local report_id, report_error = uuid.v7()
+        if report_error or not report_id then return done(fail("STORAGE", "event id")) end
+        return done(succeed({event = event, event_id = report_id, status = "observed", replayed = false, ambiguous = false}))
+    end
     local queued, count_error = hook_store.queued_count(tx, binding.binding_id)
     if count_error or not queued or #queued ~= 1 then return done(fail("STORAGE", "count hooks")) end
     local queued_row = bounds.object(queued[1])

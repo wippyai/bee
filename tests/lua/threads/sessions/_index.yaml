@@ -48,7 +48,9 @@ entries:
   source: file://idle_delivery_test.lua
   method: run
   meta: {type: test, suite: bee}
-  modules: [funcs, process]
+  modules: [funcs, process, security, cdc]
+  security:
+    policies: [bee.threads.security:changes]
   imports:
     test: wippy.test:test
     harness: bee.tests.threads:harness

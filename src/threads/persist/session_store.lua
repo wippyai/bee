@@ -94,7 +94,7 @@ end
 
 local ATTACH_RESERVED: {[string]: boolean} = {session_ref = true, thread_id = true, owner_id = true, workspace_id = true,
     action_id = true, delivery = true, native_attempt_id = true, origin_request_id = true, operation_key = true,
-    prompt_attempt_id = true}
+    prompt_attempt_id = true, prompt_epoch = true, prompt_state = true}
 -- attach gives a session its next native attempt. The attempt's admission
 -- replaces the route's admitted facts; the session's own identity and delivery
 -- stay as created. An attempt keeps the admission of its first attachment.
@@ -125,18 +125,56 @@ function M.attach(tx: sql.Transaction, who: Principal, session_ref: string, atte
     return records.finish(tx, op, session_ref, {session = session_ref, operation = op.ref, attempt_id = attempt})
 end
 
--- prompt_reached records that the agent of the session's current attempt waits
--- at its prompt.
-function M.prompt_reached(tx: sql.Transaction, session: Session, attempt: string): Result
+-- The prompt fact of a session is what its current attempt's agent last showed
+-- at its prompt: ready for a message, waiting for the person on a screen of its
+-- own, busy, or typed: Bee typed a message and the agent has reported nothing
+-- since.
+type PromptState = "ready" | "waiting" | "busy" | "typed"
+
+-- prompt_of is the prompt fact the attempt reported to this Sessions owner.
+function M.prompt_of(tx: sql.Transaction, route: journal.Route, attempt: string): (string?, Result?)
+    if route.prompt_attempt_id ~= attempt then return nil, nil end
+    local epoch, stopped = records.current_epoch(tx)
+    if not epoch then return nil, stopped end
+    if route.prompt_epoch ~= epoch then return nil, nil end
+    return route.prompt_state, nil
+end
+
+local function write_prompt(tx: sql.Transaction, session: Session, attempt: string, state: PromptState): Result
     local route = records.object(records.decode_json(session.route_json))
     if not route then return failure("INTERNAL", "session route is corrupt") end
-    if route.native_attempt_id ~= attempt then return failure("STALE", "session start of an earlier native attachment") end
-    route.prompt_attempt_id = attempt
+    local epoch, stopped = records.current_epoch(tx)
+    if not epoch then return assert(stopped) end
+    route.prompt_attempt_id, route.prompt_epoch, route.prompt_state = attempt, epoch, state
     local route_json, encode_error = records.encode(route)
     if not route_json then return failure("INTERNAL", encode_error or "encode session route") end
-    local update_error = journal.prompt_reached(tx, route_json, session.session_ref)
+    local update_error = journal.store_prompt(tx, route_json, session.session_ref)
     if update_error then return storage(update_error) end
     return transaction.success(nil, false)
+end
+
+-- prompt_typed records that Bee types a message into the attempt's terminal.
+function M.prompt_typed(tx: sql.Transaction, session: Session, attempt: string): Result
+    return write_prompt(tx, session, attempt, "typed")
+end
+
+-- report_prompt records what the attempt's agent reports about its prompt and
+-- answers whether a waiting message may be typed. A standing report is a
+-- state that holds until the next one: it writes only what changes, and a
+-- ready one counts after Bee typed only once the agent reported something else,
+-- as the agent still reads ready for a moment after the message is entered. A
+-- session start is a new proof by itself.
+function M.report_prompt(tx: sql.Transaction, session: Session, attempt: string, fact: "ready" | "waiting" | "busy", standing: boolean): (boolean?, Result?)
+    local route, route_error = journal.route(session)
+    if not route then return nil, failure("INTERNAL", route_error or "session route is corrupt") end
+    if route.native_attempt_id ~= attempt then return nil, failure("STALE", "prompt report of an earlier native attachment") end
+    local prior, stopped = M.prompt_of(tx, route, attempt)
+    if stopped then return nil, stopped end
+    if standing and fact == "ready" and prior == "typed" then return false, nil end
+    if fact == prior or (fact == "busy" and not prior) then return fact == "ready" and not standing, nil end
+    local written = write_prompt(tx, session, attempt, fact)
+    if not written.ok then return nil, written end
+    return fact == "ready", nil
 end
 
 function M.consumption(tx: sql.Transaction, session: string): (Consumption?, Result?)
@@ -269,6 +307,12 @@ function M.describe(tx: sql.Transaction, workspace: string?, session_ref: string
         end
     end
     if judged then
+        -- The agent's own report of a screen only the person answers.
+        if route.native_attempt_id and session.state == "active" then
+            local prompt, unread = M.prompt_of(tx, route, route.native_attempt_id)
+            if unread then return nil, unread end
+            if prompt == "waiting" then wait, explained = "person", true end
+        end
         local live, live_error = journal.live_waits(tx, session_ref, turn and turn.turn_ref, epoch, records.now_ms())
         local count = live and records.integer(live.count)
         if not count then return nil, storage(live_error or "read session waits") end

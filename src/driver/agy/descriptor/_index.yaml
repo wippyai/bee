@@ -22,6 +22,9 @@ entries:
     reader: bee.driver.agy.hooks:input
     transport: command
     input: additive
+    prompt_states:
+      ready: [idle]
+      waiting: [initializing]
     unsupported: Agy's installed contract has no synchronous response for this point.
     points:
       prompt.submit:

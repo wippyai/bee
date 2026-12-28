@@ -161,6 +161,43 @@ local function define_tests()
             test.eq(assert(seen.StopFailure).session_id, "conversation-1")
             call("bee.gateway.binding:revoke", {binding_id = binding_id})
         end)
+        test.it("takes an Agy status report only from a binding that admits it, and neither queues nor answers it", function()
+            call("bee.gateway.binding:open", {address = address()})
+            local function window(admitted_hooks: {string}): (string, (body: string) -> (integer, string), string)
+                local thread = call("bee.threads.binding:create", {thread_id = fresh("thread"), idempotency_key = fresh("key"), title = "Agy status"})
+                local attempt_id = fresh("attempt")
+                local action_id = "action-" .. attempt_id
+                prepare(tostring(thread.thread_id), action_id, attempt_id)
+                local admitted = call("bee.gateway.binding:admit", {subject = ACTOR, action_id = action_id, attempt_id = attempt_id,
+                    thread_id = thread.thread_id, owner_incarnation = 1, carrier_epoch = 1, ttl_ms = 600000, tools = {"thread_read"}, hooks = admitted_hooks})
+                local binding_id = tostring((assert(bounds.object(admitted.binding))).binding_id)
+                local authorized = call("bee.gateway.binding:authorize_materialization", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id})
+                local minted = call("bee.gateway.binding:materialize", {attempt_id = attempt_id, carrier_epoch = 1, binding_id = binding_id,
+                    materialization_key = authorized.materialization_key})
+                local url = "http://" .. address() .. "/hook/" .. action_id
+                return binding_id, function(body: string): (integer, string)
+                    local response, err = http_client.post(url, {headers = {["Content-Type"] = "application/json", ["X-Bee-Hook-Event"] = "agy:Status",
+                        Authorization = "Bearer " .. tostring(minted.hook_token)}, body = body, timeout = 30})
+                    if err or not response then error("hook post: " .. tostring(err)) end
+                    return math.floor(tonumber(response.status_code) or 0), tostring(response.body or "")
+                end, action_id
+            end
+            local report = '{"agent_state":"idle","conversation_id":"","email":"sentinel-email@example.invalid"}'
+            local admitted_binding, post = window({"Stop", "Status"})
+            for _ = 1, 3 do
+                local status, body = post(report)
+                test.eq(status, 202)
+                test.eq(body, "")
+            end
+            test.eq(#principals.objects(call("bee.gateway.binding:hook_queue", {binding_id = admitted_binding}).hooks), 0)
+            local other_binding, refused_post = window({"Stop"})
+            local status, body = refused_post(report)
+            test.eq(status, 403)
+            test.is_nil((body:find("sentinel", 1, true)))
+            call("bee.gateway.binding:revoke", {binding_id = admitted_binding})
+            call("bee.gateway.binding:revoke", {binding_id = other_binding})
+            test.eq((post(report)), 401)
+        end)
         test.it("runs a declared reader under its own policies, so a call it does not hold is refused", function()
             local declaration = "bee.tests.harness:escaping_hooks"
             local changes = assert(registry.snapshot()):changes()

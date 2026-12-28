@@ -17,7 +17,7 @@ type PlacementMethods = {reconcile: string?, stop: string?, activity: string?}
 -- Route is what admission decided for the session and its current attempt.
 type Route = {session_ref: string, thread_id: string, owner_id: string, workspace_id: string, action_id: string, delivery: string?,
     provider: string?, definition: string?, driver_binding_ref: string?, profile_id: string?, plan_digest: string?, native_attempt_id: string?,
-    prompt_attempt_id: string?,
+    prompt_attempt_id: string?, prompt_epoch: integer?, prompt_state: string?,
     origin_request_id: string?, operation_key: string?, placement_methods: PlacementMethods?, authority: unknown, effective_profile: unknown,
     profile_digest: string?, saved_profile_id: string?, saved_profile_revision: integer?, trait_ceiling: unknown, overrides: unknown}
 
@@ -123,9 +123,8 @@ function M.attach_session(tx: sql.Transaction, route_json: string, now: string, 
     return execute(tx, "UPDATE bee_sessions SET route_json = ?, state = 'active', revision = revision + 1, updated_at = ? WHERE session_ref = ?", {route_json, now, session_ref}, "attach session window")
 end
 
--- prompt_reached stores the route of a session whose agent reported that it
--- waits at its prompt.
-function M.prompt_reached(tx: sql.Transaction, route_json: string, session_ref: string): string?
+-- store_prompt stores the route of a session whose prompt fact changed.
+function M.store_prompt(tx: sql.Transaction, route_json: string, session_ref: string): string?
     return execute(tx, "UPDATE bee_sessions SET route_json = ? WHERE session_ref = ?", {route_json, session_ref}, "record the agent's prompt")
 end
 

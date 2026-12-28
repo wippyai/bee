@@ -19,6 +19,11 @@ type McpMeta = {hook: {string}, model: {string}}
 -- for a hook command whose event the driver qualifies with its id.
 -- prompt_sources: the session start sources after which the agent waits at its
 -- prompt; a driver whose session start does not prove that names none.
+-- prompt_states: the agent states of the driver's Status reports after which the
+-- agent waits at its prompt (ready) or on a screen only the person answers
+-- (waiting).
+type PromptStates = {ready: {string}, waiting: {string}}
+type PromptFact = "ready" | "waiting" | "busy"
 type Declaration = {
     response: string?,
     host: boolean,
@@ -30,6 +35,7 @@ type Declaration = {
     output_bytes: integer?,
     mcp_meta: McpMeta?,
     prompt_sources: {string}?,
+    prompt_states: PromptStates?,
 }
 
 local function names(raw: unknown, label: string): ({string}?, string?)
@@ -50,7 +56,7 @@ function M.decode(raw: unknown): (Declaration?, string?)
     local data = bounds.object(raw)
     if not data then return nil, "hook declaration data must be an object" end
     local extra = bounds.fields(data, {"response", "transport", "unsupported", "points", "host", "reader", "input",
-        "input_bytes", "output_bytes", "mcp_meta", "prompt_sources"})
+        "input_bytes", "output_bytes", "mcp_meta", "prompt_sources", "prompt_states"})
     if extra then return nil, "hook declaration: " .. extra end
     local response: string? = nil
     if data.response ~= nil then
@@ -117,7 +123,17 @@ function M.decode(raw: unknown): (Declaration?, string?)
         if not listed then return nil, listed_error end
         prompt_sources = listed
     end
-    return {prompt_sources = prompt_sources, response = response, unsupported = unsupported, points = points, host = data.host == true, reader = reader,
+    local prompt_states: PromptStates? = nil
+    if data.prompt_states ~= nil then
+        local raw = bounds.object(data.prompt_states)
+        if not raw or bounds.fields(raw, {"ready", "waiting"}) then return nil, "hook declaration: prompt_states names ready and waiting states" end
+        local ready, ready_error = names(raw.ready, "prompt_states.ready")
+        if not ready then return nil, ready_error end
+        local waiting, waiting_error = names(raw.waiting, "prompt_states.waiting")
+        if not waiting then return nil, waiting_error end
+        prompt_states = {ready = ready, waiting = waiting}
+    end
+    return {prompt_states = prompt_states, prompt_sources = prompt_sources, response = response, unsupported = unsupported, points = points, host = data.host == true, reader = reader,
         input = input, input_bytes = input_bytes, output_bytes = output_bytes, mcp_meta = mcp_meta}, nil
 end
 
@@ -142,6 +158,29 @@ function M.declaration(driver: string): (Declaration, string?)
     local decoded, decode_error = M.decode(entry and entry.data)
     if not decoded then return none, tostring(entry and bounds.id(entry.id) or driver) .. ": " .. tostring(decode_error) end
     return decoded, nil
+end
+
+-- PROMPT_REPORT is the boundary of a driver's Status report; it is no point a
+-- trait hook can register for.
+M.PROMPT_REPORT = "prompt.report"
+
+-- prompt_fact reads what a session start or a Status report says about the
+-- agent's prompt under the driver's declaration, or nothing.
+function M.prompt_fact(declared: Declaration, point: string, input: unknown): PromptFact?
+    local reported = bounds.object(input)
+    if not reported then return nil end
+    if point == "session.start" then
+        local source = bounds.id(reported.source)
+        if source and bounds.member(source, declared.prompt_sources or {}) then return "ready" end
+        return nil
+    end
+    local states = declared.prompt_states
+    if point ~= M.PROMPT_REPORT or not states then return nil end
+    local state = bounds.id(reported.agent_state)
+    if not state then return nil end
+    if reported.tool_confirmation_pending == true or bounds.member(state, states.waiting) then return "waiting" end
+    if bounds.member(state, states.ready) then return "ready" end
+    return "busy"
 end
 
 function M.for_driver(driver: string): {Capability}

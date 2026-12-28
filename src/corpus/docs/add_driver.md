@@ -219,7 +219,12 @@ restricts changed tool input, `input_bytes` and `output_bytes` bound changes,
 metadata fields a CLI sets on MCP hook-engine and model calls.
 `prompt_sources` names the session start sources after which the agent waits at
 its prompt; a window whose driver names none takes its first waiting message
-only after a turn ends there. The shipped drivers' declarations are in `reference_drivers/opencode` and the
+only after a turn ends there. A CLI that reports its state posts it as the
+`Status` event, and `prompt_states` names the `ready` states, after which the
+agent waits at its prompt, and the `waiting` ones, on a screen only the person
+answers; a report with a pending tool confirmation is waiting too. A `Status`
+report is delivered at once and kept nowhere but in the session's prompt
+fact. The shipped drivers' declarations are in `reference_drivers/opencode` and the
 `bee.driver.<name>.descriptor` entries.
 
 ## When it does not appear

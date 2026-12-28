@@ -307,6 +307,8 @@ end
 -- plan reserves the next message for a session whose terminal can take it
 -- and says what its terminal needs. After a failed turn nothing is typed: the
 -- queue waits until the agent takes a prompt in its terminal, or restarts.
+-- Nothing is typed either while the agent reports a screen only the person
+-- answers.
 function M.plan(tx: sql.Transaction, who: Principal, session: Session, route: Route): (Plan?, Result?)
     if session.state == "suspended" then return {kind = "resume"}, nil end
     if session.state ~= "active" then return {kind = "none"}, nil end
@@ -318,16 +320,22 @@ function M.plan(tx: sql.Transaction, who: Principal, session: Session, route: Ro
     if not attempt then return {kind = "resume"}, nil end
     local input, input_error = journal.terminal_input(tx, session.session_ref, attempt)
     if not input then return nil, storage(input_error or "read attempt turns") end
-    if input == "unproven" and route.prompt_attempt_id ~= attempt then return {kind = "resume", await_turn = true}, nil end
-    if input == "held" then
+    local prompt, unread = session_store.prompt_of(tx, route, attempt)
+    if unread then return nil, unread end
+    if input == "unproven" and prompt ~= "ready" then return {kind = "resume", await_turn = true}, nil end
+    if input == "held" or prompt == "waiting" then
         local queued, queue_error = journal.queued_work(tx, session.session_ref, nil)
         if queue_error then return nil, storage(queue_error) end
         if not queued then return {kind = "idle"}, nil end
-        return {kind = "warn", message = "the agent's last turn failed; the message waits until the agent takes a prompt or restarts"}, nil
+        local why = input == "held" and "the agent's last turn failed; the message waits until the agent takes a prompt or restarts"
+            or "the agent waits for the person in its window; the message waits"
+        return {kind = "warn", message = why}, nil
     end
     local active, refused = M.reserve(tx, who, session, nil)
     if refused then return nil, refused end
     if not active then return {kind = "idle"}, nil end
+    local marked = session_store.prompt_typed(tx, session, attempt)
+    if not marked.ok then return nil, marked end
     return M.typed(tx, who, active, attempt)
 end
 

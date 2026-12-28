@@ -116,6 +116,38 @@ local function define_tests()
             test.not_nil(read(owner, "PreToolUse", {conversationId = ".hidden", stepIdx = 1, toolCall = {name = "x", args = {}}}).error)
         end)
 
+        test.it("keeps of a captured status report only its state, its pending confirmation and its conversation", function()
+            local owner = session()
+            local id = "1273418d-a703-4477-ab3a-aece324fa724"
+            local cases = {
+                {file = "authenticating", state = "authenticating"},
+                {file = "initializing", state = "initializing"},
+                {file = "idle-start", state = "idle"},
+                {file = "idle-resumed", state = "idle", conversation = id},
+                {file = "working", state = "working", conversation = id},
+                {file = "permission", state = "tool_use", conversation = id, pending = true},
+                {file = "question", state = "tool_use", conversation = id},
+            }
+            for _, case in ipairs(cases) do
+                local hook = assert(bounds.object(json.decode(fixture("agy/status-1.6.4/" .. case.file .. ".json"))))
+                local reply = read(owner, "Status", hook)
+                local payload = payload_of(reply)
+                test.eq(payload.hook_event_name, "Status")
+                test.eq(payload.agent_state, case.state, case.file)
+                test.eq(payload.tool_confirmation_pending, case.pending == true, case.file)
+                test.eq(payload.session_id, case.conversation, case.file)
+                for name in pairs(payload) do
+                    test.is_true(name == "hook_event_name" or name == "agent_state" or name == "tool_confirmation_pending" or name == "session_id", name)
+                end
+                test.is_nil((assert(json.encode(reply))):find("sentinel-email", 1, true), case.file)
+            end
+            for _, bad in ipairs({{email = "sentinel-email@example.invalid"}, {agent_state = "sentinel-email@example.invalid"}}) do
+                local reply = read(owner, "Status", bad)
+                test.is_nil(reply.payload)
+                test.is_nil((refused(reply):find("sentinel", 1, true)))
+            end
+        end)
+
         test.it("reads the captured prompt and answer and refuses an unrelated file", function()
             local owner = session()
             local located = conversation(owner, "ef06ab43-51b5-4911-8a6f-f4700e9a3193", fixture("agy/hooks-1/transcript.jsonl"))

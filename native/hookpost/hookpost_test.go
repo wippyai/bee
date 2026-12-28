@@ -352,3 +352,28 @@ func TestValidateEndpointRefusesBridgesWithoutAConfiguredGateway(t *testing.T) {
 		t.Fatal("validateEndpoint admitted a bridge address no placement configured")
 	}
 }
+
+// A status line renders the command's stdout, so a status report writes none
+// whatever the gateway answers.
+func TestRunToWritesNothingForAStatusReport(t *testing.T) {
+	var event string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		event = r.Header.Get(EventHeader)
+		w.WriteHeader(http.StatusAccepted)
+		_, _ = io.WriteString(w, `{"note":"not for the status line"}`)
+	}))
+	defer server.Close()
+	t.Setenv("BEE_TOKEN", "status-token")
+	var output strings.Builder
+	input := io.NopCloser(strings.NewReader(`{"agent_state":"idle"}`))
+	err := RunTo(context.Background(), input, &output, strings.TrimPrefix(server.URL, "http://"), "action", "BEE_TOKEN", "agy:Status")
+	if err != nil {
+		t.Fatalf("RunTo error = %v", err)
+	}
+	if event != "agy:Status" {
+		t.Fatalf("event header = %q", event)
+	}
+	if output.Len() != 0 {
+		t.Fatalf("status report wrote %q", output.String())
+	}
+}

@@ -7,6 +7,8 @@ return {
             subject_kind TEXT NOT NULL CHECK (subject_kind IN ('attempt', 'service', 'app')),
             subject_id TEXT NOT NULL,
             stage TEXT NOT NULL,
+            label TEXT NOT NULL,
+            reason TEXT NOT NULL,
             recorded_at INTEGER NOT NULL,
             cause TEXT NOT NULL,
             truncated INTEGER NOT NULL CHECK (truncated IN (0, 1))

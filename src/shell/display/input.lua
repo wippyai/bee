@@ -13,6 +13,7 @@ local title_editor = require("title_editor")
 local copy = require("copy")
 local workspace_menu = require("workspace_menu")
 local part_handover = require("part_handover")
+local failures = require("failures")
 local display_state = require("display_state")
 local actions = require("actions")
 local M = {}
@@ -96,6 +97,7 @@ local function on_bar(state: State, event: tty.MouseEvent)
     for _, hit in ipairs(state.tab_hits) do
         if x >= hit.x and x < hit.x + hit.width then
             if hit.action == "attention" then invoke(state, "attention")
+            elseif hit.action == "failures" then invoke(state, "failures")
             elseif hit.action == "workspaces" then invoke(state, "workspaces")
             elseif event.button == "right" and hit.id ~= "" then
                 state.start = {selected = 1, offset = 0, kind = "window", target = hit.id, x = x, y = y + 1}
@@ -281,6 +283,7 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
     if event.type == "key" and event.key_type == "f4" and event.action ~= "release" then
         if open_focused_review(state) then return false end
         if display_state.current_alert(state) then invoke(state, "attention"); return false end
+        if state.failed and display_state.shows_failures(state) then invoke(state, "failures"); return false end
     end
     local current_modal = state.modal
     if current_modal then
@@ -295,6 +298,11 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
             set_scene(state, model.personalize(scene(state), response.state.id, response.state.left .. response.state.right, response.state.accent))
             state.editor = nil
         elseif response.action == "cancel" then state.editor = nil end
+        return false
+    end
+    local panel = state.failures
+    if panel then
+        if failures.respond(panel, state.width, state.height, event) then state.failures = nil end
         return false
     end
     if copy.engaged(state.clip) then
@@ -323,7 +331,8 @@ function M.on_input(state: State, event: tty.TTYEvent): boolean
     end
     local current_start = state.start
     if current_start and not (event.type == "mouse" and state.height >= 3 and event.y == 1 and event.x <= 7 and event.action == "press") then
-        local items = menu.entries(current_start, scene(state), state.catalog, menu.destinations(state.desktops, state.desktop))
+        local items = menu.entries(current_start, scene(state), state.catalog, menu.destinations(state.desktops, state.desktop),
+            display_state.shows_failures(state))
         local panel = menu.panel(state.width, state.height, items, current_start)
         local response = menu.respond(current_start, panel, items, event)
         state.start = response.state

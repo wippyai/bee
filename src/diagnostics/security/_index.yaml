@@ -25,7 +25,7 @@ entries:
     comment: The service listener follows the supervisor, keeps a failed service's error and announces the failure
   policy:
     expression: (action == "events.subscribe" && resource == "supervisor") || (action == "system.read" && resource == "supervisor")
-      || (action == "events.send" && resource == "bee.attention")
-    actions: [events.subscribe, system.read, events.send]
+      || (action == "events.send" && resource == "bee.attention") || (action == "registry.get" && resource != "")
+    actions: [events.subscribe, system.read, events.send, registry.get]
     resources: '*'
     effect: allow

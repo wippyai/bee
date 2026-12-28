@@ -38,7 +38,8 @@ local function placed(catalog: {Descriptor}?, location: string): {{menu: Placeme
     return groups
 end
 
-function M.items(catalog: {Descriptor}?): {Item}
+-- failures offers Recent failures, which only the node's own shell shows.
+function M.items(catalog: {Descriptor}?, failures: boolean?): {Item}
     local items: {Item} = {}
     local seen: {[string]: boolean} = {}
     for _, group in ipairs(placed(catalog, "start")) do
@@ -49,6 +50,7 @@ function M.items(catalog: {Descriptor}?): {Item}
             end
         end
     end
+    if failures then items[#items + 1] = {label = "Recent failures", action = "failures", enabled = true, group = true} end
     items[#items + 1] = {label = "Bees", shortcut = "F3", action = "workspaces", enabled = true, group = true}
     items[#items + 1] = {label = "Exit", shortcut = "Ctrl+Q", action = "quit", enabled = true, group = true}
     return items
@@ -68,7 +70,7 @@ function M.destinations(desktops: {{id: string, title: string}}, current: string
     end
     return found
 end
-function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, destinations: {Destination}?): {Item}
+function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, destinations: {Destination}?, failures: boolean?): {Item}
     if state.kind == "window" then
         local moves: {Item} = {}
         for _, destination in ipairs(destinations or {}) do
@@ -110,7 +112,7 @@ function M.entries(state: State, scene: model.Scene, catalog: {Descriptor}?, des
         items[#items + 1] = {label = "Reload desktop", shortcut = "F12", action = "rejoin", enabled = true}
         return items
     end
-    local items = M.items(catalog)
+    local items = M.items(catalog, failures)
     for _, index in ipairs(state.path or {}) do
         local item = items[index]
         if item and item.children then items = item.children else break end

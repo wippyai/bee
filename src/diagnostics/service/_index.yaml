@@ -8,10 +8,11 @@ entries:
   kind: process.lua
   source: file://listener.lua
   method: main
-  modules: [events, system, funcs, process, channel, logger]
+  modules: [events, system, funcs, registry, process, channel, logger]
   imports:
     transitions: bee.diagnostics.service:transitions
     bounds: bee.drivers.values:bounds
+    utf8_text: bee.values:text
 - name: listener_service
   meta:
     title: "Diagnostics \xB7 services"

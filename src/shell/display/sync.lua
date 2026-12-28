@@ -7,6 +7,7 @@ local process = require("process")
 local client = require("client")
 local model = require("model")
 local workspace_menu = require("workspace_menu")
+local failures = require("failures")
 local part_handover = require("part_handover")
 local seam = require("seam")
 local display_state = require("display_state")
@@ -196,6 +197,8 @@ function M.apply(state: State, result: Result)
     elseif result.kind == "labelled" and result.id and result.title then
         local open = state.workspaces_open
         if open then workspace_menu.label(open, result.id, result.title) end
+    elseif result.kind == "failures" then
+        if state.failures then failures.loaded(state.failures, result.failures or {}, result.problem) end
     elseif result.kind == "shown" and result.desktop then
         actions.show(state, result.desktop)
         actions.show_app_dialog(state)

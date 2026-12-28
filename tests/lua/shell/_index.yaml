@@ -160,3 +160,31 @@ entries:
   modules: [process]
   imports:
     controllers: bee.tests.support:controllers
+- name: failures_test
+  kind: function.lua
+  source: file://failures_test.lua
+  method: run
+  modules: [process, channel, system, time, tty, funcs, events, registry, security]
+  meta: {type: test, suite: bee}
+  security:
+    policies:
+    - bee.diagnostics.security:capture
+    - bee.tests.shell:failures_test_policy
+  imports:
+    test: wippy.test:test
+    bounds: bee.drivers.values:bounds
+    model: bee.shell:model
+    menu: bee.shell:menu
+    failures: bee.shell:failures
+    render: bee.shell:render
+    appearance: bee.ui:appearance
+- name: failures_test_policy
+  kind: security.policy.expr
+  meta: {type: test_support}
+  policy:
+    expression: '!(action in ["db.get", "bee.diagnostics.read"])'
+    actions: [registry.get, security.policy.get, security.actor.create, security.scope.create, process.spawn, process.spawn.monitored,
+      process.host, process.monitor, process.unmonitor, process.cancel, process.security, process.context, tty.viewport,
+      tty.mount, tty.input, tty.resize, tty.observe, events.send, funcs.call, system.read]
+    resources: '*'
+    effect: allow

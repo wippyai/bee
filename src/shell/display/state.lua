@@ -16,6 +16,7 @@ local copy = require("copy")
 local workspace_menu = require("workspace_menu")
 local membership = require("membership")
 local render = require("render")
+local failures = require("failures")
 local part_handover = require("part_handover")
 local jobs = require("jobs")
 local M = {}
@@ -72,6 +73,9 @@ type State = {
     capture: layout.Capture?, preview: model.Rect?, tab_hits: {render.TabHit}, stopped: string?,
     results: channel.Channel<Result>, served: channel.Channel<Served>, hive: membership.Membership, jobs: Jobs,
     revision: integer, synced: boolean, pending: {client.Event}, pending_from: {string},
+    -- own is set on the shell of the node's own terminal; failed marks a
+    -- service failure the person has not looked at.
+    own: boolean, failed: boolean, failures: failures.Panel?,
     generation: integer, welcomed: boolean, notice: string?, noticed: boolean,
 }
 
@@ -79,7 +83,8 @@ M.APP_DIALOG = "app:"
 
 -- new is the state of a display of target on surface; saved is the handover
 -- of an upgraded predecessor, whose windows' viewports it reattaches.
-function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surface, width: integer, height: integer, requested_desktop: string?): State
+function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surface, width: integer, height: integer, requested_desktop: string?,
+    own: boolean?): State
     local results: channel.Channel<Result> = channel.new(16)
     local served: channel.Channel<Served> = channel.new(16)
     local state: State
@@ -98,6 +103,7 @@ function M.new(target: string, saved: Saved?, launch: Launch?, surface: tty.Surf
         clip = copy.new(), tab_hits = {}, results = results, served = served, hive = membership.new(),
         jobs = work,
         revision = 0, synced = false, pending = {}, pending_from = {}, generation = 0,
+        own = own == true, failed = false,
         welcomed = saved ~= nil and saved.welcomed == true, noticed = false,
     }
     if saved then
@@ -180,6 +186,12 @@ function M.current_alert(state: State): client.Alert?
         if alert.desktop == state.desktop and (alert.count > 0 or alert.failed or alert.installed) then return alert end
     end
     return nil
+end
+
+-- shows_failures reports whether this display may show the node's failures:
+-- the node's own shell, showing its own node.
+function M.shows_failures(state: State): boolean
+    return state.own and state.target == state.origin
 end
 
 -- node_name is how the display names node to the person: its machine.

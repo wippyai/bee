@@ -58,7 +58,7 @@ end
 -- controls and, at the right, the status or the desktop label, which opens
 -- the workspace menu.
 function M.draw(scene: model.Scene, order: {string}, status: string, label: string,
-    preferences: appearance.Preferences, opened: boolean, alert: Alert?, highlight: boolean?): Frame
+    preferences: appearance.Preferences, opened: boolean, alert: Alert?, highlight: boolean?, failed: boolean?): Frame
     local width = scene.width
     if width < 1 then return {text = "", hits = {}} end
     status, label = clean(status), clean(label)
@@ -88,9 +88,14 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
     elseif alert and alert.count > 0 then badge = " ! " .. tostring(alert.count) .. " Needs you " end
     local badge_w = badge ~= "" and tty.text.width(badge) or 0
     if origin + badge_w > width then badge, badge_w = "", 0 end
-    if origin + badge_w + restore_w > width then restore_w = 0 end
-    if origin + badge_w + restore_w + right_w > width then right, right_w = "", 0 end
-    local room = width - origin - badge_w - restore_w - right_w
+    -- A service failure the person has not looked at: one notice, however
+    -- often services fail.
+    local notice = failed and " ! Failure " or ""
+    local notice_w = notice ~= "" and tty.text.width(notice) or 0
+    if origin + badge_w + notice_w > width then notice, notice_w = "", 0 end
+    if origin + badge_w + notice_w + restore_w > width then restore_w = 0 end
+    if origin + badge_w + notice_w + restore_w + right_w > width then right, right_w = "", 0 end
+    local room = width - origin - badge_w - notice_w - restore_w - right_w
 
     local parts: {string}, hits: {TabHit}, used = {}, {}, 0
     local function emit(style: string, text: string) parts[#parts + 1] = style .. text .. RESET end
@@ -181,6 +186,10 @@ function M.draw(scene: model.Scene, order: {string}, status: string, label: stri
             hits[#hits + 1] = {id = restore_id, x = origin + 1 + room + (index - 1) * 3, width = 3, action = action}
         end
         emit(appearance.style(theme.accent, theme.surface), " −  ◇  × ")
+    end
+    if notice_w > 0 then
+        hits[#hits + 1] = {id = "", x = width - right_w - badge_w - notice_w + 1, width = notice_w, action = "failures"}
+        emit(appearance.style(theme.error, theme.surface) .. "\27[1;7m", notice)
     end
     if badge_w > 0 and alert then
         local role = alert.failed and theme.error or (alert.installed and theme.ok or theme.warn)

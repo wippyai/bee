@@ -6,7 +6,7 @@ entries:
   meta:
     type: test_support
   policy:
-    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:read"]) || (action == "db.get"
+    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:recent"]) || (action == "db.get"
       && resource == "bee:diagnostics_db") || (action == "funcs.security" && resource == "security") || action in ["security.policy.get",
       "security.scope.create"]
     actions: [funcs.call, db.get, funcs.security, security.policy.get, security.scope.create]
@@ -17,7 +17,7 @@ entries:
   meta:
     type: test_support
   policy:
-    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || action == "bee.diagnostics.read"
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || action == "bee.diagnostics.read"
     actions: [funcs.call, bee.diagnostics.read]
     resources: '*'
     effect: allow
@@ -36,7 +36,7 @@ entries:
     type: test_support
     comment: A suite that reads causes as the person does
   policy:
-    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || (action == "funcs.security" && resource ==
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || (action == "funcs.security" && resource ==
       "security") || action in ["security.policy.get", "security.scope.create"]
     actions: [funcs.call, funcs.security, security.policy.get, security.scope.create]
     resources: '*'
@@ -69,12 +69,14 @@ entries:
   modules: [sql, funcs, security]
   security:
     policies:
+    - bee.tests.diagnostics:person_policy
     - bee.diagnostics.security:capture
     - bee.tests.diagnostics:ring_test_policy
   imports:
     test: wippy.test:test
     authority: bee.tests.support:authority
     bounds: bee.drivers.values:bounds
+    person: bee.tests.diagnostics:person
 - name: services_test_policy
   kind: security.policy.expr
   meta:
@@ -139,7 +141,7 @@ entries:
   meta:
     type: test_support
   policy:
-    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:read"]) || (action == "funcs.security"
+    expression: (action == "funcs.call" && resource in ["bee.diagnostics:record", "bee.diagnostics:recent"]) || (action == "funcs.security"
       && resource == "security") || action in ["registry.get", "registry.find", "security.policy.get", "security.actor.create",
       "security.scope.create"]
     actions: [funcs.call, funcs.security, registry.get, registry.find, security.policy.get, security.actor.create, security.scope.create]

@@ -3,28 +3,25 @@ local test = require("test")
 local sql = require("sql")
 local funcs = require("funcs")
 local authority = require("authority")
+local person = require("person")
 local bounds = require("bounds")
 
 local CAUSE = "refused sk-bee-sentinel-ring-51be BEE_SENTINEL=ring"
 
 local function record(kind: string, id: string, stage: string, cause: string): {[string]: unknown}
-    local reply, problem = funcs.call("bee.diagnostics:record", {kind = kind, id = id, stage = stage, cause = cause})
+    local reply, problem = funcs.call("bee.diagnostics:record", {kind = kind, id = id, stage = stage, label = "Ring · " .. id,
+        reason = "it raised an unexpected error", cause = cause})
     assert(not problem, tostring(problem))
     return assert(bounds.object(reply))
 end
 
-local function read_as(policy: string, kind: string, id: string): {[string]: unknown}
-    local reply, problem = funcs.new():with_scope(authority.scope({policy}))
-        :call("bee.diagnostics:read", {kind = kind, id = id})
+local function read_as(policy: string): {[string]: unknown}
+    local reply, problem = funcs.new():with_scope(authority.scope({policy})):call("bee.diagnostics:recent", {})
     assert(not problem, tostring(problem))
     return assert(bounds.object(reply))
 end
 
-local function entry(kind: string, id: string): {[string]: unknown}?
-    local reply = read_as("bee.tests.diagnostics:reader_policy", kind, id)
-    test.eq(reply.ok, true)
-    return bounds.object(reply.entry)
-end
+local entry = person.entry
 
 local function execute(statement: string, args: {unknown}?)
     local db = assert(sql.get("bee:diagnostics_db"))
@@ -50,16 +47,32 @@ local function define_tests()
             test.eq(held.cause, CAUSE)
             test.eq(held.stage, "process_end")
             test.eq(held.truncated, false)
-            test.is_true(assert(bounds.count(held.recorded_at)) > 0)
+            test.eq(held.label, "Ring · ring-one")
+            test.eq(held.reason, "it raised an unexpected error")
+            test.is_true(held.recorded_at > 0)
             test.eq(entry("service", "ring-one"), nil)
             test.eq(entry("attempt", "ring-two"), nil)
         end)
+        test.it("lists what it holds newest first", function()
+            test.eq(record("app", "ring-older", "raise", CAUSE).ok, true)
+            test.eq(record("app", "ring-newer", "raise", CAUSE).ok, true)
+            local listed = person.recent()
+            test.eq(listed[1].id, "ring-newer")
+            test.eq(listed[2].id, "ring-older")
+        end)
+        test.it("refuses a label or reason that is not one bounded line", function()
+            for _, bad in ipairs({"two\nlines", string.rep("x", 161), ""}) do
+                local reply = assert(funcs.call("bee.diagnostics:record", {kind = "app", id = "ring-bad", stage = "raise",
+                    label = bad, reason = "it raised an unexpected error", cause = CAUSE}))
+                test.eq(assert(bounds.object(reply)).code, "INVALID")
+            end
+        end)
         test.it("refuses a reader who does not hold bee.diagnostics.read", function()
             test.eq(record("service", "ring-denied", "failed", CAUSE).ok, true)
-            local reply = read_as("bee.tests.diagnostics:caller_policy", "service", "ring-denied")
+            local reply = read_as("bee.tests.diagnostics:caller_policy")
             test.eq(reply.ok, false)
             test.eq(reply.code, "DENIED")
-            test.eq(reply.entry, nil)
+            test.eq(reply.entries, nil)
         end)
         test.it("keeps the newest 256 causes, each cut on a character boundary at 4 KiB", function()
             local long = "a" .. string.rep("€", 2000)

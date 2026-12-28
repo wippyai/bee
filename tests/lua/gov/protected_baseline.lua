@@ -155,7 +155,7 @@ return {
     "bee.diagnostics.service:listener",
     "bee.diagnostics.service:listener_service",
     "bee.diagnostics.service:transitions",
-    "bee.diagnostics:read",
+    "bee.diagnostics:recent",
     "bee.diagnostics:record",
     "bee.diagnostics:store",
     "bee.drivers.binding:composition",

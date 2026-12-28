@@ -17,15 +17,29 @@ It has no change capture, sync export or workspace mount.
 
 `bee.diagnostics.service:listener` follows the supervisor and keeps the error
 of a service it reports failed, or exited with an error, then raises
-`service.failed` on `bee.attention`, which opens Processes on the watched
-desktops. The supervisor holds no error for a service that ends with an error
+`service.failed` on `bee.attention`. The node's own shell shows one notice for
+it however many services failed, until the person opens Recent failures; the
+ring bounds what a service in a restart loop keeps. The listener waits on
+events alone. The supervisor holds no error for a service that ends with an error
 the runtime treats as final (not retryable), such as a plain raised error: it
 reports that service exited, so no cause is kept and no notice follows.
 
-`bee.diagnostics:record` writes it. `bee.diagnostics:read` answers it to a
-caller holding `bee.diagnostics.read`, which of the shell's commands only
-`bee.shell:main` holds; `bee client` does not. Bee puts the text in no tool,
-gateway or MCP reply, sync or hive message, thread record or session snapshot.
+Each entry also carries lines Bee writes: a label (the agent driver's title and
+its profile and role title, or the service's registry id and title) and the
+fixed reason.
+
+`bee.diagnostics:record` writes it for a caller holding
+`bee.diagnostics.record`: the placement processes and functions, the Agents
+app, which hosts agent windows, and the service listener.
+`bee.diagnostics:recent` answers it to a caller holding
+`bee.diagnostics.read`, which of the shell's commands only `bee.shell:main`
+holds; `bee client` does not. Bee puts the text in no tool, gateway or MCP
+reply, sync or hive message, thread record or session snapshot.
+
+The person reads it in Recent failures, a panel of the shell of the node's own
+terminal, offered in its Start menu and by the notice it raises when a service
+fails. A `bee client` display, on this machine or another, and a shell showing
+another node offer neither.
 
 A process running as the same OS user, such as a native agent or Terminal, can
 read the file: this boundary does not keep it out. The runtime's supervisor

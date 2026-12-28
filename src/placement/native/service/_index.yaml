@@ -32,6 +32,9 @@ entries:
   - logger
   imports:
     bounds: bee.drivers.values:bounds
+    store: bee.placement.native.persist:store
+    titles: bee.app:titles
+    utf8_text: bee.values:text
 - name: capability
   kind: library.lua
   source: file://capability.lua

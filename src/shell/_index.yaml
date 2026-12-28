@@ -76,6 +76,13 @@ entries:
   modules: [tty]
   imports:
     appearance: bee.ui:appearance
+- name: failures
+  kind: library.lua
+  source: file://failures.lua
+  modules: [tty, time]
+  imports:
+    frame: bee.ui:frame
+    wrap: bee.harness.app:wrap
 - name: membership
   kind: library.lua
   source: file://membership.lua
@@ -93,6 +100,7 @@ entries:
     layout: bee.shell:layout
     appearance: bee.ui:appearance
     workspace_menu: bee.shell:workspace_menu
+    failures: bee.shell:failures
     chrome: bee.shell:chrome
     menu: bee.shell:menu
     popup: bee.ui:popup
@@ -156,10 +164,12 @@ entries:
 - name: diagnostics
   kind: security.policy.expr
   meta:
-    comment: The shell of the node's own terminal reads the raw cause of a failure; no other command, app or display does
+    comment: The shell of the node's own terminal hears services fail and reads the raw causes; no other command, app
+      or display does
   policy:
-    expression: (action == "funcs.call" && resource == "bee.diagnostics:read") || action == "bee.diagnostics.read"
-    actions: [funcs.call, bee.diagnostics.read]
+    expression: (action == "funcs.call" && resource == "bee.diagnostics:recent") || action == "bee.diagnostics.read"
+      || (action == "events.subscribe" && resource == "bee.attention")
+    actions: [funcs.call, bee.diagnostics.read, events.subscribe]
     resources: '*'
     effect: allow
 - name: display

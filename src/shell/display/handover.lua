@@ -4,6 +4,7 @@ local channel = require("channel")
 local appearance = require("appearance")
 local client = require("client")
 local model = require("model")
+local failures = require("failures")
 local M = {}
 -- vanished marks a binding whose owner process is gone.
 type Binding = {ok: boolean, problem: string?, vanished: boolean?}
@@ -11,7 +12,7 @@ type Binding = {ok: boolean, problem: string?, vanished: boolean?}
 -- connection (another node, or before the owner came back) is dropped.
 type Result = {kind: string, problem: string?, state: client.State?, id: string?, title: string?,
     view: tty.Viewport?, desktop: string?, node: string?, generation: integer?, fullscreen: boolean?,
-    following: string?, bound: channel.Channel<Binding>?}
+    following: string?, bound: channel.Channel<Binding>?, failures: {failures.Entry}?}
 -- A command bee runs with: the app command name and the words after it.
 type Launch = {name: string, arguments: {string}}
 type SavedWindow = {id: string, handle: string}

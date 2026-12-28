@@ -436,6 +436,7 @@ entries:
   modules:
   - process
   - system
+  - time
   meta:
     type: test
     suite: a_idle_node
@@ -446,7 +447,7 @@ entries:
   kind: function.lua
   source: file://boot_residency_test.lua
   method: run
-  modules: [process, channel, system, time, tty, registry, security, sql]
+  modules: [process, channel, system, time, tty, registry, security, sql, funcs]
   meta: {type: boot_test, suite: a_idle_node, timeout: 30s}
   imports:
     test: wippy.test:test
@@ -462,11 +463,12 @@ entries:
   kind: function.lua
   source: file://attach_restart_test.lua
   method: run
-  modules: [process, channel, system, tty, time, sql]
+  modules: [process, channel, system, tty, time, sql, registry, security]
   meta: {type: boot_test, suite: a_idle_node, timeout: 30s}
   imports:
     test: wippy.test:test
     client: bee.node:client
+    bounds: bee.drivers.values:bounds
 
 - name: backlog_overflow_test
   kind: function.lua

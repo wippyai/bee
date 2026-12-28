@@ -1,6 +1,8 @@
 -- SPDX-License-Identifier: MIT
 -- The raw causes of failures, kept on the node for the person: a ring of the
 -- newest entries, each bounded in bytes, keyed by the subject that failed.
+-- label and reason are lines Bee writes to name what failed and how; cause is
+-- the raw text.
 local sql = require("sql")
 local time = require("time")
 local utf8_text = require("utf8_text")
@@ -10,8 +12,11 @@ local M = {}
 M.RESOURCE = "bee:diagnostics_db"
 M.MAX_ENTRIES = 256
 M.MAX_CAUSE_BYTES = 4096
+M.MAX_LINE_BYTES = 160
 -- recorded_at is in milliseconds since the Unix epoch.
-type Entry = {stage: string, recorded_at: integer, cause: string, truncated: boolean}
+type Entry = {kind: string, id: string, stage: string, label: string, reason: string, recorded_at: integer, cause: string,
+    truncated: boolean}
+type Failure = {stage: string, label: string, reason: string, cause: string}
 type Subject = {kind: string, id: string}
 local KINDS = {attempt = true, service = true, app = true}
 
@@ -30,13 +35,14 @@ end
 
 -- record adds one cause and evicts the oldest beyond the ring's size. A
 -- failure it answers carries no text of the cause.
-function M.record(subject: Subject, stage: string, cause: string): (boolean, string?)
+function M.record(subject: Subject, failure: Failure): (boolean, string?)
     local db, open_error = open()
     if not db then return false, open_error end
-    local kept = utf8_text.cut(cause, M.MAX_CAUSE_BYTES)
+    local kept = utf8_text.cut(failure.cause, M.MAX_CAUSE_BYTES)
     local written = transaction.write(db, "diagnostics", function(tx: sql.Transaction): transaction.Result
-        local _, insert_error = tx:execute("INSERT INTO bee_diagnostics (subject_kind, subject_id, stage, recorded_at, cause, truncated) VALUES (?, ?, ?, ?, ?, ?)",
-            {subject.kind, subject.id, stage, math.floor(time.now():unix_nano() / 1000000), kept, #kept < #cause and 1 or 0})
+        local _, insert_error = tx:execute("INSERT INTO bee_diagnostics (subject_kind, subject_id, stage, label, reason, recorded_at, cause, truncated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            {subject.kind, subject.id, failure.stage, failure.label, failure.reason,
+                math.floor(time.now():unix_nano() / 1000000), kept, #kept < #failure.cause and 1 or 0})
         if insert_error then return transaction.failure("INTERNAL", "the cause was not inserted") end
         local _, evict_error = tx:execute("DELETE FROM bee_diagnostics WHERE seq NOT IN (SELECT seq FROM bee_diagnostics ORDER BY seq DESC LIMIT ?)", {M.MAX_ENTRIES})
         if evict_error then return transaction.failure("INTERNAL", "the oldest causes were not evicted") end
@@ -47,17 +53,20 @@ function M.record(subject: Subject, stage: string, cause: string): (boolean, str
     return true, nil
 end
 
--- newest is the latest cause of a subject, or nil when the ring holds none.
-function M.newest(subject: Subject): (Entry?, string?)
+-- recent is what the ring holds, newest first.
+function M.recent(): ({Entry}?, string?)
     local db, open_error = open()
     if not db then return nil, open_error end
-    local rows, query_error = db:query("SELECT stage, recorded_at, cause, truncated FROM bee_diagnostics WHERE subject_kind = ? AND subject_id = ? ORDER BY seq DESC LIMIT 1",
-        {subject.kind, subject.id})
+    local rows, query_error = db:query("SELECT subject_kind, subject_id, stage, label, reason, recorded_at, cause, truncated FROM bee_diagnostics ORDER BY seq DESC LIMIT ?",
+        {M.MAX_ENTRIES})
     db:release()
     if not rows then return nil, "read diagnostics: " .. tostring(query_error) end
-    local row = rows[1]
-    if not row then return nil, nil end
-    return {stage = tostring(row.stage), recorded_at = assert(bounds.count(row.recorded_at)), cause = tostring(row.cause),
-        truncated = row.truncated == 1}, nil
+    local entries: {Entry} = {}
+    for _, row in ipairs(rows) do
+        entries[#entries + 1] = {kind = tostring(row.subject_kind), id = tostring(row.subject_id), stage = tostring(row.stage),
+            label = tostring(row.label), reason = tostring(row.reason), recorded_at = assert(bounds.count(row.recorded_at)),
+            cause = tostring(row.cause), truncated = row.truncated == 1}
+    end
+    return entries, nil
 end
 return M

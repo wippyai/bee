@@ -55,7 +55,9 @@ local function paint(state: State)
         display_state.desktop_label(state), state.preferences,
         {reviews = reviews, alert = display_state.current_alert(state), alert_popup = state.alert_popup, start = state.start,
             catalog = state.catalog, destinations = menu.destinations(state.desktops, state.desktop), editor = state.editor,
-            modal = state.modal, copy = copy.overlay(state.clip), workspaces = state.workspaces_open})
+            modal = state.modal, copy = copy.overlay(state.clip), workspaces = state.workspaces_open,
+            own = display_state.shows_failures(state), failed = state.failed and display_state.shows_failures(state),
+            failures = state.failures})
     state.tab_hits = drawn.tabs
     assert(state.surface:present(drawn.rows, {cursor = drawn.cursor}))
     state.presented_focus = current.focus
@@ -65,7 +67,7 @@ end
 
 -- display shows target's desktops on this terminal until Ctrl+Q. saved is
 -- the handover of an upgraded predecessor.
-local function display(target: string, saved: Saved?, launch: Launch?, requested_desktop: string?): integer
+local function display(target: string, saved: Saved?, launch: Launch?, requested_desktop: string?, own: boolean?): integer
     assert(process.set_options({upgradable = true}))
     local lifecycle = assert(process.events())
     local inputs = assert(tty.events())
@@ -79,7 +81,11 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     tty.mouse(true)
     local surface = assert(tty.surface({alternate_screen = true, hide_cursor = true, synchronized_output = true}))
     local screen_width, screen_height = tty.screen_size()
-    local state = display_state.new(target, saved, launch, surface, math.floor(screen_width), math.floor(screen_height), requested_desktop)
+    local state = display_state.new(target, saved, launch, surface, math.floor(screen_width), math.floor(screen_height), requested_desktop, own)
+    -- The node's own shell hears its services fail; a client display neither
+    -- hears it nor shows the causes.
+    local attention_events = own and assert(events.subscribe("bee.attention", "service.failed")) or nil
+    local attention = attention_events and attention_events:channel() or nil
     for _, member in ipairs(system.cluster.members() or {}) do
         if type(member.id) == "string" then actions.check(state, membership.member(state.hive, member.id)) end
     end
@@ -100,6 +106,7 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         local list = {inputs:case_receive(), lifecycle:case_receive(), results:case_receive(), node_events:case_receive(),
             cluster:case_receive(), served:case_receive()}
         if state.alert_fade then list[#list + 1] = state.alert_fade:case_receive() end
+        if attention then list[#list + 1] = attention:case_receive() end
         for _, updated in pairs(state.updates) do list[#list + 1] = updated:case_receive() end
         return list
     end
@@ -108,6 +115,10 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
     local function handle(chosen: channel.SelectResult): boolean
         if chosen.channel == state.alert_fade then
             state.alert_fade = nil; state.alert_popup = false
+        elseif attention and chosen.channel == attention then
+            if not chosen.ok then attention = nil
+            elseif state.failures then actions.load_failures(state)
+            else state.failed = true end
         elseif chosen.channel == lifecycle then
             local event = chosen.value
             local from = tostring(event.from)
@@ -195,11 +206,13 @@ local function display(target: string, saved: Saved?, launch: Launch?, requested
         process.unlisten(inputs)
         local saved_state = display_state.handover(state, unhandled)
         membership_events:close()
+        if attention_events then attention_events:close() end
         surface:close()
         process.upgrade("", saved_state)
         return 0
     end
     membership_events:close()
+    if attention_events then attention_events:close() end
     display_state.detach(state)
     surface:close()
     tty.mouse(false)
@@ -218,7 +231,7 @@ end
 local function main(...: unknown): integer
     local first: unknown = ...
     local handover = saved_handover(first)
-    if handover then return display(handover.target, handover) end
+    if handover then return display(handover.target, handover, nil, nil, true) end
     local given: Launch? = nil
     if select("#", ...) > 0 then
         if type(first) ~= "string" then
@@ -238,7 +251,7 @@ local function main(...: unknown): integer
     end
     local node = system.node.id()
     if not node then io.print("bee: this node has no identity"); return 1 end
-    return display(node, nil, given)
+    return display(node, nil, given, nil, true)
 end
 
 -- hive_node waits for a node of the hive whose owner serves desktops: the

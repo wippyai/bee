@@ -4,15 +4,26 @@
 local events = require("events")
 local system = require("system")
 local funcs = require("funcs")
+local registry = require("registry")
 local process = require("process")
 local channel = require("channel")
 local logger = require("logger")
 local transitions = require("transitions")
 local bounds = require("bounds")
+local utf8_text = require("utf8_text")
+
+-- label names a service by its registry id and declared title.
+local function label(id: string): string
+    local entry = registry.get(id)
+    local meta = entry and bounds.object(entry.meta)
+    local title = meta and type(meta.title) == "string" and meta.title or nil
+    local named = title and (id .. " · " .. title) or id
+    return utf8_text.cut((named:gsub("%c", " ")), 160)
+end
 
 local function keep(state: transitions.State)
-    local reply, call_error = funcs.call("bee.diagnostics:record",
-        {kind = "service", id = state.id, stage = state.status, cause = state.details or state.status})
+    local reply, call_error = funcs.call("bee.diagnostics:record", {kind = "service", id = state.id, stage = state.status,
+        label = label(state.id), reason = "the supervisor reports it " .. state.status, cause = state.details or state.status})
     local kept = bounds.object(reply)
     if call_error or not kept or kept.ok ~= true then
         logger:error("A service's error text was not kept", {service = state.id, status = state.status})

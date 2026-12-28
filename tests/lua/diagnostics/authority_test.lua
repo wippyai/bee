@@ -25,12 +25,14 @@ end
 -- cause, or why the call gave none.
 local function read_by(command: string, id: string): (string?, string?)
     local reply, problem = funcs.new():with_actor(security.new_actor("bee.shell")):with_scope(scope(declared(command)))
-        :call("bee.diagnostics:read", {kind = "attempt", id = id})
+        :call("bee.diagnostics:recent", {})
     if problem then return nil, tostring(problem) end
     local answered = assert(bounds.object(reply))
-    local entry = bounds.object(answered.entry)
-    if not entry then return nil, tostring(answered.code) end
-    return tostring(entry.cause), nil
+    for _, value in ipairs(bounds.array(answered.entries, 256) or {}) do
+        local entry = assert(bounds.object(value))
+        if entry.id == id then return tostring(entry.cause), nil end
+    end
+    return nil, tostring(answered.code)
 end
 
 -- allowing lists the shipped policies that allow action on resource.
@@ -75,7 +77,8 @@ local function define_tests()
     test.describe("who reads a raw cause", function()
         test.it("is the node's own shell, after it is kept", function()
             local cause = "refused sk-bee-sentinel-authority-2c90"
-            local reply = assert(funcs.call("bee.diagnostics:record", {kind = "attempt", id = "authority-one", stage = "raise", cause = cause}))
+            local reply = assert(funcs.call("bee.diagnostics:record", {kind = "attempt", id = "authority-one", stage = "raise",
+                label = "Authority", reason = "it raised an unexpected error", cause = cause}))
             test.eq(assert(bounds.object(reply)).ok, true)
             test.eq(read_by("bee.shell:main", "authority-one"), cause)
         end)
@@ -101,7 +104,8 @@ local function define_tests()
     test.describe("who keeps a raw cause", function()
         local function record_as(held: security.Scope, id: string): {[string]: unknown}
             local reply, problem = funcs.new():with_actor(security.new_actor("bee.test.writer")):with_scope(held)
-                :call("bee.diagnostics:record", {kind = "attempt", id = id, stage = "raise", cause = "forged"})
+                :call("bee.diagnostics:record", {kind = "attempt", id = id, stage = "raise", label = "Forged",
+                    reason = "forged", cause = "forged"})
             assert(not problem, tostring(problem))
             return assert(bounds.object(reply))
         end

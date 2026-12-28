@@ -4,6 +4,9 @@
 -- cancellation while it waits. Menu and window-control actions, app dialogs,
 -- copying and the workspace menu's node browsing start here.
 local process = require("process")
+local funcs = require("funcs")
+local bounds = require("bounds")
+local failures = require("failures")
 local client = require("client")
 local machines = require("machines")
 local model = require("model")
@@ -148,6 +151,7 @@ function M.retarget(state: State, node: string, gone: boolean?, requested: strin
     state.running, state.catalog, state.workspaces, state.desktops = {}, {}, {}, {}
     state.alerts, state.app_dialogs, state.modal = {}, {}, nil
     state.alert_popup, state.alert_fade, state.start = false, nil, nil
+    state.failures = nil
     state.catalog_problem = nil
     state.desktop = ""
     state.strict_desktop = false
@@ -316,6 +320,27 @@ function M.browse_node(state: State, node: string?)
     end)
 end
 
+-- load_failures reads the node's kept failures for the open panel.
+function M.load_failures(state: State)
+    run(state, function(): Result
+        local raw, call_error = funcs.call("bee.diagnostics:recent", {})
+        local reply = bounds.object(raw)
+        if call_error or not reply or reply.ok ~= true then
+            return {kind = "failures", problem = "The node's failures cannot be read"}
+        end
+        local entries: {failures.Entry} = {}
+        for _, value in ipairs(bounds.array(reply.entries, 256) or {}) do
+            local item = bounds.object(value)
+            if item then
+                entries[#entries + 1] = {kind = tostring(item.kind), id = tostring(item.id), label = tostring(item.label),
+                    reason = tostring(item.reason), cause = tostring(item.cause), truncated = item.truncated == true,
+                    recorded_at = bounds.count(item.recorded_at) or 0}
+            end
+        end
+        return {kind = "failures", failures = entries}
+    end)
+end
+
 -- invoke runs a menu or control action on target or the focused window.
 function M.invoke(state: State, action: string, selected_target: string?)
     local start = state.start
@@ -326,7 +351,12 @@ function M.invoke(state: State, action: string, selected_target: string?)
     for _, item in ipairs(current.windows) do
         if item.id == id then win = item end
     end
-    if action == "attention" then
+    if action == "failures" then
+        if display_state.shows_failures(state) then
+            state.failures, state.failed, state.workspaces_open = failures.new(), false, nil
+            M.load_failures(state)
+        end
+    elseif action == "attention" then
         local alert = display_state.current_alert(state)
         if alert then
             state.alert_popup = false

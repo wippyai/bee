@@ -8,6 +8,7 @@ entries:
   - channel
   - tty
   imports:
+    failures: bee.shell:failures
     appearance: bee.ui:appearance
     client: bee.node:client
     model: bee.shell:model
@@ -28,6 +29,7 @@ entries:
   source: file://state.lua
   modules: [tty, channel]
   imports:
+    failures: bee.shell:failures
     appearance: bee.ui:appearance
     client: bee.node:client
     model: bee.shell:model
@@ -44,8 +46,10 @@ entries:
 - name: actions
   kind: library.lua
   source: file://actions.lua
-  modules: [process]
+  modules: [process, funcs]
   imports:
+    failures: bee.shell:failures
+    bounds: bee.drivers.values:bounds
     machines: bee.node:machines
     client: bee.node:client
     model: bee.shell:model
@@ -61,6 +65,7 @@ entries:
   source: file://sync.lua
   modules: [time, process]
   imports:
+    failures: bee.shell:failures
     client: bee.node:client
     model: bee.shell:model
     workspace_menu: bee.shell:workspace_menu
@@ -73,6 +78,7 @@ entries:
   source: file://input.lua
   modules: [tty]
   imports:
+    failures: bee.shell:failures
     client: bee.node:client
     model: bee.shell:model
     layout: bee.shell:layout

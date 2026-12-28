@@ -1,6 +1,7 @@
 -- MIT. A fresh boot must retain the Hive name and serve a real display under
 -- the display command's declared authority, including in strict security mode.
 local test = require("test")
+local funcs = require("funcs")
 local process = require("process")
 local channel = require("channel")
 local system = require("system")
@@ -24,6 +25,15 @@ local function attempts(): integer
     local rows = assert(db:query("SELECT COUNT(*) AS attempts FROM bee_test_boot_probe"))
     db:release()
     return math.floor(tonumber(rows[1].attempts) or 0)
+end
+
+-- keep_failure leaves one cause behind for the restarted node to show.
+local function keep_failure()
+    local scope = assert(security.new_scope({assert(security.policy("bee.diagnostics.security:capture"))}))
+    local reply, problem = funcs.new():with_scope(scope):call("bee.diagnostics:record", {kind = "attempt", id = "boot-kept",
+        stage = "raise", label = "Kept Across Restart", reason = "it raised an unexpected error", cause = "refused boot-kept-cause"})
+    assert(not problem, tostring(problem))
+    assert(reply and reply.ok == true, "the cause was not kept")
 end
 
 local function define_tests(fault: boolean)
@@ -77,6 +87,7 @@ local function define_tests(fault: boolean)
             end
             assert(process.cancel(pid))
             view:close()
+            if not fault then keep_failure() end
         end)
     end)
 end

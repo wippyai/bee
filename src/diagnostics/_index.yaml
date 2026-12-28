@@ -21,12 +21,12 @@ entries:
     bounds: bee.drivers.values:bounds
   security:
     policies: [bee.diagnostics.security:ring]
-- name: read
+- name: recent
   kind: function.lua
   meta:
-    comment: Answers the newest raw cause of one subject to a caller allowed bee.diagnostics.read
+    comment: Answers the kept failures and their raw causes, newest first, to a caller allowed bee.diagnostics.read
   source: file://methods.lua
-  method: read
+  method: recent
   modules: [security]
   imports:
     store: bee.diagnostics:store

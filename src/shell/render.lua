@@ -13,6 +13,7 @@ local copy = require("copy")
 local bar = require("bar")
 local window_chrome = require("window_chrome")
 local workspace_menu = require("workspace_menu")
+local failures = require("failures")
 type Text = {cut: (string, integer, integer) -> string, plain: (string) -> string, width: (string) -> integer}
 local text = tty.text
 type Cursor = {x: integer, y: integer, visible: boolean}
@@ -25,7 +26,10 @@ local function styled(style: string, text: string): string return style .. text 
 
 -- Overlays drawn above the desktop, at most one of each.
 type Overlays = {reviews: {[string]: {title: string, approval_id: string}}?, alert: Alert?, alert_popup: boolean?, start: menu.State?, catalog: {menu.Descriptor}?, destinations: {menu.Destination}?, editor: title_editor.State?,
-    modal: dialog.State?, copy: copy.Overlay?, workspaces: workspace_menu.Menu?}
+    modal: dialog.State?, copy: copy.Overlay?, workspaces: workspace_menu.Menu?,
+    -- Set by the node's own shell only: whether it offers Recent failures, the
+    -- notice of an unseen service failure and the open panel.
+    own: boolean?, failed: boolean?, failures: failures.Panel?}
 
 function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Content},
     capture: layout.Capture?, preview: model.Rect?, status: string, label: string,
@@ -94,7 +98,7 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
     end
     local hits: {TabHit} = {}
     if height >= 3 then
-        local strip = bar.draw(scene, order, status, label, prefs, start ~= nil and start.kind == nil, overlays.alert, overlays.alert_popup ~= false)
+        local strip = bar.draw(scene, order, status, label, prefs, start ~= nil and start.kind == nil, overlays.alert, overlays.alert_popup ~= false, overlays.failed)
         hits = strip.hits
         canvas:put(1, 1, strip.text, width)
     end
@@ -111,13 +115,18 @@ function M.draw(scene: model.Scene, order: {string}, contents: {[string]: Conten
         hits[#hits + 1] = {id = alert.id, x = rect.x, y = rect.y, width = rect.width, height = rect.height, action = "attention"}
     end
     if start then
-        local items = menu.entries(start, scene, catalog, overlays.destinations)
+        local items = menu.entries(start, scene, catalog, overlays.destinations, overlays.own)
         local panel = menu.panel(width, height, items, start)
         popup.draw(canvas, panel, popup.fit(start, panel, items), items, prefs.theme)
         cursor.visible = false
     end
     if workspaces then
         workspace_menu.draw(canvas, width, height, prefs, workspaces)
+        cursor.visible = false
+    end
+    local panel = overlays.failures
+    if panel then
+        failures.draw(painter, width, height, panel)
         cursor.visible = false
     end
     if editor then cursor = title_editor.draw(canvas, editor, width, height, prefs) end

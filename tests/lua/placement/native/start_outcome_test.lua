@@ -33,7 +33,6 @@ local ENDED_UNSTARTED = "the runner ended before it started the agent"
 -- What is recorded of an error Bee did not write.
 local RAISED = ENDED_UNSTARTED .. ": it raised an unexpected error"
 local FAILED_END = "it ended with an error"
-local KILLED_END = "it was killed"
 local CANCELLED_END = "it was cancelled"
 local COMMAND_UNSTARTED = "the executor could not start the command"
 local TERMINAL_UNSTARTED = "the executor could not start the terminal"
@@ -299,7 +298,7 @@ local function define_tests()
                 test.is_nil(kinds["gateway.revoke_failed"])
                 test.is_nil(kinds["child.unproven"])
                 test.eq(detail(id, "child.start_failed"), ENDED_UNSTARTED)
-                test.eq(detail(id, "runner.exited"), reconcile_first and "the runtime reports the runner gone" or KILLED_END)
+                test.eq(detail(id, "runner.exited"), reconcile_first and "the runtime reports the runner gone" or FAILED_END)
                 if reconcile_first then
                     test.eq(kinds["gateway.revoked"], 1)
                     test.is_true(revoked(binding), "reconcile retires the gateway binding")
@@ -593,13 +592,17 @@ local function define_tests()
             test.eq(attempt.execution_state, "starting")
             test.eq(row.runner_pid, runner)
             test.is_nil(kinds["child.not_started"], "a refused settlement leaves no half of itself")
-            service.runner_ended(id, runner, "cause")
+            service.runner_ended(id, runner, {error = "cause"})
             test.eq(failed_once(id), ENDED_UNSTARTED)
             sweeper_hold.release(sweeper)
         end)
+        -- The runtime answers a kill and a crash with the same kind of EXIT, so
+        -- one reason names both, whatever text either carries.
         test.it("records which way a runner ended", function()
             local cases = {
-                {ending = function(runner: string): (Ending, boolean?) return kill(runner), nil end, text = KILLED_END},
+                {ending = function(runner: string): (Ending, boolean?) return kill(runner), nil end, text = FAILED_END},
+                {ending = function(runner: string): (Ending, boolean?) kill(runner); return {error = "process terminated"}, nil end, text = FAILED_END},
+                {ending = function(runner: string): (unknown, boolean?) kill(runner); return sentinels.cause(), nil end, text = FAILED_END},
                 {ending = function(runner: string): (Ending, boolean?) kill(runner); return {value = true}, true end, text = CANCELLED_END},
                 {ending = function(runner: string): (Ending, boolean?) kill(runner); return {value = sentinels.cause()}, nil end,
                     text = "it returned without recording an outcome"},
@@ -607,7 +610,7 @@ local function define_tests()
             for _, case in ipairs(cases) do
                 local sweeper = sweeper_hold.hold()
                 local id, runner = claimed()
-                local ended, cancelled = case.ending(runner)
+                local ended: unknown, cancelled: boolean? = case.ending(runner)
                 service.runner_ended(id, runner, ended, cancelled)
                 test.eq(detail(id, "runner.exited"), case.text)
                 test.eq(failed_once(id), ENDED_UNSTARTED)

@@ -154,6 +154,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -201,6 +202,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -247,6 +249,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -295,6 +298,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -408,6 +412,7 @@ entries:
   - security
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -448,6 +453,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
@@ -554,6 +560,7 @@ entries:
   - channel
   - cdc
   imports:
+    person: bee.tests.diagnostics:person
     await_changes: bee.tests.support:await
     arrange: bee.tests.placement:arrange
     spec_fixture: bee.tests.placement:spec_fixture
